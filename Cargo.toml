@@ -1,0 +1,37 @@
+# One Cargo workspace for every Rust package: one lock file, one `target/`, one check suite. The
+# server and the agent share the wire types by path, so a change is built against both.
+[workspace]
+resolver = "2"
+members = ["crates/hangar-backup-protocol", "server", "agent"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91"
+license = "MIT"
+
+[workspace.dependencies]
+hangar-backup-protocol = { path = "crates/hangar-backup-protocol" }
+# Wire types (JSON). MIT/Apache-2.0, serde-rs.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# Error types in modules; anyhow only at the binaries' boundary. MIT/Apache-2.0, dtolnay.
+thiserror = "2"
+anyhow = "1"
+# Chunk ids (SHA-256). MIT/Apache-2.0, RustCrypto; the version Hangar Drive uses.
+sha2 = "0.11"
+
+# Line tables keep file and line numbers in backtraces; full debug info makes `target` huge.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# Hashing dominates the tests; optimizing this dependency alone keeps them fast.
+[profile.dev.package.sha2]
+opt-level = 3
+
+# A length or count computed from a peer's input must not wrap silently in a release build.
+[profile.release]
+overflow-checks = true

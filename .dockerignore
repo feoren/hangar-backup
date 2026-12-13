@@ -1,0 +1,12 @@
+# Allowlist: only what the server image is built from.
+*
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+!crates/
+!server/
+!agent/Cargo.toml
+!web/
+web/node_modules/
+web/dist/
+**/target/

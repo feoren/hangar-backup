@@ -1,0 +1,252 @@
+//! What the agent and the server say to each other, below `/agent/v1`.
+
+use std::fmt;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{BackupKind, ChunkId, Entry, Job, RunState, RunStats, Trigger, Warning};
+
+/// A device's credential. Never printed: `Debug` hides it.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct DeviceToken(pub String);
+
+impl fmt::Debug for DeviceToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("DeviceToken(hidden)")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Platform {
+    Windows,
+    Linux,
+    Macos,
+}
+
+/// `POST /agent/v1/enroll`, the only route without a token. The code works once.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EnrollRequest {
+    pub code: String,
+    pub name: String,
+    pub platform: Platform,
+    pub os_version: String,
+    pub agent_version: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EnrollResponse {
+    pub device_id: i64,
+    pub token: DeviceToken,
+}
+
+/// Answer to `GET /agent/v1/poll?revision=<n>&agent_version=<v>`, held open for up to 25 seconds
+/// until there is something to say.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PollResponse {
+    /// Set when the server's revision differs from the one the agent named.
+    pub config: Option<AgentConfig>,
+    /// Handed out again until the agent reports a result, so a command must tolerate that.
+    pub commands: Vec<Command>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentConfig {
+    pub revision: i64,
+    pub jobs: Vec<Job>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Command {
+    pub id: i64,
+    #[serde(flatten)]
+    pub action: Action,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum Action {
+    RunJob {
+        job_id: i64,
+        kind: BackupKind,
+    },
+    CancelRun {
+        run_id: i64,
+    },
+    /// Lists one folder for the path picker; without a path the drives or `/`.
+    Browse {
+        path: Option<String>,
+    },
+    Restore(RestoreOrder),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreOrder {
+    pub snapshot_id: i64,
+    /// Files and folders of the snapshot; empty means everything.
+    pub paths: Vec<String>,
+    pub target: RestoreTarget,
+    pub existing: Existing,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RestoreTarget {
+    /// Back to where the files came from.
+    Original,
+    /// Below this absolute folder.
+    Folder { path: String },
+}
+
+/// What happens to a file that is already there.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Existing {
+    Keep,
+    Overwrite,
+}
+
+/// `POST /agent/v1/commands/{id}/result`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "result", rename_all = "snake_case")]
+pub enum CommandResult {
+    Done,
+    Browsed {
+        entries: Vec<BrowseEntry>,
+    },
+    Restored {
+        files: u64,
+        bytes: u64,
+        kept: u64,
+        warnings: Vec<Warning>,
+    },
+    Failed {
+        message: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BrowseEntry {
+    pub path: String,
+    pub name: String,
+    pub is_folder: bool,
+    pub size: Option<u64>,
+}
+
+/// `POST /agent/v1/runs`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StartRun {
+    pub job_id: i64,
+    pub kind: BackupKind,
+    pub trigger: Trigger,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartedRun {
+    /// Also the id of the snapshot this run leaves behind.
+    pub run_id: i64,
+    /// `Full` when there was nothing to build upon, whatever was asked for.
+    pub kind: BackupKind,
+    /// The snapshot whose unchanged files need no reading.
+    pub baseline: Option<i64>,
+}
+
+/// `POST /agent/v1/chunks/missing`, at most [`MAX_CHUNK_QUERY`] ids.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ChunkQuery {
+    pub run_id: i64,
+    pub ids: Vec<ChunkId>,
+}
+
+pub const MAX_CHUNK_QUERY: usize = 1000;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissingChunks {
+    pub ids: Vec<ChunkId>,
+}
+
+/// `POST /agent/v1/runs/{id}/entries`: the file list in pages, sorted by `compare_paths` across
+/// all pages. Page numbers count up from 0; sending a page again with the same content is fine.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EntryPage {
+    pub page: u32,
+    pub entries: Vec<Entry>,
+}
+
+/// Entries and total chunk references in one page. Whichever is reached first ends the page; a
+/// single file with more chunks gets a page of its own.
+pub const MAX_PAGE_ENTRIES: usize = 2000;
+pub const MAX_PAGE_CHUNKS: usize = 20_000;
+
+/// Answer to `GET /agent/v1/snapshots/{id}/entries?page=<n>`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct EntryPageResponse {
+    pub entries: Vec<Entry>,
+    pub next_page: Option<u32>,
+}
+
+/// `POST /agent/v1/runs/{id}/progress`, every few seconds; it also keeps the run alive.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Progress {
+    pub stats: RunStats,
+    pub current_path: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProgressResponse {
+    pub cancel: bool,
+}
+
+/// `POST /agent/v1/runs/{id}/finish`. The server checks that every chunk and page is there
+/// before the snapshot counts.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FinishRun {
+    pub state: RunState,
+    pub pages: u32,
+    pub stats: RunStats,
+    pub warnings: Vec<Warning>,
+    pub message: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn commands_are_flat_and_tagged() {
+        let command = Command {
+            id: 7,
+            action: Action::RunJob {
+                job_id: 3,
+                kind: BackupKind::Differential,
+            },
+        };
+        let json = serde_json::json!({
+            "id": 7, "action": "run_job", "job_id": 3, "kind": "differential"
+        });
+        assert_eq!(serde_json::to_value(&command).unwrap(), json);
+        assert_eq!(serde_json::from_value::<Command>(json).unwrap(), command);
+        let restore = serde_json::json!({
+            "id": 8, "action": "restore", "snapshot_id": 1, "paths": [],
+            "target": { "type": "folder", "path": "/tmp/x" }, "existing": "keep"
+        });
+        let parsed: Command = serde_json::from_value(restore.clone()).unwrap();
+        assert_eq!(serde_json::to_value(parsed).unwrap(), restore);
+    }
+
+    #[test]
+    fn a_token_never_shows_in_debug_output() {
+        let response = EnrollResponse {
+            device_id: 1,
+            token: DeviceToken("geheim".into()),
+        };
+        assert!(!format!("{response:?}").contains("geheim"));
+    }
+}

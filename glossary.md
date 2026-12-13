@@ -1,0 +1,25 @@
+# Glossary
+
+One English term per German domain term. Code, comments and documentation use these terms only.
+
+| German | English | Note |
+| --- | --- | --- |
+| Server | server | keeps the backups and serves the web interface |
+| Weboberfläche | web interface | |
+| Agent | agent | the program on a device; not an AI agent |
+| Gerät | device | a computer with a connected agent |
+| Einladung | invite | connects a device, works once |
+| Auftrag | job | what is backed up, when and how long it is kept |
+| Lauf | run | one execution of a job |
+| Sicherung, Stand | snapshot | what a successful run leaves behind; lists every file |
+| Vollbackup | full backup | `BackupKind::Full` |
+| Inkrementelles Backup | incremental backup | changes since the last successful backup |
+| Differenzielles Backup | differential backup | changes since the last successful full backup |
+| Vergleichsstand | baseline | the snapshot a run compares with |
+| Block | chunk | piece of a file's content, stored once |
+| Dateiliste | file list | all entries of a snapshot, stored in pages |
+| Aufbewahrung | retention | which snapshots stay |
+| Aufräumen | sweep | deletes chunks no snapshot uses |
+| Wiederherstellen | restore | |
+| Hauptschlüssel | master key | in `/config`, opens the backups |
+| Wiederherstellungsschlüssel | recovery key | the master key as the admin saves it |

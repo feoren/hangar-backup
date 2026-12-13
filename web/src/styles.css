@@ -1,0 +1,51 @@
+/* The tokens of the Hangar family with this app's own accent. */
+:root {
+  color-scheme: dark light;
+  --bg: #0e1116;
+  --text: #d6dde6;
+  --muted: #8592a3;
+  --accent: #b79aff;
+  --error: #f47067;
+  font-family: "Segoe UI", system-ui, sans-serif;
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    --bg: #f4f6f9;
+    --text: #1d2530;
+    --muted: #566273;
+    --accent: #6a45c9;
+    --error: #b3261e;
+  }
+}
+
+body {
+  margin: 0;
+  color: var(--text);
+  background: var(--bg);
+}
+
+.start {
+  display: grid;
+  min-height: 100vh;
+  align-content: center;
+  justify-items: center;
+  gap: 12px;
+  padding: 24px;
+  box-sizing: border-box;
+  text-align: center;
+}
+
+.start h1 {
+  margin: 8px 0 0;
+  font-size: 28px;
+}
+
+.start p {
+  margin: 0;
+  color: var(--muted);
+}
+
+.start p[data-state="down"] {
+  color: var(--error);
+}

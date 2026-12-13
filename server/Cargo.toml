@@ -1,0 +1,25 @@
+[package]
+name = "hangar-backup-server"
+description = "Hangar Backup server: keeps the encrypted backups and serves the web interface"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+hangar-backup-protocol.workspace = true
+# HTTP routing and JSON. MIT, tokio-rs; the version Hangar Drive's server uses.
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json"] }
+# Async runtime, files, timers and signals. MIT, tokio-rs; already in the tree through axum.
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "signal"] }
+serde.workspace = true
+anyhow.workspace = true
+# The built web interface inside the binary, so the server is one file. MIT; alternative:
+# `include_dir`, which has no ready content hash for the ETag.
+rust-embed = { version = "8", default-features = false }
+
+[dev-dependencies]
+serde_json.workspace = true
+# Calls the router without a socket. MIT, already in the tree through axum.
+tower = { version = "0.5", default-features = false, features = ["util"] }

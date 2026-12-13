@@ -1,0 +1,21 @@
+# cargo-deny: permissive licenses only, crates.io only, no known advisories.
+[graph]
+all-features = false
+
+[licenses]
+version = 2
+confidence-threshold = 0.8
+allow = ["MIT", "Apache-2.0", "Unicode-3.0"]
+unused-allowed-license = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+
+[advisories]
+version = 2
+yanked = "deny"
+
+[bans]
+multiple-versions = "allow"

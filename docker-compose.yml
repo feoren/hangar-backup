@@ -1,0 +1,37 @@
+# Hangar Backup server, built from this repository:
+#
+#   docker compose up -d --build
+#   then open http://localhost:8480
+#
+# Settings go into a .env file next to this one (see .env.example; never commit it).
+
+services:
+  server:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: hangar-backup-server:local
+    restart: unless-stopped
+    volumes:
+      - backup-data:/data
+      # The key that opens the backups. Keep it apart from them, also in your own copies.
+      - backup-config:/config
+    ports:
+      # This machine only, until sign-in and TLS are built (ADR 0002, step 2).
+      - "127.0.0.1:${HANGAR_BACKUP_HOST_PORT:-8480}:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    pids_limit: 256
+    stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
+volumes:
+  backup-data:
+  backup-config:

@@ -1,0 +1,11 @@
+[package]
+name = "hangar-backup-agent"
+description = "Hangar Backup agent for Windows, Linux and macOS: backs up and restores a device"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+hangar-backup-protocol.workspace = true

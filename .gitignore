@@ -1,0 +1,27 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+
+# Build output and dependencies
+node_modules/
+dist/
+/target/
+release/
+
+# Python tools under tools/
+__pycache__/
+*.py[cod]
+
+# Agent working copies (git worktree)
+.claude/worktrees/
+
+# Local test files (test data stays inside the project)
+tests/.tmp/
+
+# Data folders of a local server or agent run
+/data/
+/config/
+
+# Hangar Drive's reserved folder in a synced working copy
+.hangar-drive/

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <!-- The folded B of the Hangar family. -->
+  <title>Hangar Backup</title>
+  <rect width="256" height="256" rx="56" fill="#141a24" />
+  <path d="M40 72L80 58H168L200 90V114L186 128L208 150V172L180 200H40ZM80 94V114H152L162 104L152 94ZM80 144V164H160L170 154L160 144Z" fill="#b79aff" fill-rule="evenodd" />
+  <path d="M104 172H144V190H104Z" fill="#f2e3c6" />
+</svg>

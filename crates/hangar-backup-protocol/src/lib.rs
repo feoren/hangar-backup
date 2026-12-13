@@ -1,0 +1,25 @@
+//! Wire types of Hangar Backup: what the server and the agent say to each other ([`agent`]) and
+//! what the web interface asks the server ([`admin`]). Types and checks only, no I/O. The routes
+//! that carry them are listed in `docs/http-api.md`.
+
+pub mod admin;
+pub mod agent;
+mod chunk;
+mod entry;
+mod job;
+
+pub use chunk::{
+    ChunkId, ChunkIdError, ChunkRef, MAX_CHUNK_BYTES, MIN_CHUNK_BYTES, TARGET_CHUNK_BYTES,
+};
+pub use entry::{
+    compare_paths, is_below, validate_path, Entry, EntryKind, PathError, MAX_PATH_BYTES,
+};
+pub use job::{
+    BackupKind, Job, JobError, JobSettings, Retention, RunState, RunStats, Schedule, Trigger,
+    Warning, MAX_WARNINGS,
+};
+
+/// Raised with every change an older peer cannot read. The agent sends it in the
+/// `hangar-backup-protocol` header; the server answers 426 to another version.
+pub const PROTOCOL_VERSION: u32 = 1;
+pub const PROTOCOL_HEADER: &str = "hangar-backup-protocol";

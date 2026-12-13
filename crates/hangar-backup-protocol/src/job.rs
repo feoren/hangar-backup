@@ -1,0 +1,221 @@
+//! Backup jobs: what is backed up, when, how, and how long it is kept.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{validate_path, PathError};
+
+/// Every snapshot lists all files, so each one restores on its own. The kind decides which files
+/// the agent reads again and which it takes over unread because size and times are unchanged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BackupKind {
+    /// Reads every file again.
+    Full,
+    /// Reads what changed since the last successful backup of any kind.
+    Incremental,
+    /// Reads what changed since the last successful full backup.
+    Differential,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Schedule {
+    pub kind: BackupKind,
+    /// 0 is Monday, 6 is Sunday; at least one, no repeats.
+    pub weekdays: Vec<u8>,
+    /// Minutes after midnight in the device's own time zone, 0 to 1439.
+    pub minute: u16,
+}
+
+/// Snapshots to keep; one that any set rule keeps stays. The newest successful snapshot and the
+/// newest successful full one always stay. With no rule set nothing is deleted.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Retention {
+    pub keep_last: Option<u32>,
+    pub keep_days: Option<u32>,
+}
+
+/// What the admin sets.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobSettings {
+    pub name: String,
+    pub enabled: bool,
+    /// Absolute files and folders on the device, in the form of `Entry::path`.
+    pub paths: Vec<String>,
+    /// Glob patterns (`*`, `**`, `?`) against the path; one without a slash matches a name at any
+    /// depth, such as `node_modules` or `*.tmp`.
+    pub excludes: Vec<String>,
+    pub schedules: Vec<Schedule>,
+    pub retention: Retention,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Job {
+    pub id: i64,
+    pub device_id: i64,
+    #[serde(flatten)]
+    pub settings: JobSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum JobError {
+    #[error("the name must have 1 to 100 characters")]
+    Name,
+    #[error("a job needs 1 to 200 paths")]
+    Paths,
+    #[error("invalid path: {0}")]
+    Path(#[from] PathError),
+    #[error("at most 500 patterns of 1 to 1000 characters")]
+    Excludes,
+    #[error("at most 50 schedules, each with valid weekdays and a time of day")]
+    Schedule,
+    #[error("retention values must be 1 to 100000")]
+    Retention,
+}
+
+impl JobSettings {
+    pub fn validate(&self) -> Result<(), JobError> {
+        let length = self.name.trim().chars().count();
+        if !(1..=100).contains(&length) || self.name.chars().any(char::is_control) {
+            return Err(JobError::Name);
+        }
+        if !(1..=200).contains(&self.paths.len()) {
+            return Err(JobError::Paths);
+        }
+        self.paths.iter().try_for_each(|path| validate_path(path))?;
+        let pattern_ok = |text: &String| (1..=1000).contains(&text.chars().count());
+        if self.excludes.len() > 500 || !self.excludes.iter().all(pattern_ok) {
+            return Err(JobError::Excludes);
+        }
+        let schedule_ok = |schedule: &Schedule| {
+            let mut seen = [false; 7];
+            !schedule.weekdays.is_empty()
+                && schedule.minute < 24 * 60
+                && schedule.weekdays.iter().all(|day| {
+                    seen.get_mut(usize::from(*day))
+                        .is_some_and(|slot| !std::mem::replace(slot, true))
+                })
+        };
+        if self.schedules.len() > 50 || !self.schedules.iter().all(schedule_ok) {
+            return Err(JobError::Schedule);
+        }
+        let kept = [self.retention.keep_last, self.retention.keep_days];
+        if kept
+            .into_iter()
+            .flatten()
+            .any(|value| !(1..=100_000).contains(&value))
+        {
+            return Err(JobError::Retention);
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Trigger {
+    Schedule,
+    Manual,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunState {
+    Running,
+    Succeeded,
+    /// Finished and restorable, but some files could not be read.
+    Warnings,
+    Failed,
+    Cancelled,
+}
+
+impl RunState {
+    /// Whether the run left a snapshot that can be restored and built upon.
+    pub fn has_snapshot(self) -> bool {
+        matches!(self, Self::Succeeded | Self::Warnings)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunStats {
+    pub files: u64,
+    pub folders: u64,
+    /// Plain size of every file in the snapshot.
+    pub bytes: u64,
+    /// Files read in this run, and their size.
+    pub files_read: u64,
+    pub bytes_read: u64,
+    /// Plain bytes the server did not have yet.
+    pub bytes_uploaded: u64,
+    pub files_skipped: u64,
+}
+
+/// Something that could not be backed up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Warning {
+    pub path: String,
+    pub message: String,
+}
+
+/// More are only counted, in `RunStats::files_skipped`.
+pub const MAX_WARNINGS: usize = 1000;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn settings() -> JobSettings {
+        JobSettings {
+            name: "Documents".into(),
+            enabled: true,
+            paths: vec!["/home/me".into()],
+            excludes: vec!["node_modules".into()],
+            schedules: vec![Schedule {
+                kind: BackupKind::Full,
+                weekdays: vec![6],
+                minute: 120,
+            }],
+            retention: Retention {
+                keep_last: Some(10),
+                keep_days: None,
+            },
+        }
+    }
+
+    #[test]
+    fn sensible_settings_pass_and_broken_ones_name_the_field() {
+        assert_eq!(settings().validate(), Ok(()));
+        let broken = |change: fn(&mut JobSettings)| {
+            let mut settings = settings();
+            change(&mut settings);
+            settings.validate().unwrap_err()
+        };
+        assert_eq!(broken(|s| s.name = "  ".into()), JobError::Name);
+        assert_eq!(broken(|s| s.paths.clear()), JobError::Paths);
+        assert_eq!(
+            broken(|s| s.paths = vec!["a".into()]),
+            JobError::Path(PathError::Relative)
+        );
+        assert_eq!(
+            broken(|s| s.excludes = vec![String::new()]),
+            JobError::Excludes
+        );
+        assert_eq!(
+            broken(|s| s.schedules[0].weekdays = vec![7]),
+            JobError::Schedule
+        );
+        assert_eq!(
+            broken(|s| s.schedules[0].weekdays = vec![1, 1]),
+            JobError::Schedule
+        );
+        assert_eq!(broken(|s| s.schedules[0].minute = 1440), JobError::Schedule);
+        assert_eq!(
+            broken(|s| s.retention.keep_last = Some(0)),
+            JobError::Retention
+        );
+    }
+}

@@ -1,0 +1,55 @@
+# Hangar Backup server: web interface and static binary in a distroless image, unprivileged user.
+#
+# Build from the repository root:
+#   docker build -f server/Dockerfile -t hangar-backup-server .
+# The Rust tag names the toolchain of rust-toolchain.toml; raise both together. The digests pin
+# the base images (Dependabot proposes new ones).
+
+FROM --platform=$BUILDPLATFORM node:24-alpine AS web
+WORKDIR /web
+RUN npm install --global pnpm@12.18.0
+COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web/ ./
+RUN pnpm build
+
+FROM rust:1.100.0-alpine@sha256:8d0e82abfdf9a38071e07cabc5afba4ddbe077631a80e4e742a760c38beadc33 AS build
+RUN apk add --no-cache musl-dev
+WORKDIR /src
+ENV CARGO_PROFILE_RELEASE_LTO=fat \
+    CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1 \
+    CARGO_PROFILE_RELEASE_STRIP=symbols
+COPY Cargo.toml Cargo.lock ./
+COPY crates/ crates/
+COPY server/ server/
+# Cargo reads every workspace member; the agent itself is not built here.
+COPY agent/Cargo.toml agent/
+RUN mkdir -p agent/src && echo 'fn main() {}' > agent/src/main.rs
+COPY --from=web /web/dist web/dist
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target \
+    cargo build --release --locked --package hangar-backup-server \
+ && cp target/release/hangar-backup-server /hangar-backup-server \
+ && mkdir /empty
+
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+LABEL org.opencontainers.image.title="Hangar Backup server" \
+      org.opencontainers.image.description="Encrypted backups of Windows, Linux and macOS devices on your own server" \
+      org.opencontainers.image.source="https://github.com/feoren/hangar-backup" \
+      org.opencontainers.image.licenses="MIT"
+COPY --from=build /hangar-backup-server /usr/local/bin/hangar-backup-server
+COPY LICENSE /licenses/
+# Backups and key apart (ADR 0001): a stolen backup disk is useless without the key volume.
+COPY --from=build --chown=65532:65532 /empty /data
+COPY --from=build --chown=65532:65532 /empty /config
+# Every interface of the container: the port mapping decides who reaches it.
+ENV HANGAR_BACKUP_BIND=0.0.0.0 \
+    HANGAR_BACKUP_PORT=8080
+VOLUME ["/data", "/config"]
+EXPOSE 8080
+USER nonroot:nonroot
+STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["/usr/local/bin/hangar-backup-server", "healthcheck"]
+ENTRYPOINT ["/usr/local/bin/hangar-backup-server"]
+CMD ["serve"]

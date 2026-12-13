@@ -1,0 +1,191 @@
+//! The file list of a snapshot. Every snapshot carries its complete list, whatever its kind, so a
+//! restore never needs a chain of backups.
+
+use std::cmp::Ordering;
+
+use serde::{Deserialize, Serialize};
+
+use crate::{ChunkRef, MAX_CHUNK_BYTES};
+
+pub const MAX_PATH_BYTES: usize = 32 * 1024;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Entry {
+    /// Absolute on the device, with forward slashes and no trailing one: `C:/Users/me/a.txt`,
+    /// `//nas/share/a.txt`, `/home/me/a.txt`.
+    pub path: String,
+    pub kind: EntryKind,
+    /// Nanoseconds since 1970 (UTC), may be negative.
+    pub modified_ns: i64,
+    /// Permission bits on Unix, absent on Windows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<u32>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub readonly: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum EntryKind {
+    File {
+        size: u64,
+        chunks: Vec<ChunkRef>,
+    },
+    Directory,
+    /// Stored as a link, never followed.
+    Symlink {
+        target: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PathError {
+    #[error("the path is empty or too long")]
+    Length,
+    #[error("the path is not absolute")]
+    Relative,
+    #[error("the path has an empty, `.` or `..` part, a backslash or a control character")]
+    Part,
+    #[error("the chunks do not add up to the file's size")]
+    Size,
+}
+
+/// Checks a path as it goes over the wire. A restore joins these parts below a target folder, so
+/// nothing that could climb out of it may pass.
+pub fn validate_path(path: &str) -> Result<(), PathError> {
+    if path.is_empty() || path.len() > MAX_PATH_BYTES {
+        return Err(PathError::Length);
+    }
+    let bytes = path.as_bytes();
+    let drive = bytes[0].is_ascii_alphabetic() && bytes.get(1) == Some(&b':');
+    let rest = if drive {
+        match bytes.get(2) {
+            None => return Ok(()),
+            Some(b'/') => &path[3..],
+            Some(_) => return Err(PathError::Relative),
+        }
+    } else if let Some(share) = path.strip_prefix("//") {
+        share
+    } else if let Some(rest) = path.strip_prefix('/') {
+        if rest.is_empty() {
+            return Ok(());
+        }
+        rest
+    } else {
+        return Err(PathError::Relative);
+    };
+    let bad = |part: &str| {
+        part.is_empty()
+            || part == "."
+            || part == ".."
+            // A colon after the drive would name an alternate data stream or another drive.
+            || (drive && part.contains(':'))
+            || part.chars().any(|c| c == '\\' && drive || c == '\0')
+    };
+    if rest.split('/').any(bad) {
+        return Err(PathError::Part);
+    }
+    Ok(())
+}
+
+/// The order of a file list: by path parts, so a folder comes directly before everything in it.
+pub fn compare_paths(a: &str, b: &str) -> Ordering {
+    a.split('/').cmp(b.split('/'))
+}
+
+/// Whether `path` lies inside `folder` (not the folder itself).
+pub fn is_below(path: &str, folder: &str) -> bool {
+    let folder = folder.strip_suffix('/').unwrap_or(folder);
+    path.strip_prefix(folder)
+        .is_some_and(|rest| rest.len() > 1 && rest.starts_with('/'))
+}
+
+impl Entry {
+    pub fn validate(&self) -> Result<(), PathError> {
+        validate_path(&self.path)?;
+        if let EntryKind::File { size, chunks } = &self.kind {
+            let fits = chunks
+                .iter()
+                .all(|chunk| (1..=MAX_CHUNK_BYTES).contains(&chunk.len));
+            if !fits || chunks.iter().map(|chunk| u64::from(chunk.len)).sum::<u64>() != *size {
+                return Err(PathError::Size);
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ChunkId;
+
+    #[test]
+    fn absolute_paths_of_every_platform_pass() {
+        for path in [
+            "/",
+            "/home/me/a b.txt",
+            "C:",
+            "C:/Users/me/Ä.txt",
+            "//nas/share/x",
+            "/a:b",
+            "/a\\b",
+        ] {
+            assert_eq!(validate_path(path), Ok(()), "{path}");
+        }
+    }
+
+    #[test]
+    fn paths_that_climb_or_hide_are_refused() {
+        for path in [
+            "",
+            "a/b",
+            "C:a",
+            "/a/../b",
+            "C:/a/./b",
+            "/a//b",
+            "/a/",
+            "C:/a\\b",
+            "C:/a.txt:stream",
+            "//",
+            "/a\0b",
+        ] {
+            assert!(validate_path(path).is_err(), "{path}");
+        }
+    }
+
+    #[test]
+    fn a_folder_sorts_directly_before_its_content() {
+        let mut paths = ["/a b", "/a/c", "/a", "/a/b/x", "/a/b", "/a.txt"];
+        paths.sort_by(|a, b| compare_paths(a, b));
+        assert_eq!(paths, ["/a", "/a/b", "/a/b/x", "/a/c", "/a b", "/a.txt"]);
+    }
+
+    #[test]
+    fn below_means_inside_the_folder() {
+        assert!(is_below("/a/b", "/a"));
+        assert!(is_below("/a", "/"));
+        assert!(is_below("C:/x", "C:"));
+        assert!(!is_below("/ab", "/a"));
+        assert!(!is_below("/a", "/a"));
+    }
+
+    #[test]
+    fn chunks_must_add_up() {
+        let chunk = ChunkRef {
+            id: ChunkId::of(b"abc"),
+            len: 3,
+        };
+        let entry = |size, chunks| Entry {
+            path: "/a".into(),
+            kind: EntryKind::File { size, chunks },
+            modified_ns: 0,
+            mode: None,
+            readonly: false,
+        };
+        assert_eq!(entry(6, vec![chunk, chunk]).validate(), Ok(()));
+        assert_eq!(entry(0, vec![]).validate(), Ok(()));
+        assert_eq!(entry(5, vec![chunk]).validate(), Err(PathError::Size));
+    }
+}
