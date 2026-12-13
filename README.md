@@ -6,43 +6,157 @@
 
 <p align="center"><strong>Backups of all your computers on your own server, controlled from one web page.</strong></p>
 
-> **Status: just started.** There is nothing to back up with yet: the server answers its health
-> check and shows a start page, the agent only names its version. Do not rely on it for your data.
+<p align="center">
+  <a href="https://hangar.feoren.com">Website</a> ·
+  <a href="#planned-features">Planned features</a> ·
+  <a href="#try-the-skeleton">Try the skeleton</a> ·
+  <a href="#security-and-privacy">Security and privacy</a> ·
+  <a href="#faq">FAQ</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
-Hangar Backup will keep full, incremental and differential backups of Windows, Linux and macOS
-computers. A server in Docker stores them encrypted, a web interface manages and controls
-everything, and a small agent on each computer does the work.
+<p align="center">
+  <a href="#status"><img alt="Status: early development" src="https://img.shields.io/badge/status-early%20development-red"></a>
+  <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-b7410e?logo=rust&logoColor=white">
+  <a href="https://buymeacoffee.com/feoren"><img alt="Buy me a coffee" src="https://img.shields.io/badge/buy%20me%20a%20coffee-support-ffdd00?logo=buymeacoffee&logoColor=black"></a>
+</p>
 
-## What is planned for 0.1.0
+Most people have more than one computer and a backup of none of them, or one that nobody has ever
+tried to restore. **Hangar Backup is meant to be the one place that takes care of all of them.**
 
-- One server image, one agent per computer, connected with a single invite
-- Full, incremental and differential backups, by hand or on a schedule
-- Every backup restores on its own, without a chain of earlier ones
-- Browse a backup in the web interface, download a file or restore folders to a computer
-- Encrypted on the way and on the server's disk; the admin of the server can read the backups
+A server in Docker stores the backups encrypted, a web interface manages and controls everything,
+and a small agent on each Windows, Linux or macOS computer does the work. It runs on your own
+hardware and is open source under the MIT license.
 
-The decisions and their reasons are in the [wiki](docs/wiki/index.md), the planned
-[HTTP API](docs/http-api.md) in its own page.
+<a id="status"></a>
+
+> [!WARNING]
+> **Hangar Backup has just been started and cannot back up anything yet.** The server answers its
+> health check and shows a start page, the agent only names its version. Do not rely on it for
+> your data.
+
+## Planned features
+
+None of this works yet. It is the goal for version 0.1.0; the
+[order of work](docs/wiki/pages/decisions/0002-roadmap.md) is in the wiki.
+
+### Backing up
+
+- **Full, incremental and differential.** By hand or on a schedule that the agent keeps in the
+  computer's own time zone. A missed time is caught up once.
+- **No chain of archives.** Every backup lists all its files and restores on its own. Deleting an
+  old one never breaks a newer one.
+- **Equal data is stored once.** Files are cut into chunks, and the same chunk takes space only
+  once, so another full backup costs reading time but hardly any disk space.
+- **Honest results.** A file that could not be read is a warning with its path, never a silent gap.
+
+### Restoring
+
+- **Browse and download.** Look through any backup in the web interface and download a single file.
+- **Back to a computer.** Restore folders to their original place or to another folder. Existing
+  files are overwritten only if you choose that.
+
+### Server and agents
+
+- **One web page for everything.** Computers, jobs, history, storage and settings, in 12 languages.
+- **Connected with one invite.** The agent calls the server, never the other way round, so no port
+  has to be opened on your computers.
+- **No domain needed.** The server makes its own certificate, and the invite tells the agent which
+  one to trust.
+- **Runs in the background.** The agent is a service on Windows, Linux (systemd) and macOS
+  (launchd), without a window.
+
+### Not part of the first version
+
+Images of whole disks, databases and mail servers, several admins, and copies to cloud storage.
+Access lists, extended attributes and alternate data streams are not kept either.
+
+## How it works
+
+| Part | What it does | Runs on |
+| --- | --- | --- |
+| **Server** | stores the encrypted backups and serves the web interface | Docker |
+| **Web interface** | manages computers, jobs, backups and restores | any current browser |
+| **Agent** | reads, sends and restores files on one computer | Windows, Linux, macOS |
+
+The reasons behind the design are in the
+[foundation decision](docs/wiki/pages/decisions/0001-foundation.md), the planned interface between
+the parts in the [HTTP API](docs/http-api.md).
 
 ## Try the skeleton
+
+You need Docker with Compose. In the folder of this repository, run:
 
 ```sh
 docker compose up -d --build
 ```
 
-Then open <http://localhost:8480>. The port is open on this computer only, because there is no
-sign-in yet.
+Then open <http://localhost:8480>. The page shows whether the server answers, and its version. The
+port is open on this computer only, because there is no sign-in yet.
 
-## Develop
+`docker compose down` stops it again.
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+## Security and privacy
+
+This is what the design promises; it is not built yet.
+
+- **Encrypted on the way and on the disk.** A stolen backup disk is useless without the key, which
+  lives in a volume of its own.
+- **The server can read the backups.** It holds the key, so that the admin can browse and restore
+  files in the web interface. Whoever takes over the running server can read them too. If only your
+  devices may read your files, look at [Hangar Drive](https://github.com/feoren/hangar-drive).
+- **Losing the key means losing the backups.** The web interface will ask you to save it.
+- **A computer reaches only its own backups** and cannot delete any.
+
+Please report security issues privately as described in [SECURITY.md](SECURITY.md).
+
+## FAQ
+
+**Can I use it already?**
+No. You can start the server and look at the start page, nothing more. Please use another backup
+program until the first release.
+
+**What is the difference to Hangar Drive?**
+Hangar Drive keeps folders the same on all your computers, end-to-end encrypted. Hangar Backup will
+keep earlier states of a computer, so that you can go back to them, and its server can read them.
+
+**What will it cost?**
+Nothing. Server, agent and web interface are open source under the MIT license.
+
+## Build from source
+
+You need Rust, Node.js 24 and pnpm. Build the web interface first, because the server embeds it:
+
+```sh
+cd web && pnpm install && pnpm build && cd ..
+cargo run -p hangar-backup-server     # http://localhost:8080
+cargo run -p hangar-backup-agent -- --version
+```
+
+Layout, development mode and the check suite are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## The Hangar family
 
-[Hangar](https://github.com/feoren/hangar) runs AI coding agents side by side,
-[Hangar Drive](https://github.com/feoren/hangar-drive) syncs your files and
-[Hangar Note](https://github.com/feoren/hangar-note) keeps your notes.
+| Product | What it does |
+| --- | --- |
+| **[Hangar](https://github.com/feoren/hangar)** | Run AI coding agents in parallel and as a team, all in one window. |
+| **[Hangar Note](https://github.com/feoren/hangar-note)** | Your Hangar notes in an app of their own and as sticky notes on the desktop. |
+| **[Hangar Drive](https://github.com/feoren/hangar-drive)** | Keeps your folders the same on all your computers, end-to-end encrypted, through your own server. |
+| **[hangar-server](https://github.com/feoren/hangar-server)** | Your team's own server for Hangar, end-to-end encrypted. |
+| **Hangar Backup** (this repository) | Backups of all your computers on your own server. In early development. |
+
+## Contributing
+
+Bug reports, ideas and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains the
+check suite and the guidelines, [`docs/wiki`](docs/wiki/index.md) records how things work and why.
+
+## Support
+
+Hangar Backup is free and made in spare time. If you like the idea, you can
+[buy me a coffee](https://buymeacoffee.com/feoren). Thank you!
 
 ## License
 
-[MIT](LICENSE). The name and the logo are covered by [TRADEMARKS.md](TRADEMARKS.md).
+[MIT](LICENSE). The name Hangar and the logo are not part of that license: forks need their own
+name, see [TRADEMARKS.md](TRADEMARKS.md).
