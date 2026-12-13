@@ -46,6 +46,9 @@ chacha20poly1305 = { version = "0.11", default-features = false, features = ["al
 # Keys per purpose from the master key (RFC 5869), and keyed file names. MIT/Apache-2.0, RustCrypto.
 hkdf = "0.13"
 hmac = { version = "0.13", features = ["zeroize"] }
+# Free disk space. MIT/Apache-2.0, al8n. Alternative: `statvfs` through libc, which needs unsafe
+# code and has no Windows side.
+fs4 = { version = "1.1", default-features = false, features = ["sync"] }
 # The system's random numbers, with an error instead of a panic. MIT/Apache-2.0, rust-random.
 getrandom = "0.4"
 # Wipes keys on drop. MIT/Apache-2.0, RustCrypto.

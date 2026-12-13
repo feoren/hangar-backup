@@ -43,6 +43,8 @@ pub enum ObjectError {
     TooLarge { bytes: usize, limit: usize },
     #[error("the system has no random numbers")]
     Random,
+    #[error("the disk is full: backups leave {0} bytes free")]
+    Full(u64),
     #[error("the disk: {0}")]
     Io(#[from] io::Error),
 }
@@ -153,6 +155,17 @@ impl Objects {
         ObjectName(mac.finalize().into_bytes().into())
     }
 
+    /// Hides a length in the database, and shows it again when applied twice. Each name has one
+    /// length only, so one mask per name is enough.
+    pub fn mask(&self, name: &ObjectName, len: u32) -> u32 {
+        let mut mac = Hmac::<Sha256>::new_from_slice(self.name_key.as_ref())
+            .expect("HMAC takes a key of any length");
+        mac.update(b"length");
+        mac.update(&name.0);
+        let digest = mac.finalize().into_bytes();
+        len ^ u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]])
+    }
+
     fn path(&self, name: &ObjectName) -> PathBuf {
         let text = name.to_string();
         self.root.join(&text[..2]).join(text)
@@ -168,8 +181,14 @@ impl Objects {
     }
 
     /// Stores `plain`, whose id must be `id`. On success it is on the disk for good. An object
-    /// that is there but damaged is replaced.
-    pub fn put(&self, id: &ChunkId, plain: &[u8]) -> Result<(ObjectName, Stored), ObjectError> {
+    /// that is there but damaged is replaced. Nothing new is stored unless `reserve` bytes stay
+    /// free.
+    pub fn put(
+        &self,
+        id: &ChunkId,
+        plain: &[u8],
+        reserve: u64,
+    ) -> Result<(ObjectName, Stored), ObjectError> {
         if plain.len() > self.max_bytes {
             return Err(ObjectError::TooLarge {
                 bytes: plain.len(),
@@ -180,18 +199,18 @@ impl Objects {
             return Err(ObjectError::Mismatch);
         }
         let name = self.name_of(id);
-        match self.get(&name) {
-            Ok(_) => {
-                // Whoever wrote it may not have come this far yet.
-                if let Some(folder) = self.path(&name).parent() {
-                    files::sync_folder(folder)?;
-                }
-                return Ok((name, Stored::Known));
+        // Missing, damaged or on a bad sector: written anew in any case.
+        if self.get(&name).is_ok() {
+            // Whoever wrote it may not have come this far yet.
+            if let Some(folder) = self.path(&name).parent() {
+                files::sync_folder(folder)?;
             }
-            Err(ObjectError::Missing(_) | ObjectError::Damaged(_)) => {}
-            Err(error) => return Err(error),
+            return Ok((name, Stored::Known));
         }
         let sealed = self.seal(&name, plain)?;
+        if fs4::available_space(&self.root)? < reserve.saturating_add(sealed.len() as u64) {
+            return Err(ObjectError::Full(reserve));
+        }
         let mut random = [0; 16];
         getrandom::fill(&mut random).map_err(|_| ObjectError::Random)?;
         let temporary = self
@@ -268,11 +287,13 @@ impl Objects {
         (plain.len() <= self.max_bytes).then_some(plain)
     }
 
-    /// Deletes every object `keep` does not want. Stops early, with `false`, once `stop` says so.
+    /// Deletes every object `keep` does not want and tells `gone` about it. Stops early, with
+    /// `false`, once `stop` says so.
     pub fn remove_unless(
         &self,
         keep: impl Fn(&ObjectName) -> bool,
         stop: impl Fn() -> bool,
+        mut gone: impl FnMut(&ObjectName),
     ) -> Result<(Removed, bool), ObjectError> {
         let mut removed = Removed::default();
         let mut failed = None;
@@ -290,6 +311,7 @@ impl Objects {
             };
             match delete() {
                 Ok(bytes) => {
+                    gone(&name);
                     removed.objects += 1;
                     removed.bytes += bytes;
                     ControlFlow::Continue(())
@@ -360,7 +382,7 @@ mod tests {
     }
 
     fn put(objects: &Objects, plain: &[u8]) -> Result<(ObjectName, Stored), ObjectError> {
-        objects.put(&ChunkId::of(plain), plain)
+        objects.put(&ChunkId::of(plain), plain, 0)
     }
 
     /// Bytes that do not compress.
@@ -384,7 +406,7 @@ mod tests {
             Err(ObjectError::TooLarge { .. })
         ));
         assert!(matches!(
-            objects.put(&ChunkId::of(b"one"), b"two"),
+            objects.put(&ChunkId::of(b"one"), b"two", 0),
             Err(ObjectError::Mismatch)
         ));
     }
@@ -449,7 +471,7 @@ mod tests {
         let id = ChunkId::of(b"x");
         let path = objects.path(&objects.name_of(&id));
         fs::create_dir_all(path.join("in the way")).unwrap();
-        assert!(matches!(objects.put(&id, b"x"), Err(ObjectError::Io(_))));
+        assert!(matches!(objects.put(&id, b"x", 0), Err(ObjectError::Io(_))));
         assert_eq!(left(), 0, "after a failure");
         fs::write(temporary.join("half"), b"x").unwrap();
         Objects::remove_half_written(&objects.root).unwrap();
@@ -485,6 +507,18 @@ mod tests {
     }
 
     #[test]
+    fn a_full_disk_takes_nothing_new() {
+        let objects = open("full");
+        let id = ChunkId::of(b"x");
+        let refused = objects.put(&id, b"x", u64::MAX);
+        assert!(matches!(refused, Err(ObjectError::Full(_))));
+        assert!(!objects.contains(&objects.name_of(&id)).unwrap());
+        objects.put(&id, b"x", 0).unwrap();
+        // What is there already needs no space.
+        assert!(objects.put(&id, b"x", u64::MAX).is_ok());
+    }
+
+    #[test]
     fn removing_spares_what_is_kept_and_files_of_others() {
         let objects = open("remove");
         let (kept, _) = put(&objects, b"kept").unwrap();
@@ -492,11 +526,11 @@ mod tests {
         let foreign = objects.root.join("00").join("notes.txt");
         fs::write(&foreign, b"x").unwrap();
         let (removed, complete) = objects
-            .remove_unless(|name| *name == kept, || true)
+            .remove_unless(|name| *name == kept, || true, |_| {})
             .unwrap();
         assert_eq!((removed.objects, complete), (0, false), "stopped at once");
         let (removed, complete) = objects
-            .remove_unless(|name| *name == kept, || false)
+            .remove_unless(|name| *name == kept, || false, |_| {})
             .unwrap();
         assert_eq!((removed.objects, complete), (1, true));
         assert!(removed.bytes > 0);

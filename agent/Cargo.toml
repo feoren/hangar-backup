@@ -9,3 +9,44 @@ publish = false
 
 [dependencies]
 hangar-backup-protocol.workspace = true
+hangar-backup-tls.workspace = true
+rustls.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+anyhow.workspace = true
+# Async runtime, timers, signals and the blocking thread that reads files. MIT, tokio-rs; the
+# version the server uses.
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+# The HTTP client: one connection pool, HTTP/1.1, no redirects followed. MIT, both tokio-rs and
+# already in the tree through the server. Alternative: reqwest, a second HTTP stack on top.
+hyper = { version = "1.13", default-features = false, features = ["http1", "client"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["http1", "client", "client-legacy", "tokio"] }
+# Bodies as bytes and a limit on what is read. MIT, tokio-rs.
+http-body-util = "0.1"
+bytes = "1"
+# TLS for hyper on aws-lc-rs like the rest of the project. Apache-2.0/MIT/ISC, rustls.
+hyper-rustls = { version = "0.27", default-features = false, features = ["http1", "aws-lc-rs"] }
+# Server certificates of the system, for a server behind a reverse proxy. Apache-2.0/MIT/ISC,
+# rustls. Alternative: webpki-roots, a copy of the roots that ignores a company's own authority.
+rustls-native-certs = "0.8"
+# Content-defined chunking, version 2020 with a seed. MIT, nlfiedler. Alternative: writing the
+# gear hash ourselves, which the server's chunk sizes then depend on for good.
+fastcdc = { version = "5", default-features = false }
+# Exclude patterns with `*`, `**` and `?` in linear time, so a pattern cannot stall a run.
+# MIT/Unlicense, BurntSushi (ripgrep).
+globset = { version = "0.4", default-features = false }
+
+# Flags to open a file without following a link and without waiting for a pipe. MIT/Apache-2.0,
+# rust-lang; already in the tree through tokio.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+# The real server for the test that backs up and reads back.
+hangar-backup-server = { path = "../server" }
+# A small server that plays the Hangar Backup server in the integration tests.
+hyper = { version = "1.13", default-features = false, features = ["http1", "server", "client"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["http1", "server", "service", "tokio", "client", "client-legacy"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }

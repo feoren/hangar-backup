@@ -163,6 +163,8 @@ pub struct Warning {
 
 /// More are only counted, in `RunStats::files_skipped`.
 pub const MAX_WARNINGS: usize = 1000;
+/// Of a warning's or a run's message; the server cuts longer ones.
+pub const MAX_MESSAGE_CHARS: usize = 1000;
 
 #[cfg(test)]
 mod tests {

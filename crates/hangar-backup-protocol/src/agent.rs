@@ -69,12 +69,11 @@ pub struct Command {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum Action {
+    /// `Done` means the agent has taken the order, not that the backup is finished: the run
+    /// itself tells how it goes.
     RunJob {
         job_id: i64,
         kind: BackupKind,
-    },
-    CancelRun {
-        run_id: i64,
     },
     /// Lists one folder for the path picker; without a path the drives or `/`.
     Browse {
@@ -153,6 +152,10 @@ pub struct StartedRun {
     pub kind: BackupKind,
     /// The snapshot whose unchanged files need no reading.
     pub baseline: Option<i64>,
+    /// Shifts where files are cut into chunks. The same for every device of a server and unknown
+    /// to whoever steals its disk: with public cutting rules the sizes of the chunk files would
+    /// tell which known files are in the backups.
+    pub chunk_seed: u64,
 }
 
 /// `POST /agent/v1/chunks/missing`, at most [`MAX_CHUNK_QUERY`] ids.
@@ -183,6 +186,13 @@ pub struct EntryPage {
 /// single file with more chunks gets a page of its own.
 pub const MAX_PAGE_ENTRIES: usize = 2000;
 pub const MAX_PAGE_CHUNKS: usize = 20_000;
+/// JSON bytes of one page. The agent ends a page long before, see [`TARGET_PAGE_BYTES`].
+pub const MAX_PAGE_BYTES: usize = 64 * 1024 * 1024;
+/// Paths and link targets are up to 32 KiB each, so a page also ends once they add up to this.
+pub const TARGET_PAGE_BYTES: usize = 4 * 1024 * 1024;
+/// Chunks of one file, so its entry fits into a page: about 700 GB at about 1 MiB a chunk. A
+/// larger file is skipped with a warning.
+pub const MAX_FILE_CHUNKS: usize = 700_000;
 
 /// Answer to `GET /agent/v1/snapshots/{id}/entries?page=<n>`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -191,7 +201,8 @@ pub struct EntryPageResponse {
     pub next_page: Option<u32>,
 }
 
-/// `POST /agent/v1/runs/{id}/progress`, every few seconds; it also keeps the run alive.
+/// `POST /agent/v1/runs/{id}/progress`, every few seconds; it also keeps the run alive. A run
+/// without it for [`RUN_TIMEOUT_SECONDS`] has failed.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Progress {
@@ -199,13 +210,16 @@ pub struct Progress {
     pub current_path: Option<String>,
 }
 
+pub const RUN_TIMEOUT_SECONDS: u64 = 10 * 60;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProgressResponse {
+    /// The admin wants the run to end: finish it as cancelled.
     pub cancel: bool,
 }
 
 /// `POST /agent/v1/runs/{id}/finish`. The server checks that every chunk and page is there
-/// before the snapshot counts.
+/// before the snapshot counts. Sending the same end again is fine.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FinishRun {

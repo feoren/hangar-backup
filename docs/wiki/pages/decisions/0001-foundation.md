@@ -45,7 +45,8 @@ starts with; change it here when a better reason turns up.
   | Incremental | files whose size or times changed | the last successful backup |
   | Differential | files whose size or times changed | the last successful full backup |
 
-  Without a backup to compare with, the run is a full one. Because equal chunks are stored once, a
+  Without a backup to compare with, the run is a full one; until step 5 of [[0002-roadmap]] every
+  run is. Because equal chunks are stored once, a
   full backup costs reading time, hardly any disk space; the web interface says so in plain words.
 - **File names are data too.** File lists are stored as encrypted pages, never as plain text in the
   database. Jobs, device names and the chosen paths are settings and stay readable in SQLite.
@@ -80,15 +81,26 @@ starts with; change it here when a better reason turns up.
 - The name is HMAC-SHA-256 of the chunk's id with a key of its own, not the id itself: the plain
   SHA-256 would tell whoever steals the disk which known files are in the backups. The sizes of the
   chunk files stay visible, and with public cutting rules the sizes of a large known file are
-  almost a fingerprint: decide before step 3 of [[0002-roadmap]] between secret cutting parameters
-  per server, padding, or saying so openly.
+  almost a fingerprint. So the cutting rules get a seed from the master key, the same for every
+  device of a server: the cuts are not public, and equal files of two devices still share chunks.
+  It does not hide everything: a file below 256 KiB is one chunk, and its compressed size shows.
+  The exact lengths in the database are masked with a key for the same reason.
 - File list pages are JSON, stored the same way below `pages/`, with keys of their own, so a backed
   up file can never take the place of a page. Unchanged pages of two snapshots take space once. A
-  page has at most 128 MiB, which limits a single file to about 1.5 TB; the run must report a
-  larger one as a warning.
+  page has at most 64 MiB, which limits a single file to 700,000 chunks or about 700 GB; a larger
+  one is skipped with a warning.
 - SQLite (`hangar-backup.db`) knows runs, the names of their pages and how many a snapshot has, so
-  a missing page is an error and never looks like the end of the list. Chunks have no table: the
-  files are the truth.
+  a missing page is an error and never looks like the end of the list. Whether a chunk is there,
+  only the files tell. The database knows which device sent which chunk and its length: a device
+  learns about no others and can name no others in a file list, otherwise it could ask for the
+  files of another one or fetch them through a snapshot of its own. Equal chunks of two devices are
+  stored once all the same; they only travel twice.
+- Every chunk a page names must be there with its length when the page arrives, and nothing is
+  deleted while a run is running, so a snapshot with all its pages is complete. Damage only reading
+  finds: a full run has the server read every chunk it names, and asks for damaged ones again. An
+  incremental run takes over what the last one had, damage included, until the next full one.
+- Warnings and messages of a run name files, so they are stored encrypted beside the pages. The
+  path a run works on is only kept in memory.
 - A run cut off by the end of the server has failed. Its chunks stay until the next sweep, so the
   next run sends only what is missing.
 - `/config/master.key` holds the recovery key as text: `HBK1-` and groups of four hex digits, 32
@@ -107,6 +119,12 @@ copies to cloud storage, a desktop app.
 
 ## Consequences
 - Open files on Windows need Volume Shadow Copy; until that is built they are reported as skipped.
+- An entry keeps path, kind, modification time, on Unix mode, owner and group as numbers, on Windows
+  read-only, hidden and system. Creation times and hard links (as links) are not kept.
+- A path of the job that is itself a link, empty, excluded or gone gives a warning, and a drive that
+  vanishes during a run never looks like deleted files: an unplugged drive must not become a good
+  backup that later pushes real ones out. On Windows a folder exchanged for another one of the
+  same name goes unnoticed: its number is only to be had with unsafe code.
 - Access lists, extended attributes and alternate data streams are not kept in version 1; the
   documentation must say so.
 - Losing the key means losing the backups: the reminder in the web interface stays until the admin
@@ -125,6 +143,8 @@ copies to cloud storage, a desktop app.
 - `crates/hangar-backup-protocol` (wire types with tests) and `docs/http-api.md` (routes).
 - `server/src/store/` with its tests and `server/tests/store.rs`: damaged, cut, missing and swapped
   files, wrong keys, a lost database, runs that start during a sweep.
+- `agent/` with `agent/tests/real_server.rs`: agent and real server together, contents, names, times
+  and modes compared after a backup, healing of a damaged chunk, a server restart during a run.
 - `server/src/admin.rs`, `devices.rs`, `attempts.rs`, `tls.rs`, `serve.rs` and
   `server/tests/access.rs`: sign-in, invites and tokens over real TLS connections.
 

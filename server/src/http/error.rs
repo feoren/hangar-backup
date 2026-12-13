@@ -9,6 +9,8 @@ use hangar_backup_protocol::admin::ErrorBody;
 
 use crate::admin::AdminError;
 use crate::devices::DeviceError;
+use crate::jobs::JobsError;
+use crate::store::{ObjectError, StoreError};
 
 #[derive(Debug)]
 pub struct ApiError {
@@ -99,8 +101,55 @@ impl From<DeviceError> for ApiError {
     }
 }
 
+impl From<JobsError> for ApiError {
+    fn from(error: JobsError) -> Self {
+        let (status, code) = match &error {
+            JobsError::Settings(_) => (StatusCode::UNPROCESSABLE_ENTITY, "job"),
+            JobsError::Unknown => (StatusCode::NOT_FOUND, "not_found"),
+            JobsError::Running => (StatusCode::CONFLICT, "already_running"),
+            JobsError::Database(_) => return Self::internal(&error),
+        };
+        Self::new(status, code, error.to_string())
+    }
+}
+
+impl From<StoreError> for ApiError {
+    fn from(error: StoreError) -> Self {
+        let (status, code) = match &error {
+            StoreError::NoJob(_) => (StatusCode::NOT_FOUND, "not_found"),
+            StoreError::NotRunning(_) => (StatusCode::CONFLICT, "not_running"),
+            StoreError::PageConflict { .. } => (StatusCode::CONFLICT, "page_conflict"),
+            StoreError::NoSnapshot(_) => (StatusCode::NOT_FOUND, "not_found"),
+            StoreError::ChunksMissing => (StatusCode::UNPROCESSABLE_ENTITY, "chunks_missing"),
+            StoreError::PagesMissing(_) => (StatusCode::UNPROCESSABLE_ENTITY, "pages_missing"),
+            StoreError::PageLimits => (StatusCode::UNPROCESSABLE_ENTITY, "page_limits"),
+            StoreError::EmptyChunk | StoreError::Object(ObjectError::Mismatch) => {
+                (StatusCode::UNPROCESSABLE_ENTITY, "chunk")
+            }
+            StoreError::Entry(_) => (StatusCode::UNPROCESSABLE_ENTITY, "entry"),
+            StoreError::NotAnEnd => (StatusCode::UNPROCESSABLE_ENTITY, "state"),
+            StoreError::Object(ObjectError::TooLarge { .. }) => {
+                (StatusCode::PAYLOAD_TOO_LARGE, "too_large")
+            }
+            StoreError::Object(ObjectError::Full(_)) => {
+                (StatusCode::INSUFFICIENT_STORAGE, "disk_full")
+            }
+            StoreError::Object(_)
+            | StoreError::Key(_)
+            | StoreError::Folder { .. }
+            | StoreError::InUse(_)
+            | StoreError::DatabaseLost(_)
+            | StoreError::Database(_)
+            | StoreError::Migration(_)
+            | StoreError::FileList { .. }
+            | StoreError::Stopping => return Self::internal(&error),
+        };
+        Self::new(status, code, error.to_string())
+    }
+}
+
 /// Does not repeat the parser's text: it can quote the body, which holds passwords and codes.
-fn bad_request(status: StatusCode) -> ApiError {
+pub fn bad_request(status: StatusCode) -> ApiError {
     ApiError::new(
         status,
         "bad_request",

@@ -94,6 +94,7 @@ pub struct Run {
     pub finished_at: Option<i64>,
     pub stats: RunStats,
     pub current_path: Option<String>,
+    /// Only in [`RunDetails`].
     pub message: Option<String>,
     /// Whether its snapshot is still there (retention or the admin may have deleted it).
     pub restorable: bool,
@@ -129,7 +130,7 @@ impl From<&EntryKind> for SnapshotEntryKind {
         match kind {
             EntryKind::File { size, .. } => Self::File { size: *size },
             EntryKind::Directory => Self::Directory,
-            EntryKind::Symlink { target } => Self::Symlink {
+            EntryKind::Symlink { target, .. } => Self::Symlink {
                 target: target.clone(),
             },
         }
@@ -145,6 +146,13 @@ pub struct RestoreRequest {
     pub paths: Vec<String>,
     pub target: RestoreTarget,
     pub existing: Existing,
+}
+
+/// `POST /api/v1/jobs/{id}/run`.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunJobRequest {
+    pub kind: BackupKind,
 }
 
 /// A command given to a device, for the interface to follow.

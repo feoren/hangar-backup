@@ -65,6 +65,13 @@ impl MasterKey {
         *self.derive("key-id")
     }
 
+    /// See `StartedRun::chunk_seed`.
+    pub(super) fn chunk_seed(&self) -> u64 {
+        let mut seed = [0; 8];
+        seed.copy_from_slice(&self.derive("chunk-seed")[..8]);
+        u64::from_be_bytes(seed)
+    }
+
     /// The key as the admin saves it and as the key file holds it: `HBK1-` and groups of four hex
     /// digits, the last two groups are a checksum.
     pub(super) fn to_recovery_key(&self) -> Zeroizing<String> {

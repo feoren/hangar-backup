@@ -5,9 +5,13 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use hangar_backup_protocol::{ChunkId, ChunkRef, Entry, EntryKind, RunState};
+use hangar_backup_protocol::agent::{FinishRun, MAX_PAGE_ENTRIES};
+use hangar_backup_protocol::{
+    BackupKind, ChunkId, ChunkRef, Entry, EntryKind, RunState, RunStats, Trigger, Warning,
+    MAX_PATH_BYTES, MAX_WARNINGS,
+};
 use hangar_backup_server::store::{
-    KeyError, ObjectError, Store, StoreError, Stored, Sweep, KEY_FILE,
+    KeyError, NewRun, ObjectError, RunOf, Store, StoreError, Stored, Sweep, KEY_FILE,
 };
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 
@@ -69,7 +73,11 @@ fn file(path: &str, contents: &[&[u8]]) -> Entry {
         },
         modified_ns: 1_700_000_000_123_456_789,
         mode: Some(0o640),
+        uid: Some(1000),
+        gid: Some(100),
         readonly: false,
+        hidden: false,
+        system: false,
     }
 }
 
@@ -80,23 +88,65 @@ async fn connect(path: &Path) -> SqlitePool {
         .unwrap()
 }
 
-async fn put(store: &Store, run: i64, plain: &[u8]) -> Result<Stored, StoreError> {
+async fn put(store: &Store, run: RunOf, plain: &[u8]) -> Result<Stored, StoreError> {
     store
         .put_chunk(run, ChunkId::of(plain), plain.to_vec())
         .await
 }
 
+/// A device with one job, straight into the database.
+async fn add_job(store: &Store, token: u8) -> NewRun {
+    let device: i64 = sqlx::query_scalar(
+        "INSERT INTO devices (name, platform, os_version, agent_version, token_hash, enrolled_ms)
+         VALUES ('d', 'linux', '1', '1', ?, 0) RETURNING id",
+    )
+    .bind([token; 32].as_slice())
+    .fetch_one(&store.pool())
+    .await
+    .unwrap();
+    let job: i64 =
+        sqlx::query_scalar("INSERT INTO jobs (device_id, settings) VALUES (?, '{}') RETURNING id")
+            .bind(device)
+            .fetch_one(&store.pool())
+            .await
+            .unwrap();
+    NewRun {
+        device,
+        job,
+        kind: BackupKind::Full,
+        trigger: Trigger::Manual,
+    }
+}
+
+async fn start(store: &Store, new: NewRun) -> RunOf {
+    RunOf {
+        device: new.device,
+        run: store.start_run(new).await.unwrap().run_id,
+    }
+}
+
+fn end(state: RunState, pages: u32) -> FinishRun {
+    FinishRun {
+        state,
+        pages,
+        stats: RunStats::default(),
+        warnings: Vec::new(),
+        message: None,
+    }
+}
+
 /// Stores one file per content and returns the snapshot.
-async fn back_up(store: &Store, contents: &[&[u8]]) -> i64 {
-    let run = store.start_run().await.unwrap();
+async fn back_up(store: &Store, job: NewRun, contents: &[&[u8]]) -> i64 {
+    let run = start(store, job).await;
     let mut entries = Vec::new();
     for (index, content) in contents.iter().enumerate() {
         put(store, run, content).await.unwrap();
         entries.push(file(&format!("/home/me/{index}.txt"), &[content]));
     }
     store.put_page(run, 0, entries).await.unwrap();
-    store.finish_run(run, RunState::Succeeded, 1).await.unwrap();
-    run
+    let succeeded = end(RunState::Succeeded, 1);
+    store.finish_run(run, succeeded).await.unwrap();
+    run.run
 }
 
 async fn read_back(store: &Store, snapshot: i64) -> Vec<Vec<u8>> {
@@ -125,8 +175,9 @@ fn done(sweep: Sweep) -> (u64, u64) {
 async fn a_snapshot_survives_a_restart_with_contents_names_and_times() {
     let folders = Folders::new("restart");
     let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
     let recovery_key = store.recovery_key();
-    let run = store.start_run().await.unwrap();
+    let run = start(&store, job).await;
     let ids = vec![ChunkId::of(b"one"), ChunkId::of(b"two")];
     assert_eq!(store.missing_chunks(run, ids.clone()).await.unwrap(), ids);
     for (bytes, id) in [(b"one", ids[0]), (b"two", ids[1])] {
@@ -137,24 +188,28 @@ async fn a_snapshot_survives_a_restart_with_contents_names_and_times() {
     let entries = vec![file("/home/me/Ä ö.txt", &[b"one", b"two"])];
     store.put_page(run, 0, entries.clone()).await.unwrap();
     assert!(matches!(
-        store.page(run, 0).await,
+        store.page(run.run, 0).await,
         Err(StoreError::NoSnapshot(_))
     ));
-    store.finish_run(run, RunState::Warnings, 1).await.unwrap();
+    store
+        .finish_run(run, end(RunState::Warnings, 1))
+        .await
+        .unwrap();
     store.close().await;
 
     let store = folders.open().await.unwrap();
     assert_eq!(store.recovery_key(), recovery_key);
-    assert_eq!(store.page(run, 0).await.unwrap(), Some(entries));
-    assert_eq!(store.page(run, 1).await.unwrap(), None);
-    assert_eq!(read_back(&store, run).await, [b"onetwo"]);
+    assert_eq!(store.page(run.run, 0).await.unwrap(), Some(entries));
+    assert_eq!(store.page(run.run, 1).await.unwrap(), None);
+    assert_eq!(read_back(&store, run.run).await, [b"onetwo"]);
 }
 
 #[tokio::test]
 async fn neither_names_nor_contents_are_readable_on_the_disk() {
     let folders = Folders::new("plain");
     let store = folders.open().await.unwrap();
-    back_up(&store, &[b"very private content"]).await;
+    let job = add_job(&store, 1).await;
+    back_up(&store, job, &[b"very private content"]).await;
     store.close().await;
     let mut files = [folders.files("chunks"), folders.files("pages")].concat();
     files.push(folders.data().join(DATABASE));
@@ -173,14 +228,18 @@ async fn neither_names_nor_contents_are_readable_on_the_disk() {
 async fn the_sweep_deletes_only_what_no_snapshot_names() {
     let folders = Folders::new("sweep");
     let store = folders.open().await.unwrap();
-    let old = back_up(&store, &[b"shared", b"old"]).await;
-    let new = back_up(&store, &[b"shared", b"new"]).await;
-    let failed = store.start_run().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let old = back_up(&store, job, &[b"shared", b"old"]).await;
+    let new = back_up(&store, job, &[b"shared", b"new"]).await;
+    let failed = start(&store, job).await;
     put(&store, failed, b"lost").await.unwrap();
     let lost = vec![file("/lost", &[b"lost"])];
     store.put_page(failed, 0, lost).await.unwrap();
     assert_eq!(store.sweep().await.unwrap(), Sweep::BackupRunning);
-    store.finish_run(failed, RunState::Failed, 0).await.unwrap();
+    store
+        .finish_run(failed, end(RunState::Failed, 0))
+        .await
+        .unwrap();
 
     assert_eq!(done(store.sweep().await.unwrap()), (1, 1), "the failed run");
     assert_eq!(done(store.sweep().await.unwrap()), (0, 0));
@@ -201,14 +260,15 @@ async fn the_sweep_deletes_only_what_no_snapshot_names() {
 async fn with_an_unreadable_file_list_the_sweep_deletes_nothing() {
     let folders = Folders::new("sweep-damaged");
     let store = folders.open().await.unwrap();
-    let damaged = back_up(&store, &[b"one"]).await;
+    let job = add_job(&store, 1).await;
+    let damaged = back_up(&store, job, &[b"one"]).await;
     let page = folders.files("pages").remove(0);
     let good = fs::read(&page).unwrap();
-    back_up(&store, &[b"two"]).await;
-    let unused = store.start_run().await.unwrap();
+    back_up(&store, job, &[b"two"]).await;
+    let unused = start(&store, job).await;
     put(&store, unused, b"unused").await.unwrap();
     store
-        .finish_run(unused, RunState::Cancelled, 0)
+        .finish_run(unused, end(RunState::Cancelled, 0))
         .await
         .unwrap();
 
@@ -234,20 +294,25 @@ async fn with_an_unreadable_file_list_the_sweep_deletes_nothing() {
 async fn a_gap_in_the_file_list_is_an_error_and_never_its_end() {
     let folders = Folders::new("gap");
     let store = folders.open().await.unwrap();
-    let run = store.start_run().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let run = start(&store, job).await;
+    put(&store, run, b"a").await.unwrap();
     let page = |path: &str| vec![file(path, &[b"a"])];
     store.put_page(run, 0, page("/a")).await.unwrap();
     store.put_page(run, 2, page("/c")).await.unwrap();
     for pages in [0, 1, 2, 3] {
         assert!(matches!(
-            store.finish_run(run, RunState::Succeeded, pages).await,
+            store.finish_run(run, end(RunState::Succeeded, pages)).await,
             Err(StoreError::PagesMissing(_))
         ));
     }
     store.put_page(run, 1, page("/b")).await.unwrap();
-    store.finish_run(run, RunState::Succeeded, 3).await.unwrap();
-    assert!(store.page(run, 2).await.unwrap().is_some());
-    assert_eq!(store.page(run, 3).await.unwrap(), None);
+    store
+        .finish_run(run, end(RunState::Succeeded, 3))
+        .await
+        .unwrap();
+    assert!(store.page(run.run, 2).await.unwrap().is_some());
+    assert_eq!(store.page(run.run, 3).await.unwrap(), None);
 
     let database = connect(&folders.data().join(DATABASE)).await;
     sqlx::query("DELETE FROM run_pages WHERE page = 2")
@@ -255,7 +320,7 @@ async fn a_gap_in_the_file_list_is_an_error_and_never_its_end() {
         .await
         .unwrap();
     assert!(matches!(
-        store.page(run, 2).await,
+        store.page(run.run, 2).await,
         Err(StoreError::PagesMissing(_))
     ));
     assert!(matches!(
@@ -263,9 +328,9 @@ async fn a_gap_in_the_file_list_is_an_error_and_never_its_end() {
         Err(StoreError::PagesMissing(_))
     ));
     assert_eq!(folders.files("pages").len(), 3);
-    store.delete_snapshot(run).await.unwrap();
+    store.delete_snapshot(run.run).await.unwrap();
     assert!(matches!(
-        store.page(run, 0).await,
+        store.page(run.run, 0).await,
         Err(StoreError::NoSnapshot(_))
     ));
 }
@@ -274,7 +339,8 @@ async fn a_gap_in_the_file_list_is_an_error_and_never_its_end() {
 async fn a_run_cut_off_by_a_crash_has_failed_and_does_not_block_the_sweep() {
     let folders = Folders::new("crash");
     let store = folders.open().await.unwrap();
-    let run = store.start_run().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let run = start(&store, job).await;
     put(&store, run, b"half").await.unwrap();
     let page = vec![file("/a", &[b"half"])];
     store.put_page(run, 0, page).await.unwrap();
@@ -293,24 +359,28 @@ async fn a_run_cut_off_by_a_crash_has_failed_and_does_not_block_the_sweep() {
 async fn a_run_never_loses_a_chunk_to_a_sweep() {
     let folders = Folders::new("race");
     let store = Arc::new(folders.open().await.unwrap());
+    let job = add_job(&store, 1).await;
     let contents: Vec<Vec<u8>> = (0..60u8).map(|n| vec![n; 100]).collect();
     let contents: Vec<&[u8]> = contents.iter().map(Vec::as_slice).collect();
     let ids: Vec<ChunkId> = contents.iter().map(|bytes| ChunkId::of(bytes)).collect();
     for round in 0..15 {
-        let snapshot = back_up(&store, &contents).await;
+        let snapshot = back_up(&store, job, &contents).await;
         store.delete_snapshot(snapshot).await.unwrap();
         let sweeping = tokio::spawn({
             let store = store.clone();
             async move { store.sweep().await.unwrap() }
         });
         tokio::time::sleep(std::time::Duration::from_millis(round)).await;
-        let run = store.start_run().await.unwrap();
+        let run = start(&store, job).await;
         let missing = store.missing_chunks(run, ids.clone()).await.unwrap();
         sweeping.await.unwrap();
         for id in ids.iter().filter(|id| !missing.contains(id)) {
             store.chunk(*id).await.unwrap();
         }
-        store.finish_run(run, RunState::Failed, 0).await.unwrap();
+        store
+            .finish_run(run, end(RunState::Failed, 0))
+            .await
+            .unwrap();
     }
 }
 
@@ -318,7 +388,10 @@ async fn a_run_never_loses_a_chunk_to_a_sweep() {
 async fn pages_and_chunks_need_a_running_run() {
     let folders = Folders::new("states");
     let store = folders.open().await.unwrap();
-    let run = store.start_run().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let run = start(&store, job).await;
+    put(&store, run, b"a").await.unwrap();
+    put(&store, run, b"b").await.unwrap();
     let page = |content: &[u8]| vec![file("/a", &[content])];
     store.put_page(run, 0, page(b"a")).await.unwrap();
     store.put_page(run, 0, page(b"a")).await.unwrap();
@@ -341,20 +414,27 @@ async fn pages_and_chunks_need_a_running_run() {
         Err(StoreError::Entry(_))
     ));
     assert!(matches!(
-        store.finish_run(run, RunState::Running, 0).await,
+        store.finish_run(run, end(RunState::Running, 0)).await,
         Err(StoreError::NotAnEnd)
     ));
     assert!(matches!(
-        store.delete_snapshot(run).await,
+        store.delete_snapshot(run.run).await,
         Err(StoreError::NoSnapshot(_))
     ));
-    store.finish_run(run, RunState::Succeeded, 1).await.unwrap();
-    for run in [run, run + 1] {
+    store
+        .finish_run(run, end(RunState::Succeeded, 1))
+        .await
+        .unwrap();
+    let next = RunOf {
+        run: run.run + 1,
+        ..run
+    };
+    for run in [run, next] {
         let refused = [
             store.put_page(run, 1, page(b"a")).await.err(),
             put(&store, run, b"a").await.err(),
             store.missing_chunks(run, vec![]).await.err(),
-            store.finish_run(run, RunState::Failed, 0).await.err(),
+            store.finish_run(run, end(RunState::Failed, 0)).await.err(),
         ];
         for error in refused {
             assert!(
@@ -363,15 +443,16 @@ async fn pages_and_chunks_need_a_running_run() {
             );
         }
     }
-    store.delete_snapshot(run).await.unwrap();
-    assert!(store.start_run().await.unwrap() > run, "ids are not reused");
+    store.delete_snapshot(run.run).await.unwrap();
+    assert!(start(&store, job).await.run > run.run, "ids are not reused");
 }
 
 #[tokio::test]
 async fn a_missing_wrong_or_broken_key_stops_the_server_and_the_saved_one_opens_it() {
     let folders = Folders::new("key");
     let store = folders.open().await.unwrap();
-    let snapshot = back_up(&store, &[b"one"]).await;
+    let job = add_job(&store, 1).await;
+    let snapshot = back_up(&store, job, &[b"one"]).await;
     let saved = store.recovery_key();
     store.close().await;
     let database = folders.data().join(DATABASE);
@@ -414,7 +495,8 @@ async fn a_missing_wrong_or_broken_key_stops_the_server_and_the_saved_one_opens_
 async fn without_its_database_the_store_does_not_start_anew() {
     let folders = Folders::new("database");
     let store = folders.open().await.unwrap();
-    back_up(&store, &[b"one"]).await;
+    let job = add_job(&store, 1).await;
+    back_up(&store, job, &[b"one"]).await;
     store.close().await;
     let database = folders.data().join(DATABASE);
     fs::remove_file(&database).unwrap();
@@ -454,4 +536,335 @@ async fn only_the_server_may_read_the_key_file() {
         .permissions()
         .mode();
     assert_eq!(mode & 0o777, 0o600);
+}
+
+#[tokio::test]
+async fn a_device_learns_nothing_about_the_chunks_of_another_one() {
+    let folders = Folders::new("devices");
+    let store = folders.open().await.unwrap();
+    let (one, other) = (add_job(&store, 1).await, add_job(&store, 2).await);
+    back_up(&store, one, &[b"known to one"]).await;
+    let run = start(&store, other).await;
+    let id = ChunkId::of(b"known to one");
+    assert_eq!(store.missing_chunks(run, vec![id]).await.unwrap(), [id]);
+    let page = || vec![file("/stolen", &[b"known to one"])];
+    assert!(matches!(
+        store.put_page(run, 0, page()).await,
+        Err(StoreError::ChunksMissing)
+    ));
+    // Sent by itself, it is stored once all the same.
+    assert_eq!(
+        put(&store, run, b"known to one").await.unwrap(),
+        Stored::Known
+    );
+    assert_eq!(store.missing_chunks(run, vec![id]).await.unwrap(), []);
+    store.put_page(run, 0, page()).await.unwrap();
+    assert_eq!(folders.files("chunks").len(), 1);
+
+    let foreign = RunOf {
+        device: one.device,
+        run: run.run,
+    };
+    let refused = [
+        store.put_page(foreign, 1, page()).await.err(),
+        put(&store, foreign, b"x").await.err(),
+        store.missing_chunks(foreign, vec![]).await.err(),
+        store.progress(foreign, &RunStats::default()).await.err(),
+        store
+            .finish_run(foreign, end(RunState::Failed, 0))
+            .await
+            .err(),
+        store
+            .finish_run(foreign, end(RunState::Running, 0))
+            .await
+            .err(),
+    ];
+    for error in &refused[..5] {
+        assert!(
+            matches!(error, Some(StoreError::NotRunning(_))),
+            "{error:?}"
+        );
+    }
+    let wrong = NewRun {
+        device: one.device,
+        ..other
+    };
+    assert!(matches!(
+        store.start_run(wrong).await,
+        Err(StoreError::NoJob(_))
+    ));
+}
+
+/// Otherwise every later backup would pass the damage on and still call itself a success.
+#[tokio::test]
+async fn a_full_run_asks_for_damaged_and_lost_chunks_again() {
+    let folders = Folders::new("heal");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let first = back_up(&store, job, &[b"content"]).await;
+    let path = folders.files("chunks").remove(0);
+    let good = fs::read(&path).unwrap();
+    let mut bad = good.clone();
+    *bad.last_mut().unwrap() ^= 1;
+    for broken in [Some(bad), Some(Vec::new()), None] {
+        match broken {
+            Some(bytes) => fs::write(&path, bytes).unwrap(),
+            None => fs::remove_file(&path).unwrap(),
+        }
+        let run = start(&store, job).await;
+        let id = ChunkId::of(b"content");
+        assert_eq!(store.missing_chunks(run, vec![id]).await.unwrap(), [id]);
+        assert_eq!(put(&store, run, b"content").await.unwrap(), Stored::New);
+        assert_eq!(store.missing_chunks(run, vec![id]).await.unwrap(), []);
+        assert_eq!(read_back(&store, first).await, [b"content"], "healed");
+        store
+            .finish_run(run, end(RunState::Cancelled, 0))
+            .await
+            .unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_page_names_only_chunks_that_are_there_and_keeps_the_limits() {
+    let folders = Folders::new("pages");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let run = start(&store, job).await;
+    put(&store, run, b"there").await.unwrap();
+    let refused = |entries| store.put_page(run, 0, entries);
+    assert!(matches!(
+        refused(vec![file("/a", &[b"there", b"not there"])]).await,
+        Err(StoreError::ChunksMissing)
+    ));
+    // The right chunk with a wrong length would restore another size than the list says.
+    let mut longer = file("/a", &[b"there"]);
+    if let EntryKind::File { size, chunks } = &mut longer.kind {
+        chunks[0].len = 6;
+        *size = 6;
+    }
+    assert!(matches!(
+        refused(vec![longer]).await,
+        Err(StoreError::ChunksMissing)
+    ));
+    let many = |count: usize| (0..count).map(|n| file(&format!("/{n}"), &[])).collect();
+    assert!(matches!(
+        refused(many(MAX_PAGE_ENTRIES + 1)).await,
+        Err(StoreError::PageLimits)
+    ));
+    store
+        .put_page(run, 0, many(MAX_PAGE_ENTRIES))
+        .await
+        .unwrap();
+    fs::remove_file(folders.files("chunks").remove(0)).unwrap();
+    assert!(matches!(
+        store.put_page(run, 1, vec![file("/a", &[b"there"])]).await,
+        Err(StoreError::ChunksMissing)
+    ));
+}
+
+#[tokio::test]
+async fn a_job_runs_once_at_a_time_and_a_silent_run_fails() {
+    let folders = Folders::new("silent");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let run = start(&store, job).await;
+    // The agent starts anew after a crash, or never heard of the first one.
+    let lost = run;
+    let run = start(&store, job).await;
+    assert!(matches!(
+        store.progress(lost, &RunStats::default()).await,
+        Err(StoreError::NotRunning(_))
+    ));
+    let other = start(&store, add_job(&store, 2).await).await;
+    assert!(!store.progress(run, &RunStats::default()).await.unwrap());
+    store.cancel_run(run.run).await.unwrap();
+    assert!(store.progress(run, &RunStats::default()).await.unwrap());
+    assert!(!store.progress(other, &RunStats::default()).await.unwrap());
+
+    assert_eq!(store.fail_runs(0).await.unwrap(), [0i64; 0]);
+    let mut failed = store.fail_runs(i64::MAX).await.unwrap();
+    failed.sort();
+    assert_eq!(failed, [run.run, other.run]);
+    assert!(matches!(
+        store.progress(run, &RunStats::default()).await,
+        Err(StoreError::NotRunning(_))
+    ));
+    assert!(matches!(
+        store.cancel_run(run.run).await,
+        Err(StoreError::NotRunning(_))
+    ));
+    start(&store, job).await;
+}
+
+#[tokio::test]
+async fn the_end_of_a_run_can_be_repeated_and_its_report_stays_secret_and_readable() {
+    let folders = Folders::new("report");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let run = start(&store, job).await;
+    store.put_page(run, 0, vec![]).await.unwrap();
+    let warnings = vec![Warning {
+        path: "/home/me/private.txt".into(),
+        message: "not readable".into(),
+    }];
+    let finish = || FinishRun {
+        warnings: warnings.clone(),
+        message: Some("private message".into()),
+        ..end(RunState::Succeeded, 1)
+    };
+    store.finish_run(run, finish()).await.unwrap();
+    // With warnings it is no plain success, whatever the agent says.
+    let state: String = sqlx::query_scalar("SELECT state FROM runs")
+        .fetch_one(&store.pool())
+        .await
+        .unwrap();
+    assert_eq!(state, "warnings");
+    store.finish_run(run, finish()).await.unwrap();
+    assert!(matches!(
+        store.finish_run(run, end(RunState::Failed, 0)).await,
+        Err(StoreError::NotRunning(_))
+    ));
+    assert_eq!(
+        done(store.sweep().await.unwrap()),
+        (0, 0),
+        "the report stays"
+    );
+    let report = store.report(run.run).await.unwrap();
+    assert_eq!(report.warnings, warnings);
+    assert_eq!(report.message.as_deref(), Some("private message"));
+    store.close().await;
+    let mut files = folders.files("pages");
+    files.push(folders.data().join(DATABASE));
+    for path in files {
+        let bytes = fs::read(path).unwrap();
+        assert!(!bytes.windows(7).any(|part| part == b"private"));
+    }
+}
+
+#[tokio::test]
+async fn a_full_disk_refuses_chunks_but_takes_the_end_of_the_run() {
+    let folders = Folders::new("full");
+    let mut store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let run = start(&store, job).await;
+    store.set_reserve(u64::MAX);
+    assert!(matches!(
+        put(&store, run, b"x").await,
+        Err(StoreError::Object(ObjectError::Full(_)))
+    ));
+    let failed = FinishRun {
+        message: Some("the disk is full".into()),
+        ..end(RunState::Failed, 0)
+    };
+    store.finish_run(run, failed).await.unwrap();
+    let report = store.report(run.run).await.unwrap();
+    assert_eq!(report.message.as_deref(), Some("the disk is full"));
+}
+
+#[tokio::test]
+async fn a_report_is_cut_and_a_full_disk_takes_only_its_message() {
+    let folders = Folders::new("report-limits");
+    let mut store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let finish = || FinishRun {
+        warnings: vec![
+            Warning {
+                path: "ä".repeat(MAX_PATH_BYTES),
+                message: "ä".repeat(5000),
+            };
+            MAX_WARNINGS + 1
+        ],
+        message: Some("x".repeat(5000)),
+        ..end(RunState::Failed, 0)
+    };
+    let run = start(&store, job).await;
+    store.finish_run(run, finish()).await.unwrap();
+    let report = store.report(run.run).await.unwrap();
+    assert_eq!(report.warnings.len(), MAX_WARNINGS);
+    assert_eq!(report.warnings[0].path.len(), MAX_PATH_BYTES);
+    assert_eq!(report.warnings[0].message.chars().count(), 1000);
+    assert_eq!(report.message.unwrap().len(), 1000);
+
+    store.set_reserve(u64::MAX);
+    let run = start(&store, job).await;
+    // Not the same as the first one, which is on the disk already.
+    let mut other = finish();
+    other.warnings[0].path = "/other".into();
+    store.finish_run(run, other).await.unwrap();
+    let report = store.report(run.run).await.unwrap();
+    assert!(report.warnings.is_empty());
+    assert_eq!(report.message.unwrap().len(), 1000);
+}
+
+#[tokio::test]
+async fn skipped_files_are_never_a_plain_success() {
+    let folders = Folders::new("skipped");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let run = start(&store, job).await;
+    let mut finish = end(RunState::Succeeded, 0);
+    finish.stats.files_skipped = 1;
+    store.finish_run(run, finish).await.unwrap();
+    let state: String = sqlx::query_scalar("SELECT state FROM runs")
+        .fetch_one(&store.pool())
+        .await
+        .unwrap();
+    assert_eq!(state, "warnings");
+}
+
+/// With the size of the file beside it, the length would name small known files.
+#[tokio::test]
+async fn the_database_does_not_tell_the_length_of_a_chunk() {
+    let folders = Folders::new("length");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let run = start(&store, job).await;
+    put(&store, run, b"one").await.unwrap();
+    put(&store, run, b"two").await.unwrap();
+    let lens: Vec<i64> = sqlx::query_scalar("SELECT masked_len FROM device_chunks")
+        .fetch_all(&store.pool())
+        .await
+        .unwrap();
+    assert_eq!(lens.len(), 2);
+    assert!(lens[0] != lens[1] && !lens.contains(&3));
+}
+
+/// The same id a thousand times is one piece of work, and a busy device leaves room for others.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_busy_device_does_not_keep_the_others_waiting() {
+    let folders = Folders::new("fair");
+    let store = Arc::new(folders.open().await.unwrap());
+    let (busy, other) = (add_job(&store, 1).await, add_job(&store, 2).await);
+    let run = start(&store, busy).await;
+    let mut ids = Vec::new();
+    for n in 0..20u8 {
+        let plain: Vec<u8> = (0..2_000_000u32)
+            .map(|i| (i.wrapping_mul(i) >> 7) as u8 ^ n)
+            .collect();
+        ids.push(ChunkId::of(&plain));
+        store
+            .put_chunk(run, ids[usize::from(n)], plain)
+            .await
+            .unwrap();
+    }
+    let repeated = vec![ids[0]; 1000];
+    assert_eq!(store.missing_chunks(run, repeated).await.unwrap(), []);
+    let hogs: Vec<_> = (0..30)
+        .map(|_| {
+            let (store, ids) = (store.clone(), ids.clone());
+            tokio::spawn(async move { store.missing_chunks(run, ids).await.unwrap() })
+        })
+        .collect();
+    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let run = start(&store, other).await;
+    put(&store, run, b"small").await.unwrap();
+    let waiting = hogs.iter().filter(|hog| !hog.is_finished()).count();
+    assert!(
+        waiting > 20,
+        "the small one came after {} others",
+        30 - waiting
+    );
+    for hog in hogs {
+        hog.await.unwrap();
+    }
 }

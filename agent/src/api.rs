@@ -1,0 +1,492 @@
+//! The agent's side of `/agent/v1`: one HTTP/1.1 client over TLS 1.3, a frame of retries around
+//! every request, and one method per route.
+
+use std::error::Error as _;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use bytes::Bytes;
+use hangar_backup_protocol::admin::ErrorBody;
+use hangar_backup_protocol::agent::{
+    ChunkQuery, CommandResult, DeviceToken, EnrollRequest, EnrollResponse, EntryPage, FinishRun,
+    MissingChunks, PollResponse, Progress, ProgressResponse, StartRun, StartedRun,
+};
+use hangar_backup_protocol::{
+    validate_address, ChunkId, Fingerprint, InviteError, PROTOCOL_HEADER, PROTOCOL_VERSION,
+};
+use http_body_util::{BodyExt as _, Full, Limited};
+use hyper::header::{HeaderValue, AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER, USER_AGENT};
+use hyper::{Method, Request, StatusCode};
+use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
+use hyper_util::client::legacy::connect::HttpConnector;
+use hyper_util::client::legacy::Client;
+use hyper_util::rt::TokioExecutor;
+use rustls::{ClientConfig, RootCertStore};
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+
+use crate::control::{Control, Halt};
+use crate::timing::Timing;
+
+/// No answer of the server is larger; a bigger one is not the server's.
+const MAX_ANSWER_BYTES: usize = 16 * 1024 * 1024;
+const BASE: &str = "/agent/v1";
+
+#[derive(Debug, thiserror::Error)]
+pub enum ApiError {
+    #[error("the server address is not usable: {0}")]
+    Address(#[from] InviteError),
+    #[error("TLS cannot be set up: {0}")]
+    Tls(String),
+    #[error("the device token cannot be sent")]
+    Token,
+    #[error("the server cannot be reached: {0}")]
+    Network(String),
+    #[error("the server did not answer in time")]
+    Timeout,
+    #[error("the server's answer is not what the protocol says")]
+    Answer,
+    #[error("the server answered {status}{}", code.as_deref().map(|c| format!(" ({c})")).unwrap_or_default())]
+    Status { status: u16, code: Option<String> },
+    #[error("the device was removed on the server")]
+    Removed,
+    #[error("the server does not speak protocol {PROTOCOL_VERSION}; one side needs an update")]
+    Protocol,
+    #[error("the server's disk is full")]
+    DiskFull,
+    #[error("stopped")]
+    Halted(Halt),
+}
+
+impl ApiError {
+    pub fn status(&self) -> Option<u16> {
+        match self {
+            Self::Status { status, .. } => Some(*status),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone)]
+pub struct Api {
+    inner: Arc<Inner>,
+}
+
+struct Inner {
+    client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
+    origin: String,
+    token: Option<DeviceToken>,
+    timing: Timing,
+}
+
+struct Spec {
+    method: Method,
+    path: String,
+    body: Bytes,
+    content_type: &'static str,
+}
+
+struct Reply {
+    status: StatusCode,
+    retry_after: Option<Duration>,
+    body: Bytes,
+}
+
+enum Verdict {
+    Retry(ApiError),
+    Fail(ApiError),
+}
+
+/// How often a request is tried.
+#[derive(Clone, Copy)]
+enum Tries {
+    Once(Duration),
+    Within(Duration),
+}
+
+impl Api {
+    /// `fingerprint` pins the server's own certificate; without it the system's certificate
+    /// authorities decide, as in a browser.
+    pub fn new(
+        address: &str,
+        fingerprint: Option<Fingerprint>,
+        token: Option<DeviceToken>,
+        timing: Timing,
+    ) -> Result<Self, ApiError> {
+        validate_address(address)?;
+        let tls = match fingerprint {
+            Some(fingerprint) => hangar_backup_tls::client_config(fingerprint)
+                .map_err(|error| ApiError::Tls(error.to_string()))?,
+            None => system_config()?,
+        };
+        let mut http = HttpConnector::new();
+        http.enforce_http(false);
+        http.set_nodelay(true);
+        http.set_connect_timeout(Some(timing.connect_timeout));
+        // `https://` addresses never fall back to plain HTTP: the scheme of the address decides,
+        // and `validate_address` lets only this computer's own addresses use `http://`.
+        let connector = HttpsConnectorBuilder::new()
+            .with_tls_config(tls)
+            .https_or_http()
+            .enable_http1()
+            .wrap_connector(http);
+        let client = Client::builder(TokioExecutor::new())
+            .pool_idle_timeout(Duration::from_secs(30))
+            .build(connector);
+        Ok(Self {
+            inner: Arc::new(Inner {
+                client,
+                origin: address.to_owned(),
+                token,
+                timing,
+            }),
+        })
+    }
+
+    pub fn timing(&self) -> &Timing {
+        &self.inner.timing
+    }
+
+    pub async fn enroll(&self, request: &EnrollRequest) -> Result<EnrollResponse, ApiError> {
+        let tries = Tries::Once(self.timing().attempt_timeout);
+        self.json("/enroll".into(), request, tries, &Control::idle())
+            .await
+    }
+
+    /// One try, held open by the server for up to 25 seconds.
+    pub async fn poll(&self, revision: i64) -> Result<PollResponse, ApiError> {
+        let path = format!(
+            "/poll?revision={revision}&agent_version={}",
+            env!("CARGO_PKG_VERSION")
+        );
+        let tries = Tries::Once(self.timing().poll_timeout);
+        let reply = self
+            .exchange(&empty(Method::GET, path), tries, &Control::idle())
+            .await?;
+        decode(&reply)
+    }
+
+    pub async fn command_result(
+        &self,
+        id: i64,
+        result: &CommandResult,
+        control: &Control,
+    ) -> Result<(), ApiError> {
+        let path = format!("/commands/{id}/result");
+        self.post(path, result, self.retry(), control)
+            .await
+            .map(drop)
+    }
+
+    pub async fn start_run(
+        &self,
+        request: &StartRun,
+        control: &Control,
+    ) -> Result<StartedRun, ApiError> {
+        self.json("/runs".into(), request, self.retry(), control)
+            .await
+    }
+
+    pub async fn missing(
+        &self,
+        run_id: i64,
+        ids: Vec<ChunkId>,
+        control: &Control,
+    ) -> Result<MissingChunks, ApiError> {
+        let query = ChunkQuery { run_id, ids };
+        self.json("/chunks/missing".into(), &query, self.retry(), control)
+            .await
+    }
+
+    pub async fn put_chunk(
+        &self,
+        run_id: i64,
+        id: ChunkId,
+        data: Bytes,
+        control: &Control,
+    ) -> Result<(), ApiError> {
+        let spec = Spec {
+            method: Method::PUT,
+            path: format!("/chunks/{id}?run_id={run_id}"),
+            body: data,
+            content_type: "application/octet-stream",
+        };
+        self.exchange(&spec, self.retry(), control).await.map(drop)
+    }
+
+    pub async fn put_page(
+        &self,
+        run_id: i64,
+        page: &EntryPage,
+        control: &Control,
+    ) -> Result<(), ApiError> {
+        let path = format!("/runs/{run_id}/entries");
+        self.post(path, page, self.retry(), control).await.map(drop)
+    }
+
+    pub async fn progress(
+        &self,
+        run_id: i64,
+        progress: &Progress,
+        control: &Control,
+    ) -> Result<ProgressResponse, ApiError> {
+        let path = format!("/runs/{run_id}/progress");
+        self.json(path, progress, self.retry(), control).await
+    }
+
+    /// With `limit`, the one a run that already failed or stopped is given.
+    pub async fn finish(
+        &self,
+        run_id: i64,
+        finish: &FinishRun,
+        limit: Option<Duration>,
+        control: &Control,
+    ) -> Result<(), ApiError> {
+        let path = format!("/runs/{run_id}/finish");
+        let tries = limit.map_or_else(|| self.retry(), Tries::Within);
+        self.post(path, finish, tries, control).await.map(drop)
+    }
+
+    fn retry(&self) -> Tries {
+        Tries::Within(self.timing().request_limit)
+    }
+
+    /// The answer of a route that says nothing but that it worked is empty.
+    async fn post<B: Serialize>(
+        &self,
+        path: String,
+        body: &B,
+        tries: Tries,
+        control: &Control,
+    ) -> Result<Reply, ApiError> {
+        let body = serde_json::to_vec(body).map_err(|_| ApiError::Answer)?;
+        let spec = Spec {
+            method: Method::POST,
+            path,
+            body: body.into(),
+            content_type: "application/json",
+        };
+        self.exchange(&spec, tries, control).await
+    }
+
+    async fn json<B: Serialize, R: DeserializeOwned>(
+        &self,
+        path: String,
+        body: &B,
+        tries: Tries,
+        control: &Control,
+    ) -> Result<R, ApiError> {
+        decode(&self.post(path, body, tries, control).await?)
+    }
+
+    /// Sends the request, again after a network error, a timeout, 5xx or 429, until `tries` runs
+    /// out. Every route accepts the same request twice.
+    async fn exchange(
+        &self,
+        spec: &Spec,
+        tries: Tries,
+        control: &Control,
+    ) -> Result<Reply, ApiError> {
+        let timing = self.timing();
+        let started = Instant::now();
+        let mut wait = timing.retry_first;
+        loop {
+            let attempt_timeout = match tries {
+                Tries::Once(timeout) => timeout,
+                Tries::Within(_) => timing.attempt_timeout,
+            };
+            let outcome = tokio::select! {
+                outcome = self.attempt(spec, attempt_timeout) => outcome,
+                reason = control.wait() => return Err(ApiError::Halted(reason)),
+            };
+            let (error, after) = match outcome {
+                Ok(reply) if reply.status.is_success() => return Ok(reply),
+                Ok(reply) => match verdict(&reply) {
+                    Verdict::Fail(error) => return Err(error),
+                    Verdict::Retry(error) => (
+                        error,
+                        reply
+                            .retry_after
+                            .map(|after| after.min(timing.retry_after_max)),
+                    ),
+                },
+                Err(error @ (ApiError::Network(_) | ApiError::Timeout)) => (error, None),
+                Err(error) => return Err(error),
+            };
+            let Tries::Within(limit) = tries else {
+                return Err(error);
+            };
+            let pause = after.map_or(wait, |after| after.max(wait));
+            if started.elapsed() + pause > limit {
+                return Err(error);
+            }
+            tokio::select! {
+                () = tokio::time::sleep(pause) => {}
+                reason = control.wait() => return Err(ApiError::Halted(reason)),
+            }
+            wait = (wait * 2).min(timing.retry_max);
+        }
+    }
+
+    async fn attempt(&self, spec: &Spec, timeout: Duration) -> Result<Reply, ApiError> {
+        let inner = &self.inner;
+        let mut request = Request::builder()
+            .method(spec.method.clone())
+            .uri(format!("{}{BASE}{}", inner.origin, spec.path))
+            .header(PROTOCOL_HEADER, PROTOCOL_VERSION)
+            .header(
+                USER_AGENT,
+                concat!("hangar-backup-agent/", env!("CARGO_PKG_VERSION")),
+            )
+            .header(CONTENT_TYPE, spec.content_type)
+            .body(Full::new(spec.body.clone()))
+            .map_err(|_| ApiError::Answer)?;
+        if let Some(token) = &inner.token {
+            let mut value = HeaderValue::from_str(&format!("Bearer {}", token.0))
+                .map_err(|_| ApiError::Token)?;
+            value.set_sensitive(true);
+            request.headers_mut().insert(AUTHORIZATION, value);
+        }
+        let exchange = async {
+            let response = inner.client.request(request).await.map_err(|error| {
+                let mut text = error.to_string();
+                let mut source = error.source();
+                while let Some(cause) = source {
+                    text.push_str(": ");
+                    text.push_str(&cause.to_string());
+                    source = cause.source();
+                }
+                ApiError::Network(text)
+            })?;
+            let status = response.status();
+            let retry_after = response
+                .headers()
+                .get(RETRY_AFTER)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|text| text.trim().parse::<u64>().ok())
+                .map(Duration::from_secs);
+            let body = Limited::new(response.into_body(), MAX_ANSWER_BYTES)
+                .collect()
+                .await
+                .map_err(|_| ApiError::Answer)?
+                .to_bytes();
+            Ok(Reply {
+                status,
+                retry_after,
+                body,
+            })
+        };
+        tokio::time::timeout(timeout, exchange)
+            .await
+            .map_err(|_| ApiError::Timeout)?
+    }
+}
+
+fn empty(method: Method, path: String) -> Spec {
+    Spec {
+        method,
+        path,
+        body: Bytes::new(),
+        content_type: "application/json",
+    }
+}
+
+fn decode<R: DeserializeOwned>(reply: &Reply) -> Result<R, ApiError> {
+    serde_json::from_slice(&reply.body).map_err(|_| ApiError::Answer)
+}
+
+fn verdict(reply: &Reply) -> Verdict {
+    let status = reply.status;
+    match status.as_u16() {
+        // Only the server's own word that the token is unknown counts: a proxy or a captive
+        // portal in between also answers 401.
+        401 if error_code(&reply.body).as_deref() == Some("token") => {
+            Verdict::Fail(ApiError::Removed)
+        }
+        426 => Verdict::Fail(ApiError::Protocol),
+        507 => Verdict::Fail(ApiError::DiskFull),
+        429 | 500..=599 => Verdict::Retry(status_error(reply)),
+        _ => Verdict::Fail(status_error(reply)),
+    }
+}
+
+fn status_error(reply: &Reply) -> ApiError {
+    ApiError::Status {
+        status: reply.status.as_u16(),
+        code: error_code(&reply.body),
+    }
+}
+
+/// The server's stable error code, if the answer has one in the form the protocol promises:
+/// lowercase letters and underscores, up to 40. Anything else is not the server's.
+fn error_code(body: &[u8]) -> Option<String> {
+    let code = serde_json::from_slice::<ErrorBody>(body).ok()?.code;
+    let fits = !code.is_empty()
+        && code.len() <= 40
+        && code
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte == b'_');
+    fits.then_some(code)
+}
+
+fn system_config() -> Result<ClientConfig, ApiError> {
+    let mut roots = RootCertStore::empty();
+    roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
+    if roots.is_empty() {
+        return Err(ApiError::Tls(
+            "the system has no certificate authorities".into(),
+        ));
+    }
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    Ok(ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .map_err(|error| ApiError::Tls(error.to_string()))?
+        .with_root_certificates(roots)
+        .with_no_client_auth())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn reply(status: u16, body: &str) -> Reply {
+        Reply {
+            status: StatusCode::from_u16(status).unwrap(),
+            retry_after: None,
+            body: Bytes::from(body.to_owned()),
+        }
+    }
+
+    #[test]
+    fn only_the_servers_token_error_means_removed() {
+        let token = reply(401, r#"{"code":"token","message":"x"}"#);
+        assert!(matches!(verdict(&token), Verdict::Fail(ApiError::Removed)));
+        for body in [
+            "",
+            "<html>login</html>",
+            r#"{"code":"other","message":"x"}"#,
+            r#"{"code":"TOKEN","message":"x"}"#,
+        ] {
+            let other = reply(401, body);
+            assert!(
+                matches!(
+                    verdict(&other),
+                    Verdict::Fail(ApiError::Status { status: 401, .. })
+                ),
+                "{body}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_code_is_taken_only_in_its_promised_form() {
+        let code =
+            |text: &str| error_code(format!(r#"{{"code":"{text}","message":""}}"#).as_bytes());
+        assert_eq!(code("run_not_found").as_deref(), Some("run_not_found"));
+        assert_eq!(code("Bad Code"), None);
+        assert_eq!(code("a1"), None);
+        assert_eq!(code(""), None);
+        assert_eq!(code(&"a".repeat(41)), None);
+        assert_eq!(code(&"a".repeat(40)).map(|c| c.len()), Some(40));
+    }
+}

@@ -1,10 +1,11 @@
 //! Devices and the invites that connect them.
 
 use hangar_backup_protocol::admin::Device;
-use hangar_backup_protocol::agent::{DeviceToken, EnrollRequest, EnrollResponse, Platform};
+use hangar_backup_protocol::agent::{DeviceToken, EnrollRequest, EnrollResponse};
 use sqlx::SqlitePool;
 use zeroize::Zeroizing;
 
+use crate::names;
 use crate::secret::{self, NoRandomness};
 
 pub const INVITE_LIFE_MS: i64 = 60 * 60 * 1000;
@@ -92,7 +93,7 @@ impl Devices {
              VALUES (?, ?, ?, ?, ?, ?)",
         )
         .bind(name)
-        .bind(platform_name(request.platform))
+        .bind(names::name(request.platform)?)
         .bind(&request.os_version)
         .bind(&request.agent_version)
         .bind(secret::hash(&token).as_slice())
@@ -160,30 +161,16 @@ impl Devices {
 
 impl Row {
     fn device(self, now_ms: i64) -> Result<Device, DeviceError> {
-        let platform = match self.platform.as_str() {
-            "windows" => Platform::Windows,
-            "linux" => Platform::Linux,
-            "macos" => Platform::Macos,
-            _ => return Err(sqlx::Error::Decode("unknown platform".into()).into()),
-        };
         Ok(Device {
             id: self.id,
             name: self.name,
-            platform,
+            platform: names::parse(&self.platform)?,
             os_version: self.os_version,
             agent_version: self.agent_version,
             enrolled_at: self.enrolled_ms / 1000,
             last_seen_at: self.last_seen_ms.map(|ms| ms / 1000),
             online: self.last_seen_ms.is_some_and(|ms| now_ms - ms < ONLINE_MS),
         })
-    }
-}
-
-fn platform_name(platform: Platform) -> &'static str {
-    match platform {
-        Platform::Windows => "windows",
-        Platform::Linux => "linux",
-        Platform::Macos => "macos",
     }
 }
 

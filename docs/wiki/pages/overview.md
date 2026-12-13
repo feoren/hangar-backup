@@ -17,8 +17,9 @@ on a server you run yourself, controlled from a web interface. The foundation is
 - Decided: encrypted chunk store with complete file lists, key on the server, one agent program
   per platform without a window, schedule kept by the agent.
 - Built: the wire types, the server's store (master key, encrypted chunks and file lists, runs in
-  SQLite, sweep), sign-in, invites and device tokens over TLS with an own certificate. Nothing is
-  backed up yet, and the agent is still a skeleton.
+  SQLite, sweep), sign-in, invites and device tokens over TLS with an own certificate, jobs and
+  full backups by the agent. Nothing can be restored through the interface yet, and there is no
+  schedule.
 
 ## Open risks
 - Speed, chunk size and sweep are not measured. Every chunk is flushed to the disk on its own,

@@ -27,12 +27,10 @@ use crate::limits::{Peers, WriteDeadline};
 const MAX_CONNECTIONS: usize = 1024;
 /// So one address cannot take them all. Not tight: behind Docker Desktop and some routers every
 /// client has the same one. A reverse proxy is one address by nature and limits by itself.
-const MAX_PER_ADDRESS: usize = 256;
+pub const MAX_PER_ADDRESS: usize = 256;
 /// Also how long an idle connection stays open.
 const HEADER_TIMEOUT: Duration = Duration::from_secs(15);
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
-/// For a client that takes nothing of its answer any more.
-const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
 /// Headers are read into this; a request has few of them.
 const MAX_BUFFER_BYTES: usize = 64 * 1024;
 const STOP_TIMEOUT: Duration = Duration::from_secs(10);
@@ -45,6 +43,10 @@ pub async fn serve(
     stop: impl Future<Output = ()>,
 ) {
     let router = http::router(app.clone());
+    let housekeeping = tokio::spawn({
+        let app = app.clone();
+        async move { app.keep_house().await }
+    });
     let acceptor = tls.map(TlsAcceptor::from);
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let peers = Peers::new(match acceptor {
@@ -74,7 +76,7 @@ pub async fn serve(
         let Some(place) = peers.take(peer) else {
             continue;
         };
-        let stream = WriteDeadline::new(stream, WRITE_TIMEOUT);
+        let stream = WriteDeadline::new(stream, app.write_timeout);
         let (router, acceptor, alive) = (router.clone(), acceptor.clone(), alive.clone());
         let stopping = app.stopping.subscribe();
         tokio::spawn(async move {
@@ -100,6 +102,8 @@ pub async fn serve(
     {
         eprintln!("stopping with requests still open");
     }
+    // Ends with `stopping`. Its errors are already in the log.
+    let _ = housekeeping.await;
 }
 
 async fn connection(

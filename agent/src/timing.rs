@@ -1,0 +1,49 @@
+//! Every wait and limit of the agent in one place, so a test can shrink them.
+
+use std::time::Duration;
+
+#[derive(Debug, Clone, Copy)]
+pub struct Timing {
+    /// How long one request, retries included, may take before the run gives up.
+    pub request_limit: Duration,
+    /// One try. Eight chunks of up to 4 MiB share the line, so this bears about 1 Mbit/s.
+    pub attempt_timeout: Duration,
+    pub connect_timeout: Duration,
+    /// The first wait between two tries, doubled up to [`Timing::retry_max`].
+    pub retry_first: Duration,
+    pub retry_max: Duration,
+    /// Longest `Retry-After` the agent honours.
+    pub retry_after_max: Duration,
+    /// The server holds a poll open for 25 seconds; this is how long the agent waits for it.
+    pub poll_timeout: Duration,
+    /// Wait after a failed poll; doubles up to `poll_error_max`.
+    pub poll_error_first: Duration,
+    pub poll_error_max: Duration,
+    /// Wait after 426: an update of one side is needed, not a quick retry.
+    pub protocol_wait: Duration,
+    /// An answering poll that comes back at once must not turn into a busy loop.
+    pub poll_min_gap: Duration,
+    pub progress_interval: Duration,
+    /// For the last word of a run that already failed (or was stopped).
+    pub final_limit: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            request_limit: Duration::from_secs(15 * 60),
+            attempt_timeout: Duration::from_secs(5 * 60),
+            connect_timeout: Duration::from_secs(15),
+            retry_first: Duration::from_secs(1),
+            retry_max: Duration::from_secs(20),
+            retry_after_max: Duration::from_secs(60),
+            poll_timeout: Duration::from_secs(45),
+            poll_error_first: Duration::from_secs(1),
+            poll_error_max: Duration::from_secs(60),
+            protocol_wait: Duration::from_secs(60),
+            poll_min_gap: Duration::from_secs(1),
+            progress_interval: Duration::from_secs(5),
+            final_limit: Duration::from_secs(15),
+        }
+    }
+}

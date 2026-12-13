@@ -1,0 +1,1026 @@
+//! Walks the paths of a job in the order of `compare_paths` and hands every entry and every new
+//! chunk to a [`Sink`]. Links are stored, never followed; pipes, sockets and devices are left
+//! out; whatever cannot be read becomes a warning.
+//!
+//! A file that is gone after its folder was listed may have been deleted, or the drive may have
+//! gone: only a folder that is still the same one (on Unix by device and inode) vouches for the
+//! first. Everything else makes the path of the job incomplete, which the run says out loud.
+
+use std::collections::HashSet;
+use std::fs::{self, Metadata};
+use std::path::{Path, PathBuf};
+
+use hangar_backup_protocol::{compare_paths, is_below, validate_path, ChunkId, Entry, EntryKind};
+
+use crate::exclude::Excludes;
+use crate::paths;
+use crate::read::{self, describe, Attrs, FileId, Outcome};
+use crate::shared::Shared;
+
+/// The run is over (cancelled, or the receiving end is gone); not an error of the walk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Stopped;
+
+pub trait Sink {
+    fn entry(&mut self, entry: Entry) -> Result<(), Stopped>;
+    /// A chunk the walk has not handed over before in this run, sent before the entry that names
+    /// it.
+    fn chunk(&mut self, id: ChunkId, data: Vec<u8>) -> Result<(), Stopped>;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Summary {
+    pub roots: usize,
+    /// Paths of the job that were read completely enough to count: not a link, not empty, not
+    /// excluded, not lost on the way.
+    pub readable: usize,
+}
+
+/// Virtual file systems that hold no data of the device; skipped unless the job names them.
+const LINUX_VIRTUAL: [&str; 4] = ["/proc", "/sys", "/dev", "/run"];
+
+/// Sorted, without duplicates and without paths inside another one. Windows does not tell
+/// `c:/Users` from `C:/users`.
+pub fn plan_roots(paths: &[String]) -> Vec<String> {
+    plan_roots_with(paths, cfg!(windows))
+}
+
+pub fn plan_roots_with(paths: &[String], ignore_case: bool) -> Vec<String> {
+    let mut items: Vec<(String, String)> = paths
+        .iter()
+        .map(|path| {
+            let mut path = path.clone();
+            let drive = path.as_bytes().get(1) == Some(&b':');
+            if ignore_case && drive {
+                path[..1].make_ascii_uppercase();
+            }
+            let key = if ignore_case {
+                path.to_lowercase()
+            } else {
+                path.clone()
+            };
+            (key, path)
+        })
+        .collect();
+    items.sort_by(|a, b| compare_paths(&a.0, &b.0));
+    items.dedup_by(|a, b| a.0 == b.0);
+    let mut kept: Vec<(String, String)> = Vec::new();
+    for item in items {
+        if !kept.iter().any(|root| is_below(&item.0, &root.0)) {
+            kept.push(item);
+        }
+    }
+    let mut kept: Vec<String> = kept.into_iter().map(|(_, path)| path).collect();
+    // The key only finds what is the same; the file list has the order of the real names.
+    kept.sort_by(|a, b| compare_paths(a, b));
+    kept
+}
+
+struct Frame {
+    path: String,
+    system: PathBuf,
+    id: Option<FileId>,
+    names: std::vec::IntoIter<String>,
+}
+
+/// What a visit found.
+enum Seen {
+    Read,
+    /// Could not be read; the warning is given.
+    Failed,
+    Link,
+    Special,
+    Empty,
+}
+
+pub struct Walker<'a, S: Sink> {
+    sink: &'a mut S,
+    shared: &'a Shared,
+    excludes: &'a Excludes,
+    seed: u64,
+    halted: &'a dyn Fn() -> bool,
+    named: HashSet<String>,
+    seen: HashSet<ChunkId>,
+    stack: Vec<Frame>,
+    /// Something of the current path of the job went missing in a way no deletion explains.
+    lost: bool,
+}
+
+impl<'a, S: Sink> Walker<'a, S> {
+    pub fn new(
+        sink: &'a mut S,
+        shared: &'a Shared,
+        excludes: &'a Excludes,
+        seed: u64,
+        halted: &'a dyn Fn() -> bool,
+    ) -> Self {
+        Self {
+            sink,
+            shared,
+            excludes,
+            seed,
+            halted,
+            named: HashSet::new(),
+            seen: HashSet::new(),
+            stack: Vec::new(),
+            lost: false,
+        }
+    }
+
+    pub fn run(mut self, job_paths: &[String]) -> Result<Summary, Stopped> {
+        self.named = job_paths.iter().cloned().collect();
+        let roots = plan_roots(job_paths);
+        let mut readable = 0;
+        for root in &roots {
+            if self.root(root)? {
+                readable += 1;
+            }
+        }
+        Ok(Summary {
+            roots: roots.len(),
+            readable,
+        })
+    }
+
+    fn warn(&self, path: &str, message: &str) {
+        self.shared.warn(path, message, true);
+    }
+
+    fn root(&mut self, path: &str) -> Result<bool, Stopped> {
+        self.lost = false;
+        if self.excludes.matches(paths::file_name(path), path) {
+            self.warn(
+                path,
+                "Excluded by the job's own patterns; nothing is backed up.",
+            );
+            return Ok(false);
+        }
+        let system = paths::to_system(path);
+        let seen = match fs::symlink_metadata(&system) {
+            Ok(meta) => self.visit(path, &system, &meta)?,
+            Err(error) => {
+                self.warn(path, &describe("Cannot be read", &error));
+                return Ok(false);
+            }
+        };
+        self.drain()?;
+        let reason = match seen {
+            Seen::Read => return Ok(!self.lost),
+            Seen::Failed => return Ok(false),
+            Seen::Link => "Is a link; only the link itself is backed up.",
+            Seen::Special => "Is neither a file nor a folder; nothing is backed up.",
+            Seen::Empty => "The folder is empty; nothing is backed up.",
+        };
+        self.warn(path, reason);
+        Ok(false)
+    }
+
+    /// Visits what the folders on the stack hold, deepest and first name first.
+    fn drain(&mut self) -> Result<(), Stopped> {
+        while let Some(frame) = self.stack.last_mut() {
+            if (self.halted)() {
+                return Err(Stopped);
+            }
+            let Some(name) = frame.names.next() else {
+                if let Some(frame) = self.stack.pop() {
+                    self.close(&frame);
+                }
+                continue;
+            };
+            let path = paths::join(&frame.path, &name);
+            let system = frame.system.join(&name);
+            self.child(&path, &system, &name)?;
+        }
+        Ok(())
+    }
+
+    /// A folder is only finished when it is still the one that was listed: an unmounted drive
+    /// leaves an empty folder of the same name behind.
+    fn close(&mut self, frame: &Frame) {
+        if !intact(&frame.system, frame.id) {
+            self.warn(
+                &frame.path,
+                "The folder changed or went away while it was read; it may have been unmounted.",
+            );
+            // Somebody may well delete a folder meanwhile. Only without the path of the job itself
+            // is this no backup of it any more.
+            let root = self.stack.first().unwrap_or(frame);
+            self.lost |= !intact(&root.system, root.id);
+        }
+    }
+
+    fn child(&mut self, path: &str, system: &Path, name: &str) -> Result<(), Stopped> {
+        if validate_path(path).is_err() {
+            self.warn(path, "The name cannot be backed up.");
+            return Ok(());
+        }
+        if self.excludes.matches(name, path) || self.virtual_folder(path) {
+            return Ok(());
+        }
+        match fs::symlink_metadata(system) {
+            Ok(meta) => self.visit(path, system, &meta).map(drop),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                self.gone(path);
+                Ok(())
+            }
+            Err(error) => {
+                self.warn(path, &describe("Cannot be read", &error));
+                Ok(())
+            }
+        }
+    }
+
+    /// Not there although its folder listed it: deleted since, if the folder is still the one
+    /// that was listed. Otherwise nothing else in it can be trusted to be there.
+    fn gone(&mut self, path: &str) {
+        match self.stack.last() {
+            Some(folder) if intact(&folder.system, folder.id) => {}
+            Some(_) => {
+                if let Some(frame) = self.stack.pop() {
+                    self.close(&frame);
+                }
+            }
+            // The path of the job itself.
+            None => {
+                self.warn(path, "Cannot be read: not found.");
+                self.lost = true;
+            }
+        }
+    }
+
+    fn virtual_folder(&self, path: &str) -> bool {
+        cfg!(target_os = "linux") && LINUX_VIRTUAL.contains(&path) && !self.named.contains(path)
+    }
+
+    fn visit(&mut self, path: &str, system: &Path, meta: &Metadata) -> Result<Seen, Stopped> {
+        let kind = meta.file_type();
+        if kind.is_symlink() {
+            self.link(path, system, meta)
+        } else if kind.is_dir() {
+            self.folder(path, system, meta)
+        } else if kind.is_file() {
+            self.file(path, system, meta)
+        } else {
+            Ok(Seen::Special)
+        }
+    }
+
+    fn entry(
+        &mut self,
+        path: &str,
+        kind: EntryKind,
+        meta_time: i64,
+        attrs: Attrs,
+    ) -> Result<(), Stopped> {
+        self.sink.entry(Entry {
+            path: path.to_owned(),
+            kind,
+            modified_ns: meta_time,
+            mode: attrs.mode,
+            uid: attrs.uid,
+            gid: attrs.gid,
+            readonly: attrs.readonly,
+            hidden: attrs.hidden,
+            system: attrs.system,
+        })
+    }
+
+    fn link(&mut self, path: &str, system: &Path, meta: &Metadata) -> Result<Seen, Stopped> {
+        let target = match fs::read_link(system) {
+            Ok(target) => target,
+            Err(error) => {
+                self.warn(path, &describe("Link cannot be read", &error));
+                return Ok(Seen::Failed);
+            }
+        };
+        let Some(target) = target.to_str() else {
+            self.warn(path, "The link's target cannot be written as text.");
+            return Ok(Seen::Failed);
+        };
+        let kind = EntryKind::Symlink {
+            target: target.to_owned(),
+            folder: read::is_folder_link(meta),
+        };
+        self.entry(path, kind, read::modified_ns(meta), Attrs::of(meta))?;
+        Shared::add(&self.shared.files, 1);
+        Ok(Seen::Link)
+    }
+
+    fn folder(&mut self, path: &str, system: &Path, meta: &Metadata) -> Result<Seen, Stopped> {
+        self.entry(
+            path,
+            EntryKind::Directory,
+            read::modified_ns(meta),
+            Attrs::of(meta),
+        )?;
+        Shared::add(&self.shared.folders, 1);
+        let listing = match fs::read_dir(system) {
+            Ok(listing) => listing,
+            Err(error) => {
+                self.warn(path, &describe("Folder cannot be listed", &error));
+                return Ok(Seen::Failed);
+            }
+        };
+        let mut names = Vec::new();
+        let mut listed = 0usize;
+        for item in listing {
+            listed += 1;
+            match item {
+                Ok(item) => match paths::name_text(&item.file_name()) {
+                    Some(name) => names.push(name.to_owned()),
+                    None => {
+                        let lossy = item.file_name().to_string_lossy().into_owned();
+                        self.warn(
+                            &paths::join(path, &lossy),
+                            "The name cannot be written as text.",
+                        );
+                    }
+                },
+                Err(error) => {
+                    self.warn(
+                        path,
+                        &describe("Folder cannot be listed completely", &error),
+                    );
+                }
+            }
+        }
+        names.sort_unstable();
+        let frame = Frame {
+            path: path.to_owned(),
+            system: system.to_owned(),
+            id: read::file_id(meta),
+            names: names.into_iter(),
+        };
+        if listed == 0 {
+            self.close(&frame);
+            return Ok(Seen::Empty);
+        }
+        self.stack.push(frame);
+        Ok(Seen::Read)
+    }
+
+    fn file(&mut self, path: &str, system: &Path, meta: &Metadata) -> Result<Seen, Stopped> {
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            if read::cloud_only(meta.file_attributes()) {
+                self.warn(path, "Only in the cloud, not downloaded.");
+                return Ok(Seen::Failed);
+            }
+        }
+        self.shared.set_current(path);
+        let shared = self.shared;
+        let (seen, sink) = (&mut self.seen, &mut *self.sink);
+        let mut emit = |id: ChunkId, data: Vec<u8>| {
+            if seen.insert(id) {
+                sink.chunk(id, data)
+            } else {
+                Ok(())
+            }
+        };
+        let on_read = |bytes| Shared::add(&shared.bytes_read, bytes);
+        let outcome = read::read_file(
+            system,
+            read::file_id(meta),
+            self.seed,
+            &mut emit,
+            &on_read,
+            self.halted,
+        )?;
+        match outcome {
+            Outcome::Gone => {
+                self.gone(path);
+                Ok(if self.lost { Seen::Failed } else { Seen::Read })
+            }
+            Outcome::TooManyChunks => {
+                self.warn(path, "The file is too large for one backup.");
+                Ok(Seen::Failed)
+            }
+            Outcome::Failed(message) => {
+                self.warn(path, &message);
+                Ok(Seen::Failed)
+            }
+            Outcome::Read(read) => {
+                if read.changed {
+                    self.shared.warn(
+                        path,
+                        "Changed while being read; the last version read is kept.",
+                        false,
+                    );
+                }
+                let kind = EntryKind::File {
+                    size: read.size,
+                    chunks: read.chunks,
+                };
+                self.entry(path, kind, read.modified_ns, read.attrs)?;
+                Shared::add(&self.shared.files, 1);
+                Shared::add(&self.shared.bytes, read.size);
+                Shared::add(&self.shared.files_read, 1);
+                Ok(Seen::Read)
+            }
+        }
+    }
+}
+
+/// Whether a folder is still there and still the one with this identity.
+fn intact(system: &Path, id: Option<FileId>) -> bool {
+    fs::symlink_metadata(system)
+        .is_ok_and(|meta| meta.is_dir() && id.is_none_or(|id| read::file_id(&meta) == Some(id)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::TempDir;
+
+    #[derive(Default)]
+    struct Collect {
+        entries: Vec<Entry>,
+        chunks: Vec<ChunkId>,
+    }
+
+    impl Sink for Collect {
+        fn entry(&mut self, entry: Entry) -> Result<(), Stopped> {
+            self.entries.push(entry);
+            Ok(())
+        }
+        fn chunk(&mut self, id: ChunkId, _: Vec<u8>) -> Result<(), Stopped> {
+            self.chunks.push(id);
+            Ok(())
+        }
+    }
+
+    struct Walked {
+        sink: Collect,
+        shared: Shared,
+        summary: Summary,
+    }
+
+    fn walk(paths: &[String], excludes: &[&str]) -> Walked {
+        let excludes =
+            Excludes::new(&excludes.iter().map(|e| (*e).to_owned()).collect::<Vec<_>>()).unwrap();
+        let mut sink = Collect::default();
+        let shared = Shared::default();
+        let summary = Walker::new(&mut sink, &shared, &excludes, 0, &|| false)
+            .run(paths)
+            .unwrap();
+        Walked {
+            sink,
+            shared,
+            summary,
+        }
+    }
+
+    fn protocol(path: &Path) -> String {
+        paths::to_protocol(path).unwrap()
+    }
+
+    fn names(walked: &Walked, root: &str) -> Vec<String> {
+        walked
+            .sink
+            .entries
+            .iter()
+            .map(|e| e.path.strip_prefix(root).unwrap_or(&e.path).to_owned())
+            .collect()
+    }
+
+    fn tree(name: &str) -> (TempDir, String) {
+        let dir = TempDir::new(name);
+        let root = dir.path();
+        for folder in ["b", "a/c", "a b", "empty", "node_modules/x"] {
+            fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        for (file, data) in [
+            ("a/z.txt", "z"),
+            ("a/c/1.txt", "one"),
+            ("b/same.txt", "one"),
+            ("a.txt", "A"),
+            ("a b/q", "q"),
+            ("node_modules/x/lib.js", "js"),
+            ("keep.tmp", "t"),
+        ] {
+            fs::write(root.join(file), data).unwrap();
+        }
+        let path = protocol(root);
+        (dir, path)
+    }
+
+    #[test]
+    fn the_order_is_that_of_compare_paths() {
+        let (_dir, root) = tree("walk-order");
+        let walked = walk(std::slice::from_ref(&root), &[]);
+        let paths: Vec<_> = walked.sink.entries.iter().map(|e| e.path.clone()).collect();
+        let mut sorted = paths.clone();
+        sorted.sort_by(|a, b| compare_paths(a, b));
+        assert_eq!(paths, sorted);
+        assert_eq!(
+            names(&walked, &root),
+            [
+                "",
+                "/a",
+                "/a/c",
+                "/a/c/1.txt",
+                "/a/z.txt",
+                "/a b",
+                "/a b/q",
+                "/a.txt",
+                "/b",
+                "/b/same.txt",
+                "/empty",
+                "/keep.tmp",
+                "/node_modules",
+                "/node_modules/x",
+                "/node_modules/x/lib.js"
+            ]
+        );
+        assert_eq!(
+            walked.summary,
+            Summary {
+                roots: 1,
+                readable: 1
+            }
+        );
+        let stats = walked.shared.stats();
+        assert_eq!((stats.files, stats.folders, stats.bytes), (7, 8, 12));
+        // "one" lies in two files, and goes over once.
+        assert_eq!(walked.sink.chunks.len(), 6);
+    }
+
+    #[test]
+    fn exclusions_keep_folders_closed() {
+        let (_dir, root) = tree("walk-exclude");
+        let walked = walk(
+            std::slice::from_ref(&root),
+            &["node_modules", "*.tmp", "a b"],
+        );
+        let names = names(&walked, &root);
+        assert!(!names
+            .iter()
+            .any(|n| n.contains("node_modules") || n.contains("tmp") || n.starts_with("/a b")));
+        assert!(names.contains(&"/a.txt".to_owned()));
+    }
+
+    #[test]
+    fn roots_are_sorted_without_duplicates_or_contained_paths() {
+        let planned = plan_roots(&[
+            "/b".into(),
+            "/a/x".into(),
+            "/a".into(),
+            "/a".into(),
+            "/a b".into(),
+            "/b/c/d".into(),
+        ]);
+        assert_eq!(planned, ["/a", "/a b", "/b"]);
+    }
+
+    #[test]
+    fn several_roots_come_out_in_order() {
+        let (_dir, root) = tree("walk-roots");
+        let paths = vec![
+            format!("{root}/b"),
+            format!("{root}/a"),
+            format!("{root}/a/c"),
+        ];
+        let walked = walk(&paths, &[]);
+        assert_eq!(
+            names(&walked, &root),
+            ["/a", "/a/c", "/a/c/1.txt", "/a/z.txt", "/b", "/b/same.txt"]
+        );
+    }
+
+    #[test]
+    fn a_missing_path_is_a_warning_and_not_readable() {
+        let (_dir, root) = tree("walk-missing");
+        let walked = walk(&[format!("{root}/nowhere"), format!("{root}/b")], &[]);
+        assert_eq!(
+            walked.summary,
+            Summary {
+                roots: 2,
+                readable: 1
+            }
+        );
+        let warnings = walked.shared.warnings();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].path, format!("{root}/nowhere"));
+        assert_eq!(warnings[0].message, "Cannot be read: not found.");
+        assert_eq!(walked.shared.stats().files_skipped, 1);
+    }
+
+    #[test]
+    fn an_excluded_root_is_a_warning_and_not_readable() {
+        let (_dir, root) = tree("walk-root-excluded");
+        let walked = walk(&[format!("{root}/b")], &["b"]);
+        assert!(walked.sink.entries.is_empty());
+        assert_eq!(walked.summary.readable, 0);
+        let warnings = walked.shared.warnings();
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].message.starts_with("Excluded by the job"));
+    }
+
+    #[test]
+    fn an_empty_folder_as_a_root_is_a_warning() {
+        let (_dir, root) = tree("walk-root-empty");
+        let walked = walk(&[format!("{root}/empty"), format!("{root}/b")], &[]);
+        assert_eq!(
+            walked.summary,
+            Summary {
+                roots: 2,
+                readable: 1
+            }
+        );
+        let warnings = walked.shared.warnings();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(warnings[0].path, format!("{root}/empty"));
+        assert!(walked
+            .sink
+            .entries
+            .iter()
+            .any(|e| e.path == format!("{root}/empty")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_or_a_pipe_as_a_root_is_a_warning_but_the_link_is_kept() {
+        let (_dir, root) = tree("walk-root-link");
+        let base = Path::new(&root);
+        std::os::unix::fs::symlink("b", base.join("ln")).unwrap();
+        let fifo = std::process::Command::new("mkfifo")
+            .arg(base.join("pipe"))
+            .status();
+        let paths = [format!("{root}/ln"), format!("{root}/pipe")];
+        let walked = walk(&paths, &[]);
+        assert_eq!(walked.summary.readable, 0);
+        assert!(walked.sink.entries.iter().any(|e| e.path == paths[0]));
+        let messages: Vec<_> = walked
+            .shared
+            .warnings()
+            .into_iter()
+            .map(|w| w.message)
+            .collect();
+        assert!(messages[0].starts_with("Is a link"));
+        if fifo.is_ok_and(|s| s.success()) {
+            assert!(messages[1].starts_with("Is neither"));
+        }
+    }
+
+    /// A sink that does something to the file system when it sees an entry.
+    struct Hook<F: FnMut(&Entry)> {
+        inner: Collect,
+        hook: F,
+    }
+
+    impl<F: FnMut(&Entry)> Sink for Hook<F> {
+        fn entry(&mut self, entry: Entry) -> Result<(), Stopped> {
+            (self.hook)(&entry);
+            self.inner.entry(entry)
+        }
+        fn chunk(&mut self, id: ChunkId, data: Vec<u8>) -> Result<(), Stopped> {
+            self.inner.chunk(id, data)
+        }
+    }
+
+    fn walk_with(
+        root: &str,
+        hook: impl FnMut(&Entry),
+    ) -> (Hook<impl FnMut(&Entry)>, Shared, Summary) {
+        let excludes = Excludes::new(&[]).unwrap();
+        let mut sink = Hook {
+            inner: Collect::default(),
+            hook,
+        };
+        let shared = Shared::default();
+        let summary = Walker::new(&mut sink, &shared, &excludes, 0, &|| false)
+            .run(&[root.to_owned()])
+            .unwrap();
+        (sink, shared, summary)
+    }
+
+    #[test]
+    fn a_file_deleted_during_the_walk_is_no_warning() {
+        let (dir, root) = tree("walk-deleted");
+        let victim = dir.path().join("a.txt");
+        let (_, shared, summary) = walk_with(&root, |entry| {
+            if entry.path.ends_with("/a b") {
+                let _ = fs::remove_file(&victim);
+            }
+        });
+        assert!(shared.warnings().is_empty(), "{:?}", shared.warnings());
+        assert_eq!(summary.readable, 1);
+    }
+
+    /// Somebody tidies up during the run: told, but no reason to throw the rest away.
+    #[test]
+    fn a_folder_deleted_during_the_walk_is_one_warning_and_the_rest_is_kept() {
+        let (dir, root) = tree("walk-subfolder");
+        let victim = dir.path().join("a");
+        let (sink, shared, summary) = walk_with(&root, |entry| {
+            if entry.path.ends_with("/a/c") {
+                let _ = fs::remove_dir_all(&victim);
+            }
+        });
+        let warned: Vec<_> = shared.warnings().into_iter().map(|w| w.path).collect();
+        assert_eq!(warned, [format!("{root}/a/c"), format!("{root}/a")]);
+        assert_eq!(summary.readable, 1);
+        assert!(sink
+            .inner
+            .entries
+            .iter()
+            .any(|e| e.path.ends_with("/lib.js")));
+    }
+
+    #[test]
+    fn a_root_that_vanishes_during_the_walk_is_lost() {
+        let (dir, root) = tree("walk-vanish");
+        let moved = dir.path().with_extension("moved");
+        let from = dir.path().to_owned();
+        let (sink, shared, summary) = walk_with(&root, |entry| {
+            if entry.path.ends_with("/a") {
+                let _ = fs::rename(&from, &moved);
+            }
+        });
+        let _ = fs::rename(dir.path().with_extension("moved"), dir.path());
+        assert_eq!(
+            summary,
+            Summary {
+                roots: 1,
+                readable: 0
+            }
+        );
+        assert!(!shared.warnings().is_empty());
+        assert!(sink.inner.entries.len() < 15);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_replaced_by_one_of_the_same_name_is_lost() {
+        let (dir, root) = tree("walk-replaced");
+        let (from, old) = (dir.path().to_owned(), dir.path().with_extension("old"));
+        let (_, shared, summary) = walk_with(&root, |entry| {
+            if entry.path.ends_with("/a") {
+                fs::rename(&from, &old).unwrap();
+                fs::create_dir(&from).unwrap();
+            }
+        });
+        let _ = fs::remove_dir_all(dir.path().with_extension("old"));
+        assert_eq!(summary.readable, 0);
+        assert!(shared.warnings().iter().any(|w| w.path == root));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unmounted_folder_shows_at_its_end() {
+        // The listing was taken, then the folder is replaced by an empty one: no child is missed
+        // by name, only the identity at the end tells.
+        let (dir, root) = tree("walk-unmounted");
+        let (from, old) = (dir.path().join("b"), dir.path().join("b.old"));
+        let (_, shared, summary) = walk_with(&root, |entry| {
+            if entry.path.ends_with("/b") {
+                fs::rename(&from, &old).unwrap();
+                fs::create_dir(&from).unwrap();
+            }
+        });
+        assert!(shared.warnings().iter().any(|w| w.path.ends_with("/b")));
+        assert_eq!(summary.readable, 1, "the rest is there");
+    }
+
+    #[test]
+    fn roots_are_compared_without_case_on_windows() {
+        let planned = plan_roots_with(&["C:/a".into(), "C:/B".into()], true);
+        assert_eq!(planned, ["C:/B", "C:/a"], "in the order of the file list");
+        let planned = plan_roots_with(
+            &[
+                "c:/Users/Me".into(),
+                "C:/users".into(),
+                "C:/USERS".into(),
+                "d:".into(),
+            ],
+            true,
+        );
+        assert_eq!(planned, ["C:/users", "D:"]);
+        let exact = plan_roots_with(&["/a".into(), "/A".into()], false);
+        assert_eq!(exact, ["/A", "/a"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn links_are_stored_and_never_followed() {
+        let (_dir, root) = tree("walk-links");
+        let base = Path::new(&root);
+        std::os::unix::fs::symlink("a", base.join("to_folder")).unwrap();
+        std::os::unix::fs::symlink("/etc/hosts", base.join("to_file")).unwrap();
+        std::os::unix::fs::symlink("missing", base.join("dangling")).unwrap();
+        let walked = walk(std::slice::from_ref(&root), &[]);
+        let link = |name: &str| {
+            walked
+                .sink
+                .entries
+                .iter()
+                .find(|e| e.path == format!("{root}/{name}"))
+                .unwrap()
+                .kind
+                .clone()
+        };
+        assert_eq!(
+            link("to_folder"),
+            EntryKind::Symlink {
+                target: "a".into(),
+                folder: false
+            }
+        );
+        assert_eq!(
+            link("to_file"),
+            EntryKind::Symlink {
+                target: "/etc/hosts".into(),
+                folder: false
+            }
+        );
+        assert_eq!(
+            link("dangling"),
+            EntryKind::Symlink {
+                target: "missing".into(),
+                folder: false
+            }
+        );
+        assert!(!walked
+            .sink
+            .entries
+            .iter()
+            .any(|e| e.path.starts_with(&format!("{root}/to_folder/"))));
+        assert!(walked.shared.warnings().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn pipes_are_left_out_silently() {
+        let (_dir, root) = tree("walk-fifo");
+        let fifo = Path::new(&root).join("pipe");
+        let made = std::process::Command::new("mkfifo").arg(&fifo).status();
+        if !made.is_ok_and(|status| status.success()) {
+            return;
+        }
+        let walked = walk(std::slice::from_ref(&root), &[]);
+        assert!(!walked
+            .sink
+            .entries
+            .iter()
+            .any(|e| e.path.ends_with("/pipe")));
+        assert!(walked.shared.warnings().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_file_and_folder_are_warnings() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_dir, root) = tree("walk-denied");
+        let base = Path::new(&root);
+        fs::set_permissions(base.join("a.txt"), fs::Permissions::from_mode(0o000)).unwrap();
+        fs::set_permissions(base.join("empty"), fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(base.join("a.txt")).is_ok() {
+            return; // running as root
+        }
+        let walked = walk(std::slice::from_ref(&root), &[]);
+        fs::set_permissions(base.join("empty"), fs::Permissions::from_mode(0o755)).unwrap();
+        let warned: Vec<_> = walked
+            .shared
+            .warnings()
+            .into_iter()
+            .map(|w| w.path)
+            .collect();
+        assert_eq!(warned, [format!("{root}/a.txt"), format!("{root}/empty")]);
+        assert_eq!(walked.shared.stats().files_skipped, 2);
+        assert!(!walked
+            .sink
+            .entries
+            .iter()
+            .any(|e| e.path.ends_with("a.txt")));
+        assert!(walked
+            .sink
+            .entries
+            .iter()
+            .any(|e| e.path.ends_with("/empty")));
+        assert_eq!(walked.summary.readable, 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_is_no_text_is_a_warning() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+        let (_dir, root) = tree("walk-bytes");
+        let odd = Path::new(&root).join(OsStr::from_bytes(b"bad\xffname"));
+        if fs::write(&odd, b"x").is_err() {
+            return; // the file system refuses such names
+        }
+        let walked = walk(std::slice::from_ref(&root), &[]);
+        assert_eq!(walked.shared.warnings().len(), 1);
+        assert_eq!(walked.shared.stats().files_skipped, 1);
+        assert!(walked
+            .sink
+            .entries
+            .iter()
+            .any(|e| e.path.ends_with("/keep.tmp")));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn virtual_folders_are_skipped_unless_named() {
+        let excludes = Excludes::new(&[]).unwrap();
+        let mut sink = Collect::default();
+        let shared = Shared::default();
+        let mut walker = Walker::new(&mut sink, &shared, &excludes, 0, &|| false);
+        assert!(walker.virtual_folder("/proc"));
+        assert!(walker.virtual_folder("/run"));
+        assert!(!walker.virtual_folder("/home"));
+        assert!(!walker.virtual_folder("/proc/1"));
+        walker.named.insert("/proc".into());
+        assert!(!walker.virtual_folder("/proc"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_junction_is_not_entered() {
+        let (_dir, root) = tree("walk-junction");
+        let junction = Path::new(&root).join("jump");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(&junction)
+            .arg(Path::new(&root).join("a"))
+            .output();
+        if !made.is_ok_and(|out| out.status.success()) {
+            return;
+        }
+        let walked = walk(std::slice::from_ref(&root), &[]);
+        assert!(walked
+            .sink
+            .entries
+            .iter()
+            .any(|e| e.path == format!("{root}/jump")));
+        assert!(!walked
+            .sink
+            .entries
+            .iter()
+            .any(|e| e.path.starts_with(&format!("{root}/jump/"))));
+        let link = walked
+            .sink
+            .entries
+            .iter()
+            .find(|e| e.path == format!("{root}/jump"))
+            .unwrap();
+        assert!(matches!(link.kind, EntryKind::Symlink { folder: true, .. }));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn hidden_and_system_files_say_so() {
+        let (_dir, root) = tree("walk-hidden");
+        let file = Path::new(&root).join("keep.tmp");
+        let made = std::process::Command::new("attrib")
+            .args(["+h", "+s", "+r"])
+            .arg(&file)
+            .output();
+        if !made.is_ok_and(|out| out.status.success()) {
+            return;
+        }
+        let walked = walk(std::slice::from_ref(&root), &[]);
+        let entry = walked
+            .sink
+            .entries
+            .iter()
+            .find(|e| e.path.ends_with("/keep.tmp"))
+            .unwrap();
+        assert!(entry.hidden && entry.system && entry.readonly);
+        assert_eq!((entry.mode, entry.uid, entry.gid), (None, None, None));
+        let _ = std::process::Command::new("attrib")
+            .args(["-h", "-s", "-r"])
+            .arg(&file)
+            .output();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn owner_and_mode_come_along() {
+        use std::os::unix::fs::MetadataExt;
+        let (_dir, root) = tree("walk-owner");
+        let walked = walk(std::slice::from_ref(&root), &[]);
+        let meta = fs::metadata(format!("{root}/a.txt")).unwrap();
+        let entry = walked
+            .sink
+            .entries
+            .iter()
+            .find(|e| e.path.ends_with("/a.txt"))
+            .unwrap();
+        assert_eq!((entry.uid, entry.gid), (Some(meta.uid()), Some(meta.gid())));
+        assert_eq!(entry.mode, Some(meta.mode() & 0o7777));
+        assert!(!entry.hidden && !entry.system);
+    }
+
+    #[test]
+    fn a_stop_ends_the_walk() {
+        let (_dir, root) = tree("walk-stop");
+        let excludes = Excludes::new(&[]).unwrap();
+        let mut sink = Collect::default();
+        let shared = Shared::default();
+        let result = Walker::new(&mut sink, &shared, &excludes, 0, &|| true).run(&[root]);
+        assert_eq!(result, Err(Stopped));
+    }
+}

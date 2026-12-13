@@ -21,12 +21,24 @@ pub struct Entry {
     /// Permission bits on Unix, absent on Windows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<u32>,
+    /// Owner and group on Unix, as numbers: names belong to the device, not to the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub uid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gid: Option<u32>,
+    /// These three on Windows only.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub readonly: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub system: bool,
 }
 
+/// Read through [`FlatKind`]: serde would first collect everything below a tag in a form of its
+/// own, which takes twenty times the memory of the JSON, before it looks at a single chunk.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "type", rename_all = "snake_case", try_from = "FlatKind")]
 pub enum EntryKind {
     File {
         size: u64,
@@ -36,7 +48,46 @@ pub enum EntryKind {
     /// Stored as a link, never followed.
     Symlink {
         target: String,
+        /// Windows tells links to folders from links to files.
+        #[serde(skip_serializing_if = "std::ops::Not::not")]
+        folder: bool,
     },
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FlatKind {
+    r#type: KindName,
+    size: Option<u64>,
+    chunks: Option<Vec<ChunkRef>>,
+    target: Option<String>,
+    folder: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum KindName {
+    File,
+    Directory,
+    Symlink,
+}
+
+impl TryFrom<FlatKind> for EntryKind {
+    type Error = &'static str;
+
+    fn try_from(flat: FlatKind) -> Result<Self, Self::Error> {
+        match (flat.r#type, flat.size, flat.chunks, flat.target) {
+            (KindName::File, Some(size), Some(chunks), None) if flat.folder.is_none() => {
+                Ok(Self::File { size, chunks })
+            }
+            (KindName::Directory, None, None, None) if flat.folder.is_none() => Ok(Self::Directory),
+            (KindName::Symlink, None, None, Some(target)) => Ok(Self::Symlink {
+                target,
+                folder: flat.folder.unwrap_or(false),
+            }),
+            _ => Err("the fields do not fit the type of the entry"),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -182,10 +233,62 @@ mod tests {
             kind: EntryKind::File { size, chunks },
             modified_ns: 0,
             mode: None,
+            uid: None,
+            gid: None,
             readonly: false,
+            hidden: false,
+            system: false,
         };
         assert_eq!(entry(6, vec![chunk, chunk]).validate(), Ok(()));
         assert_eq!(entry(0, vec![]).validate(), Ok(()));
         assert_eq!(entry(5, vec![chunk]).validate(), Err(PathError::Size));
+    }
+
+    #[test]
+    fn the_kind_is_flat_json_and_takes_only_its_own_fields() {
+        let id = ChunkId::of(b"abc");
+        for (kind, json) in [
+            (
+                EntryKind::File {
+                    size: 3,
+                    chunks: vec![ChunkRef { id, len: 3 }],
+                },
+                serde_json::json!({ "type": "file", "size": 3, "chunks": [{ "id": id, "len": 3 }] }),
+            ),
+            (
+                EntryKind::Directory,
+                serde_json::json!({ "type": "directory" }),
+            ),
+            (
+                EntryKind::Symlink {
+                    target: "a".into(),
+                    folder: false,
+                },
+                serde_json::json!({ "type": "symlink", "target": "a" }),
+            ),
+            (
+                EntryKind::Symlink {
+                    target: "a".into(),
+                    folder: true,
+                },
+                serde_json::json!({ "type": "symlink", "target": "a", "folder": true }),
+            ),
+        ] {
+            assert_eq!(serde_json::to_value(&kind).unwrap(), json);
+            assert_eq!(serde_json::from_value::<EntryKind>(json).unwrap(), kind);
+        }
+        for broken in [
+            r#"{"type":"directory","size":1}"#,
+            r#"{"type":"file","size":1}"#,
+            r#"{"type":"file","size":1,"chunks":[0]}"#,
+            r#"{"type":"symlink"}"#,
+            r#"{"type":"other"}"#,
+            r#"{"type":"directory","more":1}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<EntryKind>(broken).is_err(),
+                "{broken}"
+            );
+        }
     }
 }

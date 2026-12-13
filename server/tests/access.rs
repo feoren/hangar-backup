@@ -1,212 +1,19 @@
 //! Sign-in and devices over real TLS connections, as a browser and an agent see them.
 
 use std::future::Future;
-use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use hangar_backup_protocol::{Fingerprint, Invite};
+use hangar_backup_protocol::Fingerprint;
 use hangar_backup_server::admin::{SESSION_IDLE_MS, SESSION_LIFE_MS};
-use hangar_backup_server::app::App;
-use hangar_backup_server::config::Config;
 use hangar_backup_server::devices::INVITE_LIFE_MS;
-use hangar_backup_server::serve;
-use hangar_backup_server::store::Store;
-use hangar_backup_server::tls::Identity;
+use hangar_backup_server::serve::MAX_PER_ADDRESS;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::oneshot;
-use tokio::task::JoinHandle;
+use tokio::net::TcpStream;
 
-const PASSWORD: &str = "correct horse battery";
-
-struct Server {
-    app: Arc<App>,
-    address: SocketAddr,
-    tls: bool,
-    fingerprint: Fingerprint,
-    stop: oneshot::Sender<()>,
-    running: JoinHandle<()>,
-}
-
-struct Answer {
-    status: u16,
-    head: String,
-    body: Value,
-}
-
-impl Answer {
-    fn code(&self) -> &str {
-        self.body["code"].as_str().unwrap_or_default()
-    }
-
-    /// The session cookie as the browser sends it back.
-    fn cookie(&self) -> String {
-        let line = self.header("set-cookie").expect("a cookie");
-        line.split(';').next().unwrap().to_owned()
-    }
-
-    fn header(&self, name: &str) -> Option<&str> {
-        self.head.lines().find_map(|line| {
-            let (key, value) = line.split_once(": ")?;
-            key.eq_ignore_ascii_case(name).then_some(value)
-        })
-    }
-}
-
-fn root(test: &str) -> PathBuf {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../tests/.tmp/access")
-        .join(test);
-    let _ = std::fs::remove_dir_all(&root);
-    root
-}
-
-impl Server {
-    async fn start(test: &str) -> Self {
-        Self::start_in(&root(test), true, Duration::from_millis(50)).await
-    }
-
-    async fn start_in(root: &Path, tls: bool, poll_hold: Duration) -> Self {
-        Self::start_with(root, tls, None, poll_hold).await
-    }
-
-    async fn start_with(
-        root: &Path,
-        tls: bool,
-        public_url: Option<&str>,
-        poll_hold: Duration,
-    ) -> Self {
-        let config = Config {
-            address: "127.0.0.1:0".parse().unwrap(),
-            data: root.join("data"),
-            config: root.join("config"),
-            tls,
-            public_url: public_url.map(str::to_owned),
-        };
-        let store = Store::open(&config.data, &config.config).await.unwrap();
-        let identity = Identity::load_or_make(&config.config).unwrap();
-        let fingerprint = identity.fingerprint();
-        let listener = TcpListener::bind(config.address).await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let mut app = App::new(store, &config, tls.then_some(fingerprint))
-            .await
-            .unwrap();
-        app.poll_hold = poll_hold;
-        let app = Arc::new(app);
-        let (stop, stopped) = oneshot::channel::<()>();
-        let server_config = tls.then(|| identity.server_config().unwrap());
-        let running = tokio::spawn({
-            let app = app.clone();
-            async move {
-                serve::serve(app, listener, server_config, async {
-                    let _ = stopped.await;
-                })
-                .await;
-            }
-        });
-        Self {
-            app,
-            address,
-            tls,
-            fingerprint,
-            stop,
-            running,
-        }
-    }
-
-    async fn stop(self) {
-        let _ = self.stop.send(());
-        self.running.await.unwrap();
-        let app = Arc::try_unwrap(self.app).map_err(|_| "still shared");
-        app.unwrap().store.close().await;
-    }
-
-    /// Sends exactly these headers.
-    async fn raw(&self, method: &str, path: &str, headers: &str, body: &str) -> Answer {
-        let request = format!(
-            "{method} {path} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n{headers}\
-             Content-Length: {}\r\n\r\n{body}",
-            self.address,
-            body.len()
-        );
-        let mut stream = TcpStream::connect(self.address).await.unwrap();
-        let mut bytes = Vec::new();
-        if self.tls {
-            let client = hangar_backup_tls::client_config(self.fingerprint).unwrap();
-            let name = "localhost".try_into().unwrap();
-            let mut stream = tokio_rustls::TlsConnector::from(Arc::new(client))
-                .connect(name, stream)
-                .await
-                .unwrap();
-            stream.write_all(request.as_bytes()).await.unwrap();
-            let _ = stream.read_to_end(&mut bytes).await;
-        } else {
-            stream.write_all(request.as_bytes()).await.unwrap();
-            stream.read_to_end(&mut bytes).await.unwrap();
-        }
-        let text = String::from_utf8(bytes).unwrap();
-        let (head, body) = text.split_once("\r\n\r\n").unwrap();
-        Answer {
-            status: head.split(' ').nth(1).unwrap().parse().unwrap(),
-            head: head.to_owned(),
-            body: serde_json::from_str(body).unwrap_or(Value::Null),
-        }
-    }
-
-    /// As the web interface asks.
-    async fn web(&self, method: &str, path: &str, cookie: &str, body: Value) -> Answer {
-        let headers = format!(
-            "x-hangar-backup: 1\r\nCookie: other=1; {cookie}\r\nContent-Type: application/json\r\n"
-        );
-        let path = format!("/api/v1{path}");
-        self.raw(method, &path, &headers, &body.to_string()).await
-    }
-
-    async fn agent(&self, method: &str, path: &str, token: &str, body: Value) -> Answer {
-        let headers = format!(
-            "hangar-backup-protocol: 1\r\nAuthorization: Bearer {token}\r\n\
-             Content-Type: application/json\r\n"
-        );
-        let path = format!("/agent/v1{path}");
-        self.raw(method, &path, &headers, &body.to_string()).await
-    }
-
-    /// Sets the server up and returns the session cookie.
-    async fn set_up(&self) -> String {
-        let code = self.app.admin.setup_code().unwrap();
-        let body = json!({ "setup_code": code.to_lowercase(), "password": PASSWORD });
-        let answer = self.web("POST", "/setup", "", body).await;
-        assert_eq!(answer.status, 204);
-        answer.cookie()
-    }
-
-    async fn log_in(&self, password: &str) -> Answer {
-        self.web("POST", "/login", "", json!({ "password": password }))
-            .await
-    }
-
-    async fn session_state(&self, cookie: &str) -> String {
-        let answer = self.web("GET", "/session", cookie, Value::Null).await;
-        assert_eq!(answer.status, 200);
-        answer.body["state"].as_str().unwrap().to_owned()
-    }
-
-    async fn invite(&self, cookie: &str) -> Invite {
-        let answer = self.web("POST", "/enrollments", cookie, Value::Null).await;
-        assert_eq!(answer.status, 200);
-        answer.body["invite"].as_str().unwrap().parse().unwrap()
-    }
-}
-
-fn enrollment(code: &str) -> Value {
-    json!({
-        "code": code, "name": " Laptop ", "platform": "linux",
-        "os_version": "Debian 13", "agent_version": "0.1.0"
-    })
-}
+mod common;
+use common::*;
 
 #[tokio::test]
 async fn setting_up_signs_in_and_works_once() {
@@ -556,7 +363,7 @@ async fn bad_bodies_are_refused_without_repeating_them() {
     for body in [
         r#"{"password":"geheim""#,
         r#"{"password":"x","geheim":1}"#,
-        &format!(r#"{{"password":"geheim{}"}}"#, "x".repeat(70_000)),
+        &format!(r#"{{"password":"geheim{}"}}"#, "x".repeat(300_000)),
     ] {
         let answer = server.raw("POST", "/api/v1/login", headers, body).await;
         assert_eq!(answer.code(), "bad_request");
@@ -705,4 +512,58 @@ async fn behind_a_proxy_the_clients_address_counts() {
     }
     assert_eq!(guess("1.1.1.1", PASSWORD).await.status, 429);
     assert_eq!(guess("2.2.2.2", PASSWORD).await.status, 204);
+}
+
+#[tokio::test]
+async fn one_address_gets_so_many_connections_and_no_more() {
+    let server = Server::start("crowd").await;
+    let mut open = Vec::new();
+    for _ in 0..MAX_PER_ADDRESS {
+        open.push(TcpStream::connect(server.address).await.unwrap());
+    }
+    // Until the server has accepted them all.
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut one_more = TcpStream::connect(server.address).await.unwrap();
+    let mut byte = [0; 1];
+    let closed = one_more.read(&mut byte);
+    let closed = tokio::time::timeout(Duration::from_secs(5), closed).await;
+    assert!(matches!(closed, Ok(Ok(0) | Err(_))), "still open");
+    open.clear();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(server.session_state("").await, "setup");
+}
+
+#[tokio::test]
+async fn a_client_that_takes_nothing_is_cut_off() {
+    let server = Server::start_fully(&root("stalled"), false, None, Duration::ZERO, |app| {
+        app.write_timeout = Duration::from_millis(500);
+    })
+    .await;
+    let page = server.raw("GET", "/", "", "").await;
+    assert_eq!(page.status, 200);
+    let mut stream = TcpStream::connect(server.address).await.unwrap();
+    let script = std::fs::read_dir(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../web/dist/assets"),
+    )
+    .unwrap()
+    .map(|file| file.unwrap())
+    .max_by_key(|file| file.metadata().unwrap().len())
+    .unwrap();
+    let name = script.file_name().into_string().unwrap();
+    let size = script.metadata().unwrap().len();
+    // Far more than the buffers on the way hold.
+    let count = 64 * 1024 * 1024 / size;
+    let request = format!("GET /assets/{name} HTTP/1.1\r\nHost: x\r\n\r\n");
+    for _ in 0..count {
+        stream.write_all(request.as_bytes()).await.unwrap();
+    }
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let mut received = 0;
+    let mut buffer = vec![0; 1024 * 1024];
+    while let Ok(Ok(read @ 1..)) =
+        tokio::time::timeout(Duration::from_secs(5), stream.read(&mut buffer)).await
+    {
+        received += read as u64;
+    }
+    assert!(received < count * size, "everything arrived after all");
 }

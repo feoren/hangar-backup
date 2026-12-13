@@ -17,6 +17,14 @@ impl fmt::Display for Fingerprint {
     }
 }
 
+impl FromStr for Fingerprint {
+    type Err = InviteError;
+
+    fn from_str(text: &str) -> Result<Self, InviteError> {
+        hex::parse(text).map(Self).ok_or(InviteError::Form)
+    }
+}
+
 impl fmt::Debug for Fingerprint {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Fingerprint({self})")
@@ -110,10 +118,7 @@ impl FromStr for Invite {
         let (address, secret) = text.trim().split_once(PATH).ok_or(InviteError::Form)?;
         validate_address(address)?;
         let (code, fingerprint) = match secret.split_once('.') {
-            Some((code, text)) => (
-                code,
-                Some(Fingerprint(hex::parse(text).ok_or(InviteError::Form)?)),
-            ),
+            Some((code, text)) => (code, Some(text.parse()?)),
             None => (secret, None),
         };
         if code.is_empty() || code.len() > 100 || !code.bytes().all(|c| c.is_ascii_alphanumeric()) {

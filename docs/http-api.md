@@ -23,18 +23,23 @@ needs no token. Another version gets 426, an unknown token 401. A device reaches
 | Route | Body, answer |
 | --- | --- |
 | ✓ `POST /enroll` | `EnrollRequest`, `EnrollResponse`; 403 when the invite is wrong, used or older than an hour |
-| ✓ `GET /poll?revision=&agent_version=` | `PollResponse`, held open for up to 25 s; has no jobs and commands yet |
-| `POST /commands/{id}/result` | `CommandResult` |
-| `POST /runs` | `StartRun`, `StartedRun`; 409 while the job already runs |
-| `POST /chunks/missing` | `ChunkQuery`, `MissingChunks` |
-| `PUT /chunks/{id}?run_id=` | plain chunk bytes; the server checks the id |
-| `POST /runs/{id}/entries` | `EntryPage` |
-| `POST /runs/{id}/progress` | `Progress`, `ProgressResponse` |
-| `POST /runs/{id}/finish` | `FinishRun`; 422 when a chunk or page is missing |
+| ✓ `GET /poll?revision=&agent_version=` | `PollResponse`, held open for up to 25 s; a new poll ends the device's earlier one |
+| ✓ `POST /commands/{id}/result` | `CommandResult`; the first one counts |
+| ✓ `POST /runs` | `StartRun`, `StartedRun`. A run of the job that is still running has died with an earlier agent and fails. Every run is a full one until step 5 |
+| ✓ `POST /chunks/missing` | `ChunkQuery`, `MissingChunks`: what this device never sent or what is gone; a full run also has the known ones read again and asks for damaged ones |
+| ✓ `PUT /chunks/{id}?run_id=` | plain chunk bytes; the server checks the id; 507 when the disk has less than 1 GiB left |
+| ✓ `POST /runs/{id}/entries` | `EntryPage`; 422 when it names a chunk this device has not sent, or with another length |
+| ✓ `POST /runs/{id}/progress` | `Progress`, `ProgressResponse` |
+| ✓ `POST /runs/{id}/finish` | `FinishRun`; 422 when a page is missing; the same end again is fine |
 | `GET /snapshots/{id}/entries?page=` | `EntryPageResponse` |
 | `GET /chunks/{id}?snapshot_id=` | plain chunk bytes, only of a snapshot the device may restore |
 
-A run without progress for 10 minutes counts as failed. A restore to another device gives that
+Requests for another device's run get 409 like those for a run that has ended. Bodies of chunks,
+pages and ends need a `Content-Length`. The server holds 32 of them at a time, 8 per device, and
+works on 4, 2 per device; more wait. They have 10 minutes, every other request has one. Of warnings
+and messages the server keeps 1000 characters, and only the message when the disk is full.
+
+A run without progress for 10 minutes counts as failed, and so does one the server's end cut off. A restore to another device gives that
 device access to the one snapshot for as long as the order is open.
 
 ## Web interface, `/api/v1`
@@ -54,13 +59,13 @@ after its last use and 30 days after signing in.
 | ✓ `GET /devices`, `PATCH /devices/{id}`, `DELETE /devices/{id}` | `Device`; `DeviceName`; with its backups |
 | ✓ `POST /enrollments` | `Enrollment`, valid for one hour; 409 without an https:// address |
 | `GET /devices/{id}/browse?path=` | `BrowseResponse`; 504 when the device does not answer |
-| `GET /jobs`, `POST /devices/{id}/jobs` | `Job`, `JobSettings` |
-| `PUT /jobs/{id}`, `DELETE /jobs/{id}` | `JobSettings`; with its backups |
-| `POST /jobs/{id}/run` | `{ "kind": BackupKind }`, `CommandStatus` |
-| `GET /runs?device_id=&job_id=&before=&limit=` | `Run`, newest first |
-| `GET /runs/{id}`, `POST /runs/{id}/cancel` | `RunDetails` |
+| ✓ `GET /jobs`, `POST /devices/{id}/jobs` | `Job`, `JobSettings` |
+| ✓ `PUT /jobs/{id}`, `DELETE /jobs/{id}` | `JobSettings`; with its backups |
+| ✓ `POST /jobs/{id}/run` | `RunJobRequest`, `CommandStatus`; 409 while the job runs; withdrawn after a day without the device |
+| ✓ `GET /runs?device_id=&job_id=&before=&limit=` | `Run`, newest first |
+| ✓ `GET /runs/{id}`, `POST /runs/{id}/cancel` | `RunDetails`; the device hears of it with its next progress |
 | `GET /snapshots/{id}/entries?path=` | `SnapshotEntry`, one folder |
 | `GET /snapshots/{id}/file?path=` | the file as a download |
 | `POST /snapshots/{id}/restore` | `RestoreRequest`, `CommandStatus` |
 | `DELETE /snapshots/{id}` | 409 while it is being restored |
-| `GET /commands/{id}` | `CommandStatus` |
+| ✓ `GET /commands/{id}` | `CommandStatus` |

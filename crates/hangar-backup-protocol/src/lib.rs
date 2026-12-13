@@ -19,7 +19,7 @@ pub use entry::{
 pub use invite::{validate_address, Fingerprint, Invite, InviteError};
 pub use job::{
     BackupKind, Job, JobError, JobSettings, Retention, RunState, RunStats, Schedule, Trigger,
-    Warning, MAX_WARNINGS,
+    Warning, MAX_MESSAGE_CHARS, MAX_WARNINGS,
 };
 
 /// Raised with every change an older peer cannot read. The agent sends it in the

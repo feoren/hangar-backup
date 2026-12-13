@@ -1,0 +1,417 @@
+//! A whole run against a stand-in for the server: connects over HTTP on this computer, reads a
+//! folder, uploads, finishes. The tree lives in `tests/.tmp/`.
+
+mod support;
+
+use std::fs;
+use std::time::Duration;
+
+use fastcdc::v2020::{Normalization, StreamCDC};
+use hangar_backup_agent::{Access, ServiceError};
+use hangar_backup_protocol::agent::{CommandResult, DeviceToken};
+use hangar_backup_protocol::{
+    compare_paths, EntryKind, RunState, MAX_CHUNK_BYTES, MIN_CHUNK_BYTES, TARGET_CHUNK_BYTES,
+};
+use support::{
+    entries, job, pseudo, restore, run_command, settings, until, Agent, Mock, TempDir, TOKEN,
+};
+
+/// A tree with a large file (several chunks), a copy of it, small files and something to exclude.
+fn tree(dir: &TempDir) {
+    let root = dir.path().join("data");
+    fs::create_dir_all(root.join("docs/deep")).unwrap();
+    fs::create_dir_all(root.join("cache")).unwrap();
+    fs::create_dir_all(root.join("empty")).unwrap();
+    let big = pseudo(5 * 1024 * 1024 + 123, 1);
+    fs::write(root.join("big.bin"), &big).unwrap();
+    fs::write(root.join("docs/big-copy.bin"), &big).unwrap();
+    fs::write(root.join("docs/a.txt"), "hello").unwrap();
+    fs::write(root.join("docs/deep/b.txt"), "world").unwrap();
+    fs::write(root.join("zero"), "").unwrap();
+    fs::write(root.join("cache/x"), "junk").unwrap();
+    fs::write(root.join("scratch.tmp"), "junk").unwrap();
+}
+
+/// A device that is connected, a server with one job and an order to run it; the agent is not
+/// started yet.
+async fn prepare(
+    name: &str,
+    paths: impl FnOnce(&TempDir) -> Vec<String>,
+    excludes: &[&str],
+) -> (TempDir, TempDir, Mock) {
+    let data = TempDir::new(&format!("{name}-data"));
+    tree(&data);
+    let config = TempDir::new(&format!("{name}-config"));
+    let mock = Mock::start().await;
+    {
+        let mut state = mock.state();
+        state.revision = 1;
+        state.jobs = vec![job(3, paths(&data), excludes)];
+        state.commands = vec![run_command(11, 3)];
+    }
+    Access {
+        address: mock.address.clone(),
+        fingerprint: None,
+        device_id: 7,
+        token: DeviceToken(TOKEN.into()),
+    }
+    .save(config.path())
+    .unwrap();
+    (data, config, mock)
+}
+
+async fn setup(
+    name: &str,
+    paths: impl FnOnce(&TempDir) -> Vec<String>,
+    excludes: &[&str],
+) -> (TempDir, TempDir, Mock, Agent) {
+    let (data, config, mock) = prepare(name, paths, excludes).await;
+    let agent = Agent::start(settings(config.path()));
+    (data, config, mock, agent)
+}
+
+fn root(data: &TempDir) -> Vec<String> {
+    vec![data.protocol("data")]
+}
+
+#[tokio::test]
+async fn a_full_run_uploads_everything_and_restores() {
+    let (data, _config, mock, agent) = setup("full", root, &["cache", "*.tmp"]).await;
+    until(&mock, "finish", |s| s.finish.is_some()).await;
+    agent.stop().await.unwrap();
+
+    let state = mock.state();
+    assert!(state.violations.is_empty(), "{:?}", state.violations);
+    let finish = state.finish.as_ref().unwrap();
+    assert_eq!(finish.state, RunState::Succeeded);
+    assert!(finish.warnings.is_empty());
+    assert_eq!(finish.pages as usize, state.pages.len());
+    assert_eq!(state.starts.len(), 1);
+    assert_eq!(state.starts[0].job_id, 3);
+    assert_eq!(state.results, [(11, CommandResult::Done)]);
+
+    let all = entries(&state);
+    let paths: Vec<_> = all.iter().map(|e| e.path.as_str()).collect();
+    let base = data.protocol("data");
+    let expected: Vec<String> = [
+        "",
+        "/big.bin",
+        "/docs",
+        "/docs/a.txt",
+        "/docs/big-copy.bin",
+        "/docs/deep",
+        "/docs/deep/b.txt",
+        "/empty",
+        "/zero",
+    ]
+    .iter()
+    .map(|rest| format!("{base}{rest}"))
+    .collect();
+    assert_eq!(paths, expected);
+    assert!(paths
+        .windows(2)
+        .all(|pair| compare_paths(pair[0], pair[1]).is_lt()));
+
+    // What a restore would write back is what was there.
+    let mut files = 0;
+    for entry in &all {
+        entry.validate().unwrap();
+        if let EntryKind::File { size, .. } = &entry.kind {
+            let original = fs::read(hangar_backup_agent::paths::to_system(&entry.path)).unwrap();
+            assert_eq!(restore(&state, entry), original, "{}", entry.path);
+            assert_eq!(*size, original.len() as u64);
+            files += 1;
+        }
+    }
+    assert_eq!(files, 5);
+    // Cut where the server's seed says, and not where another seed would.
+    let big = fs::read(data.path().join("data/big.bin")).unwrap();
+    let cut = |seed| {
+        StreamCDC::with_level_and_seed(
+            &big[..],
+            MIN_CHUNK_BYTES as usize,
+            TARGET_CHUNK_BYTES as usize,
+            MAX_CHUNK_BYTES as usize,
+            Normalization::Level1,
+            seed,
+        )
+        .map(|chunk| chunk.unwrap().length as u32)
+        .collect::<Vec<_>>()
+    };
+    let sent = all.iter().find(|e| e.path.ends_with("/big.bin")).unwrap();
+    let EntryKind::File { chunks, .. } = &sent.kind else {
+        panic!("not a file");
+    };
+    let lens: Vec<u32> = chunks.iter().map(|chunk| chunk.len).collect();
+    assert_eq!(lens, cut(support::SEED));
+    assert_ne!(lens, cut(0));
+    // The copy of the big file is the same chunks, stored once.
+    let stored: usize = state.chunks.values().map(Vec::len).sum();
+    assert!(stored < 6 * 1024 * 1024 + 100);
+    assert_eq!(finish.stats.files, 5);
+    assert_eq!(finish.stats.folders, 4);
+    assert_eq!(finish.stats.bytes_uploaded as usize, stored);
+    assert_eq!(finish.stats.bytes, 2 * (5 * 1024 * 1024 + 123) + 10);
+}
+
+#[tokio::test]
+async fn an_upload_that_loses_its_connection_is_repeated() {
+    let (_data, _config, mock, agent) = setup("drop", root, &["cache", "*.tmp"]).await;
+    mock.state().drop_next_put = true;
+    until(&mock, "finish", |s| s.finish.is_some()).await;
+    agent.stop().await.unwrap();
+    let state = mock.state();
+    assert_eq!(state.finish.as_ref().unwrap().state, RunState::Succeeded);
+    assert!(state.put_attempts as usize > state.chunks.len());
+}
+
+#[tokio::test]
+async fn server_errors_and_throttling_are_retried() {
+    let (_data, _config, mock, agent) = setup("busy", root, &["cache", "*.tmp"]).await;
+    mock.state().put_error = Some((503, 2));
+    until(&mock, "finish", |s| s.finish.is_some()).await;
+    agent.stop().await.unwrap();
+    {
+        let state = mock.state();
+        assert_eq!(state.finish.as_ref().unwrap().state, RunState::Succeeded);
+        assert!(state.put_attempts as usize >= state.chunks.len() + 2);
+    }
+
+    let (_data, _config, mock, agent) = setup("throttled", root, &["cache", "*.tmp"]).await;
+    mock.state().put_error = Some((429, 3));
+    until(&mock, "finish", |s| s.finish.is_some()).await;
+    agent.stop().await.unwrap();
+    assert_eq!(
+        mock.state().finish.as_ref().unwrap().state,
+        RunState::Succeeded
+    );
+}
+
+#[tokio::test]
+async fn a_full_server_disk_ends_the_run_as_failed() {
+    let (_data, _config, mock, agent) = setup("disk", root, &["cache", "*.tmp"]).await;
+    mock.state().put_error = Some((507, u32::MAX));
+    until(&mock, "finish", |s| s.finish.is_some()).await;
+    agent.stop().await.unwrap();
+    let state = mock.state();
+    let finish = state.finish.as_ref().unwrap();
+    assert_eq!(finish.state, RunState::Failed);
+    assert!(finish.message.as_deref().unwrap().contains("disk is full"));
+    // Not repeated for minutes: one try, then the end.
+    assert!(state.put_attempts <= 8);
+}
+
+#[tokio::test]
+async fn the_admin_can_cancel_a_run() {
+    let (_data, _config, mock, agent) = setup("cancel", root, &["cache", "*.tmp"]).await;
+    {
+        let mut state = mock.state();
+        state.cancel = true;
+        state.missing_delay = Duration::from_millis(400);
+    }
+    until(&mock, "finish", |s| s.finish.is_some()).await;
+    agent.stop().await.unwrap();
+    let state = mock.state();
+    assert_eq!(state.finish.as_ref().unwrap().state, RunState::Cancelled);
+    assert!(!state.progress.is_empty());
+}
+
+#[tokio::test]
+async fn stopping_the_agent_ends_a_running_backup_as_failed() {
+    let (_data, _config, mock, agent) = setup("stop", root, &["cache", "*.tmp"]).await;
+    mock.state().missing_delay = Duration::from_secs(30);
+    until(&mock, "start", |s| !s.starts.is_empty()).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    agent.stop().await.unwrap();
+    let state = mock.state();
+    let finish = state.finish.as_ref().unwrap();
+    assert_eq!(finish.state, RunState::Failed);
+    assert_eq!(finish.message.as_deref(), Some("The agent was stopped."));
+}
+
+#[tokio::test]
+async fn progress_comes_while_chunks_are_uploading() {
+    let (_data, _config, mock, agent) = setup("progress", root, &["cache", "*.tmp"]).await;
+    mock.state().missing_delay = Duration::from_millis(300);
+    until(&mock, "finish", |s| s.finish.is_some()).await;
+    agent.stop().await.unwrap();
+    let state = mock.state();
+    assert!(state.progress.len() >= 3, "{}", state.progress.len());
+    assert!(state.progress.iter().any(|p| p.current_path.is_some()));
+}
+
+#[tokio::test]
+async fn a_run_without_any_readable_path_has_failed() {
+    let (_data, _config, mock, agent) = setup(
+        "nowhere",
+        |data| vec![data.protocol("gone"), data.protocol("also/gone")],
+        &[],
+    )
+    .await;
+    until(&mock, "finish", |s| s.finish.is_some()).await;
+    agent.stop().await.unwrap();
+    let state = mock.state();
+    let finish = state.finish.as_ref().unwrap();
+    assert_eq!(finish.state, RunState::Failed);
+    assert_eq!(finish.stats.files_skipped, 2);
+    assert_eq!(finish.warnings.len(), 2);
+    assert!(finish.message.is_some());
+    assert!(state.pages.is_empty());
+}
+
+#[tokio::test]
+async fn one_missing_path_among_readable_ones_is_a_warning() {
+    let (_data, _config, mock, agent) = setup(
+        "partial",
+        |data| vec![data.protocol("data/docs"), data.protocol("gone")],
+        &[],
+    )
+    .await;
+    until(&mock, "finish", |s| s.finish.is_some()).await;
+    agent.stop().await.unwrap();
+    let state = mock.state();
+    let finish = state.finish.as_ref().unwrap();
+    assert_eq!(finish.state, RunState::Warnings);
+    assert_eq!(finish.warnings.len(), 1);
+    assert!(finish.warnings[0].path.ends_with("/gone"));
+    assert_eq!(finish.stats.files_skipped, 1);
+    assert!(!state.pages.is_empty());
+}
+
+#[tokio::test]
+async fn unknown_jobs_and_unsupported_commands_are_answered() {
+    let (_data, _config, mock, agent) = setup("commands", root, &["cache", "*.tmp"]).await;
+    {
+        use hangar_backup_protocol::agent::{Action, Command};
+        let mut state = mock.state();
+        state.commands = vec![
+            run_command(1, 99),
+            Command {
+                id: 2,
+                action: Action::Browse { path: None },
+            },
+        ];
+    }
+    until(&mock, "results", |s| s.results.len() == 2).await;
+    agent.stop().await.unwrap();
+    let state = mock.state();
+    assert!(state.starts.is_empty());
+    for (_, result) in &state.results {
+        assert!(matches!(result, CommandResult::Failed { .. }));
+    }
+}
+
+#[tokio::test]
+async fn a_removed_device_ends_the_agent_with_an_error() {
+    let config = TempDir::new("removed-config");
+    let mock = Mock::start().await;
+    Access {
+        address: mock.address.clone(),
+        fingerprint: None,
+        device_id: 7,
+        token: DeviceToken("another-token".into()),
+    }
+    .save(config.path())
+    .unwrap();
+    let mut agent = Agent::start(settings(config.path()));
+    let result = agent.ended().await;
+    assert!(matches!(
+        result,
+        Err(ServiceError::Api(hangar_backup_agent::ApiError::Removed))
+    ));
+}
+
+#[tokio::test]
+async fn an_agent_that_is_not_connected_says_so() {
+    let config = TempDir::new("unconnected");
+    let mut agent = Agent::start(settings(config.path()));
+    assert!(matches!(agent.ended().await, Err(ServiceError::Access(_))));
+}
+
+#[tokio::test]
+async fn a_command_that_comes_again_starts_no_second_run_and_polls_are_spaced() {
+    let (_data, _config, mock, agent) = setup("again", root, &["cache", "*.tmp"]).await;
+    mock.state().keep_commands = true;
+    until(&mock, "finish", |s| s.finish.is_some()).await;
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    agent.stop().await.unwrap();
+    let state = mock.state();
+    assert_eq!(state.starts.len(), 1);
+    // The same command on every poll, and still only one poll in the minimal gap.
+    assert!(state.results.len() >= 3, "{}", state.results.len());
+    assert!(state.polls < 150, "{} polls", state.polls);
+}
+
+#[tokio::test]
+async fn a_401_that_is_not_the_servers_token_error_is_no_removal() {
+    let (_data, config, mock) = prepare("proxy", root, &["cache", "*.tmp"]).await;
+    mock.state().poll_proxy_401 = true;
+    let mut agent = Agent::start(settings(config.path()));
+    until(&mock, "polls", |s| s.polls >= 4).await;
+    assert!(mock.state().starts.is_empty());
+    mock.state().poll_proxy_401 = false;
+    until(&mock, "finish", |s| s.finish.is_some()).await;
+    // Still there: it did not end by itself.
+    let ended = tokio::time::timeout(Duration::from_millis(100), agent.ended()).await;
+    assert!(ended.is_err());
+    agent.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_end_the_server_refuses_is_replaced_by_a_failed_one() {
+    let (_data, _config, mock, agent) = setup("refused", root, &["cache", "*.tmp"]).await;
+    mock.state().finish_error = Some((422, 1));
+    until(&mock, "finish", |s| s.finish.is_some()).await;
+    agent.stop().await.unwrap();
+    let state = mock.state();
+    let finish = state.finish.as_ref().unwrap();
+    assert_eq!(finish.state, RunState::Failed);
+    assert!(finish
+        .message
+        .as_deref()
+        .unwrap()
+        .contains("did not accept"));
+    assert_eq!(state.finish_attempts, 2);
+}
+
+#[tokio::test]
+async fn stopping_the_agent_cuts_short_an_end_that_waits_for_the_server() {
+    let (_data, config, mock) = prepare("slowend", root, &["cache", "*.tmp"]).await;
+    let mut settings = settings(config.path());
+    settings.timing.request_limit = Duration::from_secs(120);
+    mock.state().finish_error = Some((503, u32::MAX));
+    let agent = Agent::start(settings);
+    until(&mock, "first end", |s| s.finish_attempts >= 2).await;
+    let started = std::time::Instant::now();
+    agent.stop().await.unwrap();
+    assert!(
+        started.elapsed() < Duration::from_secs(12),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn two_agents_with_the_same_folder_do_not_run_together() {
+    let (_data, config, mock) = prepare("lock", root, &["cache", "*.tmp"]).await;
+    let first = Agent::start(settings(config.path()));
+    until(&mock, "first agent", |s| s.polls >= 1).await;
+    let mut second = Agent::start(settings(config.path()));
+    assert!(matches!(second.ended().await, Err(ServiceError::Running)));
+    first.stop().await.unwrap();
+    // The lock goes with the agent.
+    let third = Agent::start(settings(config.path()));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    third.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn an_excluded_only_path_has_failed() {
+    let (_data, _config, mock, agent) = setup("allexcluded", root, &["data"]).await;
+    until(&mock, "finish", |s| s.finish.is_some()).await;
+    agent.stop().await.unwrap();
+    let state = mock.state();
+    let finish = state.finish.as_ref().unwrap();
+    assert_eq!(finish.state, RunState::Failed);
+    assert_eq!(finish.warnings.len(), 1);
+}

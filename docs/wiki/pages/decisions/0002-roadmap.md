@@ -27,30 +27,38 @@ Thin slices, in this order:
 2. **Sign-in and devices:** setup code, password, session, invites, device tokens, own certificate.
    **Done 2026-12-13** on the server; the web interface sets up, signs in and out. Invites, devices
    and the recovery key follow there with step 6, the agent's side with step 3.
-3. **First backup:** agent connects, full backup of one folder, finish check on the server. The
-   store's reviews left for this step:
-   - A damaged chunk counts as there, so the agent never sends it again: a full run has to read
-     chunks instead of only looking for them, and the finish check compares their length too.
-   - A limit for uploads at the same time and for pages in memory (a page near its limit takes up to
-     730 MiB, the container has 1 GiB), and a reserve of free disk space, because SQLite may not
-     open on a full disk.
-   - A device learns only about chunks of its own backups, and may name only those.
-   - The poll checks the token only when it begins: ask again before commands go out. And limit the
-     open polls per device, or one device takes every connection.
-   - A run without progress for 10 minutes fails, also one whose start nobody waited for.
+3. **First backup:** agent connects, full backup of one folder, finish check on the server.
+   **Done 2026-12-13.** Jobs are made through the HTTP API until step 6. Measured is nothing yet:
+   a full run makes the server read everything it names, and every chunk is flushed on its own.
 4. **First restore:** to a folder and to the original place; single file as a download in the
-   browser. From here on every change is tested with a restore.
-5. **Incremental and differential**, warnings for unreadable files, resume after a broken line.
+   browser. From here on every change is tested with a restore. The reviews of step 3 ask for:
+   - A file list is untrusted: check order, duplicates and that entries lie below the job's paths
+     when a page arrives. Create links last and open targets without following links, or a link
+     `/a` and a file `/a/x` write somewhere else.
+   - Check paths again for the target platform: `validate_path` allows `\` and `:` in `/…` and
+     `//server/…`, which climb or name streams on Windows. Also reserved names, a dot or space at the
+     end, and names that differ only in case.
+   - Rules for setuid bits, link targets, and junctions against symlinks.
+   - Commands and their results name files: encrypt them like reports, or keep them in memory.
+5. **Incremental and differential**, warnings for unreadable files, resume after a broken line. A
+   baseline must not take over a file that had only vanished.
 6. **Web interface:** overview, devices, jobs with folder picker and schedule, history, browsing and
    restoring snapshots, storage, settings; 12 languages.
    The sign-in's reviews left for this step: an invite for `localhost` works on no other computer,
    so the interface has to warn; the focus goes to the heading after signing in.
 7. **Schedule and retention** with the sweep. First the manifests of [[0001-foundation]]: without
-   them the sweep deletes snapshots an older database does not know.
-8. **Services:** Windows service, systemd, launchd; installation in one step on each platform.
+   them the sweep deletes snapshots an older database does not know. An empty or incomplete snapshot
+   must not push good ones out, and a run that ignores its cancel must not block the sweep for good.
+8. **Services:** Windows service, systemd, launchd; installation in one step on each platform. With
+   system rights: walk folders by handle (`openat`), protect the access file with an access list on
+   Windows and check its owner, start helper programs by their full path.
 9. **Windows shadow copies.**
-10. **Release:** an attempt limit that cannot keep the admin out (behind Docker Desktop all clients
-    share one address; a cookie for known browsers with a count of its own), security review, self-hosting guide, measurements, signed packages.
+10. **Release:** one slow client must not hold the only place for large pages; an attempt limit
+    that cannot keep the admin out (behind Docker Desktop all clients share one address; a cookie
+    for known browsers with a count of its own); a backup of a USB stick (vfat) and of sshfs under
+    Linux, whose files may have no lasting numbers, so a run could take them for lost; a file
+    replaced between looking and opening should be looked at once more; security review,
+    self-hosting guide, measurements, signed packages.
 
 ## Consequences
 Server, agent and web can be worked on in parallel once the wire types are fixed for a slice. A

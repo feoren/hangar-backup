@@ -3,17 +3,18 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use axum::extract::{Extension, Path, Request, State};
+use axum::extract::rejection::{PathRejection, QueryRejection};
+use axum::extract::{Extension, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{from_fn, from_fn_with_state, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post};
+use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use hangar_backup_protocol::admin::{
-    Device, DeviceName, Enrollment, PasswordChange, PasswordRequest, RecoveryKey, SessionInfo,
-    SessionState, SetupRequest,
+    CommandStatus, Device, DeviceName, Enrollment, PasswordChange, PasswordRequest, RecoveryKey,
+    Run, RunDetails, RunJobRequest, SessionInfo, SessionState, SetupRequest,
 };
-use hangar_backup_protocol::{validate_address, Invite, PROTOCOL_VERSION};
+use hangar_backup_protocol::{validate_address, Invite, Job, JobSettings, PROTOCOL_VERSION};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -22,6 +23,7 @@ use super::{Body, Client};
 use crate::admin::{AdminError, Session, SESSION_LIFE_MS};
 use crate::app::App;
 use crate::clock::now_ms;
+use crate::jobs::RunFilter;
 use crate::VERSION;
 
 /// Another website cannot send this header without the server's consent, which it never gives.
@@ -43,6 +45,14 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/devices", get(devices))
         .route("/devices/{id}", patch(rename_device).delete(remove_device))
         .route("/enrollments", post(invite))
+        .route("/jobs", get(jobs))
+        .route("/devices/{id}/jobs", post(create_job))
+        .route("/jobs/{id}", put(change_job).delete(remove_job))
+        .route("/jobs/{id}/run", post(run_job))
+        .route("/runs", get(runs))
+        .route("/runs/{id}", get(run))
+        .route("/runs/{id}/cancel", post(cancel_run))
+        .route("/commands/{id}", get(command))
         .route_layer(from_fn_with_state(app.clone(), require_session));
     Router::new()
         .route("/health", get(health))
@@ -210,7 +220,7 @@ async fn devices(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<Device>>> {
 
 async fn rename_device(
     State(app): State<Arc<App>>,
-    path: Result<Path<i64>, axum::extract::rejection::PathRejection>,
+    path: Result<Path<i64>, PathRejection>,
     Body(request): Body<DeviceName>,
 ) -> ApiResult<StatusCode> {
     app.devices.rename(path?.0, &request.name).await?;
@@ -219,9 +229,12 @@ async fn rename_device(
 
 async fn remove_device(
     State(app): State<Arc<App>>,
-    path: Result<Path<i64>, axum::extract::rejection::PathRejection>,
+    path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<StatusCode> {
-    app.devices.remove(path?.0).await?;
+    let device = path?.0;
+    app.devices.remove(device).await?;
+    app.forget_device(device);
+    app.changes.send_replace(());
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -257,4 +270,105 @@ fn address(app: &App, headers: &HeaderMap) -> ApiResult<String> {
         )
     })?;
     Ok(address)
+}
+
+async fn jobs(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<Job>>> {
+    Ok(Json(app.jobs.list().await?))
+}
+
+async fn create_job(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    Body(settings): Body<JobSettings>,
+) -> ApiResult<Json<Job>> {
+    let job = app.jobs.create(path?.0, settings).await?;
+    app.changes.send_replace(());
+    Ok(Json(job))
+}
+
+async fn change_job(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    Body(settings): Body<JobSettings>,
+) -> ApiResult<StatusCode> {
+    app.jobs.change(path?.0, &settings).await?;
+    app.changes.send_replace(());
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_job(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+) -> ApiResult<StatusCode> {
+    app.jobs.remove(path?.0).await?;
+    app.changes.send_replace(());
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn run_job(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    Body(request): Body<RunJobRequest>,
+) -> ApiResult<Json<CommandStatus>> {
+    let status = app.jobs.order_run(path?.0, request.kind, now_ms()).await?;
+    app.changes.send_replace(());
+    Ok(Json(status))
+}
+
+async fn command(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+) -> ApiResult<Json<CommandStatus>> {
+    Ok(Json(app.jobs.command(path?.0).await?))
+}
+
+#[derive(Deserialize)]
+struct RunsQuery {
+    device_id: Option<i64>,
+    job_id: Option<i64>,
+    before: Option<i64>,
+    limit: Option<u32>,
+}
+
+async fn runs(
+    State(app): State<Arc<App>>,
+    query: Result<Query<RunsQuery>, QueryRejection>,
+) -> ApiResult<Json<Vec<Run>>> {
+    let Query(query) = query?;
+    let mut runs = app
+        .jobs
+        .runs(RunFilter {
+            device: query.device_id,
+            job: query.job_id,
+            before: query.before,
+            limit: query.limit,
+        })
+        .await?;
+    for run in &mut runs {
+        run.current_path = app.path(run);
+    }
+    Ok(Json(runs))
+}
+
+async fn run(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+) -> ApiResult<Json<RunDetails>> {
+    let mut run = app.jobs.run(path?.0).await?;
+    let report = app.store.report(run.id).await?;
+    run.current_path = app.path(&run);
+    run.message = report.message;
+    Ok(Json(RunDetails {
+        run,
+        warnings: report.warnings,
+    }))
+}
+
+/// The device learns it with its next sign of life.
+async fn cancel_run(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+) -> ApiResult<StatusCode> {
+    app.store.cancel_run(path?.0).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

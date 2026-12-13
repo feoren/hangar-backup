@@ -32,12 +32,13 @@ hardware and is open source under the MIT license.
 <a id="status"></a>
 
 > [!WARNING]
-> **Hangar Backup has just been started and cannot back up anything yet.** You can set the server
-> up and sign in, the agent only names its version. Do not rely on it for your data.
+> **Hangar Backup has just been started. It can back up, but not restore yet.** Full backups run
+> when you order them through the HTTP API; the web interface only sets the server up and signs you
+> in. Do not rely on it for your data.
 
 ## Planned features
 
-None of this works yet. It is the goal for version 0.1.0; the
+Most of this does not work yet. It is the goal for version 0.1.0; the
 [order of work](docs/wiki/pages/decisions/0002-roadmap.md) is in the wiki.
 
 ### Backing up
@@ -119,7 +120,7 @@ docker compose up -d
 
 ## Security and privacy
 
-This is what the design promises; so far only the sign-in and the encrypted store are built.
+This is what the design promises; restoring is not built yet.
 
 - **Encrypted on the way and on the disk.** A stolen backup disk is useless without the key, which
   lives in a volume of its own.
@@ -134,7 +135,7 @@ Please report security issues privately as described in [SECURITY.md](SECURITY.m
 ## FAQ
 
 **Can I use it already?**
-No. You can start the server and sign in, nothing more. Please use another backup
+No. It can back up, but not restore yet. Please use another backup
 program until the first release.
 
 **What is the difference to Hangar Drive?**
@@ -153,6 +154,18 @@ cd web && pnpm install && pnpm build && cd ..
 cargo run -p hangar-backup-server     # https://localhost:8080
 cargo run -p hangar-backup-agent -- --version
 ```
+
+The agent connects with an invite (`POST /api/v1/enrollments`, see [HTTP API](docs/http-api.md)) and
+then waits for orders:
+
+```sh
+hangar-backup-agent connect "https://your-server:8480/invite#..."
+hangar-backup-agent run
+```
+
+It keeps its access in your user folder; `HANGAR_BACKUP_AGENT_DIR` names another one. It backs up
+what your user may read. Pipes, sockets and devices are left out, on Linux also `/proc`, `/sys`,
+`/dev` and `/run`.
 
 Without other settings the server keeps its data in `data/` and its key in `config/` of the current
 folder; `HANGAR_BACKUP_DATA` and `HANGAR_BACKUP_CONFIG` name others.

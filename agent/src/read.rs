@@ -1,0 +1,546 @@
+//! Reading one file into chunks.
+
+use std::fs::{File, Metadata, OpenOptions};
+use std::io::{self, Read as _};
+use std::path::Path;
+use std::time::UNIX_EPOCH;
+
+use fastcdc::v2020::{Normalization, StreamCDC};
+use hangar_backup_protocol::agent::MAX_FILE_CHUNKS;
+use hangar_backup_protocol::{
+    ChunkId, ChunkRef, MAX_CHUNK_BYTES, MIN_CHUNK_BYTES, TARGET_CHUNK_BYTES,
+};
+
+use crate::walk::Stopped;
+
+/// Reads again when the file changed while it was read, this often before the last read stays.
+const ATTEMPTS: u32 = 3;
+
+/// Device and inode: what tells a file or folder from another one of the same name. Windows has
+/// no such pair without `unsafe`, so there it is `None`.
+pub type FileId = (u64, u64);
+
+pub fn file_id(meta: &Metadata) -> Option<FileId> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some((meta.dev(), meta.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        None
+    }
+}
+
+/// What the entry says about owner and permissions.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Attrs {
+    pub mode: Option<u32>,
+    pub uid: Option<u32>,
+    pub gid: Option<u32>,
+    pub readonly: bool,
+    pub hidden: bool,
+    pub system: bool,
+}
+
+impl Attrs {
+    pub fn of(meta: &Metadata) -> Self {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            Self {
+                mode: Some(meta.permissions().mode() & 0o7777),
+                uid: Some(meta.uid()),
+                gid: Some(meta.gid()),
+                ..Self::default()
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            let attributes = meta.file_attributes();
+            Self {
+                readonly: attributes & 0x1 != 0,
+                hidden: attributes & 0x2 != 0,
+                system: attributes & 0x4 != 0,
+                ..Self::default()
+            }
+        }
+    }
+}
+
+/// Windows tells a link to a folder (also a junction) from one to a file by an attribute of the
+/// link itself.
+pub fn is_folder_link(meta: &Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        meta.file_attributes() & 0x10 != 0
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
+pub struct FileRead {
+    /// The sum of the chunks.
+    pub size: u64,
+    pub chunks: Vec<ChunkRef>,
+    /// Taken when the file was opened: a change after that shows in the next run.
+    pub modified_ns: i64,
+    pub attrs: Attrs,
+    /// Size or time still changed after the last attempt.
+    pub changed: bool,
+}
+
+pub enum Outcome {
+    Read(FileRead),
+    /// Not there when it was opened; whether that is a deletion or a lost drive is for the
+    /// caller to tell.
+    Gone,
+    TooManyChunks,
+    /// A short English reason.
+    Failed(String),
+}
+
+/// Cuts `path` with the server's seed. `emit` gets each chunk with its id, in file order;
+/// `on_read` every chunk's length as soon as it is read. `expected` is what the walk saw at the
+/// path: another file there now was swapped in.
+pub fn read_file(
+    path: &Path,
+    expected: Option<FileId>,
+    seed: u64,
+    emit: &mut dyn FnMut(ChunkId, Vec<u8>) -> Result<(), Stopped>,
+    on_read: &dyn Fn(u64),
+    halted: &dyn Fn() -> bool,
+) -> Result<Outcome, Stopped> {
+    let mut attempt = 1;
+    loop {
+        let read = match attempt_once(path, expected, seed, emit, on_read, halted) {
+            Ok(read) => read,
+            Err(Failure::Stopped) => return Err(Stopped),
+            Err(Failure::Gone) if attempt == 1 => return Ok(Outcome::Gone),
+            Err(Failure::Gone) => {
+                return Ok(Outcome::Failed("Disappeared while being read.".into()))
+            }
+            Err(Failure::TooMany) => return Ok(Outcome::TooManyChunks),
+            Err(Failure::NotRegular) => {
+                return Ok(Outcome::Failed("Is no regular file any more.".into()))
+            }
+            Err(Failure::Swapped) => {
+                return Ok(Outcome::Failed(
+                    "Replaced by something else while it was opened.".into(),
+                ))
+            }
+            Err(Failure::Io(error)) => {
+                return Ok(Outcome::Failed(describe("Cannot be read", &error)))
+            }
+        };
+        if !read.changed || attempt == ATTEMPTS {
+            return Ok(Outcome::Read(read));
+        }
+        attempt += 1;
+    }
+}
+
+enum Failure {
+    Stopped,
+    Gone,
+    TooMany,
+    NotRegular,
+    Swapped,
+    Io(io::Error),
+}
+
+impl From<io::Error> for Failure {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+impl From<Stopped> for Failure {
+    fn from(_: Stopped) -> Self {
+        Self::Stopped
+    }
+}
+
+/// Never follows a link and never waits for a pipe: whoever swaps the path after the walk looked
+/// at it gets a warning, not a hang or a file from elsewhere.
+fn open(path: &Path) -> Result<File, Failure> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    match options.open(path) {
+        Ok(file) => Ok(file),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Err(Failure::Gone),
+        #[cfg(unix)]
+        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => Err(Failure::Swapped),
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn attempt_once(
+    path: &Path,
+    expected: Option<FileId>,
+    seed: u64,
+    emit: &mut dyn FnMut(ChunkId, Vec<u8>) -> Result<(), Stopped>,
+    on_read: &dyn Fn(u64),
+    halted: &dyn Fn() -> bool,
+) -> Result<FileRead, Failure> {
+    let file = open(path)?;
+    let before = file.metadata()?;
+    if !before.is_file() {
+        return Err(Failure::NotRegular);
+    }
+    if expected.is_some() && file_id(&before) != expected {
+        return Err(Failure::Swapped);
+    }
+    // Windows would follow a link swapped in; a file opened through one looks regular, so the
+    // path is looked at again, as the link it would be.
+    #[cfg(windows)]
+    if !std::fs::symlink_metadata(path)
+        .is_ok_and(|meta| meta.is_file() && !meta.file_type().is_symlink())
+    {
+        return Err(Failure::Swapped);
+    }
+    let size = before.len();
+    let stream = StreamCDC::with_level_and_seed(
+        (&file).take(size),
+        MIN_CHUNK_BYTES as usize,
+        TARGET_CHUNK_BYTES as usize,
+        MAX_CHUNK_BYTES as usize,
+        Normalization::Level1,
+        seed,
+    );
+    let mut chunks = Vec::new();
+    let mut total = 0u64;
+    for chunk in stream {
+        if halted() {
+            return Err(Failure::Stopped);
+        }
+        let chunk = chunk.map_err(io::Error::from)?;
+        if chunks.len() >= MAX_FILE_CHUNKS {
+            return Err(Failure::TooMany);
+        }
+        let len = u32::try_from(chunk.length).map_err(|_| io::Error::other("chunk too long"))?;
+        let id = ChunkId::of(&chunk.data);
+        emit(id, chunk.data)?;
+        on_read(u64::from(len));
+        chunks.push(ChunkRef { id, len });
+        total += u64::from(len);
+    }
+    let after = file.metadata()?;
+    let changed =
+        total != size || after.len() != size || after.modified().ok() != before.modified().ok();
+    Ok(FileRead {
+        size: total,
+        chunks,
+        modified_ns: modified_ns(&before),
+        attrs: Attrs::of(&before),
+        changed,
+    })
+}
+
+pub fn modified_ns(meta: &Metadata) -> i64 {
+    match meta
+        .modified()
+        .unwrap_or(UNIX_EPOCH)
+        .duration_since(UNIX_EPOCH)
+    {
+        Ok(after) => i64::try_from(after.as_nanos()).unwrap_or(i64::MAX),
+        Err(before) => -i64::try_from(before.duration().as_nanos()).unwrap_or(i64::MAX),
+    }
+}
+
+/// A short English reason for a warning. Never the operating system's own text, which is in the
+/// system's language and may carry the path.
+pub fn describe(what: &str, error: &io::Error) -> String {
+    let reason = match error.kind() {
+        io::ErrorKind::PermissionDenied => "access denied",
+        io::ErrorKind::NotFound => "not found",
+        _ if cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33)) => {
+            "in use by another program"
+        }
+        _ => "read error",
+    };
+    format!("{what}: {reason}.")
+}
+
+/// Windows marks files that only a cloud service holds; reading one would download it.
+#[cfg(any(windows, test))]
+pub fn cloud_only(attributes: u32) -> bool {
+    const OFFLINE: u32 = 0x1000;
+    const RECALL_ON_OPEN: u32 = 0x4_0000;
+    const RECALL_ON_DATA_ACCESS: u32 = 0x40_0000;
+    attributes & (OFFLINE | RECALL_ON_OPEN | RECALL_ON_DATA_ACCESS) != 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testutil::TempDir;
+
+    fn pseudo(len: usize, seed: u64) -> Vec<u8> {
+        let mut state = seed;
+        (0..len)
+            .map(|_| {
+                state = state
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                (state >> 33) as u8
+            })
+            .collect()
+    }
+
+    fn cut(path: &Path, seed: u64) -> Vec<ChunkRef> {
+        let outcome = read_file(path, None, seed, &mut |_, _| Ok(()), &|_| (), &|| false)
+            .ok()
+            .unwrap();
+        match outcome {
+            Outcome::Read(read) => read.chunks,
+            _ => panic!("unreadable"),
+        }
+    }
+
+    #[test]
+    fn the_same_input_is_cut_the_same_and_another_seed_cuts_elsewhere() {
+        let dir = TempDir::new("read-cut");
+        let file = dir.path().join("a.bin");
+        std::fs::write(&file, pseudo(6 * 1024 * 1024, 1)).unwrap();
+        let first = cut(&file, 7);
+        assert_eq!(first, cut(&file, 7));
+        assert!(first.len() >= 2);
+        let lens = |chunks: &[ChunkRef]| chunks.iter().map(|c| c.len).collect::<Vec<_>>();
+        assert_ne!(lens(&first), lens(&cut(&file, 8)));
+        assert!(first
+            .iter()
+            .all(|c| (MIN_CHUNK_BYTES..=MAX_CHUNK_BYTES).contains(&c.len)
+                || c == first.last().unwrap()));
+        assert_eq!(
+            first.iter().map(|c| u64::from(c.len)).sum::<u64>(),
+            6 * 1024 * 1024
+        );
+    }
+
+    #[test]
+    fn an_insertion_at_the_start_leaves_later_chunks_alone() {
+        let dir = TempDir::new("read-insert");
+        let body = pseudo(12 * 1024 * 1024, 2);
+        let plain = dir.path().join("plain");
+        let shifted = dir.path().join("shifted");
+        std::fs::write(&plain, &body).unwrap();
+        let mut moved = b"inserted at the start".to_vec();
+        moved.extend_from_slice(&body);
+        std::fs::write(&shifted, moved).unwrap();
+        let a = cut(&plain, 3);
+        let b = cut(&shifted, 3);
+        let shared = a
+            .iter()
+            .filter(|chunk| b.iter().any(|other| other.id == chunk.id))
+            .count();
+        assert!(shared + 3 >= a.len(), "{shared} of {}", a.len());
+        assert!(a.len() >= 4);
+    }
+
+    #[test]
+    fn an_empty_file_has_no_chunks() {
+        let dir = TempDir::new("read-empty");
+        let file = dir.path().join("e");
+        std::fs::write(&file, b"").unwrap();
+        assert!(cut(&file, 0).is_empty());
+    }
+
+    #[test]
+    fn a_missing_file_is_gone() {
+        let dir = TempDir::new("read-gone");
+        let outcome = read_file(
+            &dir.path().join("none"),
+            None,
+            0,
+            &mut |_, _| Ok(()),
+            &|_| (),
+            &|| false,
+        );
+        assert!(matches!(outcome, Ok(Outcome::Gone)));
+    }
+
+    #[test]
+    fn a_file_that_keeps_changing_is_kept_as_last_read() {
+        let dir = TempDir::new("read-change");
+        let file = dir.path().join("c");
+        std::fs::write(&file, pseudo(300_000, 4)).unwrap();
+        let mut calls = 0;
+        let path = file.clone();
+        // Appends while the file is read: the size no longer matches after each attempt.
+        let mut emit = |_: ChunkId, _: Vec<u8>| {
+            calls += 1;
+            let mut handle = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .unwrap();
+            std::io::Write::write_all(&mut handle, b"more").unwrap();
+            Ok(())
+        };
+        let Ok(Outcome::Read(read)) = read_file(&file, None, 0, &mut emit, &|_| (), &|| false)
+        else {
+            panic!("not read");
+        };
+        assert!(read.changed);
+        assert_eq!(calls, ATTEMPTS);
+        assert_eq!(
+            read.size,
+            read.chunks.iter().map(|c| u64::from(c.len)).sum::<u64>()
+        );
+    }
+
+    #[test]
+    fn a_file_that_settles_is_read_again() {
+        let dir = TempDir::new("read-settle");
+        let file = dir.path().join("s");
+        std::fs::write(&file, pseudo(300_000, 5)).unwrap();
+        let path = file.clone();
+        let mut first = true;
+        let mut emit = |_: ChunkId, _: Vec<u8>| {
+            if std::mem::take(&mut first) {
+                std::fs::write(&path, pseudo(310_000, 6)).unwrap();
+            }
+            Ok(())
+        };
+        let Ok(Outcome::Read(read)) = read_file(&file, None, 0, &mut emit, &|_| (), &|| false)
+        else {
+            panic!("not read");
+        };
+        assert!(!read.changed);
+        assert_eq!(read.size, 310_000);
+    }
+
+    #[test]
+    fn stopping_ends_the_read() {
+        let dir = TempDir::new("read-stop");
+        let file = dir.path().join("a");
+        std::fs::write(&file, pseudo(1_000_000, 8)).unwrap();
+        assert!(read_file(&file, None, 0, &mut |_, _| Ok(()), &|_| (), &|| true).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_unreadable_file_is_a_failure_with_a_reason() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = TempDir::new("read-denied");
+        let file = dir.path().join("secret");
+        std::fs::write(&file, b"x").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        if File::open(&file).is_ok() {
+            return; // running as root
+        }
+        let Ok(Outcome::Failed(message)) =
+            read_file(&file, None, 0, &mut |_, _| Ok(()), &|_| (), &|| false)
+        else {
+            panic!("expected a failure");
+        };
+        assert_eq!(message, "Cannot be read: access denied.");
+    }
+
+    #[test]
+    fn cloud_placeholders_are_recognised() {
+        assert!(cloud_only(0x40_0000));
+        assert!(cloud_only(0x4_0000 | 0x20));
+        assert!(cloud_only(0x1000));
+        assert!(!cloud_only(0x20 | 0x400));
+    }
+
+    #[cfg(unix)]
+    fn with_timeout<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
+        let (sender, receiver) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let _ = sender.send(work());
+        });
+        receiver
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("the read hangs")
+    }
+
+    #[cfg(unix)]
+    fn failed(path: std::path::PathBuf, expected: Option<FileId>) -> String {
+        with_timeout(move || {
+            match read_file(&path, expected, 0, &mut |_, _| Ok(()), &|_| (), &|| false) {
+                Ok(Outcome::Failed(message)) => message,
+                _ => "not a failure".to_owned(),
+            }
+        })
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_in_place_of_a_file_does_not_block() {
+        let dir = TempDir::new("read-pipe");
+        let fifo = dir.path().join("p");
+        if !std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .is_ok_and(|s| s.success())
+        {
+            return;
+        }
+        assert_eq!(failed(fifo, None), "Is no regular file any more.");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_place_of_a_file_is_not_followed() {
+        let dir = TempDir::new("read-link");
+        let target = dir.path().join("target");
+        std::fs::write(&target, b"secret").unwrap();
+        let link = dir.path().join("l");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert_eq!(
+            failed(link, None),
+            "Replaced by something else while it was opened."
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn another_file_at_the_path_is_a_warning() {
+        let dir = TempDir::new("read-swap");
+        let file = dir.path().join("f");
+        std::fs::write(&file, b"one").unwrap();
+        let seen = file_id(&std::fs::symlink_metadata(&file).unwrap());
+        assert!(seen.is_some());
+        let other = dir.path().join("g");
+        std::fs::write(&other, b"two").unwrap();
+        std::fs::rename(&other, &file).unwrap();
+        assert_eq!(
+            failed(file.clone(), seen),
+            "Replaced by something else while it was opened."
+        );
+        let now = file_id(&std::fs::symlink_metadata(&file).unwrap());
+        let ok = read_file(&file, now, 0, &mut |_, _| Ok(()), &|_| (), &|| false);
+        assert!(matches!(ok, Ok(Outcome::Read(_))));
+    }
+
+    #[test]
+    fn bytes_are_counted_as_they_are_read() {
+        let dir = TempDir::new("read-count");
+        let file = dir.path().join("a");
+        std::fs::write(&file, pseudo(3_000_000, 9)).unwrap();
+        let seen = std::cell::Cell::new(0u64);
+        let outcome = read_file(
+            &file,
+            None,
+            0,
+            &mut |_, _| Ok(()),
+            &|n| seen.set(seen.get() + n),
+            &|| false,
+        );
+        assert!(matches!(outcome, Ok(Outcome::Read(_))));
+        assert_eq!(seen.get(), 3_000_000);
+    }
+}

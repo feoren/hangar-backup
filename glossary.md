@@ -17,6 +17,8 @@ One English term per German domain term. Code, comments and documentation use th
 | Vollbackup | full backup | `BackupKind::Full` |
 | Inkrementelles Backup | incremental backup | changes since the last successful backup |
 | Differenzielles Backup | differential backup | changes since the last successful full backup |
+| Befehl | command | what the server asks a device to do, such as a run |
+| Bericht | report | warnings and message at the end of a run, encrypted |
 | Vergleichsstand | baseline | the snapshot a run compares with |
 | Block | chunk | piece of a file's content, stored once |
 | Dateiliste | file list | all entries of a snapshot, stored in pages |

@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 
 use hangar_backup_protocol::EntryKind;
 
-use super::{blocking, ObjectError, Removed, Store, StoreError};
+use super::{blocking, Removed, Store, StoreError};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Swept {
@@ -47,32 +47,43 @@ impl Store {
                 }
             }
         }
+        for report in self.db.reports_in_use().await? {
+            pages_in_use.insert(report.short());
+        }
         let (chunks, pages) = (self.chunks.clone(), self.pages.clone());
         let waiting = self.waiting_runs.clone();
         let locks = self.locks.clone();
-        blocking(move || {
+        let (sweep, gone, held) = blocking(move || {
             // Moved in: were this request dropped, the deleting would go on, and no run may start
             // before it ended, not even in another server.
-            let (_gate, _locks) = (gate, locks);
+            let held = (gate, locks);
             let stop = || waiting.load(Ordering::SeqCst) > 0;
             let mut swept = Swept::default();
-            let complete;
-            (swept.chunks, complete) =
-                chunks.remove_unless(|name| chunks_in_use.contains(&name.short()), stop)?;
-            if !complete {
-                return Ok(Sweep::Interrupted(swept));
+            let mut gone = Vec::new();
+            let mut complete;
+            (swept.chunks, complete) = chunks.remove_unless(
+                |name| chunks_in_use.contains(&name.short()),
+                stop,
+                |name| gone.push(name.short()),
+            )?;
+            if complete {
+                (swept.pages, complete) = pages.remove_unless(
+                    |name| pages_in_use.contains(&name.short()),
+                    stop,
+                    |_| {},
+                )?;
             }
-            let complete;
-            (swept.pages, complete) =
-                pages.remove_unless(|name| pages_in_use.contains(&name.short()), stop)?;
-            Ok::<_, ObjectError>(if complete {
-                Sweep::Done(swept)
-            } else {
-                Sweep::Interrupted(swept)
-            })
-            .map_err(StoreError::from)
+            let sweep = match complete {
+                true => Sweep::Done(swept),
+                false => Sweep::Interrupted(swept),
+            };
+            Ok((sweep, gone, held))
         })
-        .await
+        .await?;
+        // Still held: a run that starts now would send chunks this is about to forget.
+        self.db.forget_chunks(&gone).await?;
+        drop(held);
+        Ok(sweep)
     }
 }
 
@@ -81,9 +92,11 @@ mod tests {
     use std::path::{Path, PathBuf};
     use std::time::Duration;
 
-    use hangar_backup_protocol::{ChunkId, RunState};
+    use hangar_backup_protocol::agent::FinishRun;
+    use hangar_backup_protocol::{BackupKind, ChunkId, RunState, RunStats, Trigger};
 
     use super::*;
+    use crate::store::{NewRun, RunOf};
 
     fn folder(test: &str) -> PathBuf {
         let root = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -97,24 +110,69 @@ mod tests {
         Store::open(&root.join("data"), &root.join("config")).await
     }
 
+    /// A device with one job, straight into the database.
+    async fn add_job(store: &Store, token: u8) -> NewRun {
+        let device: i64 = sqlx::query_scalar(
+            "INSERT INTO devices (name, platform, os_version, agent_version, token_hash, enrolled_ms)
+             VALUES ('d', 'linux', '1', '1', ?, 0) RETURNING id",
+        )
+        .bind([token; 32].as_slice())
+        .fetch_one(&store.pool())
+        .await
+        .unwrap();
+        let job: i64 = sqlx::query_scalar(
+            "INSERT INTO jobs (device_id, settings) VALUES (?, '{}') RETURNING id",
+        )
+        .bind(device)
+        .fetch_one(&store.pool())
+        .await
+        .unwrap();
+        NewRun {
+            device,
+            job,
+            kind: BackupKind::Full,
+            trigger: Trigger::Manual,
+        }
+    }
+
+    async fn start(store: &Store, new: NewRun) -> RunOf {
+        RunOf {
+            device: new.device,
+            run: store.start_run(new).await.unwrap().run_id,
+        }
+    }
+
+    fn end(state: RunState, pages: u32) -> FinishRun {
+        FinishRun {
+            state,
+            pages,
+            stats: RunStats::default(),
+            warnings: Vec::new(),
+            message: None,
+        }
+    }
+
     #[tokio::test]
     async fn a_run_waits_for_the_gate_and_a_dropped_one_is_not_counted() {
         let store = open(&folder("gate")).await.unwrap();
+        let job = add_job(&store, 1).await;
         let gate = store.gate.clone().lock_owned().await;
-        let start = tokio::time::timeout(Duration::from_millis(100), store.start_run());
-        assert!(start.await.is_err(), "a run started during a sweep");
+        let early = tokio::time::timeout(Duration::from_millis(100), store.start_run(job));
+        assert!(early.await.is_err(), "a run started during a sweep");
         assert_eq!(store.waiting_runs.load(Ordering::SeqCst), 0);
         drop(gate);
-        store.start_run().await.unwrap();
+        start(&store, job).await;
     }
 
     #[tokio::test]
     async fn a_waiting_run_stops_the_sweep() {
         let store = open(&folder("waiting")).await.unwrap();
-        let run = store.start_run().await.unwrap();
+        let job = add_job(&store, 1).await;
+        let run = start(&store, job).await;
         let id = ChunkId::of(b"unused");
         store.put_chunk(run, id, b"unused".to_vec()).await.unwrap();
-        store.finish_run(run, RunState::Failed, 0).await.unwrap();
+        let failed = end(RunState::Failed, 0);
+        store.finish_run(run, failed).await.unwrap();
         store.waiting_runs.store(1, Ordering::SeqCst);
         let nothing = Sweep::Interrupted(Swept::default());
         assert_eq!(store.sweep().await.unwrap(), nothing);
@@ -135,5 +193,34 @@ mod tests {
         assert!(matches!(open(&root).await, Err(StoreError::InUse(_))));
         drop(held_by_the_thread);
         open(&root).await.unwrap();
+    }
+
+    /// A run that starts the moment the files are gone sends them anew; the sweep must not forget
+    /// those afterwards.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_run_after_a_sweep_keeps_what_it_sends() {
+        let store = std::sync::Arc::new(open(&folder("forget")).await.unwrap());
+        let job = add_job(&store, 1).await;
+        let run = start(&store, job).await;
+        let id = ChunkId::of(b"again");
+        store.put_chunk(run, id, b"again".to_vec()).await.unwrap();
+        let failed = end(RunState::Failed, 0);
+        store.finish_run(run, failed).await.unwrap();
+        // Holds the sweep up between the files and the database.
+        let database = store.db.quick.acquire().await.unwrap();
+        let sweeping = tokio::spawn({
+            let store = store.clone();
+            async move { store.sweep().await.unwrap() }
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let early = tokio::time::timeout(Duration::from_millis(300), store.start_run(job));
+        assert!(
+            early.await.is_err(),
+            "a run started before the sweep was over"
+        );
+        drop(database);
+        sweeping.await.unwrap();
+        let run = start(&store, job).await;
+        assert_eq!(store.missing_chunks(run, vec![id]).await.unwrap(), [id]);
     }
 }

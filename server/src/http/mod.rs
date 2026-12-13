@@ -1,5 +1,5 @@
-//! The routes of `docs/http-api.md`. They only translate: rules live in [`crate::admin`] and
-//! [`crate::devices`].
+//! The routes of `docs/http-api.md`. They only translate: rules live in [`crate::admin`],
+//! [`crate::devices`], [`crate::jobs`] and [`crate::store`].
 
 mod admin;
 mod agent;
@@ -23,23 +23,34 @@ use error::ApiError;
 use crate::app::App;
 use crate::web;
 
-const MAX_BODY_BYTES: usize = 64 * 1024;
+const MAX_BODY_BYTES: usize = 256 * 1024;
 /// Longer than a poll is held.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// For chunks and pages: a slow line may take its time.
+const UPLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 pub fn router(app: Arc<App>) -> Router {
     let api = Router::new()
         .nest("/api/v1", admin::router(&app))
         .nest("/agent/v1", agent::router(&app))
-        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
-        .layer(from_fn(deadline));
+        .layer(from_fn(|request, next| {
+            deadline(REQUEST_TIMEOUT, request, next)
+        }))
+        .merge(
+            Router::new()
+                .nest("/agent/v1", agent::uploads(&app))
+                .layer(from_fn(|request, next| {
+                    deadline(UPLOAD_TIMEOUT, request, next)
+                })),
+        )
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
     api.fallback(web::serve).with_state(app)
 }
 
 /// A client that sends its body drop by drop does not keep a connection for long, and no answer
 /// of the API is kept by a browser.
-async fn deadline(request: Request, next: Next) -> Response {
-    let mut response = tokio::time::timeout(REQUEST_TIMEOUT, next.run(request))
+async fn deadline(limit: Duration, request: Request, next: Next) -> Response {
+    let mut response = tokio::time::timeout(limit, next.run(request))
         .await
         .unwrap_or_else(|_| {
             ApiError::new(

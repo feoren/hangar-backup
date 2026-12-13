@@ -1,0 +1,553 @@
+//! A small stand-in for the Hangar Backup server: speaks the agent's routes with the wire types,
+//! keeps what it receives and can be told to misbehave.
+#![allow(dead_code)]
+
+use std::collections::HashMap;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use bytes::Bytes;
+use hangar_backup_agent::{Settings, Timing};
+use hangar_backup_protocol::agent::*;
+use hangar_backup_protocol::{
+    BackupKind, ChunkId, Entry, EntryKind, Job, JobSettings, Retention, PROTOCOL_HEADER,
+};
+use http_body_util::{BodyExt as _, Full};
+use hyper::body::Incoming;
+use hyper::server::conn::http1;
+use hyper::service::service_fn;
+use hyper::{Method, Request, Response};
+use hyper_util::rt::TokioIo;
+use serde::de::DeserializeOwned;
+use serde::Serialize;
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpListener;
+use tokio::task::JoinHandle;
+
+pub const TOKEN: &str = "tok-test";
+pub const SEED: u64 = 42;
+
+pub struct TempDir(PathBuf);
+
+impl TempDir {
+    pub fn new(name: &str) -> Self {
+        static COUNTER: AtomicU32 = AtomicU32::new(0);
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/.tmp")
+            .join(format!(
+                "agent-it-{name}-{}-{}",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::Relaxed)
+            ));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path.canonicalize().unwrap())
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    /// The protocol form of a path below this folder.
+    pub fn protocol(&self, relative: &str) -> String {
+        let base = hangar_backup_agent::paths::to_protocol(&self.0).unwrap();
+        if relative.is_empty() {
+            base
+        } else {
+            format!("{base}/{relative}")
+        }
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+#[derive(Default)]
+pub struct State {
+    pub jobs: Vec<Job>,
+    pub revision: i64,
+    pub commands: Vec<Command>,
+    pub results: Vec<(i64, CommandResult)>,
+    pub chunks: HashMap<ChunkId, Vec<u8>>,
+    pub pages: Vec<EntryPage>,
+    pub starts: Vec<StartRun>,
+    pub progress: Vec<Progress>,
+    pub finish: Option<FinishRun>,
+    pub cancel: bool,
+    /// The next upload loses its connection after the first part of the body.
+    pub drop_next_put: bool,
+    pub put_attempts: u32,
+    /// An error status for the next uploads: `(status, how many)`.
+    pub put_error: Option<(u16, u32)>,
+    pub missing_delay: Duration,
+    /// The code an invite must carry.
+    pub invite_code: Option<String>,
+    pub enrolled: Vec<(String, Platform)>,
+    pub violations: Vec<String>,
+    pub polls: u32,
+    /// Commands stay in the list after their result, as when an answer got lost.
+    pub keep_commands: bool,
+    /// Polls get a 401 that is not the server's own "token" error, as from a proxy.
+    pub poll_proxy_401: bool,
+    /// An error status for the next ends of a run: `(status, how many)`.
+    pub finish_error: Option<(u16, u32)>,
+    pub finish_attempts: u32,
+}
+
+pub struct Mock {
+    pub state: Arc<Mutex<State>>,
+    pub address: String,
+    task: JoinHandle<()>,
+}
+
+impl Drop for Mock {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Mock {
+    pub fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub async fn start() -> Self {
+        Self::serve(None).await
+    }
+
+    pub async fn start_tls(config: Arc<rustls::ServerConfig>) -> Self {
+        Self::serve(Some(tokio_rustls::TlsAcceptor::from(config))).await
+    }
+
+    async fn serve(acceptor: Option<tokio_rustls::TlsAcceptor>) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let state = Arc::new(Mutex::new(State::default()));
+        let shared = state.clone();
+        let task = tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let (state, acceptor) = (shared.clone(), acceptor.clone());
+                tokio::spawn(async move {
+                    match acceptor {
+                        Some(acceptor) => {
+                            if let Ok(stream) = acceptor.accept(stream).await {
+                                connection(stream, state).await;
+                            }
+                        }
+                        None => connection(stream, state).await,
+                    }
+                });
+            }
+        });
+        Self {
+            state,
+            address: format!("http://127.0.0.1:{port}"),
+            task,
+        }
+    }
+}
+
+async fn connection<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
+    stream: S,
+    state: Arc<Mutex<State>>,
+) {
+    let service = service_fn(move |request| handle(state.clone(), request));
+    let _ = http1::Builder::new()
+        .serve_connection(TokioIo::new(stream), service)
+        .await;
+}
+
+type Answer = Result<Response<Full<Bytes>>, io::Error>;
+
+fn json<T: Serialize>(value: &T) -> Answer {
+    Ok(Response::builder()
+        .header("content-type", "application/json")
+        .body(Full::new(serde_json::to_vec(value).unwrap().into()))
+        .unwrap())
+}
+
+/// What the real server says when there is nothing to say.
+fn nothing() -> Answer {
+    Ok(Response::builder()
+        .status(204)
+        .body(Full::default())
+        .unwrap())
+}
+
+fn status(code: u16) -> Answer {
+    // The one error code the agent acts on: an unknown token.
+    coded(code, if code == 401 { "token" } else { "mock" })
+}
+
+fn coded(code: u16, text: &str) -> Answer {
+    let body = format!(r#"{{"code":"{text}","message":"mock"}}"#);
+    let mut response = Response::builder().status(code);
+    if code == 429 {
+        response = response.header("retry-after", "0");
+    }
+    Ok(response.body(Full::new(body.into())).unwrap())
+}
+
+fn parse<T: DeserializeOwned>(body: &[u8]) -> Option<T> {
+    serde_json::from_slice(body).ok()
+}
+
+async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer {
+    let lock = || state.lock().unwrap_or_else(PoisonError::into_inner);
+    let (parts, mut body) = request.into_parts();
+    let path = parts.uri.path().to_owned();
+    let query = parts.uri.query().unwrap_or("").to_owned();
+    let Some(route) = path.strip_prefix("/agent/v1") else {
+        return status(404);
+    };
+    let header = |name: &str| {
+        parts
+            .headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned)
+    };
+    if header(PROTOCOL_HEADER).as_deref() != Some("1") {
+        lock()
+            .violations
+            .push(format!("protocol header on {route}"));
+    }
+    let bearer = format!("Bearer {TOKEN}");
+    if route != "/enroll" && header("authorization").as_deref() != Some(bearer.as_str()) {
+        lock().violations.push(format!("token on {route}"));
+        return status(401);
+    }
+
+    // A chunk upload loses its connection after its first part, when told to.
+    if parts.method == Method::PUT {
+        let first = body.frame().await;
+        let mut data = match first {
+            Some(Ok(frame)) => frame.into_data().map(|d| d.to_vec()).unwrap_or_default(),
+            _ => Vec::new(),
+        };
+        {
+            let mut state = lock();
+            state.put_attempts += 1;
+            if std::mem::take(&mut state.drop_next_put) {
+                return Err(io::Error::other("connection lost"));
+            }
+            if let Some((code, left)) = &mut state.put_error {
+                if *left > 0 {
+                    *left -= 1;
+                    let code = *code;
+                    return status(code);
+                }
+            }
+        }
+        let rest = body
+            .collect()
+            .await
+            .map(|b| b.to_bytes())
+            .unwrap_or_default();
+        data.extend_from_slice(&rest);
+        let Some(id) = route
+            .strip_prefix("/chunks/")
+            .and_then(|id| id.parse::<ChunkId>().ok())
+        else {
+            return status(400);
+        };
+        if ChunkId::of(&data) != id || !query.starts_with("run_id=1") {
+            return status(400);
+        }
+        lock().chunks.insert(id, data);
+        return nothing();
+    }
+    let bytes = body
+        .collect()
+        .await
+        .map(|b| b.to_bytes())
+        .unwrap_or_default();
+
+    match (&parts.method, route) {
+        (&Method::POST, "/enroll") => {
+            let Some(request) = parse::<serde_json::Value>(&bytes) else {
+                return status(400);
+            };
+            let mut state = lock();
+            let code = request["code"].as_str().unwrap_or_default();
+            if state.invite_code.as_deref() != Some(code) {
+                return status(403);
+            }
+            state.invite_code = None;
+            let platform = serde_json::from_value(request["platform"].clone()).unwrap();
+            let name = request["name"].as_str().unwrap_or_default().to_owned();
+            state.enrolled.push((name, platform));
+            json(&EnrollResponse {
+                device_id: 7,
+                token: DeviceToken(TOKEN.into()),
+            })
+        }
+        (&Method::GET, "/poll") => {
+            {
+                let mut state = lock();
+                state.polls += 1;
+                if state.poll_proxy_401 {
+                    return coded(401, "proxy");
+                }
+            }
+            let revision = query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("revision="))
+                .and_then(|value| value.parse::<i64>().ok())
+                .unwrap_or(-1);
+            let response = {
+                let state = lock();
+                PollResponse {
+                    config: (revision != state.revision).then(|| AgentConfig {
+                        revision: state.revision,
+                        jobs: state.jobs.clone(),
+                    }),
+                    commands: state.commands.clone(),
+                }
+            };
+            if response.config.is_none() && response.commands.is_empty() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            json(&response)
+        }
+        (&Method::POST, route) if route.starts_with("/commands/") => {
+            let id = route
+                .trim_start_matches("/commands/")
+                .trim_end_matches("/result")
+                .parse::<i64>()
+                .unwrap_or(-1);
+            let Some(result) = parse::<CommandResult>(&bytes) else {
+                return status(400);
+            };
+            let mut state = lock();
+            if !state.keep_commands {
+                state.commands.retain(|command| command.id != id);
+            }
+            state.results.push((id, result));
+            nothing()
+        }
+        (&Method::POST, "/runs") => {
+            let Some(start) = parse::<StartRun>(&bytes) else {
+                return status(400);
+            };
+            lock().starts.push(start);
+            json(&StartedRun {
+                run_id: 1,
+                kind: BackupKind::Full,
+                baseline: None,
+                chunk_seed: SEED,
+            })
+        }
+        (&Method::POST, "/chunks/missing") => {
+            let Some(query) = parse::<ChunkQuery>(&bytes) else {
+                return status(400);
+            };
+            let delay = lock().missing_delay;
+            tokio::time::sleep(delay).await;
+            let state = lock();
+            if query.run_id != 1 || query.ids.len() > MAX_CHUNK_QUERY {
+                return status(400);
+            }
+            let ids = query
+                .ids
+                .into_iter()
+                .filter(|id| !state.chunks.contains_key(id))
+                .collect();
+            json(&MissingChunks { ids })
+        }
+        (&Method::POST, "/runs/1/entries") => {
+            let Some(page) = parse::<EntryPage>(&bytes) else {
+                return status(400);
+            };
+            let mut state = lock();
+            let complete = page.entries.iter().all(|entry| match &entry.kind {
+                EntryKind::File { chunks, .. } => chunks
+                    .iter()
+                    .all(|chunk| state.chunks.contains_key(&chunk.id)),
+                _ => entry.validate().is_ok(),
+            });
+            if !complete {
+                return status(422);
+            }
+            if page.page as usize != state.pages.len() {
+                return status(409);
+            }
+            state.pages.push(page);
+            nothing()
+        }
+        (&Method::POST, "/runs/1/progress") => {
+            let Some(progress) = parse::<Progress>(&bytes) else {
+                return status(400);
+            };
+            let mut state = lock();
+            state.progress.push(progress);
+            json(&ProgressResponse {
+                cancel: state.cancel,
+            })
+        }
+        (&Method::POST, "/runs/1/finish") => {
+            let Some(finish) = parse::<FinishRun>(&bytes) else {
+                return status(400);
+            };
+            let mut state = lock();
+            state.finish_attempts += 1;
+            if let Some((code, left)) = &mut state.finish_error {
+                if *left > 0 {
+                    *left -= 1;
+                    let code = *code;
+                    return status(code);
+                }
+            }
+            if finish.state.has_snapshot() && finish.pages as usize != state.pages.len() {
+                return status(422);
+            }
+            state.finish = Some(finish);
+            nothing()
+        }
+        _ => status(404),
+    }
+}
+
+pub fn job(id: i64, paths: Vec<String>, excludes: &[&str]) -> Job {
+    Job {
+        id,
+        device_id: 7,
+        settings: JobSettings {
+            name: "test".into(),
+            enabled: true,
+            paths,
+            excludes: excludes.iter().map(|e| (*e).to_owned()).collect(),
+            schedules: Vec::new(),
+            retention: Retention::default(),
+        },
+    }
+}
+
+/// Every wait short enough for a test.
+pub fn fast() -> Timing {
+    Timing {
+        request_limit: Duration::from_secs(10),
+        attempt_timeout: Duration::from_secs(5),
+        connect_timeout: Duration::from_secs(2),
+        retry_first: Duration::from_millis(10),
+        retry_max: Duration::from_millis(50),
+        retry_after_max: Duration::from_secs(1),
+        poll_timeout: Duration::from_secs(5),
+        poll_error_first: Duration::from_millis(10),
+        poll_error_max: Duration::from_millis(100),
+        protocol_wait: Duration::from_millis(100),
+        poll_min_gap: Duration::from_millis(20),
+        progress_interval: Duration::from_millis(50),
+        final_limit: Duration::from_secs(2),
+    }
+}
+
+pub fn settings(dir: &Path) -> Settings {
+    Settings {
+        dir: dir.to_owned(),
+        timing: fast(),
+    }
+}
+
+pub struct Agent {
+    stop: Option<tokio::sync::oneshot::Sender<()>>,
+    task: JoinHandle<Result<(), hangar_backup_agent::ServiceError>>,
+}
+
+impl Agent {
+    pub fn start(settings: Settings) -> Self {
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let task = tokio::spawn(async move {
+            hangar_backup_agent::run(&settings, async {
+                let _ = stopped.await;
+            })
+            .await
+        });
+        Self {
+            stop: Some(stop),
+            task,
+        }
+    }
+
+    pub async fn stop(mut self) -> Result<(), hangar_backup_agent::ServiceError> {
+        if let Some(stop) = self.stop.take() {
+            let _ = stop.send(());
+        }
+        tokio::time::timeout(Duration::from_secs(20), &mut self.task)
+            .await
+            .expect("the agent did not stop")
+            .unwrap()
+    }
+
+    pub async fn ended(&mut self) -> Result<(), hangar_backup_agent::ServiceError> {
+        tokio::time::timeout(Duration::from_secs(20), &mut self.task)
+            .await
+            .expect("the agent did not end")
+            .unwrap()
+    }
+}
+
+/// Waits until `done` holds for the mock's state.
+pub async fn until(mock: &Mock, what: &str, done: impl Fn(&State) -> bool) {
+    for _ in 0..600 {
+        if done(&mock.state()) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("timeout waiting for: {what}");
+}
+
+/// The entries of every page, in the order sent.
+pub fn entries(state: &State) -> Vec<Entry> {
+    state
+        .pages
+        .iter()
+        .flat_map(|page| page.entries.clone())
+        .collect()
+}
+
+pub fn run_command(id: i64, job_id: i64) -> Command {
+    Command {
+        id,
+        action: Action::RunJob {
+            job_id,
+            kind: BackupKind::Full,
+        },
+    }
+}
+
+/// Puts the contents of an entry back together from the chunks the mock holds.
+pub fn restore(state: &State, entry: &Entry) -> Vec<u8> {
+    let EntryKind::File { chunks, size } = &entry.kind else {
+        panic!("not a file");
+    };
+    let data: Vec<u8> = chunks
+        .iter()
+        .flat_map(|chunk| state.chunks[&chunk.id].clone())
+        .collect();
+    assert_eq!(data.len() as u64, *size);
+    data
+}
+
+/// Deterministic bytes that do not compress or repeat.
+pub fn pseudo(len: usize, seed: u64) -> Vec<u8> {
+    let mut state = seed;
+    (0..len)
+        .map(|_| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) as u8
+        })
+        .collect()
+}
