@@ -7,6 +7,8 @@ use std::str::FromStr;
 use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 use sha2::{Digest, Sha256};
 
+use crate::hex;
+
 /// Content-defined chunking: a cut never comes before the minimum nor after the maximum.
 pub const MIN_CHUNK_BYTES: u32 = 256 * 1024;
 pub const TARGET_CHUNK_BYTES: u32 = 1024 * 1024;
@@ -36,7 +38,7 @@ impl ChunkId {
 
 impl fmt::Display for ChunkId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+        hex::write(f, &self.0)
     }
 }
 
@@ -50,19 +52,7 @@ impl FromStr for ChunkId {
     type Err = ChunkIdError;
 
     fn from_str(text: &str) -> Result<Self, ChunkIdError> {
-        let digit = |byte: u8| match byte {
-            b'0'..=b'9' => Ok(byte - b'0'),
-            b'a'..=b'f' => Ok(byte - b'a' + 10),
-            _ => Err(ChunkIdError),
-        };
-        if text.len() != 64 {
-            return Err(ChunkIdError);
-        }
-        let mut id = [0u8; 32];
-        for (slot, pair) in id.iter_mut().zip(text.as_bytes().as_chunks::<2>().0) {
-            *slot = digit(pair[0])? << 4 | digit(pair[1])?;
-        }
-        Ok(Self(id))
+        hex::parse(text).map(Self).ok_or(ChunkIdError)
     }
 }
 

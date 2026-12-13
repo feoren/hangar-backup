@@ -16,8 +16,9 @@ on a server you run yourself, controlled from a web interface. The foundation is
 ## State of knowledge
 - Decided: encrypted chunk store with complete file lists, key on the server, one agent program
   per platform without a window, schedule kept by the agent.
-- Built: the wire types and the server's store (master key, encrypted chunks and file lists, runs
-  in SQLite, sweep). Server routes, agent and web interface are still a skeleton.
+- Built: the wire types, the server's store (master key, encrypted chunks and file lists, runs in
+  SQLite, sweep), sign-in, invites and device tokens over TLS with an own certificate. Nothing is
+  backed up yet, and the agent is still a skeleton.
 
 ## Open risks
 - Speed, chunk size and sweep are not measured. Every chunk is flushed to the disk on its own,

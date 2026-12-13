@@ -1,0 +1,86 @@
+//! The routes of `docs/http-api.md`. They only translate: rules live in [`crate::admin`] and
+//! [`crate::devices`].
+
+mod admin;
+mod agent;
+mod error;
+
+use std::net::IpAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Request};
+use axum::http::request::Parts;
+use axum::http::{header, HeaderValue, StatusCode};
+use axum::middleware::{from_fn, Next};
+use axum::response::{IntoResponse, Response};
+use axum::{Json, Router};
+use serde::de::DeserializeOwned;
+
+pub use admin::Health;
+use error::ApiError;
+
+use crate::app::App;
+use crate::web;
+
+const MAX_BODY_BYTES: usize = 64 * 1024;
+/// Longer than a poll is held.
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+
+pub fn router(app: Arc<App>) -> Router {
+    let api = Router::new()
+        .nest("/api/v1", admin::router(&app))
+        .nest("/agent/v1", agent::router(&app))
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .layer(from_fn(deadline));
+    api.fallback(web::serve).with_state(app)
+}
+
+/// A client that sends its body drop by drop does not keep a connection for long, and no answer
+/// of the API is kept by a browser.
+async fn deadline(request: Request, next: Next) -> Response {
+    let mut response = tokio::time::timeout(REQUEST_TIMEOUT, next.run(request))
+        .await
+        .unwrap_or_else(|_| {
+            ApiError::new(
+                StatusCode::REQUEST_TIMEOUT,
+                "timeout",
+                "the request took too long",
+            )
+            .into_response()
+        });
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// The address a request comes from, put there by the connection loop.
+#[derive(Debug, Clone, Copy)]
+pub struct Client(pub IpAddr);
+
+impl<S: Sync> FromRequestParts<S> for Client {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, ApiError> {
+        parts.extensions.get().copied().ok_or_else(|| {
+            ApiError::new(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "internal",
+                "the request has no address",
+            )
+        })
+    }
+}
+
+/// A JSON body, refused with the API's own errors.
+struct Body<T>(T);
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
+    type Rejection = ApiError;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, ApiError> {
+        let Json(value) = Json::from_request(request, state).await?;
+        Ok(Self(value))
+    }
+}

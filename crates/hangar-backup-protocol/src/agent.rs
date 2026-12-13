@@ -25,8 +25,9 @@ pub enum Platform {
     Macos,
 }
 
-/// `POST /agent/v1/enroll`, the only route without a token. The code works once.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// `POST /agent/v1/enroll`, the only route without a token. The code works once; `Debug` is left
+/// out because of it.
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EnrollRequest {
     pub code: String,

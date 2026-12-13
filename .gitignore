@@ -25,6 +25,7 @@ tests/.tmp/
 /server/data/
 /server/config/
 master.key*
+server.pem*
 
 # Hangar Drive's reserved folder in a synced working copy
 .hangar-drive/

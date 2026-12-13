@@ -13,3 +13,4 @@ web/dist/
 server/data/
 server/config/
 **/master.key*
+**/server.pem*

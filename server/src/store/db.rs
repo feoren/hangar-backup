@@ -2,7 +2,7 @@
 //! statement is fixed text.
 
 use std::path::Path;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use hangar_backup_protocol::RunState;
 use sqlx::sqlite::{
@@ -11,6 +11,7 @@ use sqlx::sqlite::{
 
 use super::objects::ObjectName;
 use super::StoreError;
+use crate::clock::now_ms;
 
 const MAX_CONNECTIONS: u32 = 8;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -42,6 +43,10 @@ impl Db {
     pub async fn migrate(&self) -> Result<(), StoreError> {
         sqlx::migrate!("./migrations").run(&self.0).await?;
         Ok(())
+    }
+
+    pub fn pool(&self) -> SqlitePool {
+        self.0.clone()
     }
 
     pub async fn close(&self) {
@@ -252,13 +257,4 @@ fn state_name(state: RunState) -> &'static str {
         RunState::Failed => "failed",
         RunState::Cancelled => "cancelled",
     }
-}
-
-/// Unix milliseconds; a clock before 1970 reads as 0.
-fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .ok()
-        .and_then(|since| i64::try_from(since.as_millis()).ok())
-        .unwrap_or(0)
 }

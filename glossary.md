@@ -9,6 +9,8 @@ One English term per German domain term. Code, comments and documentation use th
 | Agent | agent | the program on a device; not an AI agent |
 | Gerät | device | a computer with a connected agent |
 | Einladung | invite | connects a device, works once |
+| Fingerabdruck | fingerprint | SHA-256 of the server's certificate, part of the invite |
+| Einrichtungscode | setup code | from the server's log, sets the first password |
 | Auftrag | job | what is backed up, when and how long it is kept |
 | Lauf | run | one execution of a job |
 | Sicherung, Stand | snapshot | what a successful run leaves behind; lists every file |

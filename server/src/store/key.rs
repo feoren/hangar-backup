@@ -3,7 +3,7 @@
 
 use std::fmt;
 use std::fs;
-use std::io::{self, Write as _};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use hkdf::Hkdf;
@@ -124,24 +124,9 @@ impl MasterKey {
     /// Writes the key file of a new server, complete or not at all. Only for a folder without one.
     pub(super) fn save(&self, folder: &Path) -> Result<(), KeyError> {
         let path = folder.join(KEY_FILE);
-        let temporary = folder.join(format!("{KEY_FILE}.new"));
-        let text = self.to_recovery_key();
-        let write = || {
-            // Left by a crash; opening it again would keep its permissions.
-            files::remove_if_there(&temporary)?;
-            let mut options = fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-            let mut file = options.open(&temporary)?;
-            file.write_all(text.as_bytes())?;
-            file.write_all(b"\n")?;
-            file.sync_all()?;
-            drop(file);
-            fs::rename(&temporary, &path)?;
-            files::sync_folder(folder)
-        };
-        write().map_err(|source| KeyError::Io {
+        let mut text = self.to_recovery_key();
+        text.push('\n');
+        files::write_secret(&path, text.as_bytes()).map_err(|source| KeyError::Io {
             path: path.clone(),
             source,
         })

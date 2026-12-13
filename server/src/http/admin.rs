@@ -1,0 +1,260 @@
+//! `/api/v1`: the web interface.
+
+use std::future::Future;
+use std::sync::Arc;
+
+use axum::extract::{Extension, Path, Request, State};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
+use axum::middleware::{from_fn, from_fn_with_state, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{get, patch, post};
+use axum::{Json, Router};
+use hangar_backup_protocol::admin::{
+    Device, DeviceName, Enrollment, PasswordChange, PasswordRequest, RecoveryKey, SessionInfo,
+    SessionState, SetupRequest,
+};
+use hangar_backup_protocol::{validate_address, Invite, PROTOCOL_VERSION};
+use serde::{Deserialize, Serialize};
+use zeroize::Zeroizing;
+
+use super::error::{ApiError, ApiResult};
+use super::{Body, Client};
+use crate::admin::{AdminError, Session, SESSION_LIFE_MS};
+use crate::app::App;
+use crate::clock::now_ms;
+use crate::VERSION;
+
+/// Another website cannot send this header without the server's consent, which it never gives.
+const REQUEST_HEADER: &str = "x-hangar-backup";
+const COOKIE: &str = "hangar_backup_session";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Health {
+    pub version: String,
+    pub protocol_version: u32,
+}
+
+pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
+    let signed_in = Router::new()
+        .route("/logout", post(log_out))
+        .route("/password", post(change_password))
+        .route("/recovery-key", post(recovery_key))
+        .route("/recovery-key/saved", post(recovery_key_saved))
+        .route("/devices", get(devices))
+        .route("/devices/{id}", patch(rename_device).delete(remove_device))
+        .route("/enrollments", post(invite))
+        .route_layer(from_fn_with_state(app.clone(), require_session));
+    Router::new()
+        .route("/health", get(health))
+        .route("/session", get(session))
+        .route("/setup", post(set_up))
+        .route("/login", post(log_in))
+        .merge(signed_in)
+        .layer(from_fn(require_header))
+}
+
+async fn require_header(request: Request, next: Next) -> Response {
+    let reads = [Method::GET, Method::HEAD].contains(request.method());
+    if !reads
+        && request
+            .headers()
+            .get(REQUEST_HEADER)
+            .is_none_or(|value| value != "1")
+    {
+        return ApiError::new(
+            StatusCode::FORBIDDEN,
+            "header",
+            "the header `x-hangar-backup: 1` is missing",
+        )
+        .into_response();
+    }
+    next.run(request).await
+}
+
+async fn require_session(
+    State(app): State<Arc<App>>,
+    mut request: Request,
+    next: Next,
+) -> ApiResult<Response> {
+    let session = current_session(&app, request.headers()).await?;
+    request.extensions_mut().insert(session);
+    Ok(next.run(request).await)
+}
+
+async fn current_session(app: &App, headers: &HeaderMap) -> Result<Session, AdminError> {
+    let token = headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(';'))
+        .filter_map(|pair| pair.trim().split_once('='))
+        .find_map(|(name, value)| (name == COOKIE).then_some(value))
+        .ok_or(AdminError::SignedOut)?;
+    app.admin.session(token, now_ms()).await
+}
+
+fn cookie(app: &App, token: &str, seconds: i64) -> ApiResult<HeaderValue> {
+    let secure = if app.is_https() { "; Secure" } else { "" };
+    let text =
+        format!("{COOKIE}={token}; Path=/; Max-Age={seconds}; HttpOnly; SameSite=Strict{secure}");
+    let mut value = HeaderValue::from_str(&text).map_err(|_| AdminError::SignedOut)?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
+fn signed_in(app: &App, token: &str) -> ApiResult<Response> {
+    let cookie = cookie(app, token, SESSION_LIFE_MS / 1000)?;
+    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response())
+}
+
+async fn health() -> Json<Health> {
+    Json(Health {
+        version: VERSION.to_owned(),
+        protocol_version: PROTOCOL_VERSION,
+    })
+}
+
+async fn session(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<SessionInfo>> {
+    let state = match current_session(&app, &headers).await {
+        Ok(_) => SessionState::SignedIn,
+        Err(AdminError::SignedOut) if app.admin.is_set_up().await? => SessionState::SignedOut,
+        Err(AdminError::SignedOut) => SessionState::Setup,
+        Err(error) => return Err(error.into()),
+    };
+    Ok(Json(SessionInfo {
+        state,
+        server_version: VERSION.to_owned(),
+        recovery_key_saved: state == SessionState::SignedIn
+            && app.admin.recovery_key_saved().await?,
+    }))
+}
+
+/// Runs a check of a password or code under the limit for guessing.
+async fn guarded<T>(
+    app: &App,
+    client: Client,
+    check: impl Future<Output = Result<T, AdminError>>,
+) -> ApiResult<T> {
+    app.attempts
+        .begin(client.0, now_ms())
+        .map_err(ApiError::too_many_attempts)?;
+    let result = check.await;
+    match result {
+        Ok(_) => app.attempts.succeeded(client.0),
+        Err(AdminError::WrongPassword | AdminError::WrongCode) => {}
+        Err(_) => app.attempts.undo(client.0),
+    }
+    Ok(result?)
+}
+
+async fn set_up(
+    State(app): State<Arc<App>>,
+    client: Client,
+    Body(request): Body<SetupRequest>,
+) -> ApiResult<Response> {
+    let password = Zeroizing::new(request.password);
+    let check = app.admin.set_up(&request.setup_code, password, now_ms());
+    signed_in(&app, &guarded(&app, client, check).await?)
+}
+
+async fn log_in(
+    State(app): State<Arc<App>>,
+    client: Client,
+    Body(request): Body<PasswordRequest>,
+) -> ApiResult<Response> {
+    let check = app.admin.log_in(Zeroizing::new(request.password), now_ms());
+    signed_in(&app, &guarded(&app, client, check).await?)
+}
+
+async fn log_out(
+    State(app): State<Arc<App>>,
+    Extension(session): Extension<Session>,
+) -> ApiResult<Response> {
+    app.admin.log_out(session).await?;
+    let cookie = cookie(&app, "", 0)?;
+    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response())
+}
+
+async fn change_password(
+    State(app): State<Arc<App>>,
+    Extension(session): Extension<Session>,
+    client: Client,
+    Body(request): Body<PasswordChange>,
+) -> ApiResult<StatusCode> {
+    let (old, new) = (Zeroizing::new(request.old), Zeroizing::new(request.new));
+    guarded(&app, client, app.admin.change_password(session, old, new)).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Asks for the password again: the key opens every backup for good.
+async fn recovery_key(
+    State(app): State<Arc<App>>,
+    client: Client,
+    Body(request): Body<PasswordRequest>,
+) -> ApiResult<Json<RecoveryKey>> {
+    let check = app.admin.check_password(Zeroizing::new(request.password));
+    guarded(&app, client, check).await?;
+    Ok(Json(RecoveryKey {
+        key: app.store.recovery_key().to_string(),
+    }))
+}
+
+async fn recovery_key_saved(State(app): State<Arc<App>>) -> ApiResult<StatusCode> {
+    app.admin.set_recovery_key_saved().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn devices(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<Device>>> {
+    Ok(Json(app.devices.list(now_ms()).await?))
+}
+
+async fn rename_device(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, axum::extract::rejection::PathRejection>,
+    Body(request): Body<DeviceName>,
+) -> ApiResult<StatusCode> {
+    app.devices.rename(path?.0, &request.name).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_device(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, axum::extract::rejection::PathRejection>,
+) -> ApiResult<StatusCode> {
+    app.devices.remove(path?.0).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn invite(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Enrollment>> {
+    let address = address(&app, &headers)?;
+    let (code, expires_ms) = app.devices.invite(now_ms()).await?;
+    let invite = Invite {
+        address,
+        code: code.to_string(),
+        fingerprint: app.fingerprint,
+    };
+    Ok(Json(Enrollment {
+        invite: invite.to_string(),
+        expires_at: expires_ms / 1000,
+    }))
+}
+
+/// Where the device finds the server: the set address, or the one the admin's browser used.
+fn address(app: &App, headers: &HeaderMap) -> ApiResult<String> {
+    if let Some(url) = &app.public_url {
+        return Ok(url.clone());
+    }
+    let scheme = if app.tls { "https" } else { "http" };
+    let host = headers
+        .get(header::HOST)
+        .and_then(|host| host.to_str().ok());
+    let address = format!("{scheme}://{}", host.unwrap_or_default());
+    validate_address(&address).map_err(|_| {
+        ApiError::new(
+            StatusCode::CONFLICT,
+            "address",
+            "set HANGAR_BACKUP_PUBLIC_URL to the https:// address of this server",
+        )
+    })?;
+    Ok(address)
+}

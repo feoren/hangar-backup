@@ -6,6 +6,8 @@ pub mod admin;
 pub mod agent;
 mod chunk;
 mod entry;
+mod hex;
+mod invite;
 mod job;
 
 pub use chunk::{
@@ -14,6 +16,7 @@ pub use chunk::{
 pub use entry::{
     compare_paths, is_below, validate_path, Entry, EntryKind, PathError, MAX_PATH_BYTES,
 };
+pub use invite::{validate_address, Fingerprint, Invite, InviteError};
 pub use job::{
     BackupKind, Job, JobError, JobSettings, Retention, RunState, RunStats, Schedule, Trigger,
     Warning, MAX_WARNINGS,

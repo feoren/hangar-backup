@@ -11,6 +11,7 @@ For larger changes, open an issue first so we can agree on the approach. Decisio
 | Folder | What |
 | --- | --- |
 | `crates/hangar-backup-protocol` | wire types shared by server and agent |
+| `crates/hangar-backup-tls` | TLS client that accepts exactly the server's own certificate |
 | `server` | server (Rust, axum) and its `Dockerfile` |
 | `agent` | agent for Windows, Linux and macOS (Rust) |
 | `web` | web interface (React, TypeScript), embedded in the server |
@@ -22,7 +23,7 @@ only for the image. Build the web interface once first: the server embeds `web/d
 
 ```sh
 cd web && pnpm install && pnpm build && cd ..
-cargo run -p hangar-backup-server     # http://localhost:8080
+cargo run -p hangar-backup-server     # https://localhost:8080
 cd web && pnpm dev                    # http://localhost:1430, with the server above
 ```
 

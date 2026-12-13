@@ -5,7 +5,7 @@
 //! deletes what no snapshot names any more.
 
 mod db;
-mod files;
+pub(crate) mod files;
 mod key;
 mod objects;
 mod sweep;
@@ -17,6 +17,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use hangar_backup_protocol::{ChunkId, Entry, PathError, RunState, MAX_CHUNK_BYTES};
+use sqlx::SqlitePool;
 use tokio::sync::Mutex;
 use zeroize::Zeroizing;
 
@@ -154,6 +155,11 @@ impl Store {
         // Never taken back: for the sweep a run waits from now on.
         self.waiting_runs.fetch_add(1, Ordering::SeqCst);
         self.db.close().await;
+    }
+
+    /// The database, for what is not a backup: admin, sessions, devices.
+    pub fn pool(&self) -> SqlitePool {
+        self.db.pool()
     }
 
     pub fn recovery_key(&self) -> Zeroizing<String> {

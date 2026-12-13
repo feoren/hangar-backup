@@ -27,7 +27,8 @@ pub enum SessionState {
 pub struct SessionInfo {
     pub state: SessionState,
     pub server_version: String,
-    /// Whether the admin has saved the recovery key; the interface reminds until then.
+    /// Whether the admin has saved the recovery key; the interface reminds until then. Always
+    /// false while signed out.
     pub recovery_key_saved: bool,
 }
 
@@ -44,6 +45,21 @@ pub struct PasswordRequest {
     pub password: String,
 }
 
+/// `POST /api/v1/password`.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PasswordChange {
+    pub old: String,
+    pub new: String,
+}
+
+/// `PATCH /api/v1/devices/{id}`.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceName {
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Device {
     pub id: i64,
@@ -56,9 +72,9 @@ pub struct Device {
     pub online: bool,
 }
 
-/// Answer to `POST /api/v1/enrollments`: the text the admin hands to the agent. It holds the
-/// server's address, a code that works once and the certificate's fingerprint.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Answer to `POST /api/v1/enrollments`: the text the admin hands to the agent. See
+/// [`crate::Invite`]. Has no `Debug`, which would show the code.
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Enrollment {
     pub invite: String,
     pub expires_at: i64,

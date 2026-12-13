@@ -32,9 +32,8 @@ hardware and is open source under the MIT license.
 <a id="status"></a>
 
 > [!WARNING]
-> **Hangar Backup has just been started and cannot back up anything yet.** The server answers its
-> health check and shows a start page, the agent only names its version. Do not rely on it for
-> your data.
+> **Hangar Backup has just been started and cannot back up anything yet.** You can set the server
+> up and sign in, the agent only names its version. Do not rely on it for your data.
 
 ## Planned features
 
@@ -92,14 +91,35 @@ You need Docker with Compose. In the folder of this repository, run:
 docker compose up -d --build
 ```
 
-Then open <http://localhost:8480>. The page shows whether the server answers, and its version. The
-port is open on this computer only, because there is no sign-in yet.
+The log shows the fingerprint of the server's certificate and a setup code for the first visit:
 
-`docker compose down` stops it again.
+```sh
+docker compose logs server
+```
+
+Then open <https://localhost:8480>, or the server's address from another computer. The browser warns,
+because the server made its certificate itself. **From another computer, compare the certificate's
+SHA-256 fingerprint with the one in the log before you enter the code.** The warning looks the same
+when somebody in your network pretends to be the server.
+
+`docker compose down` stops it again. The port is open for your whole network; the settings for
+that and for a reverse proxy are in [.env.example](.env.example).
+
+After 10 wrong passwords the server takes no more from that address for up to 10 minutes. With
+Docker Desktop all computers look like one address, so somebody else's attempts can keep you waiting
+too; whoever is signed in stays signed in.
+
+Lost the password? Then only access to the server itself helps:
+
+```sh
+docker compose stop server
+docker compose run --rm server reset-password
+docker compose up -d
+```
 
 ## Security and privacy
 
-This is what the design promises; it is not built yet.
+This is what the design promises; so far only the sign-in and the encrypted store are built.
 
 - **Encrypted on the way and on the disk.** A stolen backup disk is useless without the key, which
   lives in a volume of its own.
@@ -114,7 +134,7 @@ Please report security issues privately as described in [SECURITY.md](SECURITY.m
 ## FAQ
 
 **Can I use it already?**
-No. You can start the server and look at the start page, nothing more. Please use another backup
+No. You can start the server and sign in, nothing more. Please use another backup
 program until the first release.
 
 **What is the difference to Hangar Drive?**
@@ -130,7 +150,7 @@ You need Rust, Node.js 24 and pnpm. Build the web interface first, because the s
 
 ```sh
 cd web && pnpm install && pnpm build && cd ..
-cargo run -p hangar-backup-server     # http://localhost:8080
+cargo run -p hangar-backup-server     # https://localhost:8080
 cargo run -p hangar-backup-agent -- --version
 ```
 

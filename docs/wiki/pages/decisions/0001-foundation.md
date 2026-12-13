@@ -57,8 +57,18 @@ starts with; change it here when a better reason turns up.
 - **TLS without a domain.** The server makes its own certificate at the first start; the invite
   carries its fingerprint and the agent accepts exactly that one. Behind a reverse proxy with a
   public certificate the normal check applies. The agent refuses plain HTTP except to loopback.
+  The certificate lies in `/config/server.pem` and never changes by itself: whoever loses that
+  folder restores the master key with the recovery key, but has to invite every device again.
+  The protection of every agent is as good as the admin's first visit: whoever stands in between
+  then can exchange the invites as well. So log and README ask to compare the fingerprint first.
+- **aws-lc-rs instead of ring** for TLS, unlike Hangar Drive: its key exchange (X25519MLKEM768)
+  also withstands a later quantum computer, and rustls advises against ring since 0.23.48.
 - **One admin account.** The first visit needs the setup code from the server's log, so nobody else
   can claim a fresh server. Password with Argon2id, session cookie `HttpOnly` and `SameSite=Strict`.
+  Who lost the password needs access to the server itself: `reset-password` leads back to the setup
+  and leaves devices and backups alone.
+- **Tokens and codes** are 256 random bits (the setup code 80, because it is typed), and the
+  database knows only their SHA-256. Guessing is limited per address and altogether.
 - **Stack:** Rust workspace (axum, SQLite through sqlx) as in Hangar Drive, React 19 and TypeScript
   strict for the web interface, built into the server's image. License MIT like Hangar Drive.
 
@@ -115,6 +125,8 @@ copies to cloud storage, a desktop app.
 - `crates/hangar-backup-protocol` (wire types with tests) and `docs/http-api.md` (routes).
 - `server/src/store/` with its tests and `server/tests/store.rs`: damaged, cut, missing and swapped
   files, wrong keys, a lost database, runs that start during a sweep.
+- `server/src/admin.rs`, `devices.rs`, `attempts.rs`, `tls.rs`, `serve.rs` and
+  `server/tests/access.rs`: sign-in, invites and tokens over real TLS connections.
 
 > [!question] Unverified
 > - Chunk size and speed on real data, and memory of the sweep with millions of chunks: measure

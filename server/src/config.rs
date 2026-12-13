@@ -1,0 +1,129 @@
+//! Settings from the environment.
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+
+use hangar_backup_protocol::{validate_address, InviteError};
+
+const DEFAULT_PORT: u16 = 8080;
+
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("HANGAR_BACKUP_PORT is not a port")]
+    Port,
+    #[error("HANGAR_BACKUP_BIND is not an IP address")]
+    Bind,
+    #[error("HANGAR_BACKUP_TLS must be `on` or `off`")]
+    Tls,
+    #[error("with HANGAR_BACKUP_TLS=off, set HANGAR_BACKUP_PUBLIC_URL to the https:// address of the reverse proxy; without one, passwords and backups would be readable for everyone in the network")]
+    NoProxy,
+    #[error("HANGAR_BACKUP_PUBLIC_URL: {0}")]
+    PublicUrl(#[from] InviteError),
+}
+
+#[derive(Debug, Clone)]
+pub struct Config {
+    pub address: SocketAddr,
+    pub data: PathBuf,
+    pub config: PathBuf,
+    /// The server's own certificate. Off only behind a reverse proxy that brings its own.
+    pub tls: bool,
+    /// The address devices and browsers reach the server under. Without it an invite names the
+    /// address the admin's browser used.
+    pub public_url: Option<String>,
+}
+
+impl Config {
+    pub fn from_env() -> Result<Self, ConfigError> {
+        Self::read(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
+    }
+
+    fn read(get: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
+        let port = match get("HANGAR_BACKUP_PORT") {
+            Some(text) => text.parse().map_err(|_| ConfigError::Port)?,
+            None => DEFAULT_PORT,
+        };
+        // Loopback unless told otherwise; the image sets 0.0.0.0 and the port mapping decides.
+        let bind = match get("HANGAR_BACKUP_BIND") {
+            Some(text) => text.parse().map_err(|_| ConfigError::Bind)?,
+            None => IpAddr::from(Ipv4Addr::LOCALHOST),
+        };
+        let tls = match get("HANGAR_BACKUP_TLS").as_deref() {
+            None | Some("on") => true,
+            Some("off") => false,
+            Some(_) => return Err(ConfigError::Tls),
+        };
+        let public_url = match get("HANGAR_BACKUP_PUBLIC_URL") {
+            Some(url) => {
+                let url = url.trim_end_matches('/').to_owned();
+                validate_address(&url)?;
+                Some(url)
+            }
+            None => None,
+        };
+        if !tls && public_url.is_none() && !bind.is_loopback() {
+            return Err(ConfigError::NoProxy);
+        }
+        // The image sets both folders; without it they lie in the working folder.
+        let folder = |name, default: &str| get(name).map_or_else(|| default.into(), PathBuf::from);
+        Ok(Self {
+            address: SocketAddr::new(bind, port),
+            data: folder("HANGAR_BACKUP_DATA", "data"),
+            config: folder("HANGAR_BACKUP_CONFIG", "config"),
+            tls,
+            public_url,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read(settings: &[(&str, &str)]) -> Result<Config, ConfigError> {
+        Config::read(|name| {
+            let found = settings.iter().find(|(key, _)| *key == name)?;
+            Some(found.1.to_owned())
+        })
+    }
+
+    #[test]
+    fn without_settings_the_server_is_encrypted_and_local() {
+        let config = read(&[]).unwrap();
+        assert!(config.tls && config.address.ip().is_loopback());
+        assert_eq!(config.public_url, None);
+    }
+
+    #[test]
+    fn unencrypted_only_behind_a_proxy_or_on_this_machine() {
+        let off = ("HANGAR_BACKUP_TLS", "off");
+        let open = ("HANGAR_BACKUP_BIND", "0.0.0.0");
+        let url = ("HANGAR_BACKUP_PUBLIC_URL", "https://nas");
+        assert!(read(&[off]).is_ok());
+        assert!(matches!(read(&[off, open]), Err(ConfigError::NoProxy)));
+        assert!(read(&[off, open, url]).is_ok());
+        assert!(read(&[open]).is_ok());
+    }
+
+    #[test]
+    fn wrong_settings_stop_the_start() {
+        assert!(matches!(
+            read(&[("HANGAR_BACKUP_TLS", "no")]),
+            Err(ConfigError::Tls)
+        ));
+        assert!(matches!(
+            read(&[("HANGAR_BACKUP_PORT", "x")]),
+            Err(ConfigError::Port)
+        ));
+        assert!(matches!(
+            read(&[("HANGAR_BACKUP_BIND", "x")]),
+            Err(ConfigError::Bind)
+        ));
+        assert!(matches!(
+            read(&[("HANGAR_BACKUP_PUBLIC_URL", "http://nas:1")]),
+            Err(ConfigError::PublicUrl(_))
+        ));
+        let config = read(&[("HANGAR_BACKUP_PUBLIC_URL", "https://nas/")]).unwrap();
+        assert_eq!(config.public_url.as_deref(), Some("https://nas"));
+    }
+}

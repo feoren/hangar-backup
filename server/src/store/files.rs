@@ -24,6 +24,26 @@ pub fn write_durably(temporary: &Path, path: &Path, bytes: &[u8]) -> io::Result<
     }
 }
 
+/// Writes a file only this user may read, next to `path` first. Complete or absent.
+pub fn write_secret(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temporary = path.with_added_extension("new");
+    // Left by a crash; opening it again would keep its permissions.
+    remove_if_there(&temporary)?;
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file = options.open(&temporary)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&temporary, path)?;
+    match path.parent() {
+        Some(folder) => sync_folder(folder),
+        None => Ok(()),
+    }
+}
+
 /// Makes a new name in `folder` durable. Windows cannot open a folder for this; NTFS keeps names
 /// in its journal.
 pub fn sync_folder(folder: &Path) -> io::Result<()> {

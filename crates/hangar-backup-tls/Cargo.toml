@@ -1,0 +1,13 @@
+[package]
+name = "hangar-backup-tls"
+description = "TLS client of Hangar Backup that accepts exactly the server's own certificate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+hangar-backup-protocol.workspace = true
+rustls.workspace = true
+sha2.workspace = true

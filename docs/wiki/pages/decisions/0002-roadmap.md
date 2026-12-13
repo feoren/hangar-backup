@@ -25,6 +25,8 @@ Thin slices, in this order:
    missing and swapped chunks. **Done 2026-12-13** (`server/src/store/`). No route uses it yet; the
    sweep is called from step 7 on.
 2. **Sign-in and devices:** setup code, password, session, invites, device tokens, own certificate.
+   **Done 2026-12-13** on the server; the web interface sets up, signs in and out. Invites, devices
+   and the recovery key follow there with step 6, the agent's side with step 3.
 3. **First backup:** agent connects, full backup of one folder, finish check on the server. The
    store's reviews left for this step:
    - A damaged chunk counts as there, so the agent never sends it again: a full run has to read
@@ -33,17 +35,22 @@ Thin slices, in this order:
      730 MiB, the container has 1 GiB), and a reserve of free disk space, because SQLite may not
      open on a full disk.
    - A device learns only about chunks of its own backups, and may name only those.
+   - The poll checks the token only when it begins: ask again before commands go out. And limit the
+     open polls per device, or one device takes every connection.
    - A run without progress for 10 minutes fails, also one whose start nobody waited for.
 4. **First restore:** to a folder and to the original place; single file as a download in the
    browser. From here on every change is tested with a restore.
 5. **Incremental and differential**, warnings for unreadable files, resume after a broken line.
 6. **Web interface:** overview, devices, jobs with folder picker and schedule, history, browsing and
    restoring snapshots, storage, settings; 12 languages.
+   The sign-in's reviews left for this step: an invite for `localhost` works on no other computer,
+   so the interface has to warn; the focus goes to the heading after signing in.
 7. **Schedule and retention** with the sweep. First the manifests of [[0001-foundation]]: without
    them the sweep deletes snapshots an older database does not know.
 8. **Services:** Windows service, systemd, launchd; installation in one step on each platform.
 9. **Windows shadow copies.**
-10. **Release:** security review, self-hosting guide, measurements, signed packages.
+10. **Release:** an attempt limit that cannot keep the admin out (behind Docker Desktop all clients
+    share one address; a cookie for known browsers with a count of its own), security review, self-hosting guide, measurements, signed packages.
 
 ## Consequences
 Server, agent and web can be worked on in parallel once the wire types are fixed for a slice. A

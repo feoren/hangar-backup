@@ -9,10 +9,24 @@ publish = false
 
 [dependencies]
 hangar-backup-protocol.workspace = true
+hangar-backup-tls.workspace = true
 # HTTP routing and JSON. MIT, tokio-rs; the version Hangar Drive's server uses.
-axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json", "query"] }
 # Async runtime, files, timers and signals. MIT, tokio-rs; already in the tree through axum.
-tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "signal", "sync"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+# The connection loop: axum's own has neither TLS nor a deadline for slow clients. MIT, both
+# already in the tree through axum.
+hyper = { version = "1.13", default-features = false, features = ["http1", "server"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["http1", "server", "service", "tokio"] }
+rustls.workspace = true
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
+# Puts the client's address into each request. MIT, already in the tree through axum.
+tower = { version = "0.5", default-features = false, features = ["util"] }
+# Makes the server's own certificate. MIT/Apache-2.0, rustls. Alternative: calling openssl, which
+# the image does not have.
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+# Argon2id for the admin's password. MIT/Apache-2.0, RustCrypto.
+argon2 = "0.6"
 serde.workspace = true
 # The pages of a file list are JSON inside the store. MIT/Apache-2.0.
 serde_json.workspace = true
@@ -40,6 +54,3 @@ zeroize = "1"
 # Alternative: the Rust ports, which compress clearly worse or slower.
 zstd = { version = "0.14", default-features = false }
 
-[dev-dependencies]
-# Calls the router without a socket. MIT, already in the tree through axum.
-tower = { version = "0.5", default-features = false, features = ["util"] }

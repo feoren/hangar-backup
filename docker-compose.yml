@@ -1,7 +1,9 @@
 # Hangar Backup server, built from this repository:
 #
 #   docker compose up -d --build
-#   then open http://localhost:8480
+#   docker compose logs server    (shows the certificate's fingerprint and the setup code)
+#   then open https://localhost:8480. The browser warns, because the server made the certificate
+#   itself. Compare its SHA-256 fingerprint with the log before you enter anything.
 #
 # Settings go into a .env file next to this one (see .env.example; never commit it).
 
@@ -17,8 +19,14 @@ services:
       # The key that opens the backups. Keep it apart from them, also in your own copies.
       - backup-config:/config
     ports:
-      # This machine only, until sign-in and TLS are built (ADR 0002, step 2).
-      - "127.0.0.1:${HANGAR_BACKUP_HOST_PORT:-8480}:8080"
+      # Every device in the network may connect. Nobody gets in without the setup code, the
+      # password or an invite. On a rented server "the network" is the whole internet, and Docker
+      # usually goes past a firewall like ufw. HANGAR_BACKUP_HOST_BIND=127.0.0.1 keeps the port to
+      # this machine.
+      - "${HANGAR_BACKUP_HOST_BIND:-0.0.0.0}:${HANGAR_BACKUP_HOST_PORT:-8480}:8080"
+    environment:
+      HANGAR_BACKUP_TLS: "${HANGAR_BACKUP_TLS:-on}"
+      HANGAR_BACKUP_PUBLIC_URL: "${HANGAR_BACKUP_PUBLIC_URL:-}"
     read_only: true
     cap_drop: [ALL]
     security_opt:

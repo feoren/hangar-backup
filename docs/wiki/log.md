@@ -9,3 +9,7 @@ Schema and pattern taken over from Hangar Drive. Pages: [[overview]], [[0001-fou
 ## [2026-12-13] update | Store built
 Step 1 of [[0002-roadmap]]. [[0001-foundation]]: keyed file names instead of plain SHA-256, pages
 with keys of their own, key file, behavior with a lost key or database. [[overview]] updated.
+
+## [2026-12-13] update | Sign-in and devices built
+Step 2 of [[0002-roadmap]]. [[0001-foundation]]: aws-lc-rs instead of ring, tokens and codes, lost
+password, certificate file. [[overview]] updated.
