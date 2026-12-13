@@ -6,7 +6,7 @@
 # Build output and dependencies
 node_modules/
 dist/
-/target/
+target/
 release/
 
 # Python tools under tools/
