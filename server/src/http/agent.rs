@@ -11,9 +11,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use hangar_backup_protocol::agent::{
-    ChunkQuery, CommandResult, EnrollRequest, EnrollResponse, EntryPage, MissingChunks,
-    PollResponse, Progress, ProgressResponse, StartRun, StartedRun, MAX_CHUNK_QUERY,
-    MAX_PAGE_BYTES,
+    ChunkQuery, EnrollRequest, EnrollResponse, EntryPage, MissingChunks, PollResponse, Progress,
+    ProgressResponse, StartRun, StartedRun, MAX_CHUNK_QUERY, MAX_PAGE_BYTES,
 };
 use hangar_backup_protocol::{ChunkId, MAX_CHUNK_BYTES, PROTOCOL_HEADER, PROTOCOL_VERSION};
 use serde::de::DeserializeOwned;
@@ -33,7 +32,6 @@ struct DeviceId(i64);
 pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
     let with_token = Router::new()
         .route("/poll", get(poll))
-        .route("/commands/{id}/result", post(command_result))
         .route("/runs", post(start_run))
         .route("/runs/{id}/progress", post(progress))
         .route_layer(from_fn_with_state(app.clone(), require_token));
@@ -50,6 +48,9 @@ pub fn uploads(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/chunks/{id}", put(put_chunk))
         .route("/runs/{id}/entries", post(put_page))
         .route("/runs/{id}/finish", post(finish))
+        .route("/commands/{id}/entries", get(restore_entries))
+        .route("/commands/{id}/chunks/{chunk}", get(restore_chunk))
+        .route("/commands/{id}/result", post(command_result))
         .route_layer(from_fn_with_state(app.clone(), require_token))
         .layer(from_fn(require_protocol))
 }
@@ -109,6 +110,9 @@ async fn enroll(
 struct PollQuery {
     revision: i64,
     agent_version: String,
+    /// The commands the agent works on, separated by commas.
+    #[serde(default)]
+    working: String,
 }
 
 /// Held open until there is something to say.
@@ -118,9 +122,17 @@ async fn poll(
     query: Result<Query<PollQuery>, QueryRejection>,
 ) -> ApiResult<Json<PollResponse>> {
     let Query(query) = query?;
+    let mut working = Vec::new();
+    for id in query.working.split(',').filter(|id| !id.is_empty()) {
+        working.push(
+            id.parse::<i64>()
+                .map_err(|_| bad_request(StatusCode::BAD_REQUEST))?,
+        );
+    }
     app.devices
         .seen(device.0, &query.agent_version, now_ms())
         .await?;
+    app.commands.sign(device.0, &working, now_ms()).await?;
     let newer = app.take_poll(device.0);
     let mut stopping = app.stopping.subscribe();
     let mut changes = app.changes.subscribe();
@@ -129,7 +141,10 @@ async fn poll(
     loop {
         changes.mark_unchanged();
         // Asks for the device each time: one removed meanwhile gets nothing any more.
-        let news = app.jobs.news(device.0, query.revision).await?;
+        let news = app
+            .jobs
+            .news(&app.commands, device.0, query.revision, &working)
+            .await?;
         let (config, commands) = news.ok_or(DeviceError::Token)?;
         if config.is_some() || !commands.is_empty() {
             return Ok(Json(PollResponse { config, commands }));
@@ -148,10 +163,67 @@ async fn command_result(
     State(app): State<Arc<App>>,
     Extension(device): Extension<DeviceId>,
     path: Result<Path<i64>, PathRejection>,
-    Body(result): Body<CommandResult>,
+    request: Request,
 ) -> ApiResult<StatusCode> {
-    app.jobs.answer(device.0, path?.0, &result).await?;
+    let id = path?.0;
+    // Up to a thousand warnings with long paths, so it is an upload as well.
+    let (bytes, _place) = upload(&app, device, request, MAX_PAGE_BYTES).await?;
+    app.commands
+        .answer(device.0, id, parse(bytes).await?, now_ms())
+        .await?;
+    app.restores.forget(device.0);
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct PageQuery {
+    page: u32,
+}
+
+/// The next part of the file list for a restore.
+async fn restore_entries(
+    State(app): State<Arc<App>>,
+    Extension(device): Extension<DeviceId>,
+    path: Result<Path<i64>, PathRejection>,
+    query: Result<Query<PageQuery>, QueryRejection>,
+) -> ApiResult<Response> {
+    let (id, page) = (path?.0, query?.0.page);
+    let place = app.bodies.place(device.0).await.ok_or_else(stopping)?;
+    let answer = app
+        .restores
+        .entries(&app.store, &app.commands, device.0, id, page);
+    let answer = answer.await?;
+    // Not on the async threads: a large page takes a while.
+    let json = tokio::task::spawn_blocking(move || serde_json::to_vec(&answer).ok());
+    let json = json.await.ok().flatten().ok_or_else(stopping)?;
+    let kind = [(header::CONTENT_TYPE, "application/json")];
+    Ok((kind, held(json, place)).into_response())
+}
+
+/// An answer that keeps its place in memory until its last byte is sent, or whoever reads it too
+/// slowly is cut off.
+fn held(bytes: Vec<u8>, place: impl Send + 'static) -> Bytes {
+    struct Held<P>(Vec<u8>, #[allow(dead_code)] P);
+    impl<P> AsRef<[u8]> for Held<P> {
+        fn as_ref(&self) -> &[u8] {
+            &self.0
+        }
+    }
+    Bytes::from_owner(Held(bytes, place))
+}
+
+async fn restore_chunk(
+    State(app): State<Arc<App>>,
+    Extension(device): Extension<DeviceId>,
+    path: Result<Path<(i64, ChunkId)>, PathRejection>,
+    query: Result<Query<PageQuery>, QueryRejection>,
+) -> ApiResult<Bytes> {
+    let ((id, chunk), page) = (path?.0, query?.0.page);
+    let place = app.bodies.place(device.0).await.ok_or_else(stopping)?;
+    let answer = app
+        .restores
+        .chunk(&app.store, &app.commands, device.0, id, page, chunk);
+    Ok(held(answer.await?, place))
 }
 
 async fn start_run(
@@ -257,6 +329,14 @@ async fn finish(
     Ok(StatusCode::NO_CONTENT)
 }
 
+fn stopping() -> ApiError {
+    ApiError::new(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "stopping",
+        "the server is stopping",
+    )
+}
+
 /// Bodies above this wait for each other.
 const LARGE_BODY_BYTES: u64 = 8 * 1024 * 1024;
 
@@ -268,13 +348,6 @@ async fn upload(
     request: Request,
     limit: usize,
 ) -> ApiResult<(Bytes, impl Send)> {
-    let stopping = || {
-        ApiError::new(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "stopping",
-            "the server is stopping",
-        )
-    };
     // Without a length nobody knows how much memory it takes.
     let length = request
         .headers()
@@ -306,4 +379,20 @@ async fn parse<T: DeserializeOwned + Send + 'static>(bytes: Bytes) -> ApiResult<
         .ok()
         .flatten()
         .ok_or_else(|| bad_request(StatusCode::UNPROCESSABLE_ENTITY))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_answer_keeps_its_place_until_its_last_part_is_gone() {
+        let place = Arc::new(());
+        let mut answer = held(vec![1, 2, 3], place.clone());
+        let sending = answer.split_to(2);
+        drop(answer);
+        assert_eq!((&sending[..], Arc::strong_count(&place)), (&[1, 2][..], 2));
+        drop(sending);
+        assert_eq!(Arc::strong_count(&place), 1);
+    }
 }

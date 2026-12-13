@@ -12,12 +12,14 @@ use tokio::sync::{watch, Notify, Semaphore};
 use crate::admin::{Admin, AdminError};
 use crate::attempts::Attempts;
 use crate::clock::now_ms;
+use crate::commands::Commands;
 use crate::config::Config;
 use crate::devices::Devices;
 use crate::jobs::Jobs;
+use crate::restores::Restores;
 use crate::store::{RunOf, Store};
 
-/// Bodies of chunks and pages in memory at the same time, altogether and per device.
+/// Bodies of chunks and pages in memory, received or sent, at the same time, altogether and per device.
 const MAX_BODIES: usize = 32;
 const MAX_BODIES_PER_DEVICE: usize = 8;
 
@@ -26,6 +28,8 @@ pub struct App {
     pub admin: Admin,
     pub devices: Devices,
     pub jobs: Jobs,
+    pub commands: Commands,
+    pub restores: Restores,
     pub attempts: Attempts,
     pub tls: bool,
     pub public_url: Option<String>,
@@ -48,7 +52,7 @@ pub struct App {
     pub bodies: Bodies,
 }
 
-/// Limits what uploads take of the memory.
+/// Limits what uploads and the answers to a restore take of the memory.
 pub struct Bodies {
     all: Arc<Semaphore>,
     /// Pages far above the usual size, one at a time.
@@ -66,7 +70,7 @@ impl Bodies {
     }
 
     /// Waits for a place; first among the device's own, so none waits in front of the others.
-    pub async fn place(&self, device: i64) -> Option<impl Send> {
+    pub async fn place(&self, device: i64) -> Option<impl Send + use<>> {
         let own = locked(&self.devices)
             .entry(device)
             .or_insert_with(|| Arc::new(Semaphore::new(MAX_BODIES_PER_DEVICE)))
@@ -86,6 +90,8 @@ impl App {
             admin: Admin::open(store.pool()).await?,
             devices: Devices::new(store.pool()),
             jobs: Jobs::new(store.pool()),
+            commands: Commands::new(store.pool(), store.seal("command")),
+            restores: Restores::default(),
             store,
             attempts: Attempts::default(),
             tls: config.tls,
@@ -132,6 +138,7 @@ impl App {
         locked(&self.paths).remove(&device);
         locked(&self.polls).remove(&device);
         locked(&self.bodies.devices).remove(&device);
+        self.restores.forget(device);
     }
 
     /// What has to happen without anybody asking, until the server stops.
@@ -150,7 +157,7 @@ impl App {
         if let Err(error) = self.store.fail_runs(now_ms - timeout_ms).await {
             eprintln!("error: ending silent runs: {error}");
         }
-        if let Err(error) = self.jobs.tidy_commands(now_ms).await {
+        if let Err(error) = self.commands.tidy(now_ms).await {
             eprintln!("error: withdrawing old commands: {error}");
         }
     }

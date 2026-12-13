@@ -217,7 +217,8 @@ async fn a_run_goes_from_the_order_to_the_history() {
         "path": "/home/me/a.txt", "modified_ns": 1, "mode": 420,
         "kind": { "type": "file", "size": 5, "chunks": [{ "id": id, "len": 5 }] }
     });
-    let page = json!({ "page": 0, "entries": [entry] });
+    let folder = json!({ "path": "/home/me", "modified_ns": 1, "kind": { "type": "directory" } });
+    let page = json!({ "page": 0, "entries": [folder, entry] });
     let entries = format!("/runs/{run}/entries");
     assert_eq!(agent("POST", entries, page).await.status, 204);
 

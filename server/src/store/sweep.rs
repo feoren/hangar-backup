@@ -121,7 +121,7 @@ mod tests {
         .await
         .unwrap();
         let job: i64 = sqlx::query_scalar(
-            "INSERT INTO jobs (device_id, settings) VALUES (?, '{}') RETURNING id",
+            r#"INSERT INTO jobs (device_id, settings) VALUES (?, '{"paths":["/"]}') RETURNING id"#,
         )
         .bind(device)
         .fetch_one(&store.pool())

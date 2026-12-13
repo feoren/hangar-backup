@@ -18,8 +18,8 @@ on a server you run yourself, controlled from a web interface. The foundation is
   per platform without a window, schedule kept by the agent.
 - Built: the wire types, the server's store (master key, encrypted chunks and file lists, runs in
   SQLite, sweep), sign-in, invites and device tokens over TLS with an own certificate, jobs and
-  full backups by the agent. Nothing can be restored through the interface yet, and there is no
-  schedule.
+  full backups by the agent, restores to a folder or the original place, single files as a
+  download. All of it is ordered through the HTTP API; the interface and the schedule are missing.
 
 ## Open risks
 - Speed, chunk size and sweep are not measured. Every chunk is flushed to the disk on its own,

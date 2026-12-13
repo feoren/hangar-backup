@@ -705,6 +705,7 @@ dependencies = [
  "hyper-util",
  "libc",
  "rcgen",
+ "rustix",
  "rustls",
  "rustls-native-certs",
  "serde",
@@ -712,6 +713,7 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-rustls",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

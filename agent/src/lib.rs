@@ -1,4 +1,4 @@
-//! Hangar Backup agent: connects to the server, polls it for orders and backs up the device. The
+//! Hangar Backup agent: connects to the server, polls it for orders, backs up the device and restores it. The
 //! binary is a thin shell around this library, so tests can drive it without environment
 //! variables: the folder and every wait are parameters ([`Settings`], [`Timing`]).
 
@@ -9,9 +9,12 @@ mod connect;
 mod control;
 mod device;
 mod exclude;
+mod fetch;
 mod page;
 pub mod paths;
+mod place;
 mod read;
+mod restore;
 mod service;
 mod shared;
 mod timing;

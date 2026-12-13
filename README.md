@@ -32,9 +32,9 @@ hardware and is open source under the MIT license.
 <a id="status"></a>
 
 > [!WARNING]
-> **Hangar Backup has just been started. It can back up, but not restore yet.** Full backups run
-> when you order them through the HTTP API; the web interface only sets the server up and signs you
-> in. Do not rely on it for your data.
+> **Hangar Backup has just been started.** It makes full backups and restores them, but only when you
+> order that through the HTTP API; the web interface only sets the server up and signs you in. Do
+> not rely on it for your data.
 
 ## Planned features
 
@@ -120,8 +120,6 @@ docker compose up -d
 
 ## Security and privacy
 
-This is what the design promises; restoring is not built yet.
-
 - **Encrypted on the way and on the disk.** A stolen backup disk is useless without the key, which
   lives in a volume of its own.
 - **The server can read the backups.** It holds the key, so that the admin can browse and restore
@@ -135,8 +133,8 @@ Please report security issues privately as described in [SECURITY.md](SECURITY.m
 ## FAQ
 
 **Can I use it already?**
-No. It can back up, but not restore yet. Please use another backup
-program until the first release.
+Not for data you care about. Backing up and restoring work, but only through the HTTP API and
+without a schedule. Please use another backup program until the first release.
 
 **What is the difference to Hangar Drive?**
 Hangar Drive keeps folders the same on all your computers, end-to-end encrypted. Hangar Backup will

@@ -107,7 +107,15 @@ pub struct RunDetails {
     pub warnings: Vec<Warning>,
 }
 
-/// One entry of `GET /api/v1/snapshots/{id}/entries?path=<folder>`.
+/// Answer to `GET /api/v1/snapshots/{id}/entries?path=<folder>&after=<path>`: what lies directly in
+/// one folder; without a path what the snapshot starts with.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SnapshotFolder {
+    pub entries: Vec<SnapshotEntry>,
+    /// Set when there is more: the next question names it as `after`.
+    pub next: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SnapshotEntry {
     pub path: String,

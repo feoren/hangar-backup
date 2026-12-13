@@ -17,3 +17,11 @@ password, certificate file. [[overview]] updated.
 ## [2026-12-13] update | First backup built
 Step 3 of [[0002-roadmap]]. [[0001-foundation]]: seed for the cutting rules, chunks per device, what
 a full run checks, encrypted reports, page limit. [[overview]] updated.
+
+## [2026-12-13] update | First restore built
+Step 4 of [[0002-roadmap]]. [[0001-foundation]]: section on restoring, the gap that stays on Windows.
+[[overview]] updated.
+
+## [2026-12-13] update | Reviews of the first restore
+[[0001-foundation]]: links, owners, short names, existing folders and crashes as the security review
+and the quality review left them. [[0002-roadmap]]: what is left for steps 5, 6 and 10.

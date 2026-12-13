@@ -31,29 +31,30 @@ Thin slices, in this order:
    **Done 2026-12-13.** Jobs are made through the HTTP API until step 6. Measured is nothing yet:
    a full run makes the server read everything it names, and every chunk is flushed on its own.
 4. **First restore:** to a folder and to the original place; single file as a download in the
-   browser. From here on every change is tested with a restore. The reviews of step 3 ask for:
-   - A file list is untrusted: check order, duplicates and that entries lie below the job's paths
-     when a page arrives. Create links last and open targets without following links, or a link
-     `/a` and a file `/a/x` write somewhere else.
-   - Check paths again for the target platform: `validate_path` allows `\` and `:` in `/…` and
-     `//server/…`, which climb or name streams on Windows. Also reserved names, a dot or space at the
-     end, and names that differ only in case.
-   - Rules for setuid bits, link targets, and junctions against symlinks.
-   - Commands and their results name files: encrypt them like reports, or keep them in memory.
+   browser. From here on every change is tested with a restore. **Done 2026-12-13**, ordered through
+   the HTTP API until step 6; the rules are in [[0001-foundation]]. macOS is built for but untested.
 5. **Incremental and differential**, warnings for unreadable files, resume after a broken line. A
-   baseline must not take over a file that had only vanished.
+   baseline must not take over a file that had only vanished. Reading it needs a route of its own:
+   a restore's access ends with its command. What an unfinished restore left behind
+   (`.hangar-backup-restore.*`) is not to be backed up.
 6. **Web interface:** overview, devices, jobs with folder picker and schedule, history, browsing and
    restoring snapshots, storage, settings; 12 languages.
    The sign-in's reviews left for this step: an invite for `localhost` works on no other computer,
-   so the interface has to warn; the focus goes to the heading after signing in.
+   so the interface has to warn; the focus goes to the heading after signing in. For restores: say
+   before overwriting what that means, and show failed files before restored ones; one that ends
+   early should also say which files had failed until then. An order that cannot be read must not
+   block the device's other commands.
 7. **Schedule and retention** with the sweep. First the manifests of [[0001-foundation]]: without
    them the sweep deletes snapshots an older database does not know. An empty or incomplete snapshot
    must not push good ones out, and a run that ignores its cancel must not block the sweep for good.
 8. **Services:** Windows service, systemd, launchd; installation in one step on each platform. With
-   system rights: walk folders by handle (`openat`), protect the access file with an access list on
+   system rights: walk folders by handle (`openat`) when backing up, and on Windows when restoring
+   too ([[0001-foundation]]), warn when a target folder on Windows was there already and others may
+   change it, protect the access file with an access list on
    Windows and check its owner, start helper programs by their full path.
 9. **Windows shadow copies.**
-10. **Release:** one slow client must not hold the only place for large pages; an attempt limit
+10. **Release:** tests for a full disk and for a download damaged in the middle; one slow client must
+    not hold the only place for large pages, nor a few the places for answers; an attempt limit
     that cannot keep the admin out (behind Docker Desktop all clients share one address; a cookie
     for known browsers with a count of its own); a backup of a USB stick (vfat) and of sshfs under
     Linux, whose files may have no lasting numbers, so a run could take them for lost; a file

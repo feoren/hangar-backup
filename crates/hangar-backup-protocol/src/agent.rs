@@ -4,7 +4,9 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{BackupKind, ChunkId, Entry, Job, RunState, RunStats, Trigger, Warning};
+use crate::{
+    is_below, BackupKind, ChunkId, Entry, EntryKind, Job, RunState, RunStats, Trigger, Warning,
+};
 
 /// A device's credential. Never printed: `Debug` hides it.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,8 +45,9 @@ pub struct EnrollResponse {
     pub token: DeviceToken,
 }
 
-/// Answer to `GET /agent/v1/poll?revision=<n>&agent_version=<v>`, held open for up to 25 seconds
-/// until there is something to say.
+/// Answer to `GET /agent/v1/poll?revision=<n>&agent_version=<v>&working=<ids>`, held open for up to
+/// 25 seconds until there is something to say. `working` names the commands the agent is busy with,
+/// separated by commas: they are not handed out again, and the server knows they are still alive.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PollResponse {
     /// Set when the server's revision differs from the one the agent named.
@@ -85,10 +88,37 @@ pub enum Action {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RestoreOrder {
     pub snapshot_id: i64,
-    /// Files and folders of the snapshot; empty means everything.
+    /// Files and folders of the snapshot, at most [`MAX_RESTORE_PATHS`]; empty means everything.
     pub paths: Vec<String>,
     pub target: RestoreTarget,
     pub existing: Existing,
+    /// The platform the snapshot comes from: it decides how its paths are to be read.
+    pub platform: Platform,
+    /// Whether this device made the snapshot itself. The numbers of owners mean the same people
+    /// only then.
+    pub same_device: bool,
+}
+
+pub const MAX_RESTORE_PATHS: usize = 1000;
+
+/// Why an entry belongs to a restore.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Selection {
+    /// Asked for, or inside a folder that was.
+    Chosen,
+    /// A folder on the way to something chosen. Needed to make it like it was if it is gone.
+    OnTheWay,
+}
+
+/// Whether a restore of `paths` needs `entry`.
+pub fn select(paths: &[String], entry: &Entry) -> Option<Selection> {
+    let chosen = |path: &String| entry.path == *path || is_below(&entry.path, path);
+    if paths.is_empty() || paths.iter().any(chosen) {
+        return Some(Selection::Chosen);
+    }
+    let on_the_way =
+        entry.kind == EntryKind::Directory && paths.iter().any(|path| is_below(path, &entry.path));
+    on_the_way.then_some(Selection::OnTheWay)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -117,9 +147,13 @@ pub enum CommandResult {
         entries: Vec<BrowseEntry>,
     },
     Restored {
+        /// Files and links written, and the size of the files.
         files: u64,
         bytes: u64,
+        /// Already there and left alone, as [`Existing::Keep`] asks.
         kept: u64,
+        /// Not restored. The warnings name them, as far as there is room.
+        failed: u64,
         warnings: Vec<Warning>,
     },
     Failed {
@@ -194,9 +228,12 @@ pub const TARGET_PAGE_BYTES: usize = 4 * 1024 * 1024;
 /// larger file is skipped with a warning.
 pub const MAX_FILE_CHUNKS: usize = 700_000;
 
-/// Answer to `GET /agent/v1/snapshots/{id}/entries?page=<n>`.
+/// Answer to `GET /agent/v1/commands/{id}/entries?page=<n>`: what the open order needs of the next
+/// page that has any of it. May be empty although more pages follow.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EntryPageResponse {
+    /// The page the entries are from; their chunks are asked for with it.
+    pub page: u32,
     pub entries: Vec<Entry>,
     pub next_page: Option<u32>,
 }
@@ -250,10 +287,45 @@ mod tests {
         assert_eq!(serde_json::from_value::<Command>(json).unwrap(), command);
         let restore = serde_json::json!({
             "id": 8, "action": "restore", "snapshot_id": 1, "paths": [],
-            "target": { "type": "folder", "path": "/tmp/x" }, "existing": "keep"
+            "target": { "type": "folder", "path": "/tmp/x" }, "existing": "keep",
+            "platform": "linux", "same_device": true
         });
         let parsed: Command = serde_json::from_value(restore.clone()).unwrap();
         assert_eq!(serde_json::to_value(parsed).unwrap(), restore);
+    }
+
+    #[test]
+    fn a_restore_takes_what_was_chosen_and_the_folders_on_the_way() {
+        let entry = |path: &str, kind| Entry {
+            path: path.into(),
+            kind,
+            modified_ns: 0,
+            mode: None,
+            uid: None,
+            gid: None,
+            readonly: false,
+            hidden: false,
+            system: false,
+        };
+        let folder = |path| entry(path, EntryKind::Directory);
+        let link = |path| {
+            let target = "x".into();
+            entry(
+                path,
+                EntryKind::Symlink {
+                    target,
+                    folder: false,
+                },
+            )
+        };
+        let paths = ["/a/b".to_owned()];
+        assert_eq!(select(&[], &folder("/x")), Some(Selection::Chosen));
+        assert_eq!(select(&paths, &folder("/a/b")), Some(Selection::Chosen));
+        assert_eq!(select(&paths, &link("/a/b/c")), Some(Selection::Chosen));
+        assert_eq!(select(&paths, &folder("/a")), Some(Selection::OnTheWay));
+        assert_eq!(select(&paths, &folder("/")), Some(Selection::OnTheWay));
+        assert_eq!(select(&paths, &link("/a")), None);
+        assert_eq!(select(&paths, &folder("/a/bc")), None);
     }
 
     #[test]

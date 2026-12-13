@@ -104,12 +104,13 @@ async fn add_job(store: &Store, token: u8) -> NewRun {
     .fetch_one(&store.pool())
     .await
     .unwrap();
-    let job: i64 =
-        sqlx::query_scalar("INSERT INTO jobs (device_id, settings) VALUES (?, '{}') RETURNING id")
-            .bind(device)
-            .fetch_one(&store.pool())
-            .await
-            .unwrap();
+    let job: i64 = sqlx::query_scalar(
+        r#"INSERT INTO jobs (device_id, settings) VALUES (?, '{"paths":["/"]}') RETURNING id"#,
+    )
+    .bind(device)
+    .fetch_one(&store.pool())
+    .await
+    .unwrap();
     NewRun {
         device,
         job,
@@ -135,13 +136,18 @@ fn end(state: RunState, pages: u32) -> FinishRun {
     }
 }
 
+/// The folders above the files, which a list has to name.
+fn home() -> Vec<Entry> {
+    ["/", "/home", "/home/me"].map(folder).into()
+}
+
 /// Stores one file per content and returns the snapshot.
 async fn back_up(store: &Store, job: NewRun, contents: &[&[u8]]) -> i64 {
     let run = start(store, job).await;
-    let mut entries = Vec::new();
+    let mut entries = home();
     for (index, content) in contents.iter().enumerate() {
         put(store, run, content).await.unwrap();
-        entries.push(file(&format!("/home/me/{index}.txt"), &[content]));
+        entries.push(file(&format!("/home/me/{index:05}.txt"), &[content]));
     }
     store.put_page(run, 0, entries).await.unwrap();
     let succeeded = end(RunState::Succeeded, 1);
@@ -153,7 +159,7 @@ async fn read_back(store: &Store, snapshot: i64) -> Vec<Vec<u8>> {
     let mut contents = Vec::new();
     for entry in store.page(snapshot, 0).await.unwrap().unwrap() {
         let EntryKind::File { chunks, .. } = entry.kind else {
-            panic!("only files were stored");
+            continue;
         };
         let mut content = Vec::new();
         for chunk in chunks {
@@ -185,7 +191,7 @@ async fn a_snapshot_survives_a_restart_with_contents_names_and_times() {
         assert_eq!(stored, Stored::New);
     }
     assert_eq!(store.missing_chunks(run, ids).await.unwrap(), []);
-    let entries = vec![file("/home/me/Ä ö.txt", &[b"one", b"two"])];
+    let entries = [home(), vec![file("/home/me/Ä ö.txt", &[b"one", b"two"])]].concat();
     store.put_page(run, 0, entries.clone()).await.unwrap();
     assert!(matches!(
         store.page(run.run, 0).await,
@@ -233,7 +239,7 @@ async fn the_sweep_deletes_only_what_no_snapshot_names() {
     let new = back_up(&store, job, &[b"shared", b"new"]).await;
     let failed = start(&store, job).await;
     put(&store, failed, b"lost").await.unwrap();
-    let lost = vec![file("/lost", &[b"lost"])];
+    let lost = vec![folder("/"), file("/lost", &[b"lost"])];
     store.put_page(failed, 0, lost).await.unwrap();
     assert_eq!(store.sweep().await.unwrap(), Sweep::BackupRunning);
     store
@@ -298,15 +304,20 @@ async fn a_gap_in_the_file_list_is_an_error_and_never_its_end() {
     let run = start(&store, job).await;
     put(&store, run, b"a").await.unwrap();
     let page = |path: &str| vec![file(path, &[b"a"])];
-    store.put_page(run, 0, page("/a")).await.unwrap();
-    store.put_page(run, 2, page("/c")).await.unwrap();
-    for pages in [0, 1, 2, 3] {
+    let first = vec![folder("/"), file("/a", &[b"a"])];
+    store.put_page(run, 0, first).await.unwrap();
+    assert!(matches!(
+        store.put_page(run, 2, page("/c")).await,
+        Err(StoreError::PagesMissing(_))
+    ));
+    for pages in [0, 2, 3] {
         assert!(matches!(
             store.finish_run(run, end(RunState::Succeeded, pages)).await,
             Err(StoreError::PagesMissing(_))
         ));
     }
     store.put_page(run, 1, page("/b")).await.unwrap();
+    store.put_page(run, 2, page("/c")).await.unwrap();
     store
         .finish_run(run, end(RunState::Succeeded, 3))
         .await
@@ -342,7 +353,7 @@ async fn a_run_cut_off_by_a_crash_has_failed_and_does_not_block_the_sweep() {
     let job = add_job(&store, 1).await;
     let run = start(&store, job).await;
     put(&store, run, b"half").await.unwrap();
-    let page = vec![file("/a", &[b"half"])];
+    let page = vec![folder("/"), file("/a", &[b"half"])];
     store.put_page(run, 0, page).await.unwrap();
     drop(store);
     let store = folders.open().await.unwrap();
@@ -392,7 +403,7 @@ async fn pages_and_chunks_need_a_running_run() {
     let run = start(&store, job).await;
     put(&store, run, b"a").await.unwrap();
     put(&store, run, b"b").await.unwrap();
-    let page = |content: &[u8]| vec![file("/a", &[content])];
+    let page = |content: &[u8]| vec![folder("/"), file("/a", &[content])];
     store.put_page(run, 0, page(b"a")).await.unwrap();
     store.put_page(run, 0, page(b"a")).await.unwrap();
     assert!(matches!(
@@ -408,7 +419,7 @@ async fn pages_and_chunks_need_a_running_run() {
         Err(StoreError::EmptyChunk)
     ));
     let mut climbing = page(b"a");
-    climbing[0].path = "/a/../b".into();
+    climbing[1].path = "/a/../b".into();
     assert!(matches!(
         store.put_page(run, 1, climbing).await,
         Err(StoreError::Entry(_))
@@ -547,7 +558,7 @@ async fn a_device_learns_nothing_about_the_chunks_of_another_one() {
     let run = start(&store, other).await;
     let id = ChunkId::of(b"known to one");
     assert_eq!(store.missing_chunks(run, vec![id]).await.unwrap(), [id]);
-    let page = || vec![file("/stolen", &[b"known to one"])];
+    let page = || vec![folder("/"), file("/stolen", &[b"known to one"])];
     assert!(matches!(
         store.put_page(run, 0, page()).await,
         Err(StoreError::ChunksMissing)
@@ -633,7 +644,7 @@ async fn a_page_names_only_chunks_that_are_there_and_keeps_the_limits() {
     put(&store, run, b"there").await.unwrap();
     let refused = |entries| store.put_page(run, 0, entries);
     assert!(matches!(
-        refused(vec![file("/a", &[b"there", b"not there"])]).await,
+        refused(vec![folder("/"), file("/a", &[b"there", b"not there"])]).await,
         Err(StoreError::ChunksMissing)
     ));
     // The right chunk with a wrong length would restore another size than the list says.
@@ -643,10 +654,13 @@ async fn a_page_names_only_chunks_that_are_there_and_keeps_the_limits() {
         *size = 6;
     }
     assert!(matches!(
-        refused(vec![longer]).await,
+        refused(vec![folder("/"), longer]).await,
         Err(StoreError::ChunksMissing)
     ));
-    let many = |count: usize| (0..count).map(|n| file(&format!("/{n}"), &[])).collect();
+    let many = |count: usize| {
+        let files = (1..count).map(|n| file(&format!("/{n:05}"), &[]));
+        std::iter::once(folder("/")).chain(files).collect()
+    };
     assert!(matches!(
         refused(many(MAX_PAGE_ENTRIES + 1)).await,
         Err(StoreError::PageLimits)
@@ -702,7 +716,8 @@ async fn the_end_of_a_run_can_be_repeated_and_its_report_stays_secret_and_readab
     let store = folders.open().await.unwrap();
     let job = add_job(&store, 1).await;
     let run = start(&store, job).await;
-    store.put_page(run, 0, vec![]).await.unwrap();
+    let page = [home(), vec![file("/home/me/empty", &[])]].concat();
+    store.put_page(run, 0, page).await.unwrap();
     let warnings = vec![Warning {
         path: "/home/me/private.txt".into(),
         message: "not readable".into(),
@@ -867,4 +882,119 @@ async fn a_busy_device_does_not_keep_the_others_waiting() {
     for hog in hogs {
         hog.await.unwrap();
     }
+}
+
+fn folder(path: &str) -> Entry {
+    Entry {
+        kind: EntryKind::Directory,
+        ..file(path, &[])
+    }
+}
+
+/// Whoever restores relies on the order, and a device must not smuggle anything into a backup that
+/// its job does not name.
+#[tokio::test]
+async fn a_file_list_is_in_order_and_stays_below_the_paths_of_its_job() {
+    let folders = Folders::new("order");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    sqlx::query("UPDATE jobs SET settings = ?")
+        .bind(r#"{"paths":["/home/me","c:/Users"]}"#)
+        .execute(&store.pool())
+        .await
+        .unwrap();
+    let run = start(&store, job).await;
+    let refused = async |page: u32, entries: Vec<Entry>| {
+        matches!(
+            store.put_page(run, page, entries).await,
+            Err(StoreError::Order)
+        )
+    };
+    let a = || file("/home/me/a", &[]);
+    let me = || folder("/home/me");
+    assert!(refused(0, vec![me(), file("/home/me/b", &[]), a()]).await);
+    assert!(refused(0, vec![me(), a(), a()]).await, "twice");
+    assert!(refused(0, vec![me(), a(), file("/home/me/a/x", &[])]).await);
+    assert!(refused(0, vec![a()]).await, "its folder is missing");
+    let deep = || file("/home/me/sub/deep/x", &[]);
+    assert!(refused(0, vec![me(), deep()]).await);
+    assert!(refused(0, vec![me(), folder("/home/me/sub"), deep()]).await);
+    assert!(refused(0, vec![file("/home/you", &[])]).await);
+    assert!(refused(0, vec![file("/home", &[])]).await);
+    let first = vec![folder("/home/me"), file("/home/me/b", &[])];
+    store.put_page(run, 0, first.clone()).await.unwrap();
+    // The same across two pages, also when the first one came twice.
+    store.put_page(run, 0, first).await.unwrap();
+    assert!(refused(1, vec![file("/home/me/b", &[])]).await);
+    assert!(refused(1, vec![file("/home/me/b/x", &[])]).await);
+    assert!(refused(1, vec![a()]).await);
+    assert!(refused(1, vec![file("/home/me/sub/x", &[])]).await);
+    // The agent writes drives in upper case.
+    let sub = [folder("/home/me/c"), file("/home/me/c/x", &[])];
+    let last = [file("/home/me/d", &[]), folder("C:/Users")];
+    let last: Vec<_> = sub.into_iter().chain(last).collect();
+    store.put_page(run, 1, last).await.unwrap();
+    let succeeded = end(RunState::Succeeded, 2);
+    store.finish_run(run, succeeded).await.unwrap();
+}
+
+#[tokio::test]
+async fn folders_and_files_are_found_wherever_their_page_is() {
+    let folders = Folders::new("browse");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    sqlx::query("UPDATE jobs SET settings = ?")
+        .bind(r#"{"paths":["/a","/a b","/c"]}"#)
+        .execute(&store.pool())
+        .await
+        .unwrap();
+    let run = start(&store, job).await;
+    let mut entries = vec![folder("/a"), folder("/a/deep")];
+    entries.extend((0..40).map(|n| file(&format!("/a/deep/{n:02}"), &[])));
+    entries.extend([file("/a/last", &[]), file("/a b", &[]), folder("/c")]);
+    // Small pages, so every answer spans some and skips others.
+    let mut pages = 0;
+    for page in entries.chunks(3) {
+        store.put_page(run, pages, page.to_vec()).await.unwrap();
+        pages += 1;
+    }
+    let succeeded = end(RunState::Succeeded, pages);
+    store.finish_run(run, succeeded).await.unwrap();
+
+    let list = async |path: Option<&str>, after: Option<&str>, limit: usize| {
+        let folder = store.folder(run.run, path, after, limit).await.unwrap();
+        let names: Vec<_> = folder.entries.into_iter().map(|entry| entry.path).collect();
+        (names, folder.next)
+    };
+    let names = |list: &[&str]| {
+        list.iter()
+            .map(|name| (*name).to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        list(None, None, 9).await,
+        (names(&["/a", "/a b", "/c"]), None)
+    );
+    let inside = (names(&["/a/deep", "/a/last"]), None);
+    assert_eq!(list(Some("/a"), None, 9).await, inside);
+    assert_eq!(list(Some("/c"), None, 9).await, (names(&[]), None));
+    let (first, next) = list(Some("/a/deep"), None, 30).await;
+    assert_eq!((first.len(), next.as_deref()), (30, Some("/a/deep/29")));
+    let (rest, next) = list(Some("/a/deep"), next.as_deref(), 30).await;
+    assert_eq!((rest.len(), next), (10, None));
+    assert_eq!(rest[0], "/a/deep/30");
+
+    for entry in &entries {
+        assert_eq!(store.entry(run.run, &entry.path).await.unwrap(), *entry);
+    }
+    for missing in ["/", "/a/deep/40", "/zzz", "/a/dee"] {
+        assert!(matches!(
+            store.entry(run.run, missing).await,
+            Err(StoreError::NotListed)
+        ));
+    }
+    assert!(matches!(
+        store.folder(run.run, Some("/a/last"), None, 9).await,
+        Err(StoreError::NotListed)
+    ));
 }

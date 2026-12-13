@@ -23,6 +23,8 @@ pub enum DeviceError {
     Version,
     #[error("there is no such device")]
     Unknown,
+    #[error("another device is restoring a backup of this one")]
+    Restoring,
     #[error("the device token is not valid")]
     Token,
     #[error(transparent)]
@@ -150,11 +152,25 @@ impl Devices {
 
     /// Its token is worthless from now on.
     pub async fn remove(&self, id: i64) -> Result<(), DeviceError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        // What the device itself restores goes with it.
+        let restoring: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM commands JOIN runs ON runs.id = snapshot_id
+             JOIN jobs ON jobs.id = runs.job_id
+             WHERE jobs.device_id = ?1 AND commands.device_id <> ?1 AND result IS NULL)",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if restoring {
+            return Err(DeviceError::Restoring);
+        }
         let removed = sqlx::query("DELETE FROM devices WHERE id = ?")
             .bind(id)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?
             .rows_affected();
+        tx.commit().await?;
         (removed == 1).then_some(()).ok_or(DeviceError::Unknown)
     }
 }

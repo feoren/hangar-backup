@@ -2,6 +2,8 @@
 //! keeps what it receives and can be told to misbehave.
 #![allow(dead_code)]
 
+pub mod real;
+
 use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -86,6 +88,16 @@ pub struct State {
     /// An error status for the next uploads: `(status, how many)`.
     pub put_error: Option<(u16, u32)>,
     pub missing_delay: Duration,
+    /// What a restore finds: the pages of the list, and content in place of a chunk's own.
+    pub restore_pages: Vec<Vec<Entry>>,
+    pub swapped: HashMap<ChunkId, Vec<u8>>,
+    /// A page of the list that gets this status instead.
+    pub restore_page_error: Option<(u32, u16)>,
+    /// So many requests of a restore are told that the protocol does not fit.
+    pub restore_outdated: u32,
+    /// An error status for the next results: `(status, how many)`.
+    pub result_error: Option<(u16, u32)>,
+    pub polls_working: Vec<String>,
     /// The code an invite must carry.
     pub invite_code: Option<String>,
     pub enrolled: Vec<(String, Platform)>,
@@ -304,20 +316,71 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
                 .find_map(|pair| pair.strip_prefix("revision="))
                 .and_then(|value| value.parse::<i64>().ok())
                 .unwrap_or(-1);
+            let working: Vec<i64> = query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("working="))
+                .unwrap_or_default()
+                .split(',')
+                .filter_map(|id| id.parse().ok())
+                .collect();
             let response = {
-                let state = lock();
+                let mut state = lock();
+                if !working.is_empty() {
+                    state.polls_working.push(format!("{working:?}"));
+                }
                 PollResponse {
                     config: (revision != state.revision).then(|| AgentConfig {
                         revision: state.revision,
                         jobs: state.jobs.clone(),
                     }),
-                    commands: state.commands.clone(),
+                    commands: state
+                        .commands
+                        .iter()
+                        .filter(|command| !working.contains(&command.id))
+                        .cloned()
+                        .collect(),
                 }
             };
             if response.config.is_none() && response.commands.is_empty() {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
             json(&response)
+        }
+        (&Method::GET, route) if route.starts_with("/commands/") => {
+            let page = query
+                .strip_prefix("page=")
+                .and_then(|page| page.parse().ok());
+            let Some(page) = page else {
+                return status(400);
+            };
+            let mut state = lock();
+            if state.restore_outdated > 0 {
+                state.restore_outdated -= 1;
+                return status(426);
+            }
+            match route.split_once("/chunks/") {
+                Some((_, id)) => {
+                    let Ok(id) = id.parse::<ChunkId>() else {
+                        return status(400);
+                    };
+                    let content = state.swapped.get(&id).or_else(|| state.chunks.get(&id));
+                    match content {
+                        Some(content) => Ok(Response::new(Full::new(content.clone().into()))),
+                        None => status(410),
+                    }
+                }
+                None if state.restore_page_error.is_some_and(|(bad, _)| bad == page) => {
+                    status(state.restore_page_error.map_or(500, |(_, code)| code))
+                }
+                None => {
+                    let entries = state.restore_pages.get(page as usize).cloned();
+                    json(&EntryPageResponse {
+                        page,
+                        next_page: entries.is_some().then_some(page + 1),
+                        entries: entries.unwrap_or_default(),
+                    })
+                }
+            }
         }
         (&Method::POST, route) if route.starts_with("/commands/") => {
             let id = route
@@ -329,6 +392,13 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
                 return status(400);
             };
             let mut state = lock();
+            if let Some((code, left)) = &mut state.result_error {
+                if *left > 0 {
+                    *left -= 1;
+                    let code = *code;
+                    return status(code);
+                }
+            }
             if !state.keep_commands {
                 state.commands.retain(|command| command.id != id);
             }

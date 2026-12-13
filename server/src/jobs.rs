@@ -1,17 +1,14 @@
-//! Jobs, the commands that go to the devices, and the history of runs.
+//! Jobs and the history of runs.
 
-use hangar_backup_protocol::admin::{CommandStatus, Run};
-use hangar_backup_protocol::agent::{Action, AgentConfig, Command, CommandResult};
-use hangar_backup_protocol::{BackupKind, Job, JobError, JobSettings};
+use hangar_backup_protocol::admin::Run;
+use hangar_backup_protocol::agent::{AgentConfig, Command};
+use hangar_backup_protocol::{Job, JobError, JobSettings};
 use sqlx::SqlitePool;
 
+use crate::commands::Commands;
 use crate::names::{from_json, parse, to_json};
+use crate::store::SealError;
 
-/// An order nobody took for so long is withdrawn: a device that comes back after weeks should not
-/// start what somebody wanted then.
-pub const COMMAND_LIFE_MS: i64 = 24 * 60 * 60 * 1000;
-/// Answered commands stay this long for the interface to ask about.
-const ANSWER_LIFE_MS: i64 = 7 * COMMAND_LIFE_MS;
 const MAX_RUNS: u32 = 200;
 
 #[derive(Debug, thiserror::Error)]
@@ -22,6 +19,24 @@ pub enum JobsError {
     Unknown,
     #[error("the job is already running")]
     Running,
+    #[error("a restore takes at most 1000 valid paths")]
+    Paths,
+    #[error("the folder to restore to is not an absolute path on that device")]
+    Target,
+    #[error("files go back to their original place only on the same platform")]
+    Platform,
+    #[error("too many restores already wait for this device")]
+    TooMany,
+    #[error("the command is answered or withdrawn")]
+    Over,
+    #[error("a backup of this job is being restored")]
+    Restoring,
+    #[error("this is no answer to that command")]
+    Answer,
+    #[error("command {0} cannot be read")]
+    Damaged(i64),
+    #[error(transparent)]
+    Seal(#[from] SealError),
     #[error("the database: {0}")]
     Database(#[from] sqlx::Error),
 }
@@ -107,6 +122,16 @@ impl Jobs {
     /// Takes its runs and snapshots along. Their space comes back with the next sweep.
     pub async fn remove(&self, id: i64) -> Result<(), JobsError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let restoring: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM commands JOIN runs ON runs.id = snapshot_id
+             WHERE runs.job_id = ? AND result IS NULL)",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+        if restoring {
+            return Err(JobsError::Restoring);
+        }
         let device: i64 = sqlx::query_scalar("DELETE FROM jobs WHERE id = ? RETURNING device_id")
             .bind(id)
             .fetch_optional(&mut *tx)
@@ -117,87 +142,14 @@ impl Jobs {
         Ok(())
     }
 
-    /// Orders a run. The same order still waiting for the device counts for this one.
-    pub async fn order_run(
-        &self,
-        job: i64,
-        kind: BackupKind,
-        now_ms: i64,
-    ) -> Result<CommandStatus, JobsError> {
-        let action = to_json(&Action::RunJob { job_id: job, kind })?;
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let device: i64 = sqlx::query_scalar("SELECT device_id FROM jobs WHERE id = ?")
-            .bind(job)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(JobsError::Unknown)?;
-        let running: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM runs WHERE job_id = ? AND state = 'running')",
-        )
-        .bind(job)
-        .fetch_one(&mut *tx)
-        .await?;
-        if running {
-            return Err(JobsError::Running);
-        }
-        let waiting: Option<i64> = sqlx::query_scalar(
-            "SELECT id FROM commands WHERE device_id = ? AND result IS NULL AND action = ?",
-        )
-        .bind(device)
-        .bind(&action)
-        .fetch_optional(&mut *tx)
-        .await?;
-        let id = match waiting {
-            Some(id) => id,
-            None => {
-                sqlx::query("INSERT INTO commands (device_id, action, created_ms) VALUES (?, ?, ?)")
-                    .bind(device)
-                    .bind(&action)
-                    .bind(now_ms)
-                    .execute(&mut *tx)
-                    .await?
-                    .last_insert_rowid()
-            }
-        };
-        tx.commit().await?;
-        Ok(CommandStatus { id, result: None })
-    }
-
-    pub async fn command(&self, id: i64) -> Result<CommandStatus, JobsError> {
-        let result: Option<String> = sqlx::query_scalar("SELECT result FROM commands WHERE id = ?")
-            .bind(id)
-            .fetch_optional(&self.pool)
-            .await?
-            .ok_or(JobsError::Unknown)?;
-        Ok(CommandStatus {
-            id,
-            result: result.map(|text| from_json(&text)).transpose()?,
-        })
-    }
-
-    /// Withdraws orders nobody took, and forgets old answers.
-    pub async fn tidy_commands(&self, now_ms: i64) -> Result<(), JobsError> {
-        let withdrawn = CommandResult::Failed {
-            message: "the device did not answer".into(),
-        };
-        sqlx::query("UPDATE commands SET result = ? WHERE result IS NULL AND created_ms <= ?")
-            .bind(to_json(&withdrawn)?)
-            .bind(now_ms - COMMAND_LIFE_MS)
-            .execute(&self.pool)
-            .await?;
-        sqlx::query("DELETE FROM commands WHERE created_ms <= ?")
-            .bind(now_ms - ANSWER_LIFE_MS)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
-    }
-
-    /// The jobs of a device when it has another revision, and its open commands. `None` when the
-    /// device is gone.
+    /// The jobs of a device when it has another revision, and its open commands without those it
+    /// works on. `None` when the device is gone.
     pub async fn news(
         &self,
+        commands: &Commands,
         device: i64,
         revision: i64,
+        working: &[i64],
     ) -> Result<Option<(Option<AgentConfig>, Vec<Command>)>, JobsError> {
         // One transaction, so revision and jobs belong together.
         let mut tx = self.pool.begin().await?;
@@ -223,42 +175,8 @@ impl Jobs {
                 jobs: rows.into_iter().map(job).collect::<Result<_, _>>()?,
             })
         };
-        let rows: Vec<(i64, String)> = sqlx::query_as(
-            "SELECT id, action FROM commands WHERE device_id = ? AND result IS NULL
-             ORDER BY id LIMIT 100",
-        )
-        .bind(device)
-        .fetch_all(&mut *tx)
-        .await?;
-        let commands = rows
-            .into_iter()
-            .map(|(id, action)| {
-                Ok(Command {
-                    id,
-                    action: from_json(&action)?,
-                })
-            })
-            .collect::<Result<_, JobsError>>()?;
+        let commands = commands.for_device(&mut tx, device, working).await?;
         Ok(Some((config, commands)))
-    }
-
-    /// The first answer counts; a repeated one is fine.
-    pub async fn answer(
-        &self,
-        device: i64,
-        command: i64,
-        result: &CommandResult,
-    ) -> Result<(), JobsError> {
-        let found = sqlx::query(
-            "UPDATE commands SET result = COALESCE(result, ?) WHERE id = ? AND device_id = ?",
-        )
-        .bind(to_json(result)?)
-        .bind(command)
-        .bind(device)
-        .execute(&self.pool)
-        .await?
-        .rows_affected();
-        (found == 1).then_some(()).ok_or(JobsError::Unknown)
     }
 
     pub async fn runs(&self, filter: RunFilter) -> Result<Vec<Run>, JobsError> {

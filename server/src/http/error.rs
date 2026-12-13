@@ -10,6 +10,7 @@ use hangar_backup_protocol::admin::ErrorBody;
 use crate::admin::AdminError;
 use crate::devices::DeviceError;
 use crate::jobs::JobsError;
+use crate::restores::RestoreError;
 use crate::store::{ObjectError, StoreError};
 
 #[derive(Debug)]
@@ -94,6 +95,7 @@ impl From<DeviceError> for ApiError {
             DeviceError::Name => (StatusCode::UNPROCESSABLE_ENTITY, "name"),
             DeviceError::Version => (StatusCode::UNPROCESSABLE_ENTITY, "version"),
             DeviceError::Unknown => (StatusCode::NOT_FOUND, "not_found"),
+            DeviceError::Restoring => (StatusCode::CONFLICT, "restoring"),
             DeviceError::Token => (StatusCode::UNAUTHORIZED, "token"),
             DeviceError::Random(_) | DeviceError::Database(_) => return Self::internal(&error),
         };
@@ -107,15 +109,51 @@ impl From<JobsError> for ApiError {
             JobsError::Settings(_) => (StatusCode::UNPROCESSABLE_ENTITY, "job"),
             JobsError::Unknown => (StatusCode::NOT_FOUND, "not_found"),
             JobsError::Running => (StatusCode::CONFLICT, "already_running"),
-            JobsError::Database(_) => return Self::internal(&error),
+            JobsError::Paths => (StatusCode::UNPROCESSABLE_ENTITY, "paths"),
+            JobsError::Target => (StatusCode::UNPROCESSABLE_ENTITY, "target"),
+            JobsError::Platform => (StatusCode::CONFLICT, "platform"),
+            JobsError::TooMany => (StatusCode::CONFLICT, "too_many_restores"),
+            JobsError::Over => (StatusCode::CONFLICT, "over"),
+            JobsError::Restoring => (StatusCode::CONFLICT, "restoring"),
+            JobsError::Answer => (StatusCode::UNPROCESSABLE_ENTITY, "answer"),
+            JobsError::Database(_) | JobsError::Damaged(_) | JobsError::Seal(_) => {
+                return Self::internal(&error)
+            }
         };
         Self::new(status, code, error.to_string())
     }
 }
 
+impl From<RestoreError> for ApiError {
+    fn from(error: RestoreError) -> Self {
+        match error {
+            RestoreError::Order(error) => error.into(),
+            RestoreError::Store(error) => error.into(),
+            RestoreError::NotIncluded => {
+                Self::new(StatusCode::FORBIDDEN, "not_included", error.to_string())
+            }
+        }
+    }
+}
+
+/// Part of a backup is gone for good: asking again does not help, the log has to say so.
+fn damaged(error: &StoreError) -> ApiError {
+    eprintln!("error: {error}");
+    let message = "this part of the backup is damaged or missing";
+    ApiError::new(StatusCode::GONE, "damaged", message)
+}
+
 impl From<StoreError> for ApiError {
     fn from(error: StoreError) -> Self {
         let (status, code) = match &error {
+            StoreError::Object(ObjectError::Damaged(_) | ObjectError::Missing(_))
+            | StoreError::FileList {
+                source: ObjectError::Damaged(_) | ObjectError::Missing(_),
+                ..
+            } => return damaged(&error),
+            StoreError::NotListed => (StatusCode::NOT_FOUND, "not_found"),
+            StoreError::Restoring(_) => (StatusCode::CONFLICT, "restoring"),
+            StoreError::Order => (StatusCode::UNPROCESSABLE_ENTITY, "order"),
             StoreError::NoJob(_) => (StatusCode::NOT_FOUND, "not_found"),
             StoreError::NotRunning(_) => (StatusCode::CONFLICT, "not_running"),
             StoreError::PageConflict { .. } => (StatusCode::CONFLICT, "page_conflict"),

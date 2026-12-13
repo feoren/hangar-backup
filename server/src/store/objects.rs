@@ -4,9 +4,8 @@
 //! Layout: `<root>/<first two hex digits>/<name>`, both from a keyed hash of the content id. The
 //! plain SHA-256 would tell whoever holds the disk which known files are in the backups.
 //!
-//! File: version byte, 24 byte random nonce, XChaCha20-Poly1305 over the zstd-compressed bytes,
-//! with the version byte and the name as associated data, so a file renamed to another object's
-//! name does not open.
+//! File: sealed ([`Seal`]) with the name as its context, so a file renamed to another object's name
+//! does not open.
 
 use std::fmt;
 use std::fs;
@@ -14,21 +13,15 @@ use std::io::{self, Read as _};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
 
-use chacha20poly1305::aead::{Aead as _, KeyInit as _, Payload};
-use chacha20poly1305::{XChaCha20Poly1305, XNonce};
 use hangar_backup_protocol::ChunkId;
-use hmac::{Hmac, Mac as _};
+use hmac::{Hmac, KeyInit as _, Mac as _};
 use sha2::Sha256;
 use zeroize::Zeroizing;
 
 use super::files;
 use super::key::MasterKey;
+use super::seal::{Seal, SealError, OVERHEAD_BYTES};
 
-const VERSION: u8 = 1;
-const NONCE_BYTES: usize = 24;
-const HEADER_BYTES: usize = 1 + NONCE_BYTES;
-const TAG_BYTES: usize = 16;
-const COMPRESSION_LEVEL: i32 = 3;
 const TEMPORARY: &str = "tmp";
 
 #[derive(Debug, thiserror::Error)]
@@ -47,6 +40,15 @@ pub enum ObjectError {
     Full(u64),
     #[error("the disk: {0}")]
     Io(#[from] io::Error),
+}
+
+impl From<SealError> for ObjectError {
+    fn from(error: SealError) -> Self {
+        match error {
+            SealError::Random => Self::Random,
+            SealError::Io(error) => Self::Io(error),
+        }
+    }
 }
 
 /// What an object is called on the disk.
@@ -103,7 +105,7 @@ pub struct Removed {
 
 pub struct Objects {
     root: PathBuf,
-    content_key: Zeroizing<[u8; 32]>,
+    seal: Seal,
     name_key: Zeroizing<[u8; 32]>,
     max_bytes: usize,
 }
@@ -127,7 +129,7 @@ impl Objects {
         }
         Ok(Self {
             root,
-            content_key: key.derive(purpose),
+            seal: Seal::new(key, purpose),
             name_key: key.derive(&format!("{purpose}-name")),
             max_bytes,
         })
@@ -174,7 +176,7 @@ impl Objects {
     /// A file cut to nothing counts as missing. Any other damage only reading finds.
     pub fn contains(&self, name: &ObjectName) -> io::Result<bool> {
         match fs::metadata(self.path(name)) {
-            Ok(file) => Ok(file.len() > (HEADER_BYTES + TAG_BYTES) as u64),
+            Ok(file) => Ok(file.len() > OVERHEAD_BYTES as u64),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(error),
         }
@@ -207,7 +209,7 @@ impl Objects {
             }
             return Ok((name, Stored::Known));
         }
-        let sealed = self.seal(&name, plain)?;
+        let sealed = self.seal.seal(&name.0, plain)?;
         if fs4::available_space(&self.root)? < reserve.saturating_add(sealed.len() as u64) {
             return Err(ObjectError::Full(reserve));
         }
@@ -223,7 +225,7 @@ impl Objects {
 
     /// The plain bytes, checked: damaged, swapped or foreign files are an error, never content.
     pub fn get(&self, name: &ObjectName) -> Result<Vec<u8>, ObjectError> {
-        let limit = HEADER_BYTES + TAG_BYTES + zstd::zstd_safe::compress_bound(self.max_bytes);
+        let limit = OVERHEAD_BYTES + zstd::zstd_safe::compress_bound(self.max_bytes);
         let mut sealed = Vec::new();
         match fs::File::open(self.path(name)) {
             Ok(file) => file.take(limit as u64 + 1).read_to_end(&mut sealed)?,
@@ -232,59 +234,10 @@ impl Objects {
             }
             Err(error) => return Err(error.into()),
         };
-        self.open_sealed(name, &sealed)
+        self.seal
+            .open(&name.0, &sealed, self.max_bytes)
             .filter(|plain| self.name_of(&ChunkId::of(plain)) == *name)
             .ok_or(ObjectError::Damaged(*name))
-    }
-
-    fn cipher(&self) -> XChaCha20Poly1305 {
-        XChaCha20Poly1305::new((&*self.content_key).into())
-    }
-
-    fn seal(&self, name: &ObjectName, plain: &[u8]) -> Result<Vec<u8>, ObjectError> {
-        let packed = zstd::bulk::compress(plain, COMPRESSION_LEVEL)?;
-        let mut nonce = [0; NONCE_BYTES];
-        getrandom::fill(&mut nonce).map_err(|_| ObjectError::Random)?;
-        let encrypted = self
-            .cipher()
-            .encrypt(
-                &XNonce::from(nonce),
-                Payload {
-                    msg: &packed,
-                    aad: &associated_data(VERSION, name),
-                },
-            )
-            .map_err(|_| io::Error::other("encryption failed"))?;
-        let mut sealed = Vec::with_capacity(HEADER_BYTES + encrypted.len());
-        sealed.push(VERSION);
-        sealed.extend_from_slice(&nonce);
-        sealed.extend_from_slice(&encrypted);
-        Ok(sealed)
-    }
-
-    fn open_sealed(&self, name: &ObjectName, sealed: &[u8]) -> Option<Vec<u8>> {
-        let (&version, rest) = sealed.split_first()?;
-        if version != VERSION {
-            return None;
-        }
-        let (nonce, encrypted) = rest.split_first_chunk::<NONCE_BYTES>()?;
-        let packed = self
-            .cipher()
-            .decrypt(
-                &XNonce::from(*nonce),
-                Payload {
-                    msg: encrypted,
-                    aad: &associated_data(version, name),
-                },
-            )
-            .ok()?;
-        let mut plain = Vec::new();
-        zstd::stream::read::Decoder::new(packed.as_slice())
-            .ok()?
-            .take(self.max_bytes as u64 + 1)
-            .read_to_end(&mut plain)
-            .ok()?;
-        (plain.len() <= self.max_bytes).then_some(plain)
     }
 
     /// Deletes every object `keep` does not want and tells `gone` about it. Stops early, with
@@ -327,12 +280,6 @@ impl Objects {
             None => Ok((removed, flow.is_continue())),
         }
     }
-}
-
-fn associated_data(version: u8, name: &ObjectName) -> [u8; 33] {
-    let mut data = [version; 33];
-    data[1..].copy_from_slice(&name.0);
-    data
 }
 
 /// Visits every object file. Files that are none of ours are left alone.

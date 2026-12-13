@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use hangar_backup_protocol::admin::ErrorBody;
 use hangar_backup_protocol::agent::{
-    ChunkQuery, CommandResult, DeviceToken, EnrollRequest, EnrollResponse, EntryPage, FinishRun,
-    MissingChunks, PollResponse, Progress, ProgressResponse, StartRun, StartedRun,
+    ChunkQuery, CommandResult, DeviceToken, EnrollRequest, EnrollResponse, EntryPage,
+    EntryPageResponse, FinishRun, MissingChunks, PollResponse, Progress, ProgressResponse,
+    StartRun, StartedRun, MAX_PAGE_BYTES,
 };
 use hangar_backup_protocol::{
     validate_address, ChunkId, Fingerprint, InviteError, PROTOCOL_HEADER, PROTOCOL_VERSION,
@@ -28,8 +29,9 @@ use serde::Serialize;
 use crate::control::{Control, Halt};
 use crate::timing::Timing;
 
-/// No answer of the server is larger; a bigger one is not the server's.
-const MAX_ANSWER_BYTES: usize = 16 * 1024 * 1024;
+/// No answer of the server is larger; a bigger one is not the server's. A page of a file list comes
+/// with a little around it.
+const MAX_ANSWER_BYTES: usize = MAX_PAGE_BYTES + 1024;
 const BASE: &str = "/agent/v1";
 
 #[derive(Debug, thiserror::Error)]
@@ -153,11 +155,14 @@ impl Api {
             .await
     }
 
-    /// One try, held open by the server for up to 25 seconds.
-    pub async fn poll(&self, revision: i64) -> Result<PollResponse, ApiError> {
+    /// One try, held open by the server for up to 25 seconds. `working` names the commands that
+    /// need not be handed out again.
+    pub async fn poll(&self, revision: i64, working: &[i64]) -> Result<PollResponse, ApiError> {
+        let working: Vec<String> = working.iter().map(i64::to_string).collect();
         let path = format!(
-            "/poll?revision={revision}&agent_version={}",
-            env!("CARGO_PKG_VERSION")
+            "/poll?revision={revision}&agent_version={}&working={}",
+            env!("CARGO_PKG_VERSION"),
+            working.join(",")
         );
         let tries = Tries::Once(self.timing().poll_timeout);
         let reply = self
@@ -176,6 +181,35 @@ impl Api {
         self.post(path, result, self.retry(), control)
             .await
             .map(drop)
+    }
+
+    /// The next part of the file list a restore needs, from this page on.
+    pub async fn restore_entries(
+        &self,
+        command: i64,
+        page: u32,
+        control: &Control,
+    ) -> Result<EntryPageResponse, ApiError> {
+        let spec = empty(
+            Method::GET,
+            format!("/commands/{command}/entries?page={page}"),
+        );
+        decode(&self.exchange(&spec, self.retry(), control).await?)
+    }
+
+    /// A chunk of a file on this page of the list.
+    pub async fn restore_chunk(
+        &self,
+        command: i64,
+        page: u32,
+        id: ChunkId,
+        control: &Control,
+    ) -> Result<Bytes, ApiError> {
+        let spec = empty(
+            Method::GET,
+            format!("/commands/{command}/chunks/{id}?page={page}"),
+        );
+        Ok(self.exchange(&spec, self.retry(), control).await?.body)
     }
 
     pub async fn start_run(

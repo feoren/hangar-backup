@@ -8,7 +8,7 @@ use super::db::Db;
 use super::objects::ObjectName;
 use super::StoreError;
 use crate::clock::now_ms;
-use crate::names::{name, parse, to_json};
+use crate::names::{from_json, name, parse, to_json};
 
 /// Who starts a run for what.
 #[derive(Debug, Clone, Copy)]
@@ -29,7 +29,8 @@ pub struct RunOf {
 impl Db {
     /// A run of the same job that is still running has died: the device has one agent, and that
     /// agent starts anew, after a crash or because the answer to its first try got lost.
-    pub async fn insert_run(&self, new: NewRun) -> Result<i64, StoreError> {
+    /// Also tells the paths of the job, which the file list has to keep to.
+    pub async fn insert_run(&self, new: NewRun) -> Result<(i64, Vec<String>), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let dead: Vec<i64> = sqlx::query_scalar(
             "UPDATE runs SET state = 'failed', finished_ms = ?
@@ -54,8 +55,13 @@ impl Db {
         .fetch_optional(&mut *tx)
         .await?;
         let run = run.ok_or(StoreError::NoJob(new.job))?;
+        let paths: String =
+            sqlx::query_scalar("SELECT json_extract(settings, '$.paths') FROM jobs WHERE id = ?")
+                .bind(new.job)
+                .fetch_one(&mut *tx)
+                .await?;
         tx.commit().await?;
-        Ok(run)
+        Ok((run, from_json(&paths)?))
     }
 
     /// Ends runs without a sign of life since `before_ms`. Left running they would block every
@@ -228,9 +234,18 @@ impl Db {
         Ok(())
     }
 
-    /// The run stays in the history.
+    /// The run stays in the history. Not while a device restores from it.
     pub async fn delete_snapshot(&self, run: i64) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let restoring: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM commands WHERE snapshot_id = ? AND result IS NULL)",
+        )
+        .bind(run)
+        .fetch_one(&mut *tx)
+        .await?;
+        if restoring {
+            return Err(StoreError::Restoring(run));
+        }
         let deleted =
             sqlx::query("UPDATE runs SET has_snapshot = 0 WHERE id = ? AND has_snapshot = 1")
                 .bind(run)
@@ -246,6 +261,15 @@ impl Db {
             .await?;
         tx.commit().await?;
         Ok(())
+    }
+
+    /// How many pages a snapshot has.
+    pub async fn pages(&self, snapshot: i64) -> Result<u32, StoreError> {
+        sqlx::query_scalar("SELECT pages FROM runs WHERE id = ? AND has_snapshot = 1")
+            .bind(snapshot)
+            .fetch_optional(&self.pool)
+            .await?
+            .ok_or(StoreError::NoSnapshot(snapshot))
     }
 
     /// `None` after the last page only: a reader takes it for the end of the file list.

@@ -3,6 +3,7 @@
 
 mod admin;
 mod agent;
+mod download;
 mod error;
 
 use std::net::IpAddr;

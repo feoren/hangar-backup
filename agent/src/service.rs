@@ -1,12 +1,12 @@
-//! `run`: polls the server, answers its commands and works through the queue of backup runs, one
-//! after the other.
+//! `run`: polls the server, answers its commands and works through the queue of restores and backup
+//! runs, one after the other: a backup of files that are just being restored would be worth little.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
-use hangar_backup_protocol::agent::{Action, Command, CommandResult};
+use hangar_backup_protocol::agent::{Action, Command, CommandResult, RestoreOrder};
 use hangar_backup_protocol::{BackupKind, Job};
 use tokio::sync::{mpsc, watch, Notify};
 
@@ -14,7 +14,7 @@ use crate::access::{Access, AccessError};
 use crate::api::{Api, ApiError};
 use crate::backup::{self, RunError};
 use crate::control::Control;
-use crate::{log, Settings};
+use crate::{log, restore, Settings};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
@@ -48,11 +48,22 @@ fn lock_folder(dir: &std::path::Path) -> Result<std::fs::File, ServiceError> {
 struct State {
     jobs: Vec<Job>,
     queue: VecDeque<(i64, BackupKind)>,
+    /// Before any backup: somebody waits for their files.
+    restores: VecDeque<(i64, RestoreOrder)>,
+    /// The restores that wait or run. The server is told, so it does not hand them out again.
+    working: Vec<i64>,
+    /// Results that could not be delivered. Their commands come again.
+    undelivered: HashMap<i64, CommandResult>,
     /// The last commands taken: one whose answer got lost comes again and must not count twice.
     taken: VecDeque<i64>,
 }
 
 const MAX_TAKEN: usize = 1000;
+
+enum Task {
+    Backup(Job, BackupKind),
+    Restore(i64, RestoreOrder),
+}
 
 struct Shared {
     state: Mutex<State>,
@@ -87,11 +98,29 @@ impl Shared {
         CommandResult::Done
     }
 
-    fn next(&self) -> Option<(Job, BackupKind)> {
+    /// The result when there already is one that got lost on the way.
+    fn enqueue_restore(&self, command: i64, order: RestoreOrder) -> Option<CommandResult> {
         let mut state = self.state();
+        if let Some(result) = state.undelivered.get(&command) {
+            return Some(result.clone());
+        }
+        // Handed out before the server heard that it is taken.
+        if !state.working.contains(&command) {
+            state.working.push(command);
+            state.restores.push_back((command, order));
+            self.wake.notify_one();
+        }
+        None
+    }
+
+    fn next(&self) -> Option<Task> {
+        let mut state = self.state();
+        if let Some((command, order)) = state.restores.pop_front() {
+            return Some(Task::Restore(command, order));
+        }
         while let Some((job_id, kind)) = state.queue.pop_front() {
             if let Some(job) = state.jobs.iter().find(|job| job.id == job_id).cloned() {
-                return Some((job, kind));
+                return Some(Task::Backup(job, kind));
             }
         }
         None
@@ -157,8 +186,9 @@ async fn poll_loop(
     let mut stopped = shutdown.clone();
     loop {
         let started = Instant::now();
+        let working = shared.state().working.clone();
         let polled = tokio::select! {
-            polled = api.poll(revision) => polled,
+            polled = api.poll(revision, &working) => polled,
             _ = stopped.wait_for(|stop| *stop) => return Ok(()),
             Some(error) = fatal.recv() => return Err(error),
         };
@@ -208,22 +238,77 @@ async fn answer(
     command: Command,
 ) {
     let result = match command.action {
-        Action::RunJob { job_id, kind } => shared.enqueue(command.id, job_id, kind),
-        Action::Browse { .. } | Action::Restore(_) => CommandResult::Failed {
+        Action::RunJob { job_id, kind } => Some(shared.enqueue(command.id, job_id, kind)),
+        Action::Restore(order) => shared.enqueue_restore(command.id, order),
+        Action::Browse { .. } => Some(CommandResult::Failed {
             message: "Not supported yet.".into(),
-        },
+        }),
     };
+    if let Some(result) = result {
+        if deliver(api, shutdown, fatal, command.id, &result).await {
+            shared.state().undelivered.remove(&command.id);
+        }
+    }
+}
+
+/// `false` when the server did not get the result.
+async fn deliver(
+    api: &Api,
+    shutdown: &watch::Receiver<bool>,
+    fatal: &mpsc::UnboundedSender<ApiError>,
+    command: i64,
+    result: &CommandResult,
+) -> bool {
     let control = Control::new(shutdown.clone());
-    match api.command_result(command.id, &result, &control).await {
-        Ok(()) | Err(ApiError::Halted(_)) => {}
+    match api.command_result(command, result, &control).await {
+        Ok(()) => return true,
+        // Nobody asks for it any more.
+        Err(error) if error.status() == Some(404) => return true,
+        Err(ApiError::Halted(_)) => {}
         Err(ApiError::Removed) => {
             let _ = fatal.send(ApiError::Removed);
         }
         Err(error) => log(format!(
-            "the result of command {} was not delivered: {error}",
-            command.id
+            "the result of command {command} was not delivered: {error}"
         )),
     }
+    false
+}
+
+async fn run_restore(
+    api: &Api,
+    shared: &Shared,
+    shutdown: &watch::Receiver<bool>,
+    fatal: &mpsc::UnboundedSender<ApiError>,
+    command: i64,
+    order: RestoreOrder,
+) {
+    log(format!("restore {command} starts"));
+    let control = Control::new(shutdown.clone());
+    match restore::execute(api, command, order, control).await {
+        Ok(Some(result)) => {
+            log(match &result {
+                CommandResult::Restored {
+                    files,
+                    bytes,
+                    kept,
+                    failed,
+                    ..
+                } => format!(
+                    "restore {command} ended: {files} files, {bytes} bytes, {kept} kept, {failed} failed"
+                ),
+                _ => format!("restore {command} failed"),
+            });
+            if !deliver(api, shutdown, fatal, command, &result).await {
+                shared.state().undelivered.insert(command, result);
+            }
+        }
+        Ok(None) => log(format!("restore {command} was stopped")),
+        Err(error) => {
+            let _ = fatal.send(error);
+        }
+    }
+    shared.state().working.retain(|id| *id != command);
 }
 
 async fn runner(
@@ -237,12 +322,19 @@ async fn runner(
         if *shutdown.borrow() {
             return;
         }
-        let Some((job, kind)) = shared.next() else {
+        let Some(task) = shared.next() else {
             tokio::select! {
                 () = shared.wake.notified() => {}
                 _ = stopped.wait_for(|stop| *stop) => return,
             }
             continue;
+        };
+        let (job, kind) = match task {
+            Task::Backup(job, kind) => (job, kind),
+            Task::Restore(command, order) => {
+                run_restore(&api, &shared, &shutdown, &fatal, command, order).await;
+                continue;
+            }
         };
         log(format!("run of job {} starts", job.id));
         let control = Control::new(shutdown.clone());

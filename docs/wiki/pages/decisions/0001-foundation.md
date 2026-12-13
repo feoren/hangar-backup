@@ -113,6 +113,50 @@ starts with; change it here when a better reason turns up.
   runs: a running one relies on chunks no finished snapshot names yet. A starting backup stops the
   sweep, and one unreadable file list stops it before anything is deleted.
 
+## Restoring
+- **A file list is untrusted on both sides.** The server takes pages only in order, sorted, without
+  duplicates, with nothing below a file or link, nothing outside the job's paths and no folder
+  missing except above those. The agent checks the same again, because the list may come from
+  another device, and ends the restore at the first breach.
+- **Access hangs on the command.** A device reads only what its open restore chose and the folders on
+  the way, and only until it answers or the admin withdraws the order. Commands and their results
+  name files, so they are stored encrypted like reports, tied to their number.
+- **No link is followed under a name from the file list**, not even one the agent wrote itself: the
+  list of an earlier restore says where that one leads. On Unix every folder is opened from the one
+  above it. Links are followed only on the way to the folder the admin chose and, at the original
+  place on the device the backup is from, above the chosen path, or above the job's path when
+  everything was chosen; they and the folder they are in must belong to root or the agent's user,
+  and nobody else may write in that folder. On Windows none is followed. Links are written as they
+  were, never resolved, and not carried between Windows and the others; a junction comes back as a
+  symbolic folder link.
+- **Nothing half written, nothing deleted.** A file is written beside its place, checked, flushed and
+  moved there. "Keep" never replaces anything, "overwrite" replaces files and links only: a folder
+  in the way of a file, or the reverse, is a warning. What is there but not in the backup stays.
+- **Another folder** keeps the whole path: `C:/a` becomes `<folder>/C/a`, `//nas/share/a` becomes
+  `<folder>/nas/share/a`. So nothing meets, whatever was chosen.
+- **Names the system cannot hold** (on Windows reserved names, `\`, `:`, a dot or space at the end)
+  and names it cannot tell apart are warnings, never renamed and never written over each other, also
+  when the first of them was there already. A name that is only the short name (8.3) of something
+  else on Windows is one of them.
+- **Setuid and setgid** come back only at the original place on the device the backup is from, and
+  only with the owner they had. Otherwise another user of the target could get rights nobody gave.
+- **Owners are numbers** and mean the same people only on the device they are from. In a folder on
+  another device everything stays with the agent's user, with a warning. At the original place of
+  another device they are set all the same: that is how somebody moves to a new computer.
+- **Folders the list does not bring along** are on Unix made for the agent's user only. On Windows a
+  new target folder on a drive is closed to all but the system, the administrators and its owner,
+  because below `C:/` every user could change it otherwise; on a share, and at the original place,
+  new folders take over the rules of the one above. At the original place there is a warning.
+- A folder that is already there gets its time and permissions back only with "overwrite" and when it
+  was chosen. When its time was still the one from the backup, it gets that back, but never its
+  permissions: somebody may have tightened them since. One that belongs to a stranger is a warning.
+- **An interrupted restore** starts over when the agent is back; with "keep" it skips what is done. A
+  folder a restore made holds a marker, `.hangar-backup-restore.new`, until it is finished, so it
+  still gets its time and permissions after a stop or a crash, from this order or the next one into
+  the same folder. When neither comes, it stays closed to others and keeps the marker. A crash in
+  the moment between making the folder and the marker, or taking the marker away and setting them,
+  is not noticed. On Unix the marker counts only in a folder that is still as the agent made it.
+
 ## Non-goals of version 1
 Images of whole disks and bare-metal restore, databases and mail servers, several admins or roles,
 copies to cloud storage, a desktop app.
@@ -136,6 +180,11 @@ copies to cloud storage, a desktop app.
   encrypted manifest beside its pages, which the sweep compares and from which the database can be
   rebuilt. It also shows when somebody swapped pages in the database. Turning back disk and
   database together stays unnoticed.
+- On Windows the restore works with paths, not handles: somebody who may write in the target folder
+  and exchanges an empty folder for a junction at the right moment can lead it elsewhere. Before the
+  agent runs with system rights (step 8 of [[0002-roadmap]]) this has to be closed.
+- A device may hold up to 8 large answers of a restore in the server's memory by reading slowly, at
+  worst 512 MiB, and a few devices together all 32 places.
 - The admin can write files to every device through a restore, so the admin session is the most
   valuable secret of the system.
 
@@ -145,6 +194,9 @@ copies to cloud storage, a desktop app.
   files, wrong keys, a lost database, runs that start during a sweep.
 - `agent/` with `agent/tests/real_server.rs`: agent and real server together, contents, names, times
   and modes compared after a backup, healing of a damaged chunk, a server restart during a run.
+- `agent/src/restore.rs`, `agent/src/place/`, `agent/tests/restore.rs` (with the real server) and
+  `agent/tests/hostile.rs` (bad file lists, names, contents); `server/src/commands.rs`,
+  `restores.rs` and `server/tests/restore.rs`. Run on Windows and Linux.
 - `server/src/admin.rs`, `devices.rs`, `attempts.rs`, `tls.rs`, `serve.rs` and
   `server/tests/access.rs`: sign-in, invites and tokens over real TLS connections.
 

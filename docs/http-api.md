@@ -23,24 +23,29 @@ needs no token. Another version gets 426, an unknown token 401. A device reaches
 | Route | Body, answer |
 | --- | --- |
 | ✓ `POST /enroll` | `EnrollRequest`, `EnrollResponse`; 403 when the invite is wrong, used or older than an hour |
-| ✓ `GET /poll?revision=&agent_version=` | `PollResponse`, held open for up to 25 s; a new poll ends the device's earlier one |
-| ✓ `POST /commands/{id}/result` | `CommandResult`; the first one counts |
+| ✓ `GET /poll?revision=&agent_version=&working=` | `PollResponse`, held open for up to 25 s; a new poll ends the device's earlier one. `working` lists the commands the agent is busy with, separated by commas: they are not handed out again and stay open |
+| ✓ `POST /commands/{id}/result` | `CommandResult`; the first one counts, 422 `answer` when it is not one to this command |
+| ✓ `GET /commands/{id}/entries?page=` | `EntryPageResponse`: what an open restore needs of the file list, from this page on; 410 when the page is damaged |
+| ✓ `GET /commands/{id}/chunks/{chunk}?page=` | plain chunk bytes, only of a file the restore needs on this page; 410 when they are damaged or gone |
 | ✓ `POST /runs` | `StartRun`, `StartedRun`. A run of the job that is still running has died with an earlier agent and fails. Every run is a full one until step 5 |
 | ✓ `POST /chunks/missing` | `ChunkQuery`, `MissingChunks`: what this device never sent or what is gone; a full run also has the known ones read again and asks for damaged ones |
 | ✓ `PUT /chunks/{id}?run_id=` | plain chunk bytes; the server checks the id; 507 when the disk has less than 1 GiB left |
-| ✓ `POST /runs/{id}/entries` | `EntryPage`; 422 when it names a chunk this device has not sent, or with another length |
+| ✓ `POST /runs/{id}/entries` | `EntryPage`; 422 when it names a chunk this device has not sent, or with another length, or when the list is out of order: sorted as in `compare_paths`, nothing twice, nothing below a file or link, nothing outside the job's paths, every folder before what is in it except above those paths, pages one after the other |
 | ✓ `POST /runs/{id}/progress` | `Progress`, `ProgressResponse` |
 | ✓ `POST /runs/{id}/finish` | `FinishRun`; 422 when a page is missing; the same end again is fine |
-| `GET /snapshots/{id}/entries?page=` | `EntryPageResponse` |
-| `GET /chunks/{id}?snapshot_id=` | plain chunk bytes, only of a snapshot the device may restore |
+| `GET /snapshots/{id}/entries?page=` | `EntryPageResponse`, the baseline of step 5 |
 
 Requests for another device's run get 409 like those for a run that has ended. Bodies of chunks,
-pages and ends need a `Content-Length`. The server holds 32 of them at a time, 8 per device, and
-works on 4, 2 per device; more wait. They have 10 minutes, every other request has one. Of warnings
+pages, ends and results need a `Content-Length`. Of these and of the answers to a restore the
+server holds 32 at a time, 8 per device, and works on 4, 2 per device; more wait. They have 10 minutes, every other request has one. Of warnings
 and messages the server keeps 1000 characters, and only the message when the disk is full.
 
-A run without progress for 10 minutes counts as failed, and so does one the server's end cut off. A restore to another device gives that
-device access to the one snapshot for as long as the order is open.
+A run without progress for 10 minutes counts as failed, and so does one the server's end cut off.
+
+A restore gives its device access to what was chosen from the one snapshot, and the folders on the
+way there, for as long as the command is open; afterwards the answer is 409 `over`. It is open until
+the device answers, the admin withdraws it or the device is silent for a day. An agent that was
+stopped gets it again and goes on.
 
 ## Web interface, `/api/v1`
 
@@ -56,16 +61,16 @@ after its last use and 30 days after signing in.
 | ✓ `POST /password` | `PasswordChange`; ends other sessions and open invites |
 | ✓ `POST /recovery-key`, `POST /recovery-key/saved` | `PasswordRequest`, `RecoveryKey`; none |
 | `GET /overview` | `Overview` |
-| ✓ `GET /devices`, `PATCH /devices/{id}`, `DELETE /devices/{id}` | `Device`; `DeviceName`; with its backups |
+| ✓ `GET /devices`, `PATCH /devices/{id}`, `DELETE /devices/{id}` | `Device`; `DeviceName`; with its backups, 409 `restoring` while another device restores one |
 | ✓ `POST /enrollments` | `Enrollment`, valid for one hour; 409 without an https:// address |
 | `GET /devices/{id}/browse?path=` | `BrowseResponse`; 504 when the device does not answer |
 | ✓ `GET /jobs`, `POST /devices/{id}/jobs` | `Job`, `JobSettings` |
-| ✓ `PUT /jobs/{id}`, `DELETE /jobs/{id}` | `JobSettings`; with its backups |
+| ✓ `PUT /jobs/{id}`, `DELETE /jobs/{id}` | `JobSettings`; with its backups, 409 `restoring` while one is being restored |
 | ✓ `POST /jobs/{id}/run` | `RunJobRequest`, `CommandStatus`; 409 while the job runs; withdrawn after a day without the device |
 | ✓ `GET /runs?device_id=&job_id=&before=&limit=` | `Run`, newest first |
 | ✓ `GET /runs/{id}`, `POST /runs/{id}/cancel` | `RunDetails`; the device hears of it with its next progress |
-| `GET /snapshots/{id}/entries?path=` | `SnapshotEntry`, one folder |
-| `GET /snapshots/{id}/file?path=` | the file as a download |
-| `POST /snapshots/{id}/restore` | `RestoreRequest`, `CommandStatus` |
+| ✓ `GET /snapshots/{id}/entries?path=&after=` | `SnapshotFolder`, what lies directly in one folder; without `path` what the snapshot starts with; `next` is the `after` of the next question |
+| ✓ `GET /snapshots/{id}/file?path=` | the file as a download; 410 when its backup is damaged. Damage found further on cuts the download off, so it is shorter than its `Content-Length` |
+| ✓ `POST /snapshots/{id}/restore` | `RestoreRequest`, `CommandStatus`; 422 `paths` for more than 1000 or invalid ones, 422 `target` for a folder that is no path of the device; 409 `platform` for the original place on another platform, 409 `too_many_restores` with 50 open ones for the device |
 | `DELETE /snapshots/{id}` | 409 while it is being restored |
-| ✓ `GET /commands/{id}` | `CommandStatus` |
+| ✓ `GET /commands/{id}`, `POST /commands/{id}/cancel` | `CommandStatus`, kept for 7 days after the answer; withdraws the command, the device hears of it with its next request |

@@ -7,11 +7,13 @@
 //! A run only names chunks its device has sent itself, at some time, and that are there. So a
 //! snapshot is complete once its pages are: nothing is deleted while a run is running.
 
+mod browse;
 mod db;
 pub(crate) mod files;
 mod key;
 mod objects;
 mod runs;
+mod seal;
 mod sweep;
 
 use std::collections::{HashMap, HashSet};
@@ -25,8 +27,8 @@ use hangar_backup_protocol::agent::{
     FinishRun, StartedRun, MAX_PAGE_BYTES, MAX_PAGE_CHUNKS, MAX_PAGE_ENTRIES,
 };
 use hangar_backup_protocol::{
-    BackupKind, ChunkId, ChunkRef, Entry, EntryKind, PathError, RunState, RunStats, Warning,
-    MAX_CHUNK_BYTES, MAX_MESSAGE_CHARS, MAX_PATH_BYTES, MAX_WARNINGS,
+    compare_paths, is_below, BackupKind, ChunkId, ChunkRef, Entry, EntryKind, PathError, RunState,
+    RunStats, Warning, MAX_CHUNK_BYTES, MAX_MESSAGE_CHARS, MAX_PATH_BYTES, MAX_WARNINGS,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -36,6 +38,7 @@ use zeroize::Zeroizing;
 pub use key::{KeyError, KEY_FILE};
 pub use objects::{ObjectError, ObjectName, Removed, Stored};
 pub use runs::{NewRun, RunOf};
+pub use seal::{Seal, SealError};
 pub use sweep::{Sweep, Swept};
 
 use db::Db;
@@ -76,6 +79,12 @@ pub enum StoreError {
     NotRunning(i64),
     #[error("{0} is not a snapshot")]
     NoSnapshot(i64),
+    #[error("a device restores from snapshot {0}")]
+    Restoring(i64),
+    #[error("the snapshot has no such file or folder")]
+    NotListed,
+    #[error("the file list is not in order, names something twice or leaves the paths of the job")]
+    Order,
     #[error("page {page} of run {run} was already stored with other content")]
     PageConflict { run: i64, page: u32 },
     #[error("pages of the file list of run {0} are missing")]
@@ -108,10 +117,91 @@ pub struct Store {
     waiting_runs: Arc<AtomicUsize>,
     work: Arc<Semaphore>,
     device_work: std::sync::Mutex<HashMap<i64, Arc<Semaphore>>>,
+    /// How far the file list of each running run is. Only in memory, because it names files; a run
+    /// ends with the server anyway.
+    lists: std::sync::Mutex<HashMap<i64, RunList>>,
     reserve: u64,
     /// Keep a second server out of both folders. The system lets go of them when the process
     /// ends.
     locks: Arc<[fs::File; 2]>,
+}
+
+/// The file list of a running run so far. Whoever restores relies on its order: a folder comes
+/// before what is in it, and nothing twice.
+struct RunList {
+    job: i64,
+    /// What the job backs up; the list has nothing outside.
+    paths: Vec<String>,
+    next_page: u32,
+    last: Option<Listed>,
+}
+
+#[derive(Clone)]
+struct Listed {
+    path: String,
+    folder: bool,
+    /// The folders it lies in, as far as they are listed, and itself when it is one.
+    open: Vec<String>,
+}
+
+impl RunList {
+    /// Checks a page and returns its last entry.
+    fn check(&self, page: u32, entries: &[Entry]) -> Result<Option<Listed>, StoreError> {
+        // A page that comes again was checked against the one before it the first time.
+        let known = page == self.next_page;
+        let mut before = self.last.clone().filter(|_| known);
+        for entry in entries {
+            let path = with_upper_drive(&entry.path);
+            let in_job = |root: &String| path == *root || is_below(&path, root);
+            if !self.paths.iter().any(in_job) {
+                return Err(StoreError::Order);
+            }
+            let mut open = Vec::new();
+            if let Some(before) = before {
+                if compare_paths(&before.path, &entry.path).is_ge()
+                    || (!before.folder && is_below(&entry.path, &before.path))
+                {
+                    return Err(StoreError::Order);
+                }
+                open = before.open;
+            }
+            while open
+                .pop_if(|folder| !is_below(&entry.path, folder))
+                .is_some()
+            {}
+            // Only what the job names itself may stand without its folder. A restore would have to
+            // guess what the folder was, or find something else in its place.
+            let listed = open.last().is_some_and(|folder| is_in(&entry.path, folder));
+            if known && !listed && !self.paths.contains(&path) {
+                return Err(StoreError::Order);
+            }
+            let folder = entry.kind == EntryKind::Directory;
+            if folder {
+                open.push(entry.path.clone());
+            }
+            before = Some(Listed {
+                path: entry.path.clone(),
+                folder,
+                open,
+            });
+        }
+        Ok(before)
+    }
+}
+
+/// Whether `path`, which is below `folder`, lies directly in it.
+fn is_in(path: &str, folder: &str) -> bool {
+    let folder = folder.strip_suffix('/').unwrap_or(folder);
+    !path[folder.len() + 1..].contains('/')
+}
+
+/// The agent writes drives in upper case, whatever the job says.
+fn with_upper_drive(path: &str) -> String {
+    let mut path = path.to_owned();
+    if path.as_bytes().get(1) == Some(&b':') {
+        path[..1].make_ascii_uppercase();
+    }
+    path
 }
 
 /// What a run could not read, and why it failed. Names files, so it is stored encrypted.
@@ -123,7 +213,7 @@ pub struct Report {
 
 impl Report {
     /// The lengths are the device's, so they are cut here.
-    fn new(mut warnings: Vec<Warning>, message: Option<String>) -> Self {
+    pub fn new(mut warnings: Vec<Warning>, message: Option<String>) -> Self {
         warnings.truncate(MAX_WARNINGS);
         for warning in &mut warnings {
             let end = warning.path.floor_char_boundary(MAX_PATH_BYTES);
@@ -137,7 +227,7 @@ impl Report {
     }
 }
 
-fn shortened(message: &str) -> String {
+pub fn shortened(message: &str) -> String {
     message.chars().take(MAX_MESSAGE_CHARS).collect()
 }
 
@@ -200,6 +290,7 @@ impl Store {
             key,
             work: Arc::new(Semaphore::new(MAX_WORK)),
             device_work: std::sync::Mutex::default(),
+            lists: std::sync::Mutex::default(),
             reserve: DISK_RESERVE,
             gate: Arc::default(),
             waiting_runs: Arc::default(),
@@ -217,6 +308,15 @@ impl Store {
     /// The database, for what is not a backup: admin, sessions, devices.
     pub fn pool(&self) -> SqlitePool {
         self.db.pool.clone()
+    }
+
+    /// Encrypts what names files but lies in the database, with a key for this purpose.
+    pub fn seal(&self, purpose: &str) -> Seal {
+        Seal::new(&self.key, purpose)
+    }
+
+    fn lists(&self) -> std::sync::MutexGuard<'_, HashMap<i64, RunList>> {
+        self.lists.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     pub fn recovery_key(&self) -> Zeroizing<String> {
@@ -270,8 +370,20 @@ impl Store {
         let kind = BackupKind::Full;
         let _waiting = Waiting::new(&self.waiting_runs);
         let _gate = self.gate.lock().await;
+        let (run_id, paths) = self.db.insert_run(NewRun { kind, ..new }).await?;
+        let list = RunList {
+            job: new.job,
+            paths: paths.iter().map(|path| with_upper_drive(path)).collect(),
+            next_page: 0,
+            last: None,
+        };
+        let mut lists = self.lists();
+        // One run per job: an earlier one is over.
+        lists.retain(|_, other| other.job != new.job);
+        lists.insert(run_id, list);
+        drop(lists);
         Ok(StartedRun {
-            run_id: self.db.insert_run(NewRun { kind, ..new }).await?,
+            run_id,
             kind,
             baseline: None,
             chunk_seed: self.key.chunk_seed(),
@@ -348,7 +460,19 @@ impl Store {
             .await
     }
 
-    /// Stores one page of a run's file list. Every chunk it names must be there.
+    /// A chunk for a device, in its turn. Whether it may have it is for the caller to know.
+    pub async fn chunk_for(&self, device: i64, id: ChunkId) -> Result<Vec<u8>, StoreError> {
+        let turn = self.turn(device).await?;
+        let chunks = self.chunks.clone();
+        blocking(move || {
+            let _turn = turn;
+            Ok(chunks.get(&chunks.name_of(&id))?)
+        })
+        .await
+    }
+
+    /// Stores one page of a run's file list, one after the other. Every chunk it names must be
+    /// there.
     pub async fn put_page(
         &self,
         of: RunOf,
@@ -357,6 +481,18 @@ impl Store {
     ) -> Result<(), StoreError> {
         self.db.running(of).await?;
         entries.iter().try_for_each(Entry::validate)?;
+        // An empty one would say nothing and only be in the way of whoever looks for a path.
+        if entries.is_empty() {
+            return Err(StoreError::PageLimits);
+        }
+        let last = {
+            let lists = self.lists();
+            let list = lists.get(&of.run).ok_or(StoreError::NotRunning(of.run))?;
+            if page > list.next_page {
+                return Err(StoreError::PagesMissing(of.run));
+            }
+            list.check(page, &entries)?
+        };
         let mut refs: Vec<ChunkRef> = Vec::new();
         for entry in &entries {
             if let EntryKind::File { chunks, .. } = &entry.kind {
@@ -388,7 +524,14 @@ impl Store {
             put_json(&pages, &entries, reserve)
         })
         .await?;
-        self.db.insert_page(of, page, &name).await
+        self.db.insert_page(of, page, &name).await?;
+        if let Some(list) = self.lists().get_mut(&of.run) {
+            if list.next_page == page {
+                list.next_page += 1;
+                list.last = last;
+            }
+        }
+        Ok(())
     }
 
     /// Takes the sign of life down and tells whether the admin wants the run to end.
@@ -402,7 +545,9 @@ impl Store {
 
     /// Ends the runs without a sign of life since `before_ms` and names them.
     pub async fn fail_runs(&self, before_ms: i64) -> Result<Vec<i64>, StoreError> {
-        self.db.fail_runs(before_ms).await
+        let failed = self.db.fail_runs(before_ms).await?;
+        self.lists().retain(|run, _| !failed.contains(run));
+        Ok(failed)
     }
 
     /// One page of a snapshot's file list, `None` after the last one.
@@ -413,16 +558,28 @@ impl Store {
         }
     }
 
-    async fn read_page(&self, snapshot: i64, name: ObjectName) -> Result<Vec<Entry>, StoreError> {
+    /// As [`Store::page`], for a device in its turn.
+    pub async fn page_for(
+        &self,
+        device: i64,
+        snapshot: i64,
+        page: u32,
+    ) -> Result<Option<Vec<Entry>>, StoreError> {
+        let turn = self.turn(device).await?;
+        let Some(name) = self.db.page(snapshot, page).await? else {
+            return Ok(None);
+        };
         let pages = self.pages.clone();
-        self.work(move || {
-            let read = || {
-                let plain = pages.get(&name)?;
-                serde_json::from_slice(&plain).map_err(|_| ObjectError::Damaged(name))
-            };
-            read().map_err(|source| StoreError::FileList { snapshot, source })
+        blocking(move || {
+            let _turn = turn;
+            read_page(&pages, snapshot, name).map(Some)
         })
         .await
+    }
+
+    async fn read_page(&self, snapshot: i64, name: ObjectName) -> Result<Vec<Entry>, StoreError> {
+        let pages = self.pages.clone();
+        self.work(move || read_page(&pages, snapshot, name)).await
     }
 
     /// Ends a run. A snapshot must have all its pages. The same end again is fine.
@@ -458,7 +615,9 @@ impl Store {
         };
         self.db
             .finish_run(of, end.state, end.pages, &end.stats, report.as_ref())
-            .await
+            .await?;
+        self.lists().remove(&of.run);
+        Ok(())
     }
 
     /// What a run had to say at its end; empty when it ended without words.
@@ -478,6 +637,14 @@ impl Store {
     pub async fn delete_snapshot(&self, snapshot: i64) -> Result<(), StoreError> {
         self.db.delete_snapshot(snapshot).await
     }
+}
+
+fn read_page(pages: &Objects, snapshot: i64, name: ObjectName) -> Result<Vec<Entry>, StoreError> {
+    let read = || {
+        let plain = pages.get(&name)?;
+        serde_json::from_slice(&plain).map_err(|_| ObjectError::Damaged(name))
+    };
+    read().map_err(|source| StoreError::FileList { snapshot, source })
 }
 
 fn put_json(

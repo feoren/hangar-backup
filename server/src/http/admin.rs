@@ -12,14 +12,15 @@ use axum::routing::{get, patch, post, put};
 use axum::{Json, Router};
 use hangar_backup_protocol::admin::{
     CommandStatus, Device, DeviceName, Enrollment, PasswordChange, PasswordRequest, RecoveryKey,
-    Run, RunDetails, RunJobRequest, SessionInfo, SessionState, SetupRequest,
+    RestoreRequest, Run, RunDetails, RunJobRequest, SessionInfo, SessionState, SetupRequest,
+    SnapshotEntry, SnapshotFolder,
 };
 use hangar_backup_protocol::{validate_address, Invite, Job, JobSettings, PROTOCOL_VERSION};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::error::{ApiError, ApiResult};
-use super::{Body, Client};
+use super::{download, Body, Client};
 use crate::admin::{AdminError, Session, SESSION_LIFE_MS};
 use crate::app::App;
 use crate::clock::now_ms;
@@ -52,7 +53,11 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/runs", get(runs))
         .route("/runs/{id}", get(run))
         .route("/runs/{id}/cancel", post(cancel_run))
+        .route("/snapshots/{id}/entries", get(folder))
+        .route("/snapshots/{id}/file", get(file))
+        .route("/snapshots/{id}/restore", post(restore))
         .route("/commands/{id}", get(command))
+        .route("/commands/{id}/cancel", post(cancel_command))
         .route_layer(from_fn_with_state(app.clone(), require_session));
     Router::new()
         .route("/health", get(health))
@@ -310,7 +315,10 @@ async fn run_job(
     path: Result<Path<i64>, PathRejection>,
     Body(request): Body<RunJobRequest>,
 ) -> ApiResult<Json<CommandStatus>> {
-    let status = app.jobs.order_run(path?.0, request.kind, now_ms()).await?;
+    let status = app
+        .commands
+        .order_run(path?.0, request.kind, now_ms())
+        .await?;
     app.changes.send_replace(());
     Ok(Json(status))
 }
@@ -319,7 +327,74 @@ async fn command(
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<Json<CommandStatus>> {
-    Ok(Json(app.jobs.command(path?.0).await?))
+    Ok(Json(app.commands.status(path?.0).await?))
+}
+
+async fn cancel_command(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+) -> ApiResult<StatusCode> {
+    app.commands.cancel(path?.0, now_ms()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Entries of a folder in one answer.
+const FOLDER_ENTRIES: usize = 1000;
+
+#[derive(Deserialize)]
+struct FolderQuery {
+    path: Option<String>,
+    after: Option<String>,
+}
+
+async fn folder(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    query: Result<Query<FolderQuery>, QueryRejection>,
+) -> ApiResult<Json<SnapshotFolder>> {
+    let (snapshot, Query(query)) = (path?.0, query?);
+    let (path, after) = (query.path.as_deref(), query.after.as_deref());
+    let folder = app
+        .store
+        .folder(snapshot, path, after, FOLDER_ENTRIES)
+        .await?;
+    let entry = |entry: hangar_backup_protocol::Entry| SnapshotEntry {
+        name: entry.path.rsplit('/').next().unwrap_or_default().to_owned(),
+        kind: (&entry.kind).into(),
+        modified_ns: entry.modified_ns,
+        path: entry.path,
+    };
+    Ok(Json(SnapshotFolder {
+        entries: folder.entries.into_iter().map(entry).collect(),
+        next: folder.next,
+    }))
+}
+
+#[derive(Deserialize)]
+struct FileQuery {
+    path: String,
+}
+
+async fn file(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    query: Result<Query<FileQuery>, QueryRejection>,
+) -> ApiResult<Response> {
+    let entry = app.store.entry(path?.0, &query?.path).await?;
+    Ok(download::answer(app, entry).await?)
+}
+
+async fn restore(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    Body(request): Body<RestoreRequest>,
+) -> ApiResult<Json<CommandStatus>> {
+    let status = app
+        .commands
+        .order_restore(path?.0, request, now_ms())
+        .await?;
+    app.changes.send_replace(());
+    Ok(Json(status))
 }
 
 #[derive(Deserialize)]
