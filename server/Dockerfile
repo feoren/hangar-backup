@@ -44,7 +44,9 @@ COPY --from=build --chown=65532:65532 /empty /data
 COPY --from=build --chown=65532:65532 /empty /config
 # Every interface of the container: the port mapping decides who reaches it.
 ENV HANGAR_BACKUP_BIND=0.0.0.0 \
-    HANGAR_BACKUP_PORT=8080
+    HANGAR_BACKUP_PORT=8080 \
+    HANGAR_BACKUP_DATA=/data \
+    HANGAR_BACKUP_CONFIG=/config
 VOLUME ["/data", "/config"]
 EXPOSE 8080
 USER nonroot:nonroot

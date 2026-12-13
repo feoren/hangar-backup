@@ -1,8 +1,10 @@
 use std::io::{Read as _, Write as _};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use anyhow::{bail, Context as _};
+use hangar_backup_server::store::Store;
 use hangar_backup_server::{http, VERSION};
 
 const DEFAULT_PORT: u16 = 8080;
@@ -26,6 +28,13 @@ fn port() -> anyhow::Result<u16> {
     }
 }
 
+/// The image sets both folders; without it they lie in the working folder.
+fn folder(variable: &str, default: &str) -> PathBuf {
+    std::env::var_os(variable)
+        .filter(|value| !value.is_empty())
+        .map_or_else(|| default.into(), PathBuf::from)
+}
+
 #[tokio::main]
 async fn serve() -> anyhow::Result<()> {
     // Loopback unless told otherwise; the image sets 0.0.0.0 and the port mapping decides.
@@ -36,6 +45,12 @@ async fn serve() -> anyhow::Result<()> {
         Err(_) => Ipv4Addr::LOCALHOST.into(),
     };
     let address = SocketAddr::new(bind, port()?);
+    let store = Store::open(
+        &folder("HANGAR_BACKUP_DATA", "data"),
+        &folder("HANGAR_BACKUP_CONFIG", "config"),
+    )
+    .await
+    .context("cannot open the backups")?;
     let listener = tokio::net::TcpListener::bind(address)
         .await
         .with_context(|| format!("cannot listen on {address}"))?;
@@ -43,6 +58,7 @@ async fn serve() -> anyhow::Result<()> {
     axum::serve(listener, http::router())
         .with_graceful_shutdown(stop_signal())
         .await?;
+    store.close().await;
     Ok(())
 }
 

@@ -16,9 +16,12 @@ on a server you run yourself, controlled from a web interface. The foundation is
 ## State of knowledge
 - Decided: encrypted chunk store with complete file lists, key on the server, one agent program
   per platform without a window, schedule kept by the agent.
-- Built: the wire types. Everything else is a skeleton.
+- Built: the wire types and the server's store (master key, encrypted chunks and file lists, runs
+  in SQLite, sweep). Server routes, agent and web interface are still a skeleton.
 
 ## Open risks
-- Speed, chunk size and sweep are not measured.
+- Speed, chunk size and sweep are not measured. Every chunk is flushed to the disk on its own,
+  which may be slow on spinning disks.
+- The database is the only list of snapshots and has no copy yet ([[0001-foundation]]).
 - Open files on Windows need Volume Shadow Copy.
 - Change detection by size and times alone is unverified.

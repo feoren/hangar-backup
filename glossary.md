@@ -18,8 +18,11 @@ One English term per German domain term. Code, comments and documentation use th
 | Vergleichsstand | baseline | the snapshot a run compares with |
 | Block | chunk | piece of a file's content, stored once |
 | Dateiliste | file list | all entries of a snapshot, stored in pages |
+| Seite | page | part of a file list |
+| Objekt | object | an encrypted file in the store: a chunk or a page |
 | Aufbewahrung | retention | which snapshots stay |
-| Aufräumen | sweep | deletes chunks no snapshot uses |
+| Aufräumen | sweep | deletes chunks and pages no snapshot uses |
 | Wiederherstellen | restore | |
+| Verzeichnis einer Sicherung | manifest | encrypted list of a snapshot's pages, planned |
 | Hauptschlüssel | master key | in `/config`, opens the backups |
 | Wiederherstellungsschlüssel | recovery key | the master key as the admin saves it |

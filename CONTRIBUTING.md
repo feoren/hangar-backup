@@ -26,6 +26,8 @@ cargo run -p hangar-backup-server     # http://localhost:8080
 cd web && pnpm dev                    # http://localhost:1430, with the server above
 ```
 
+The server creates `data/` and `config/` in the folder it is started in, both git-ignored.
+
 The whole check suite must pass before a pull request is merged:
 
 ```sh

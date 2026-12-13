@@ -10,3 +10,6 @@
 web/node_modules/
 web/dist/
 **/target/
+server/data/
+server/config/
+**/master.key*

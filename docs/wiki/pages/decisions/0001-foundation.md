@@ -35,7 +35,7 @@ starts with; change it here when a better reason turns up.
   therefore lives in its own volume (`/config`), apart from the backups (`/data`), and the web
   interface asks the admin to save it as a recovery key.
 - **Unique chunks, complete lists.** Files are cut by content into chunks of 256 KiB to 4 MiB
-  (about 1 MiB), named by SHA-256 and stored once, compressed and then encrypted. Every snapshot
+  (about 1 MiB), identified by SHA-256 and stored once, compressed and then encrypted. Every snapshot
   lists all files. Each one restores on its own, and deleting an old one never breaks a newer one.
 - **The kinds decide what is read again:**
 
@@ -63,14 +63,33 @@ starts with; change it here when a better reason turns up.
   strict for the web interface, built into the server's image. License MIT like Hangar Drive.
 
 ## Formats (version 1)
-- Chunk file `objects/<first two hex digits>/<id>`: version byte, 24 byte random nonce,
-  XChaCha20-Poly1305 over the zstd-compressed bytes, with the version byte and the id as associated
-  data. The key is derived from the master key with HKDF-SHA-256 and a label per purpose.
-- File list pages are stored the same way under the id of their own content, so unchanged pages of
-  two snapshots take space once.
+- Chunk file `chunks/<first two hex digits>/<name>`: version byte, 24 byte random nonce,
+  XChaCha20-Poly1305 over the zstd-compressed bytes, with the version byte and the name as
+  associated data. The keys are derived from the master key with HKDF-SHA-256 and a label per
+  purpose.
+- The name is HMAC-SHA-256 of the chunk's id with a key of its own, not the id itself: the plain
+  SHA-256 would tell whoever steals the disk which known files are in the backups. The sizes of the
+  chunk files stay visible, and with public cutting rules the sizes of a large known file are
+  almost a fingerprint: decide before step 3 of [[0002-roadmap]] between secret cutting parameters
+  per server, padding, or saying so openly.
+- File list pages are JSON, stored the same way below `pages/`, with keys of their own, so a backed
+  up file can never take the place of a page. Unchanged pages of two snapshots take space once. A
+  page has at most 128 MiB, which limits a single file to about 1.5 TB; the run must report a
+  larger one as a warning.
+- SQLite (`hangar-backup.db`) knows runs, the names of their pages and how many a snapshot has, so
+  a missing page is an error and never looks like the end of the list. Chunks have no table: the
+  files are the truth.
+- A run cut off by the end of the server has failed. Its chunks stay until the next sweep, so the
+  next run sends only what is missing.
+- `/config/master.key` holds the recovery key as text: `HBK1-` and groups of four hex digits, 32
+  byte key and 4 byte checksum. Saving it is copying this file, restoring is writing it back.
+- The database remembers which key it belongs to. With a missing or wrong key, or with backups but
+  no database, the server does not start and changes neither key nor database nor backups, instead
+  of starting anew.
 - A chunk counts as stored only after it was written to a temporary file, synced and renamed.
 - Deleting marks every chunk of the remaining snapshots and sweeps the rest, never while a backup
-  runs: a running one relies on chunks no finished snapshot names yet.
+  runs: a running one relies on chunks no finished snapshot names yet. A starting backup stops the
+  sweep, and one unreadable file list stops it before anything is deleted.
 
 ## Non-goals of version 1
 Images of whole disks and bare-metal restore, databases and mail servers, several admins or roles,
@@ -83,11 +102,19 @@ copies to cloud storage, a desktop app.
 - Losing the key means losing the backups: the reminder in the web interface stays until the admin
   saved it.
 - A device's token may add backups but must not delete or read those of another device.
+- Losing the database means losing the list of snapshots, although the encrypted pages are still
+  there. Worse, with an **older copy** of the database the next sweep deletes every newer snapshot.
+  Before the sweep is ever called (step 7 of [[0002-roadmap]]) each snapshot therefore gets an
+  encrypted manifest beside its pages, which the sweep compares and from which the database can be
+  rebuilt. It also shows when somebody swapped pages in the database. Turning back disk and
+  database together stays unnoticed.
 - The admin can write files to every device through a restore, so the admin session is the most
   valuable secret of the system.
 
 ## Evidence
 - `crates/hangar-backup-protocol` (wire types with tests) and `docs/http-api.md` (routes).
+- `server/src/store/` with its tests and `server/tests/store.rs`: damaged, cut, missing and swapped
+  files, wrong keys, a lost database, runs that start during a sweep.
 
 > [!question] Unverified
 > - Chunk size and speed on real data, and memory of the sweep with millions of chunks: measure

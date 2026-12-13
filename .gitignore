@@ -22,6 +22,9 @@ tests/.tmp/
 # Data folders of a local server or agent run
 /data/
 /config/
+/server/data/
+/server/config/
+master.key*
 
 # Hangar Drive's reserved folder in a synced working copy
 .hangar-drive/

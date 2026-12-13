@@ -1,0 +1,506 @@
+//! Encrypted objects as files. One [`Objects`] holds the chunks, another the pages of file lists,
+//! each with keys of its own.
+//!
+//! Layout: `<root>/<first two hex digits>/<name>`, both from a keyed hash of the content id. The
+//! plain SHA-256 would tell whoever holds the disk which known files are in the backups.
+//!
+//! File: version byte, 24 byte random nonce, XChaCha20-Poly1305 over the zstd-compressed bytes,
+//! with the version byte and the name as associated data, so a file renamed to another object's
+//! name does not open.
+
+use std::fmt;
+use std::fs;
+use std::io::{self, Read as _};
+use std::ops::ControlFlow;
+use std::path::{Path, PathBuf};
+
+use chacha20poly1305::aead::{Aead as _, KeyInit as _, Payload};
+use chacha20poly1305::{XChaCha20Poly1305, XNonce};
+use hangar_backup_protocol::ChunkId;
+use hmac::{Hmac, Mac as _};
+use sha2::Sha256;
+use zeroize::Zeroizing;
+
+use super::files;
+use super::key::MasterKey;
+
+const VERSION: u8 = 1;
+const NONCE_BYTES: usize = 24;
+const HEADER_BYTES: usize = 1 + NONCE_BYTES;
+const TAG_BYTES: usize = 16;
+const COMPRESSION_LEVEL: i32 = 3;
+const TEMPORARY: &str = "tmp";
+
+#[derive(Debug, thiserror::Error)]
+pub enum ObjectError {
+    #[error("{0} is missing")]
+    Missing(ObjectName),
+    #[error("{0} is damaged")]
+    Damaged(ObjectName),
+    #[error("the content does not have the id it was sent with")]
+    Mismatch,
+    #[error("an object of {bytes} bytes is larger than {limit}")]
+    TooLarge { bytes: usize, limit: usize },
+    #[error("the system has no random numbers")]
+    Random,
+    #[error("the disk: {0}")]
+    Io(#[from] io::Error),
+}
+
+/// What an object is called on the disk.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub struct ObjectName([u8; 32]);
+
+impl ObjectName {
+    pub fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
+
+    pub fn as_bytes(&self) -> &[u8; 32] {
+        &self.0
+    }
+
+    /// Half of the name, for the set of objects in use. Should two names ever share it, an unused
+    /// object stays; none in use is lost.
+    pub fn short(&self) -> u128 {
+        let mut half = [0; 16];
+        half.copy_from_slice(&self.0[..16]);
+        u128::from_be_bytes(half)
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        text.parse::<ChunkId>().ok().map(|id| Self(*id.as_bytes()))
+    }
+}
+
+impl fmt::Display for ObjectName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+    }
+}
+
+impl fmt::Debug for ObjectName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "ObjectName({self})")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stored {
+    New,
+    /// The same content was there already.
+    Known,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Removed {
+    pub objects: u64,
+    /// Bytes on the disk.
+    pub bytes: u64,
+}
+
+pub struct Objects {
+    root: PathBuf,
+    content_key: Zeroizing<[u8; 32]>,
+    name_key: Zeroizing<[u8; 32]>,
+    max_bytes: usize,
+}
+
+impl Objects {
+    /// Creates the folders. `purpose` separates the keys; no object's plain bytes exceed `max_bytes`.
+    pub fn open(
+        root: PathBuf,
+        key: &MasterKey,
+        purpose: &str,
+        max_bytes: usize,
+    ) -> io::Result<Self> {
+        fs::create_dir_all(&root)?;
+        fs::create_dir_all(root.join(TEMPORARY))?;
+        for first in 0..=u8::MAX {
+            fs::create_dir_all(root.join(format!("{first:02x}")))?;
+        }
+        files::sync_folder(&root)?;
+        if let Some(parent) = root.parent() {
+            files::sync_folder(parent)?;
+        }
+        Ok(Self {
+            root,
+            content_key: key.derive(purpose),
+            name_key: key.derive(&format!("{purpose}-name")),
+            max_bytes,
+        })
+    }
+
+    /// Whether there is any object below `root`, without the key.
+    pub fn any_in(root: &Path) -> io::Result<bool> {
+        Ok(walk(root, &mut |_, _| ControlFlow::Break(()))?.is_break())
+    }
+
+    /// Removes what a crash left half written. Works without the key and before the database is
+    /// opened, which needs the space on a full disk.
+    pub fn remove_half_written(root: &Path) -> io::Result<()> {
+        match fs::read_dir(root.join(TEMPORARY)) {
+            Ok(mut entries) => entries.try_for_each(|entry| files::remove_if_there(&entry?.path())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn name_of(&self, id: &ChunkId) -> ObjectName {
+        let mut mac = Hmac::<Sha256>::new_from_slice(self.name_key.as_ref())
+            .expect("HMAC takes a key of any length");
+        mac.update(id.as_bytes());
+        ObjectName(mac.finalize().into_bytes().into())
+    }
+
+    fn path(&self, name: &ObjectName) -> PathBuf {
+        let text = name.to_string();
+        self.root.join(&text[..2]).join(text)
+    }
+
+    /// A file cut to nothing counts as missing. Any other damage only reading finds.
+    pub fn contains(&self, name: &ObjectName) -> io::Result<bool> {
+        match fs::metadata(self.path(name)) {
+            Ok(file) => Ok(file.len() > (HEADER_BYTES + TAG_BYTES) as u64),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Stores `plain`, whose id must be `id`. On success it is on the disk for good. An object
+    /// that is there but damaged is replaced.
+    pub fn put(&self, id: &ChunkId, plain: &[u8]) -> Result<(ObjectName, Stored), ObjectError> {
+        if plain.len() > self.max_bytes {
+            return Err(ObjectError::TooLarge {
+                bytes: plain.len(),
+                limit: self.max_bytes,
+            });
+        }
+        if ChunkId::of(plain) != *id {
+            return Err(ObjectError::Mismatch);
+        }
+        let name = self.name_of(id);
+        match self.get(&name) {
+            Ok(_) => {
+                // Whoever wrote it may not have come this far yet.
+                if let Some(folder) = self.path(&name).parent() {
+                    files::sync_folder(folder)?;
+                }
+                return Ok((name, Stored::Known));
+            }
+            Err(ObjectError::Missing(_) | ObjectError::Damaged(_)) => {}
+            Err(error) => return Err(error),
+        }
+        let sealed = self.seal(&name, plain)?;
+        let mut random = [0; 16];
+        getrandom::fill(&mut random).map_err(|_| ObjectError::Random)?;
+        let temporary = self
+            .root
+            .join(TEMPORARY)
+            .join(format!("{:032x}", u128::from_be_bytes(random)));
+        files::write_durably(&temporary, &self.path(&name), &sealed)?;
+        Ok((name, Stored::New))
+    }
+
+    /// The plain bytes, checked: damaged, swapped or foreign files are an error, never content.
+    pub fn get(&self, name: &ObjectName) -> Result<Vec<u8>, ObjectError> {
+        let limit = HEADER_BYTES + TAG_BYTES + zstd::zstd_safe::compress_bound(self.max_bytes);
+        let mut sealed = Vec::new();
+        match fs::File::open(self.path(name)) {
+            Ok(file) => file.take(limit as u64 + 1).read_to_end(&mut sealed)?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return Err(ObjectError::Missing(*name))
+            }
+            Err(error) => return Err(error.into()),
+        };
+        self.open_sealed(name, &sealed)
+            .filter(|plain| self.name_of(&ChunkId::of(plain)) == *name)
+            .ok_or(ObjectError::Damaged(*name))
+    }
+
+    fn cipher(&self) -> XChaCha20Poly1305 {
+        XChaCha20Poly1305::new((&*self.content_key).into())
+    }
+
+    fn seal(&self, name: &ObjectName, plain: &[u8]) -> Result<Vec<u8>, ObjectError> {
+        let packed = zstd::bulk::compress(plain, COMPRESSION_LEVEL)?;
+        let mut nonce = [0; NONCE_BYTES];
+        getrandom::fill(&mut nonce).map_err(|_| ObjectError::Random)?;
+        let encrypted = self
+            .cipher()
+            .encrypt(
+                &XNonce::from(nonce),
+                Payload {
+                    msg: &packed,
+                    aad: &associated_data(VERSION, name),
+                },
+            )
+            .map_err(|_| io::Error::other("encryption failed"))?;
+        let mut sealed = Vec::with_capacity(HEADER_BYTES + encrypted.len());
+        sealed.push(VERSION);
+        sealed.extend_from_slice(&nonce);
+        sealed.extend_from_slice(&encrypted);
+        Ok(sealed)
+    }
+
+    fn open_sealed(&self, name: &ObjectName, sealed: &[u8]) -> Option<Vec<u8>> {
+        let (&version, rest) = sealed.split_first()?;
+        if version != VERSION {
+            return None;
+        }
+        let (nonce, encrypted) = rest.split_first_chunk::<NONCE_BYTES>()?;
+        let packed = self
+            .cipher()
+            .decrypt(
+                &XNonce::from(*nonce),
+                Payload {
+                    msg: encrypted,
+                    aad: &associated_data(version, name),
+                },
+            )
+            .ok()?;
+        let mut plain = Vec::new();
+        zstd::stream::read::Decoder::new(packed.as_slice())
+            .ok()?
+            .take(self.max_bytes as u64 + 1)
+            .read_to_end(&mut plain)
+            .ok()?;
+        (plain.len() <= self.max_bytes).then_some(plain)
+    }
+
+    /// Deletes every object `keep` does not want. Stops early, with `false`, once `stop` says so.
+    pub fn remove_unless(
+        &self,
+        keep: impl Fn(&ObjectName) -> bool,
+        stop: impl Fn() -> bool,
+    ) -> Result<(Removed, bool), ObjectError> {
+        let mut removed = Removed::default();
+        let mut failed = None;
+        let flow = walk(&self.root, &mut |name, entry| {
+            if stop() {
+                return ControlFlow::Break(());
+            }
+            if keep(&name) {
+                return ControlFlow::Continue(());
+            }
+            let delete = || {
+                let bytes = entry.metadata()?.len();
+                fs::remove_file(entry.path())?;
+                Ok(bytes)
+            };
+            match delete() {
+                Ok(bytes) => {
+                    removed.objects += 1;
+                    removed.bytes += bytes;
+                    ControlFlow::Continue(())
+                }
+                Err(error) => {
+                    failed = Some(error);
+                    ControlFlow::Break(())
+                }
+            }
+        })?;
+        match failed {
+            Some(error) => Err(ObjectError::Io(error)),
+            None => Ok((removed, flow.is_continue())),
+        }
+    }
+}
+
+fn associated_data(version: u8, name: &ObjectName) -> [u8; 33] {
+    let mut data = [version; 33];
+    data[1..].copy_from_slice(&name.0);
+    data
+}
+
+/// Visits every object file. Files that are none of ours are left alone.
+fn walk(
+    root: &Path,
+    visit: &mut dyn FnMut(ObjectName, &fs::DirEntry) -> ControlFlow<()>,
+) -> io::Result<ControlFlow<()>> {
+    for first in 0..=u8::MAX {
+        let first = format!("{first:02x}");
+        let folder = match fs::read_dir(root.join(&first)) {
+            Ok(folder) => folder,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error),
+        };
+        for entry in folder {
+            let entry = entry?;
+            let file_name = entry.file_name();
+            let Some(text) = file_name.to_str().filter(|text| text.starts_with(&first)) else {
+                continue;
+            };
+            if let Some(name) = ObjectName::parse(text) {
+                if visit(name, &entry).is_break() {
+                    return Ok(ControlFlow::Break(()));
+                }
+            }
+        }
+    }
+    Ok(ControlFlow::Continue(()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LIMIT: usize = 64 * 1024;
+
+    fn open(test: &str) -> Objects {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/.tmp/objects")
+            .join(test);
+        let _ = fs::remove_dir_all(&root);
+        open_again(&root, &MasterKey::generate().unwrap())
+    }
+
+    fn open_again(root: &Path, key: &MasterKey) -> Objects {
+        Objects::open(root.into(), key, "chunk", LIMIT).unwrap()
+    }
+
+    fn put(objects: &Objects, plain: &[u8]) -> Result<(ObjectName, Stored), ObjectError> {
+        objects.put(&ChunkId::of(plain), plain)
+    }
+
+    /// Bytes that do not compress.
+    fn noise(len: usize) -> Vec<u8> {
+        let mut bytes = vec![0; len];
+        getrandom::fill(&mut bytes).unwrap();
+        bytes
+    }
+
+    #[test]
+    fn content_comes_back_at_every_size_up_to_the_limit() {
+        let objects = open("sizes");
+        for len in [0, 1, 1000, LIMIT] {
+            for plain in [vec![7; len], noise(len)] {
+                let (name, _) = put(&objects, &plain).unwrap();
+                assert_eq!(objects.get(&name).unwrap(), plain, "{len}");
+            }
+        }
+        assert!(matches!(
+            put(&objects, &noise(LIMIT + 1)),
+            Err(ObjectError::TooLarge { .. })
+        ));
+        assert!(matches!(
+            objects.put(&ChunkId::of(b"one"), b"two"),
+            Err(ObjectError::Mismatch)
+        ));
+    }
+
+    #[test]
+    fn equal_content_is_stored_once_and_tells_nothing_on_the_disk() {
+        let objects = open("once");
+        let plain = b"a secret everybody could guess ".repeat(20);
+        let (name, first) = put(&objects, &plain).unwrap();
+        assert_eq!(first, Stored::New);
+        assert_eq!(put(&objects, &plain).unwrap(), (name, Stored::Known));
+        let sealed = fs::read(objects.path(&name)).unwrap();
+        assert!(!sealed.windows(8).any(|part| part == &plain[..8]));
+        assert_ne!(name.to_string(), ChunkId::of(&plain).to_string());
+    }
+
+    /// Every way a file can be wrong: no flipped bit anywhere, no cut, no added byte passes.
+    #[test]
+    fn damage_is_always_noticed_and_storing_again_repairs_it() {
+        let objects = open("damage");
+        let plain = b"content".repeat(10);
+        let (name, _) = put(&objects, &plain).unwrap();
+        let path = objects.path(&name);
+        let good = fs::read(&path).unwrap();
+        let damaged = |bytes: &[u8]| {
+            fs::write(&path, bytes).unwrap();
+            matches!(objects.get(&name), Err(ObjectError::Damaged(_)))
+        };
+        for index in 0..good.len() {
+            let mut bad = good.clone();
+            bad[index] ^= 1;
+            assert!(damaged(&bad), "bit in byte {index}");
+            assert!(damaged(&good[..index]), "cut to {index}");
+        }
+        assert!(damaged(&[good.as_slice(), &[0]].concat()));
+        fs::write(&path, b"").unwrap();
+        assert!(!objects.contains(&name).unwrap(), "an empty file is none");
+        assert_eq!(put(&objects, &plain).unwrap(), (name, Stored::New));
+        assert_eq!(objects.get(&name).unwrap(), plain);
+        fs::remove_file(&path).unwrap();
+        assert!(matches!(objects.get(&name), Err(ObjectError::Missing(_))));
+    }
+
+    #[test]
+    fn swapped_files_and_another_key_do_not_open() {
+        let objects = open("swapped");
+        let (one, _) = put(&objects, b"one").unwrap();
+        let (two, _) = put(&objects, b"two").unwrap();
+        fs::copy(objects.path(&one), objects.path(&two)).unwrap();
+        assert!(matches!(objects.get(&two), Err(ObjectError::Damaged(_))));
+        assert_eq!(objects.get(&one).unwrap(), b"one");
+        let foreign = open_again(&objects.root, &MasterKey::generate().unwrap());
+        assert!(matches!(foreign.get(&one), Err(ObjectError::Damaged(_))));
+    }
+
+    #[test]
+    fn nothing_half_written_stays() {
+        let objects = open("leftover");
+        let temporary = objects.root.join(TEMPORARY);
+        let left = || fs::read_dir(&temporary).unwrap().count();
+        // A folder with something in it makes the last step fail.
+        let id = ChunkId::of(b"x");
+        let path = objects.path(&objects.name_of(&id));
+        fs::create_dir_all(path.join("in the way")).unwrap();
+        assert!(matches!(objects.put(&id, b"x"), Err(ObjectError::Io(_))));
+        assert_eq!(left(), 0, "after a failure");
+        fs::write(temporary.join("half"), b"x").unwrap();
+        Objects::remove_half_written(&objects.root).unwrap();
+        assert_eq!(left(), 0, "after a crash");
+    }
+
+    /// A file of version 1 as it was first written. It must open for as long as there are backups.
+    #[test]
+    fn a_stored_file_stays_readable() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/.tmp/objects/fixed");
+        let _ = fs::remove_dir_all(&root);
+        let key = MasterKey::from_recovery_key(
+            "HBK1-0707-0707-0707-0707-0707-0707-0707-0707\
+             -0707-0707-0707-0707-0707-0707-0707-0707-9363-CAE7",
+        )
+        .unwrap();
+        let objects = open_again(&root, &key);
+        let plain = b"Hangar Backup, version 1";
+        let name = objects.name_of(&ChunkId::of(plain));
+        assert_eq!(
+            name.to_string(),
+            "146e25b02ac0544b1b919056df53f89ef16bd4858a48e74be9e14651891d4b2b"
+        );
+        let sealed: Vec<u8> = "0114f5e4873f6363300892d9a9986a4a3a652cd2e2dd1b82e64b1100b77b02873f9a57495e8e4c740d54160b76c594107a5a413827c6d94ab34500d99134ff731f345754cc47b013f94c"
+            .as_bytes()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u8::from_str_radix(str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect();
+        fs::write(objects.path(&name), sealed).unwrap();
+        assert_eq!(objects.get(&name).unwrap(), plain);
+    }
+
+    #[test]
+    fn removing_spares_what_is_kept_and_files_of_others() {
+        let objects = open("remove");
+        let (kept, _) = put(&objects, b"kept").unwrap();
+        let (gone, _) = put(&objects, b"gone").unwrap();
+        let foreign = objects.root.join("00").join("notes.txt");
+        fs::write(&foreign, b"x").unwrap();
+        let (removed, complete) = objects
+            .remove_unless(|name| *name == kept, || true)
+            .unwrap();
+        assert_eq!((removed.objects, complete), (0, false), "stopped at once");
+        let (removed, complete) = objects
+            .remove_unless(|name| *name == kept, || false)
+            .unwrap();
+        assert_eq!((removed.objects, complete), (1, true));
+        assert!(removed.bytes > 0);
+        assert!(objects.contains(&kept).unwrap() && foreign.exists());
+        assert!(!objects.contains(&gone).unwrap());
+    }
+}

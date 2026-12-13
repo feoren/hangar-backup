@@ -134,6 +134,9 @@ cargo run -p hangar-backup-server     # http://localhost:8080
 cargo run -p hangar-backup-agent -- --version
 ```
 
+Without other settings the server keeps its data in `data/` and its key in `config/` of the current
+folder; `HANGAR_BACKUP_DATA` and `HANGAR_BACKUP_CONFIG` name others.
+
 Layout, development mode and the check suite are in [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## The Hangar family

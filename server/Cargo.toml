@@ -12,14 +12,34 @@ hangar-backup-protocol.workspace = true
 # HTTP routing and JSON. MIT, tokio-rs; the version Hangar Drive's server uses.
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json"] }
 # Async runtime, files, timers and signals. MIT, tokio-rs; already in the tree through axum.
-tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "signal"] }
+tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "signal", "sync"] }
 serde.workspace = true
+# The pages of a file list are JSON inside the store. MIT/Apache-2.0.
+serde_json.workspace = true
+thiserror.workspace = true
+sha2.workspace = true
 anyhow.workspace = true
 # The built web interface inside the binary, so the server is one file. MIT; alternative:
 # `include_dir`, which has no ready content hash for the ETag.
 rust-embed = { version = "8", default-features = false }
+# Snapshots and settings in SQLite: migrations inside the binary, bound parameters. MIT/Apache-2.0,
+# launchbadge; same version and features as Hangar Drive's server. Alternative: rusqlite, which is
+# synchronous and has no migrations of its own.
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite-bundled", "migrate", "macros"] }
+# XChaCha20-Poly1305 for chunks and file lists: 192 bit nonces may be random. MIT/Apache-2.0,
+# RustCrypto; as in Hangar Drive. Alternative: AES-GCM, whose short nonces need a counter.
+chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
+# Keys per purpose from the master key (RFC 5869), and keyed file names. MIT/Apache-2.0, RustCrypto.
+hkdf = "0.13"
+hmac = { version = "0.13", features = ["zeroize"] }
+# The system's random numbers, with an error instead of a panic. MIT/Apache-2.0, rust-random.
+getrandom = "0.4"
+# Wipes keys on drop. MIT/Apache-2.0, RustCrypto.
+zeroize = "1"
+# Compression before encryption. BSD-3-Clause, bindings to Meta's maintained C library.
+# Alternative: the Rust ports, which compress clearly worse or slower.
+zstd = { version = "0.14", default-features = false }
 
 [dev-dependencies]
-serde_json.workspace = true
 # Calls the router without a socket. MIT, already in the tree through axum.
 tower = { version = "0.5", default-features = false, features = ["util"] }

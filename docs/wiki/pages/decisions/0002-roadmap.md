@@ -22,15 +22,25 @@ Server, agent and web one after the other, or thin slices through all three.
 Thin slices, in this order:
 
 1. **Store:** master key, encrypted chunk store, SQLite with migrations, sweep; tested with damaged,
-   missing and swapped chunks.
+   missing and swapped chunks. **Done 2026-12-13** (`server/src/store/`). No route uses it yet; the
+   sweep is called from step 7 on.
 2. **Sign-in and devices:** setup code, password, session, invites, device tokens, own certificate.
-3. **First backup:** agent connects, full backup of one folder, finish check on the server.
+3. **First backup:** agent connects, full backup of one folder, finish check on the server. The
+   store's reviews left for this step:
+   - A damaged chunk counts as there, so the agent never sends it again: a full run has to read
+     chunks instead of only looking for them, and the finish check compares their length too.
+   - A limit for uploads at the same time and for pages in memory (a page near its limit takes up to
+     730 MiB, the container has 1 GiB), and a reserve of free disk space, because SQLite may not
+     open on a full disk.
+   - A device learns only about chunks of its own backups, and may name only those.
+   - A run without progress for 10 minutes fails, also one whose start nobody waited for.
 4. **First restore:** to a folder and to the original place; single file as a download in the
    browser. From here on every change is tested with a restore.
 5. **Incremental and differential**, warnings for unreadable files, resume after a broken line.
 6. **Web interface:** overview, devices, jobs with folder picker and schedule, history, browsing and
    restoring snapshots, storage, settings; 12 languages.
-7. **Schedule and retention** with the sweep.
+7. **Schedule and retention** with the sweep. First the manifests of [[0001-foundation]]: without
+   them the sweep deletes snapshots an older database does not know.
 8. **Services:** Windows service, systemd, launchd; installation in one step on each platform.
 9. **Windows shadow copies.**
 10. **Release:** security review, self-hosting guide, measurements, signed packages.
