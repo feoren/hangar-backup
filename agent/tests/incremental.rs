@@ -142,16 +142,17 @@ async fn every_kind_brings_back_everything_and_reads_only_what_changed() {
     assert_eq!(changed.state, RunState::Succeeded);
     assert_eq!(changed.stats.files_read, 4);
     assert_same(&setup.restored(&changed).await, &later);
+
+    // It read the four too soon after their change to trust their times. The next one settles that,
+    // however long this test takes: only the run right after the change decides it.
+    tokio::time::sleep(SETTLE).await;
+    assert_eq!(setup.run(Incremental).await.stats.files_read, 4, "settled");
+    assert_eq!(setup.run(Incremental).await.stats.files_read, 0);
+    // The last full one knows nothing of the four.
     let since_full = setup.run(Differential).await;
     assert_eq!(since_full.kind, Differential);
     assert_eq!(since_full.stats.files_read, 4);
     assert_same(&setup.restored(&since_full).await, &later);
-
-    // The last full one knows nothing of the four, the last one does.
-    tokio::time::sleep(SETTLE).await;
-    assert_eq!(setup.run(Incremental).await.stats.files_read, 4, "settled");
-    assert_eq!(setup.run(Incremental).await.stats.files_read, 0);
-    assert_eq!(setup.run(Differential).await.stats.files_read, 4);
     let again = setup.run(Full).await;
     assert_eq!(again.stats.files_read + links, again.stats.files);
     assert_same(&setup.restored(&again).await, &later);
