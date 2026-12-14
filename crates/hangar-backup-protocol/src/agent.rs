@@ -176,6 +176,10 @@ pub struct StartRun {
     pub job_id: i64,
     pub kind: BackupKind,
     pub trigger: Trigger,
+    /// The run that broke off and is tried again with this one. Refused when the admin wanted it to
+    /// end.
+    #[serde(default)]
+    pub after: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -186,6 +190,9 @@ pub struct StartedRun {
     pub kind: BackupKind,
     /// The snapshot whose unchanged files need no reading.
     pub baseline: Option<i64>,
+    /// A run of the same kind that broke off since the last snapshot: what it had read and is
+    /// unchanged needs no reading either.
+    pub resumes: Option<i64>,
     /// Shifts where files are cut into chunks. The same for every device of a server and unknown
     /// to whoever steals its disk: with public cutting rules the sizes of the chunk files would
     /// tell which known files are in the backups.
@@ -229,7 +236,9 @@ pub const TARGET_PAGE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_FILE_CHUNKS: usize = 700_000;
 
 /// Answer to `GET /agent/v1/commands/{id}/entries?page=<n>`: what the open order needs of the next
-/// page that has any of it. May be empty although more pages follow.
+/// page that has any of it. And to `GET /agent/v1/runs/{id}/earlier/{run}?page=<n>`: the files of
+/// this page, from the baseline or the run that broke off, whose chunks are all there. May be empty
+/// although more pages follow.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EntryPageResponse {
     /// The page the entries are from; their chunks are asked for with it.
@@ -300,6 +309,7 @@ mod tests {
             path: path.into(),
             kind,
             modified_ns: 0,
+            changed_ns: None,
             mode: None,
             uid: None,
             gid: None,

@@ -156,6 +156,7 @@ impl From<StoreError> for ApiError {
             StoreError::Order => (StatusCode::UNPROCESSABLE_ENTITY, "order"),
             StoreError::NoJob(_) => (StatusCode::NOT_FOUND, "not_found"),
             StoreError::NotRunning(_) => (StatusCode::CONFLICT, "not_running"),
+            StoreError::Cancelled => (StatusCode::CONFLICT, "cancelled"),
             StoreError::PageConflict { .. } => (StatusCode::CONFLICT, "page_conflict"),
             StoreError::NoSnapshot(_) => (StatusCode::NOT_FOUND, "not_found"),
             StoreError::ChunksMissing => (StatusCode::UNPROCESSABLE_ENTITY, "chunks_missing"),

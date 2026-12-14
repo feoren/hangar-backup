@@ -20,6 +20,8 @@ One English term per German domain term. Code, comments and documentation use th
 | Befehl | command | what the server asks a device to do, such as a run |
 | Bericht | report | warnings and message at the end of a run, encrypted |
 | Vergleichsstand | baseline | the snapshot a run compares with |
+| Abgebrochener Lauf | broken run | ended by the line or the server, not by the admin |
+| Fortsetzen | resume | a new run takes over what a broken one had listed |
 | Block | chunk | piece of a file's content, stored once |
 | Dateiliste | file list | all entries of a snapshot, stored in pages |
 | Seite | page | part of a file list |

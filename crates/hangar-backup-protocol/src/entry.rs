@@ -18,6 +18,11 @@ pub struct Entry {
     pub kind: EntryKind,
     /// Nanoseconds since 1970 (UTC), may be negative.
     pub modified_ns: i64,
+    /// When the system last noted any change to a file, also one that gave it back its old
+    /// modification time; where no system says so, the modification time. Absent when a later
+    /// change might not show, and for folders and links: the next backup has to read it again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_ns: Option<i64>,
     /// Permission bits on Unix, absent on Windows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mode: Option<u32>,
@@ -232,6 +237,7 @@ mod tests {
             path: "/a".into(),
             kind: EntryKind::File { size, chunks },
             modified_ns: 0,
+            changed_ns: None,
             mode: None,
             uid: None,
             gid: None,

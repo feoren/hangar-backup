@@ -11,8 +11,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use hangar_backup_protocol::agent::{
-    ChunkQuery, EnrollRequest, EnrollResponse, EntryPage, MissingChunks, PollResponse, Progress,
-    ProgressResponse, StartRun, StartedRun, MAX_CHUNK_QUERY, MAX_PAGE_BYTES,
+    ChunkQuery, EnrollRequest, EnrollResponse, EntryPage, EntryPageResponse, MissingChunks,
+    PollResponse, Progress, ProgressResponse, StartRun, StartedRun, MAX_CHUNK_QUERY,
+    MAX_PAGE_BYTES,
 };
 use hangar_backup_protocol::{ChunkId, MAX_CHUNK_BYTES, PROTOCOL_HEADER, PROTOCOL_VERSION};
 use serde::de::DeserializeOwned;
@@ -47,6 +48,7 @@ pub fn uploads(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/chunks/missing", post(missing_chunks))
         .route("/chunks/{id}", put(put_chunk))
         .route("/runs/{id}/entries", post(put_page))
+        .route("/runs/{id}/earlier/{run}", get(earlier_files))
         .route("/runs/{id}/finish", post(finish))
         .route("/commands/{id}/entries", get(restore_entries))
         .route("/commands/{id}/chunks/{chunk}", get(restore_chunk))
@@ -192,7 +194,32 @@ async fn restore_entries(
     let answer = app
         .restores
         .entries(&app.store, &app.commands, device.0, id, page);
-    let answer = answer.await?;
+    page_answer(answer.await?, place).await
+}
+
+/// The files a run may take over from an earlier one without reading them again.
+async fn earlier_files(
+    State(app): State<Arc<App>>,
+    Extension(device): Extension<DeviceId>,
+    path: Result<Path<(i64, i64)>, PathRejection>,
+    query: Result<Query<PageQuery>, QueryRejection>,
+) -> ApiResult<Response> {
+    let ((run, earlier), page) = (path?.0, query?.0.page);
+    let of = RunOf {
+        device: device.0,
+        run,
+    };
+    let place = app.bodies.place(device.0).await.ok_or_else(stopping)?;
+    let (entries, next_page) = app.store.earlier_files(of, earlier, page).await?;
+    let answer = EntryPageResponse {
+        page,
+        entries,
+        next_page,
+    };
+    page_answer(answer, place).await
+}
+
+async fn page_answer(answer: EntryPageResponse, place: impl Send + 'static) -> ApiResult<Response> {
     // Not on the async threads: a large page takes a while.
     let json = tokio::task::spawn_blocking(move || serde_json::to_vec(&answer).ok());
     let json = json.await.ok().flatten().ok_or_else(stopping)?;
@@ -237,7 +264,7 @@ async fn start_run(
         kind: request.kind,
         trigger: request.trigger,
     };
-    Ok(Json(app.store.start_run(new).await?))
+    Ok(Json(app.store.start_run(new, request.after).await?))
 }
 
 /// The run a path names, of the device that asks.

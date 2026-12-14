@@ -414,6 +414,7 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
                 run_id: 1,
                 kind: BackupKind::Full,
                 baseline: None,
+                resumes: None,
                 chunk_seed: SEED,
             })
         }
@@ -518,6 +519,7 @@ pub fn fast() -> Timing {
         poll_min_gap: Duration::from_millis(20),
         progress_interval: Duration::from_millis(50),
         final_limit: Duration::from_secs(2),
+        settle: Duration::from_secs(3),
     }
 }
 

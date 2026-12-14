@@ -12,7 +12,7 @@ use tokio::sync::{mpsc, watch, Notify};
 
 use crate::access::{Access, AccessError};
 use crate::api::{Api, ApiError};
-use crate::backup::{self, RunError};
+use crate::backup::{self, Order, RunError};
 use crate::control::Control;
 use crate::{log, restore, Settings};
 
@@ -47,7 +47,7 @@ fn lock_folder(dir: &std::path::Path) -> Result<std::fs::File, ServiceError> {
 #[derive(Default)]
 struct State {
     jobs: Vec<Job>,
-    queue: VecDeque<(i64, BackupKind)>,
+    queue: VecDeque<Order>,
     /// Before any backup: somebody waits for their files.
     restores: VecDeque<(i64, RestoreOrder)>,
     /// The restores that wait or run. The server is told, so it does not hand them out again.
@@ -59,15 +59,20 @@ struct State {
 }
 
 const MAX_TAKEN: usize = 1000;
+/// Runs of one order, when one after the other breaks off. Each one waits for the server for a
+/// quarter of an hour and goes on where the last one was.
+const MAX_RUNS: u32 = 5;
 
 enum Task {
-    Backup(Job, BackupKind),
+    Backup(Job, Order),
     Restore(i64, RestoreOrder),
 }
 
 struct Shared {
     state: Mutex<State>,
     wake: Notify,
+    /// Told after every poll the server answered.
+    answered: watch::Sender<()>,
 }
 
 impl Shared {
@@ -75,8 +80,9 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Takes a job into the queue unless it waits there already. One that runs is taken all the
-    /// same: the server only orders it when the run is over there, whatever this side thinks.
+    /// Takes a job into the queue unless the same order waits there already. One that runs is taken
+    /// all the same: the server only orders it when the run is over there, whatever this side
+    /// thinks.
     fn enqueue(&self, command: i64, job_id: i64, kind: BackupKind) -> CommandResult {
         let mut state = self.state();
         if !state.jobs.iter().any(|job| job.id == job_id) {
@@ -91,8 +97,14 @@ impl Shared {
         if state.taken.len() > MAX_TAKEN {
             state.taken.pop_front();
         }
-        if !state.queue.iter().any(|(id, _)| *id == job_id) {
-            state.queue.push_back((job_id, kind));
+        let waits = |order: &Order| order.job_id == job_id && order.kind == kind;
+        if !state.queue.iter().any(waits) {
+            state.queue.push_back(Order {
+                job_id,
+                kind,
+                after: None,
+                broken: 0,
+            });
             self.wake.notify_one();
         }
         CommandResult::Done
@@ -118,9 +130,10 @@ impl Shared {
         if let Some((command, order)) = state.restores.pop_front() {
             return Some(Task::Restore(command, order));
         }
-        while let Some((job_id, kind)) = state.queue.pop_front() {
-            if let Some(job) = state.jobs.iter().find(|job| job.id == job_id).cloned() {
-                return Some(Task::Backup(job, kind));
+        while let Some(order) = state.queue.pop_front() {
+            let job = state.jobs.iter().find(|job| job.id == order.job_id);
+            if let Some(job) = job.cloned() {
+                return Some(Task::Backup(job, order));
             }
         }
         None
@@ -152,6 +165,7 @@ pub async fn run(
     let shared = std::sync::Arc::new(Shared {
         state: Mutex::new(State::default()),
         wake: Notify::new(),
+        answered: watch::channel(()).0,
     });
     let (fatal_sender, mut fatal) = mpsc::unbounded_channel();
     let runner = tokio::spawn(runner(
@@ -199,6 +213,7 @@ async fn poll_loop(
                     revision = config.revision;
                     shared.state().jobs = config.jobs;
                 }
+                shared.answered.send_replace(());
                 for command in response.commands {
                     answer(api, shared, shutdown, fatal_sender, command).await;
                 }
@@ -329,8 +344,8 @@ async fn runner(
             }
             continue;
         };
-        let (job, kind) = match task {
-            Task::Backup(job, kind) => (job, kind),
+        let (job, order) = match task {
+            Task::Backup(job, order) => (job, order),
             Task::Restore(command, order) => {
                 run_restore(&api, &shared, &shutdown, &fatal, command, order).await;
                 continue;
@@ -338,7 +353,7 @@ async fn runner(
         };
         log(format!("run of job {} starts", job.id));
         let control = Control::new(shutdown.clone());
-        match backup::execute(&api, &job, kind, control).await {
+        match backup::execute(&api, &job, order, control).await {
             Ok(finished) => log(format!(
                 "run {} ended: {:?}, {} files, {} bytes read, {} uploaded, {} skipped",
                 finished.run_id,
@@ -350,6 +365,22 @@ async fn runner(
             )),
             Err(RunError::Api(ApiError::Removed)) => {
                 let _ = fatal.send(ApiError::Removed);
+            }
+            Err(RunError::BrokeOff { run_id, error }) if order.broken + 1 < MAX_RUNS => {
+                log(format!(
+                    "run of job {} broke off and starts again once the server answers: {error}",
+                    job.id
+                ));
+                let mut answered = shared.answered.subscribe();
+                tokio::select! {
+                    _ = answered.changed() => {}
+                    _ = stopped.wait_for(|stop| *stop) => return,
+                }
+                shared.state().queue.push_front(Order {
+                    after: run_id,
+                    broken: order.broken + 1,
+                    ..order
+                });
             }
             Err(error) => log(format!("run of job {} failed: {error}", job.id)),
         }

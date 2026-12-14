@@ -32,9 +32,9 @@ hardware and is open source under the MIT license.
 <a id="status"></a>
 
 > [!WARNING]
-> **Hangar Backup has just been started.** It makes full backups and restores them, but only when you
-> order that through the HTTP API; the web interface only sets the server up and signs you in. Do
-> not rely on it for your data.
+> **Hangar Backup has just been started.** It makes full, incremental and differential backups and
+> restores them, but only when you order that through the HTTP API; the web interface only sets the
+> server up and signs you in. Do not rely on it for your data.
 
 ## Planned features
 
@@ -43,10 +43,14 @@ Most of this does not work yet. It is the goal for version 0.1.0; the
 
 ### Backing up
 
-- **Full, incremental and differential.** By hand or on a schedule that the agent keeps in the
+- **Full, incremental and differential.** Only a full backup reads every file. The others go by size
+  and times, which a few programs on Windows do not change when they write, so make a full one from
+  time to time. By hand or on a schedule that the agent keeps in the
   computer's own time zone. A missed time is caught up once.
 - **No chain of archives.** Every backup lists all its files and restores on its own. Deleting an
   old one never breaks a newer one.
+- **Goes on after a break.** When the connection or the server fails, the agent starts again by itself
+  and takes over what it had already done.
 - **Equal data is stored once.** Files are cut into chunks, and the same chunk takes space only
   once, so another full backup costs reading time but hardly any disk space.
 - **Honest results.** A file that could not be read is a warning with its path, never a silent gap.

@@ -25,3 +25,11 @@ Step 4 of [[0002-roadmap]]. [[0001-foundation]]: section on restoring, the gap t
 ## [2026-12-13] update | Reviews of the first restore
 [[0001-foundation]]: links, owners, short names, existing folders and crashes as the security review
 and the quality review left them. [[0002-roadmap]]: what is left for steps 5, 6 and 10.
+
+## [2026-12-14] update | Incremental and differential backups built
+Step 5 of [[0002-roadmap]]. [[0001-foundation]]: section on comparing with earlier backups, the second
+time of a file, what a run that broke off leaves behind. [[overview]] updated.
+
+## [2026-12-14] ingest | Times of files mapped into memory
+Own measurement after the security review: [[source-mapped-file-times]]. [[0001-foundation]],
+[[0002-roadmap]] and [[overview]] updated.

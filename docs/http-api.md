@@ -27,20 +27,23 @@ needs no token. Another version gets 426, an unknown token 401. A device reaches
 | ✓ `POST /commands/{id}/result` | `CommandResult`; the first one counts, 422 `answer` when it is not one to this command |
 | ✓ `GET /commands/{id}/entries?page=` | `EntryPageResponse`: what an open restore needs of the file list, from this page on; 410 when the page is damaged |
 | ✓ `GET /commands/{id}/chunks/{chunk}?page=` | plain chunk bytes, only of a file the restore needs on this page; 410 when they are damaged or gone |
-| ✓ `POST /runs` | `StartRun`, `StartedRun`. A run of the job that is still running has died with an earlier agent and fails. Every run is a full one until step 5 |
+| ✓ `POST /runs` | `StartRun`, `StartedRun` with what the run builds upon: the last snapshot of the job, for a differential one the last full one; without any it is a full run. A run of the job that is still running has died with an earlier agent and fails. 409 `cancelled` when `after` names a run the admin wanted to end |
 | ✓ `POST /chunks/missing` | `ChunkQuery`, `MissingChunks`: what this device never sent or what is gone; a full run also has the known ones read again and asks for damaged ones |
 | ✓ `PUT /chunks/{id}?run_id=` | plain chunk bytes; the server checks the id; 507 when the disk has less than 1 GiB left |
 | ✓ `POST /runs/{id}/entries` | `EntryPage`; 422 when it names a chunk this device has not sent, or with another length, or when the list is out of order: sorted as in `compare_paths`, nothing twice, nothing below a file or link, nothing outside the job's paths, every folder before what is in it except above those paths, pages one after the other |
 | ✓ `POST /runs/{id}/progress` | `Progress`, `ProgressResponse` |
 | ✓ `POST /runs/{id}/finish` | `FinishRun`; 422 when a page is missing; the same end again is fine |
-| `GET /snapshots/{id}/entries?page=` | `EntryPageResponse`, the baseline of step 5 |
+| ✓ `GET /runs/{id}/earlier/{run}?page=` | `EntryPageResponse`: the files of this page that the run may take over unread, from its `baseline` or the run it `resumes`; nothing from a damaged page, and no file that lacks a chunk |
 
 Requests for another device's run get 409 like those for a run that has ended. Bodies of chunks,
-pages, ends and results need a `Content-Length`. Of these and of the answers to a restore the
+pages, ends and results need a `Content-Length`. Of these and of the answers to a restore or from `earlier` the
 server holds 32 at a time, 8 per device, and works on 4, 2 per device; more wait. They have 10 minutes, every other request has one. Of warnings
 and messages the server keeps 1000 characters, and only the message when the disk is full.
 
-A run without progress for 10 minutes counts as failed, and so does one the server's end cut off.
+A run without progress for 10 minutes counts as failed, and so does one the server's end cut off. What
+it had listed is kept for 7 days or until the job's next snapshot: the next run of the same kind
+`resumes` it, an ordered full one only when `after` says that it is another try of that order. An agent
+whose line broke starts that run by itself.
 
 A restore gives its device access to what was chosen from the one snapshot, and the folders on the
 way there, for as long as the command is open; afterwards the answer is 409 `over`. It is open until

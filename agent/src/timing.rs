@@ -26,6 +26,11 @@ pub struct Timing {
     pub progress_interval: Duration,
     /// For the last word of a run that already failed (or was stopped).
     pub final_limit: Duration,
+    /// How old the last change of a file must be when it is read, so that a later one is sure to
+    /// show. File systems note times in steps of up to two seconds (FAT), and Linux notes writes
+    /// to a file mapped into memory only once per page until the page is on the disk, which takes
+    /// up to 35 seconds.
+    pub settle: Duration,
 }
 
 impl Default for Timing {
@@ -44,6 +49,7 @@ impl Default for Timing {
             poll_min_gap: Duration::from_secs(1),
             progress_interval: Duration::from_secs(5),
             final_limit: Duration::from_secs(15),
+            settle: Duration::from_secs(60),
         }
     }
 }

@@ -6,7 +6,7 @@ superseded_by:
 tags: [roadmap, release]
 sources: []
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 
 # ADR 0002: Order of work up to 0.1.0
@@ -33,10 +33,10 @@ Thin slices, in this order:
 4. **First restore:** to a folder and to the original place; single file as a download in the
    browser. From here on every change is tested with a restore. **Done 2026-12-13**, ordered through
    the HTTP API until step 6; the rules are in [[0001-foundation]]. macOS is built for but untested.
-5. **Incremental and differential**, warnings for unreadable files, resume after a broken line. A
-   baseline must not take over a file that had only vanished. Reading it needs a route of its own:
-   a restore's access ends with its command. What an unfinished restore left behind
-   (`.hangar-backup-restore.*`) is not to be backed up.
+5. **Incremental and differential**, warnings for unreadable files, resume after a broken line.
+   **Done 2026-12-14**, ordered through the HTTP API until step 6; the rules are in
+   [[0001-foundation]]. A run that the device's own shutdown ended is not started again by itself:
+   the schedule of step 7 does that.
 6. **Web interface:** overview, devices, jobs with folder picker and schedule, history, browsing and
    restoring snapshots, storage, settings; 12 languages.
    The sign-in's reviews left for this step: an invite for `localhost` works on no other computer,
@@ -44,9 +44,11 @@ Thin slices, in this order:
    before overwriting what that means, and show failed files before restored ones; one that ends
    early should also say which files had failed until then. An order that cannot be read must not
    block the device's other commands.
-7. **Schedule and retention** with the sweep. First the manifests of [[0001-foundation]]: without
-   them the sweep deletes snapshots an older database does not know. An empty or incomplete snapshot
-   must not push good ones out, and a run that ignores its cancel must not block the sweep for good.
+7. **Schedule and retention** with the sweep. A full backup from time to time belongs to every
+   suggestion: other kinds cannot see every change on Windows. First the manifests of
+   [[0001-foundation]]: without them the sweep deletes snapshots an older database does not
+   know. An empty or incomplete snapshot must not push good ones out, and a run that ignores its
+   cancel must not block the sweep for good.
 8. **Services:** Windows service, systemd, launchd; installation in one step on each platform. With
    system rights: walk folders by handle (`openat`) when backing up, and on Windows when restoring
    too ([[0001-foundation]]), warn when a target folder on Windows was there already and others may
@@ -59,7 +61,8 @@ Thin slices, in this order:
     for known browsers with a count of its own); a backup of a USB stick (vfat) and of sshfs under
     Linux, whose files may have no lasting numbers, so a run could take them for lost; a file
     replaced between looking and opening should be looked at once more; security review,
-    self-hosting guide, measurements, signed packages.
+    self-hosting guide, measurements (also of the file list an incremental run loads), signed
+    packages.
 
 ## Consequences
 Server, agent and web can be worked on in parallel once the wire types are fixed for a slice. A

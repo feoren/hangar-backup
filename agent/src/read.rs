@@ -3,7 +3,7 @@
 use std::fs::{File, Metadata, OpenOptions};
 use std::io::{self, Read as _};
 use std::path::Path;
-use std::time::UNIX_EPOCH;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use fastcdc::v2020::{Normalization, StreamCDC};
 use hangar_backup_protocol::agent::MAX_FILE_CHUNKS;
@@ -11,6 +11,7 @@ use hangar_backup_protocol::{
     ChunkId, ChunkRef, MAX_CHUNK_BYTES, MIN_CHUNK_BYTES, TARGET_CHUNK_BYTES,
 };
 
+use crate::changed;
 use crate::walk::Stopped;
 
 /// Reads again when the file changed while it was read, this often before the last read stays.
@@ -91,6 +92,9 @@ pub struct FileRead {
     pub chunks: Vec<ChunkRef>,
     /// Taken when the file was opened: a change after that shows in the next run.
     pub modified_ns: i64,
+    /// See [`changed::of_file`].
+    pub changed_ns: Option<i64>,
+    pub opened: SystemTime,
     pub attrs: Attrs,
     /// Size or time still changed after the last attempt.
     pub changed: bool,
@@ -194,6 +198,7 @@ fn attempt_once(
     on_read: &dyn Fn(u64),
     halted: &dyn Fn() -> bool,
 ) -> Result<FileRead, Failure> {
+    let opened = SystemTime::now();
     let file = open(path)?;
     let before = file.metadata()?;
     if !before.is_file() {
@@ -211,6 +216,7 @@ fn attempt_once(
         return Err(Failure::Swapped);
     }
     let size = before.len();
+    let changed_ns = changed::of_file(&file, &before);
     let stream = StreamCDC::with_level_and_seed(
         (&file).take(size),
         MIN_CHUNK_BYTES as usize,
@@ -237,12 +243,17 @@ fn attempt_once(
         total += u64::from(len);
     }
     let after = file.metadata()?;
-    let changed =
-        total != size || after.len() != size || after.modified().ok() != before.modified().ok();
+    // The second time tells when the first was put back meanwhile.
+    let changed = total != size
+        || after.len() != size
+        || after.modified().ok() != before.modified().ok()
+        || changed::of_file(&file, &after) != changed_ns;
     Ok(FileRead {
         size: total,
         chunks,
         modified_ns: modified_ns(&before),
+        changed_ns,
+        opened,
         attrs: Attrs::of(&before),
         changed,
     })

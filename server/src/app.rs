@@ -22,6 +22,8 @@ use crate::store::{RunOf, Store};
 /// Bodies of chunks and pages in memory, received or sent, at the same time, altogether and per device.
 const MAX_BODIES: usize = 32;
 const MAX_BODIES_PER_DEVICE: usize = 8;
+/// What a run that broke off has sent is kept this long for the next one to go on with.
+const BROKEN_LIFE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 pub struct App {
     pub store: Store,
@@ -156,6 +158,9 @@ impl App {
         let timeout_ms = i64::try_from(RUN_TIMEOUT_SECONDS * 1000).unwrap_or(i64::MAX);
         if let Err(error) = self.store.fail_runs(now_ms - timeout_ms).await {
             eprintln!("error: ending silent runs: {error}");
+        }
+        if let Err(error) = self.store.forget_broken(now_ms - BROKEN_LIFE_MS).await {
+            eprintln!("error: forgetting runs that broke off: {error}");
         }
         if let Err(error) = self.commands.tidy(now_ms).await {
             eprintln!("error: withdrawing old commands: {error}");

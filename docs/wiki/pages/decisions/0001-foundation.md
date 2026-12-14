@@ -4,9 +4,9 @@ type: decision
 status: accepted
 superseded_by:
 tags: [scope, architecture, storage, encryption, agent, web]
-sources: []
+sources: ["[[source-mapped-file-times]]"]
 created: 2026-12-13
-updated: 2026-12-13
+updated: 2026-12-14
 ---
 
 # ADR 0001: Foundation of Hangar Backup
@@ -45,8 +45,7 @@ starts with; change it here when a better reason turns up.
   | Incremental | files whose size or times changed | the last successful backup |
   | Differential | files whose size or times changed | the last successful full backup |
 
-  Without a backup to compare with, the run is a full one; until step 5 of [[0002-roadmap]] every
-  run is. Because equal chunks are stored once, a
+  Without a backup to compare with, the run is a full one. Because equal chunks are stored once, a
   full backup costs reading time, hardly any disk space; the web interface says so in plain words.
 - **File names are data too.** File lists are stored as encrypted pages, never as plain text in the
   database. Jobs, device names and the chosen paths are settings and stay readable in SQLite.
@@ -89,6 +88,11 @@ starts with; change it here when a better reason turns up.
   up file can never take the place of a page. Unchanged pages of two snapshots take space once. A
   page has at most 64 MiB, which limits a single file to 700,000 chunks or about 700 GB; a larger
   one is skipped with a warning.
+- An entry of a file has a `changed_ns`: when the system last noted any change (`ctime` on Unix,
+  `ChangeTime` on Windows, the modification time where there is neither). It is missing when the file
+  changed less than a minute before it was opened, or while it was read: a later change could then
+  have the same times (FAT notes them every two seconds, Linux notes writes to a file mapped into
+  memory once until they are on the disk). Such a file is read again.
 - SQLite (`hangar-backup.db`) knows runs, the names of their pages and how many a snapshot has, so
   a missing page is an error and never looks like the end of the list. Whether a chunk is there,
   only the files tell. The database knows which device sent which chunk and its length: a device
@@ -98,11 +102,12 @@ starts with; change it here when a better reason turns up.
 - Every chunk a page names must be there with its length when the page arrives, and nothing is
   deleted while a run is running, so a snapshot with all its pages is complete. Damage only reading
   finds: a full run has the server read every chunk it names, and asks for damaged ones again. An
-  incremental run takes over what the last one had, damage included, until the next full one.
+  incremental run takes over what the last one had, damage included, until the next full one. A chunk
+  that is gone altogether does not count as had: its files are read again.
 - Warnings and messages of a run name files, so they are stored encrypted beside the pages. The
   path a run works on is only kept in memory.
-- A run cut off by the end of the server has failed. Its chunks stay until the next sweep, so the
-  next run sends only what is missing.
+- A run cut off by the end of the server or of the line has failed. The pages it had sent stay until
+  the job's next snapshot, at most 7 days, and the sweep spares what they name. See below.
 - `/config/master.key` holds the recovery key as text: `HBK1-` and groups of four hex digits, 32
   byte key and 4 byte checksum. Saving it is copying this file, restoring is writing it back.
 - The database remembers which key it belongs to. With a missing or wrong key, or with backups but
@@ -112,6 +117,29 @@ starts with; change it here when a better reason turns up.
 - Deleting marks every chunk of the remaining snapshots and sweeps the rest, never while a backup
   runs: a running one relies on chunks no finished snapshot names yet. A starting backup stops the
   sweep, and one unreadable file list stops it before anything is deleted.
+
+## Comparing with earlier backups
+- **The disk decides, the list only saves reading.** A file is taken over when it is there now with
+  the size and both times of the earlier list. What is gone is not in the new snapshot, and what the
+  earlier one lacked is read, however old it is: after a drive was away everything on it is read
+  again.
+- **No older version in the place of a newer one.** A file that changed and cannot be read is
+  missing and named in a warning. The earlier backups still have the version before. One that did
+  not change is complete without being opened.
+- **Both times, because programs put the modification time back** (containers of encrypted disks, for
+  one). A changed owner, a new hard link or a restore also changes the second time; that costs
+  reading, not space.
+- **The server compares nothing**, it hands out the earlier list page by page, only of the two runs
+  the running one builds upon, and only to its device. It leaves out files that lack a chunk and
+  passes over damaged pages, so a fault on its disk costs reading and not the backup.
+- **A run that broke off is gone on with.** The agent starts it again by itself once the server
+  answers, up to five runs for one order. The new run takes over what the earlier one of the same
+  kind had listed. Full runs go on only with full ones: other kinds list files nobody has read. Who
+  orders a full one wants every file read again, so it goes on only within the same order; there the
+  server has read or written every chunk it takes over and does not read them once more. The admin's
+  cancel ends it for good. An agent that was stopped itself waits for the next order.
+- **What an unfinished restore left behind** (`.hangar-backup-restore.tmp` and `.new`) is left out
+  without a word. A folder of that name, which no restore makes, is named in a warning.
 
 ## Restoring
 - **A file list is untrusted on both sides.** The server takes pages only in order, sorted, without
@@ -169,6 +197,12 @@ copies to cloud storage, a desktop app.
   vanishes during a run never looks like deleted files: an unplugged drive must not become a good
   backup that later pushes real ones out. On Windows a folder exchanged for another one of the
   same name goes unnoticed: its number is only to be had with unsafe code.
+- **Windows does not note writes to a file mapped into memory** ([[source-mapped-file-times]]):
+  neither time changes, also after the file was closed. If its size stays the same too, only a full
+  backup sees them. Some databases write like that. The schedule of step 7 of [[0002-roadmap]] has to
+  include full backups from time to time.
+- An incremental run loads the whole file list of the earlier one, for a million files a few hundred
+  megabytes. A copy on the device would save that and be one more thing to go wrong: measure first.
 - Access lists, extended attributes and alternate data streams are not kept in version 1; the
   documentation must say so.
 - Losing the key means losing the backups: the reminder in the web interface stays until the admin
@@ -197,11 +231,13 @@ copies to cloud storage, a desktop app.
 - `agent/src/restore.rs`, `agent/src/place/`, `agent/tests/restore.rs` (with the real server) and
   `agent/tests/hostile.rs` (bad file lists, names, contents); `server/src/commands.rs`,
   `restores.rs` and `server/tests/restore.rs`. Run on Windows and Linux.
+- `agent/src/changed.rs`, `earlier.rs`, `server/src/store/earlier.rs` and
+  `agent/tests/incremental.rs`: every kind restored and compared, a modification time put back, a
+  lost chunk, a locked file, a drive that was away, a server that stopped in the middle.
 - `server/src/admin.rs`, `devices.rs`, `attempts.rs`, `tls.rs`, `serve.rs` and
   `server/tests/access.rs`: sign-in, invites and tokens over real TLS connections.
 
 > [!question] Unverified
 > - Chunk size and speed on real data, and memory of the sweep with millions of chunks: measure
 >   before the first release.
-> - That size and times alone reveal every change on all three platforms (tools that reset the
->   modification time); the inode change time or the file index may be needed as well.
+> - That size and both times reveal every change on network drives and on macOS.

@@ -15,7 +15,7 @@ use hangar_backup_protocol::agent::{
 use hangar_backup_protocol::{
     validate_address, ChunkId, Fingerprint, InviteError, PROTOCOL_HEADER, PROTOCOL_VERSION,
 };
-use http_body_util::{BodyExt as _, Full, Limited};
+use http_body_util::{BodyExt as _, Full, LengthLimitError, Limited};
 use hyper::header::{HeaderValue, AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER, USER_AGENT};
 use hyper::{Method, Request, StatusCode};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
@@ -65,6 +65,19 @@ impl ApiError {
         match self {
             Self::Status { status, .. } => Some(*status),
             _ => None,
+        }
+    }
+
+    /// Whether it is the line or the server's state that failed, not what was asked: once the server
+    /// answers again, the same run may well succeed. Also when the server gave the run up meanwhile.
+    pub fn is_break(&self) -> bool {
+        match self {
+            Self::Network(_) | Self::Timeout => true,
+            Self::Status { status, code } => {
+                matches!(status, 429 | 500..=599)
+                    || (*status == 409 && code.as_deref() == Some("not_running"))
+            }
+            _ => false,
         }
     }
 }
@@ -210,6 +223,19 @@ impl Api {
             format!("/commands/{command}/chunks/{id}?page={page}"),
         );
         Ok(self.exchange(&spec, self.retry(), control).await?.body)
+    }
+
+    /// The files on a page of an earlier run's list that this run may take over.
+    pub async fn earlier_files(
+        &self,
+        run: i64,
+        earlier: i64,
+        page: u32,
+        control: &Control,
+    ) -> Result<EntryPageResponse, ApiError> {
+        let path = format!("/runs/{run}/earlier/{earlier}?page={page}");
+        let spec = empty(Method::GET, path);
+        decode(&self.exchange(&spec, self.retry(), control).await?)
     }
 
     pub async fn start_run(
@@ -402,7 +428,10 @@ impl Api {
             let body = Limited::new(response.into_body(), MAX_ANSWER_BYTES)
                 .collect()
                 .await
-                .map_err(|_| ApiError::Answer)?
+                .map_err(|error| match error.is::<LengthLimitError>() {
+                    true => ApiError::Answer,
+                    false => ApiError::Network("the answer broke off".into()),
+                })?
                 .to_bytes();
             Ok(Reply {
                 status,
@@ -510,6 +539,32 @@ mod tests {
                 "{body}"
             );
         }
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_breaks_off_is_asked_for_again() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let body = r#"{"page":0,"entries":[],"next_page":null}"#;
+            for sent in [&body[..9], body] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = [0; 4096];
+                assert!(stream.read(&mut request).await.unwrap() > 0);
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
+                stream.write_all(head.as_bytes()).await.unwrap();
+                stream.write_all(sent.as_bytes()).await.unwrap();
+            }
+        });
+        let timing = Timing {
+            retry_first: Duration::from_millis(5),
+            ..Timing::default()
+        };
+        let api = Api::new(&address, None, None, timing).unwrap();
+        let page = api.earlier_files(1, 2, 0, &Control::idle()).await.unwrap();
+        assert!(page.entries.is_empty());
+        server.await.unwrap();
     }
 
     #[test]

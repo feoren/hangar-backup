@@ -790,7 +790,7 @@ impl Restorer {
 }
 
 /// A name every restore needs for itself.
-fn is_own_name(name: &str) -> bool {
+pub fn is_own_name(name: &str) -> bool {
     [TEMPORARY, MARKER]
         .iter()
         .any(|own| own.eq_ignore_ascii_case(name))

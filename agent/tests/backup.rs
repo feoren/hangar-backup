@@ -415,3 +415,63 @@ async fn an_excluded_only_path_has_failed() {
     assert_eq!(finish.state, RunState::Failed);
     assert_eq!(finish.warnings.len(), 1);
 }
+
+#[tokio::test]
+async fn a_run_that_breaks_off_starts_again_once_the_server_answers() {
+    let (_data, config, mock) = prepare("again-after-break", root, &["cache", "*.tmp"]).await;
+    let mut settings = settings(config.path());
+    settings.timing.request_limit = Duration::from_millis(200);
+    mock.state().put_error = Some((503, u32::MAX));
+    let agent = Agent::start(settings);
+    until(&mock, "first end", |s| s.finish.is_some()).await;
+    {
+        let mut state = mock.state();
+        assert_eq!(state.finish.take().unwrap().state, RunState::Failed);
+        state.put_error = None;
+        state.pages.clear();
+    }
+    let succeeded = |s: &support::State| {
+        let finish = s.finish.as_ref();
+        finish.is_some_and(|finish| finish.state == RunState::Succeeded)
+    };
+    until(&mock, "second end", succeeded).await;
+    agent.stop().await.unwrap();
+    let state = mock.state();
+    assert_eq!(state.starts[0].after, None);
+    assert_eq!(state.starts[1].after, Some(1), "the run that broke off");
+    assert_eq!(state.results.len(), 1, "one order");
+}
+
+#[tokio::test]
+async fn a_run_that_keeps_breaking_off_is_given_up() {
+    let (_data, config, mock) = prepare("given-up", root, &["cache", "*.tmp"]).await;
+    let mut settings = settings(config.path());
+    settings.timing.request_limit = Duration::from_millis(50);
+    mock.state().put_error = Some((503, u32::MAX));
+    let agent = Agent::start(settings);
+    until(&mock, "last end", |s| s.finish_attempts >= 5).await;
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    agent.stop().await.unwrap();
+    assert_eq!(mock.state().starts.len(), 5);
+}
+
+#[tokio::test]
+async fn two_kinds_of_the_same_job_are_two_orders() {
+    use hangar_backup_protocol::agent::{Action, Command};
+    use hangar_backup_protocol::BackupKind;
+    let (_data, _config, mock, agent) = setup("two-kinds", root, &["cache", "*.tmp"]).await;
+    let order = |id, kind| Command {
+        id,
+        action: Action::RunJob { job_id: 3, kind },
+    };
+    mock.state().commands = vec![
+        order(21, BackupKind::Incremental),
+        order(22, BackupKind::Full),
+    ];
+    until(&mock, "both", |s| {
+        let kinds: Vec<_> = s.starts.iter().map(|start| start.kind).collect();
+        kinds.contains(&BackupKind::Full) && kinds.contains(&BackupKind::Incremental)
+    })
+    .await;
+    agent.stop().await.unwrap();
+}

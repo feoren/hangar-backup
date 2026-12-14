@@ -18,6 +18,7 @@ fn entry(path: &str, kind: EntryKind) -> Entry {
         path: path.into(),
         kind,
         modified_ns: 1_500_000_000_000_000_000,
+        changed_ns: None,
         mode: Some(0o755),
         uid: None,
         gid: None,

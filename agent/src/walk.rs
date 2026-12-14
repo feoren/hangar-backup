@@ -5,16 +5,23 @@
 //! A file that is gone after its folder was listed may have been deleted, or the drive may have
 //! gone: only a folder that is still the same one (on Unix by device and inode) vouches for the
 //! first. Everything else makes the path of the job incomplete, which the run says out loud.
+//!
+//! What earlier runs have listed only saves reading: a file comes from there when it is on the disk
+//! now and unchanged, never because it was there once.
 
 use std::collections::HashSet;
 use std::fs::{self, Metadata};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use hangar_backup_protocol::{compare_paths, is_below, validate_path, ChunkId, Entry, EntryKind};
 
+use crate::changed;
+use crate::earlier::Earlier;
 use crate::exclude::Excludes;
 use crate::paths;
 use crate::read::{self, describe, Attrs, FileId, Outcome};
+use crate::restore::is_own_name;
 use crate::shared::Shared;
 
 /// The run is over (cancelled, or the receiving end is gone); not an error of the walk.
@@ -97,7 +104,9 @@ pub struct Walker<'a, S: Sink> {
     sink: &'a mut S,
     shared: &'a Shared,
     excludes: &'a Excludes,
+    earlier: Earlier,
     seed: u64,
+    settle: Duration,
     halted: &'a dyn Fn() -> bool,
     named: HashSet<String>,
     seen: HashSet<ChunkId>,
@@ -111,14 +120,18 @@ impl<'a, S: Sink> Walker<'a, S> {
         sink: &'a mut S,
         shared: &'a Shared,
         excludes: &'a Excludes,
+        earlier: Earlier,
         seed: u64,
+        settle: Duration,
         halted: &'a dyn Fn() -> bool,
     ) -> Self {
         Self {
             sink,
             shared,
             excludes,
+            earlier,
             seed,
+            settle,
             halted,
             named: HashSet::new(),
             seen: HashSet::new(),
@@ -218,6 +231,14 @@ impl<'a, S: Sink> Walker<'a, S> {
             return Ok(());
         }
         match fs::symlink_metadata(system) {
+            Ok(meta) if is_own_name(name) => {
+                // What an unfinished restore left behind is nobody's file. It never makes folders
+                // of this name, and whoever does must not hide anything in one.
+                if meta.is_dir() {
+                    self.warn(path, "The name is kept for restores; nothing is backed up.");
+                }
+                Ok(())
+            }
             Ok(meta) => self.visit(path, system, &meta).map(drop),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 self.gone(path);
@@ -269,13 +290,15 @@ impl<'a, S: Sink> Walker<'a, S> {
         &mut self,
         path: &str,
         kind: EntryKind,
-        meta_time: i64,
+        modified_ns: i64,
+        changed_ns: Option<i64>,
         attrs: Attrs,
     ) -> Result<(), Stopped> {
         self.sink.entry(Entry {
             path: path.to_owned(),
             kind,
-            modified_ns: meta_time,
+            modified_ns,
+            changed_ns,
             mode: attrs.mode,
             uid: attrs.uid,
             gid: attrs.gid,
@@ -301,7 +324,7 @@ impl<'a, S: Sink> Walker<'a, S> {
             target: target.to_owned(),
             folder: read::is_folder_link(meta),
         };
-        self.entry(path, kind, read::modified_ns(meta), Attrs::of(meta))?;
+        self.entry(path, kind, read::modified_ns(meta), None, Attrs::of(meta))?;
         Shared::add(&self.shared.files, 1);
         Ok(Seen::Link)
     }
@@ -311,6 +334,7 @@ impl<'a, S: Sink> Walker<'a, S> {
             path,
             EntryKind::Directory,
             read::modified_ns(meta),
+            None,
             Attrs::of(meta),
         )?;
         Shared::add(&self.shared.folders, 1);
@@ -369,6 +393,14 @@ impl<'a, S: Sink> Walker<'a, S> {
             }
         }
         self.shared.set_current(path);
+        let same = |entry: &Entry| unchanged(entry, system, meta);
+        if let Some(earlier) = self.earlier.find(path, same)? {
+            let (modified, changed) = (earlier.modified_ns, earlier.changed_ns);
+            self.entry(path, earlier.kind, modified, changed, Attrs::of(meta))?;
+            Shared::add(&self.shared.files, 1);
+            Shared::add(&self.shared.bytes, meta.len());
+            return Ok(Seen::Read);
+        }
         let shared = self.shared;
         let (seen, sink) = (&mut self.seen, &mut *self.sink);
         let mut emit = |id: ChunkId, data: Vec<u8>| {
@@ -412,7 +444,11 @@ impl<'a, S: Sink> Walker<'a, S> {
                     size: read.size,
                     chunks: read.chunks,
                 };
-                self.entry(path, kind, read.modified_ns, read.attrs)?;
+                // Without it the next run reads the file again.
+                let changed_ns = read.changed_ns.filter(|time| {
+                    !read.changed && changed::settled(*time, read.opened, self.settle)
+                });
+                self.entry(path, kind, read.modified_ns, changed_ns, read.attrs)?;
                 Shared::add(&self.shared.files, 1);
                 Shared::add(&self.shared.bytes, read.size);
                 Shared::add(&self.shared.files_read, 1);
@@ -420,6 +456,18 @@ impl<'a, S: Sink> Walker<'a, S> {
             }
         }
     }
+}
+
+/// Whether the file at `system` is still as `entry` says, as far as size and times tell.
+fn unchanged(entry: &Entry, system: &Path, meta: &Metadata) -> bool {
+    let size = match &entry.kind {
+        EntryKind::File { size, .. } => *size,
+        EntryKind::Directory | EntryKind::Symlink { .. } => return false,
+    };
+    size == meta.len()
+        && entry.modified_ns == read::modified_ns(meta)
+        && entry.changed_ns.is_some()
+        && entry.changed_ns == changed::of_path(system, meta)
 }
 
 /// Whether a folder is still there and still the one with this identity.
@@ -432,6 +480,8 @@ fn intact(system: &Path, id: Option<FileId>) -> bool {
 mod tests {
     use super::*;
     use crate::testutil::TempDir;
+
+    const SETTLE: Duration = Duration::from_secs(60);
 
     #[derive(Default)]
     struct Collect {
@@ -461,9 +511,17 @@ mod tests {
             Excludes::new(&excludes.iter().map(|e| (*e).to_owned()).collect::<Vec<_>>()).unwrap();
         let mut sink = Collect::default();
         let shared = Shared::default();
-        let summary = Walker::new(&mut sink, &shared, &excludes, 0, &|| false)
-            .run(paths)
-            .unwrap();
+        let summary = Walker::new(
+            &mut sink,
+            &shared,
+            &excludes,
+            Earlier::default(),
+            0,
+            SETTLE,
+            &|| false,
+        )
+        .run(paths)
+        .unwrap();
         Walked {
             sink,
             shared,
@@ -473,6 +531,35 @@ mod tests {
 
     fn protocol(path: &Path) -> String {
         paths::to_protocol(path).unwrap()
+    }
+
+    /// Walks again with what an earlier walk listed, as if all of it had settled.
+    fn walk_after(root: &str, mut listed: Vec<Entry>) -> Walked {
+        for entry in &mut listed {
+            let system = paths::to_system(&entry.path);
+            if let (EntryKind::File { .. }, Ok(meta)) = (&entry.kind, fs::symlink_metadata(&system))
+            {
+                entry.changed_ns = changed::of_path(&system, &meta);
+            }
+        }
+        walk_with_earlier(root, listed)
+    }
+
+    fn walk_with_earlier(root: &str, listed: Vec<Entry>) -> Walked {
+        let mut earlier = Earlier::default();
+        let pages = listed.chunks(4).map(<[Entry]>::to_vec).collect();
+        earlier.add(Box::new(crate::earlier::Local(pages)));
+        let excludes = Excludes::new(&[]).unwrap();
+        let mut sink = Collect::default();
+        let shared = Shared::default();
+        let summary = Walker::new(&mut sink, &shared, &excludes, earlier, 0, SETTLE, &|| false)
+            .run(&[root.to_owned()])
+            .unwrap();
+        Walked {
+            sink,
+            shared,
+            summary,
+        }
     }
 
     fn names(walked: &Walked, root: &str) -> Vec<String> {
@@ -544,6 +631,99 @@ mod tests {
         assert_eq!((stats.files, stats.folders, stats.bytes), (7, 8, 12));
         // "one" lies in two files, and goes over once.
         assert_eq!(walked.sink.chunks.len(), 6);
+    }
+
+    #[test]
+    fn unchanged_files_are_taken_over_unread() {
+        let (_dir, root) = tree("walk-earlier");
+        let first = walk(std::slice::from_ref(&root), &[]);
+        let next = walk_after(&root, first.sink.entries.clone());
+        let kinds = |walked: &Walked| {
+            let entries = walked.sink.entries.iter();
+            entries
+                .map(|e| (e.path.clone(), e.kind.clone(), e.modified_ns, e.mode))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(kinds(&next), kinds(&first));
+        let (stats, before) = (next.shared.stats(), first.shared.stats());
+        assert_eq!((stats.files_read, stats.bytes_read), (0, 0));
+        assert_eq!((stats.files, stats.bytes), (before.files, before.bytes));
+        assert!(next.sink.chunks.is_empty());
+        // And may be taken over once more.
+        let files = next.sink.entries.iter();
+        let mut files = files.filter(|e| matches!(e.kind, EntryKind::File { .. }));
+        assert!(files.all(|e| e.changed_ns.is_some()));
+    }
+
+    #[test]
+    fn whatever_differs_is_read() {
+        type Change = fn(&mut Entry);
+        let changes: [Change; 5] = [
+            |e| e.modified_ns += 100,
+            |e| e.changed_ns = e.changed_ns.map(|time| time + 100),
+            // It was being written when it was read, or comes from an older agent.
+            |e| e.changed_ns = None,
+            |e| {
+                e.kind = EntryKind::File {
+                    size: 0,
+                    chunks: Vec::new(),
+                }
+            },
+            |e| e.kind = EntryKind::Directory,
+        ];
+        let (_dir, root) = tree("walk-differs");
+        let path = format!("{root}/a.txt");
+        let mut listed = walk(std::slice::from_ref(&root), &[]).sink.entries;
+        listed = walk_after(&root, listed).sink.entries;
+        for change in changes {
+            let mut listed = listed.clone();
+            change(listed.iter_mut().find(|e| e.path == path).unwrap());
+            let next = walk_with_earlier(&root, listed);
+            assert_eq!(next.shared.stats().files_read, 1);
+            let size = |e: &Entry| match &e.kind {
+                EntryKind::File { size, .. } => *size,
+                _ => 0,
+            };
+            let entry = next.sink.entries.iter().find(|e| e.path == path).unwrap();
+            assert_eq!(size(entry), 1);
+        }
+    }
+
+    /// A drive that is not there must not look like a good backup of what was on it.
+    #[test]
+    fn what_is_gone_is_not_taken_over() {
+        let (dir, root) = tree("walk-earlier-gone");
+        let listed = walk(std::slice::from_ref(&root), &[]).sink.entries;
+        fs::remove_file(dir.path().join("a.txt")).unwrap();
+        fs::remove_dir_all(dir.path().join("b")).unwrap();
+        let next = walk_after(&root, listed.clone());
+        let names = names(&next, &root);
+        assert!(!names.iter().any(|n| n == "/a.txt" || n.starts_with("/b")));
+        assert_eq!(next.shared.stats().files_read, 0);
+
+        let moved = dir.path().with_extension("moved");
+        fs::rename(dir.path(), &moved).unwrap();
+        let next = walk_after(&root, listed);
+        fs::rename(&moved, dir.path()).unwrap();
+        assert!(next.sink.entries.is_empty());
+        assert_eq!(next.summary.readable, 0);
+    }
+
+    #[test]
+    fn what_a_restore_left_behind_is_not_backed_up() {
+        let (dir, root) = tree("walk-leftover");
+        for name in [".hangar-backup-restore.tmp", ".hangar-backup-restore.new"] {
+            fs::write(dir.path().join("a").join(name), "half").unwrap();
+        }
+        fs::write(dir.path().join("a/.hangar-backup"), "mine").unwrap();
+        let walked = walk(std::slice::from_ref(&root), &[]);
+        let names = names(&walked, &root);
+        assert!(!names.iter().any(|name| name.contains("restore")));
+        assert!(names.contains(&"/a/.hangar-backup".to_owned()));
+        assert!(walked.shared.warnings().is_empty());
+        fs::create_dir(dir.path().join(".hangar-backup-restore.new")).unwrap();
+        let walked = walk(std::slice::from_ref(&root), &[]);
+        assert_eq!(walked.shared.stats().files_skipped, 1);
     }
 
     #[test]
@@ -689,9 +869,17 @@ mod tests {
             hook,
         };
         let shared = Shared::default();
-        let summary = Walker::new(&mut sink, &shared, &excludes, 0, &|| false)
-            .run(&[root.to_owned()])
-            .unwrap();
+        let summary = Walker::new(
+            &mut sink,
+            &shared,
+            &excludes,
+            Earlier::default(),
+            0,
+            SETTLE,
+            &|| false,
+        )
+        .run(&[root.to_owned()])
+        .unwrap();
         (sink, shared, summary)
     }
 
@@ -927,7 +1115,15 @@ mod tests {
         let excludes = Excludes::new(&[]).unwrap();
         let mut sink = Collect::default();
         let shared = Shared::default();
-        let mut walker = Walker::new(&mut sink, &shared, &excludes, 0, &|| false);
+        let mut walker = Walker::new(
+            &mut sink,
+            &shared,
+            &excludes,
+            Earlier::default(),
+            0,
+            SETTLE,
+            &|| false,
+        );
         assert!(walker.virtual_folder("/proc"));
         assert!(walker.virtual_folder("/run"));
         assert!(!walker.virtual_folder("/home"));
@@ -1020,7 +1216,16 @@ mod tests {
         let excludes = Excludes::new(&[]).unwrap();
         let mut sink = Collect::default();
         let shared = Shared::default();
-        let result = Walker::new(&mut sink, &shared, &excludes, 0, &|| true).run(&[root]);
+        let result = Walker::new(
+            &mut sink,
+            &shared,
+            &excludes,
+            Earlier::default(),
+            0,
+            SETTLE,
+            &|| true,
+        )
+        .run(&[root]);
         assert_eq!(result, Err(Stopped));
     }
 }

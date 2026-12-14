@@ -12,6 +12,7 @@ use tokio::sync::{mpsc, Semaphore};
 
 use crate::api::{Api, ApiError};
 use crate::control::{Control, Halt};
+use crate::earlier::{Earlier, Failure, Remote};
 use crate::exclude::{ExcludeError, Excludes};
 use crate::shared::Shared;
 use crate::upload::{ChannelSink, Uploader, BUDGET_KIB, QUEUE_ITEMS};
@@ -23,8 +24,25 @@ pub enum RunError {
     Api(#[from] ApiError),
     #[error("{0}")]
     Excludes(#[from] ExcludeError),
-    #[error("the thread that reads the files failed")]
-    Reader,
+    /// Worth another try once the server answers again: what it has got need not be sent, and mostly
+    /// not even be read, a second time.
+    #[error("the run broke off: {error}")]
+    BrokeOff {
+        /// `None` when there was no run yet.
+        run_id: Option<i64>,
+        error: ApiError,
+    },
+}
+
+/// What to back up, and how.
+#[derive(Debug, Clone, Copy)]
+pub struct Order {
+    pub job_id: i64,
+    pub kind: BackupKind,
+    /// The run that broke off, when this is another try.
+    pub after: Option<i64>,
+    /// How many runs broke off before this one.
+    pub broken: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -57,22 +75,31 @@ impl End {
 pub async fn execute(
     api: &Api,
     job: &Job,
-    kind: BackupKind,
+    order: Order,
     control: Arc<Control>,
 ) -> Result<Finished, RunError> {
     let timing = *api.timing();
-    let started = api
-        .start_run(
-            &StartRun {
-                job_id: job.id,
-                kind,
-                trigger: Trigger::Manual,
-            },
-            &control,
-        )
-        .await?;
-    // So far every run is a full one; `started.baseline` is for the incremental kinds.
+    let start = StartRun {
+        job_id: job.id,
+        kind: order.kind,
+        trigger: Trigger::Manual,
+        after: order.after,
+    };
+    let started = match api.start_run(&start, &control).await {
+        Ok(started) => started,
+        Err(error) if error.is_break() => {
+            return Err(RunError::BrokeOff {
+                run_id: order.after,
+                error,
+            })
+        }
+        Err(error) => return Err(error.into()),
+    };
     let run_id = started.run_id;
+    let broke_off = |error| RunError::BrokeOff {
+        run_id: Some(run_id),
+        error,
+    };
     let shared = Arc::new(Shared::default());
     // The run exists now, so whatever goes wrong from here is told to the server.
     let last_word = Control::idle();
@@ -111,6 +138,19 @@ pub async fn execute(
         timing.progress_interval,
     ));
 
+    let failure = Failure::default();
+    let mut earlier = Earlier::default();
+    // What was read last is the likeliest to be unchanged.
+    for run in [started.resumes, started.baseline].into_iter().flatten() {
+        earlier.add(Box::new(Remote::new(
+            api.clone(),
+            control.clone(),
+            Handle::current(),
+            run_id,
+            run,
+            failure.clone(),
+        )));
+    }
     let (tx, queue) = mpsc::channel(QUEUE_ITEMS);
     let reader = {
         let (shared, control) = (shared.clone(), control.clone());
@@ -124,7 +164,12 @@ pub async fn execute(
         tokio::task::spawn_blocking(move || {
             let mut sink = sink;
             let halted = || control.halted().is_some();
-            Walker::new(&mut sink, &shared, &excludes, started.chunk_seed, &halted).run(&paths)
+            let seed = started.chunk_seed;
+            let settle = timing.settle;
+            Walker::new(
+                &mut sink, &shared, &excludes, earlier, seed, settle, &halted,
+            )
+            .run(&paths)
         })
     };
     let uploader = Uploader::new(api.clone(), run_id, shared.clone(), control.clone());
@@ -144,7 +189,12 @@ pub async fn execute(
     // A thread stuck in a read of a dead network drive cannot be stopped; it is left behind
     // after the time a last word is given, and the next run uses another thread.
     let walked = tokio::time::timeout(timing.final_limit, reader).await;
+    let piped = match failure.take() {
+        Some(error) => piped.and(Err(error)),
+        None => piped,
+    };
 
+    let mut broken = None;
     let end = match piped {
         Ok(pages) => match walked {
             Ok(Ok(Ok(summary))) => {
@@ -177,9 +227,18 @@ pub async fn execute(
         },
         // The server already knows the run is over, or the device is gone.
         Err(error @ (ApiError::Removed | ApiError::Protocol)) => return Err(error.into()),
-        Err(error) if error.status() == Some(409) => return Err(error.into()),
+        Err(error) if error.status() == Some(409) => {
+            return Err(match error.is_break() {
+                true => broke_off(error),
+                false => error.into(),
+            })
+        }
         Err(ApiError::Halted(Halt::Shutdown)) => End::failed("The agent was stopped."),
-        Err(error) => End::failed(error.to_string()),
+        Err(error) => {
+            let end = End::failed(error.to_string());
+            broken = error.is_break().then_some(error);
+            end
+        }
     };
     // A run that ends because the agent stops has little time; so has one that already failed.
     let short = control.halted().is_some() || end.urgent;
@@ -195,18 +254,21 @@ pub async fn execute(
         Err(ApiError::Halted(_)) => send(&end, Some(timing.final_limit), last_word.clone()).await,
         other => other,
     };
-    match sent {
-        Ok(()) => Ok(finished(end.state)),
-        Err(error @ (ApiError::Removed | ApiError::Protocol)) => Err(error.into()),
-        Err(error) if error.status() == Some(409) => Err(error.into()),
-        Err(error) => {
+    match (broken, sent) {
+        (_, Err(error @ (ApiError::Removed | ApiError::Protocol))) => Err(error.into()),
+        (Some(error), _) => Err(broke_off(error)),
+        (None, Ok(())) => Ok(finished(end.state)),
+        (None, Err(error)) => {
             // The server refused the end it was given (a missing chunk or page, say): the run
             // must not stay open.
-            if end.state != RunState::Failed {
+            if end.state != RunState::Failed && error.status() != Some(409) {
                 let again = End::failed(format!("The server did not accept the end: {error}"));
                 let _ = send(&again, Some(timing.final_limit), last_word.clone()).await;
             }
-            Err(error.into())
+            Err(match error.is_break() {
+                true => broke_off(error),
+                false => error.into(),
+            })
         }
     }
 }

@@ -19,6 +19,18 @@ pub struct NewRun {
     pub trigger: Trigger,
 }
 
+/// A run as it was registered.
+#[derive(Debug)]
+pub struct Registered {
+    pub run: i64,
+    /// Full when there is nothing to compare with.
+    pub kind: BackupKind,
+    pub baseline: Option<i64>,
+    pub resumes: Option<i64>,
+    /// The paths of the job, which the file list has to keep to.
+    pub paths: Vec<String>,
+}
+
 /// A run and the device it belongs to: no device touches the runs of another one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RunOf {
@@ -29,11 +41,14 @@ pub struct RunOf {
 impl Db {
     /// A run of the same job that is still running has died: the device has one agent, and that
     /// agent starts anew, after a crash or because the answer to its first try got lost.
-    /// Also tells the paths of the job, which the file list has to keep to.
-    pub async fn insert_run(&self, new: NewRun) -> Result<(i64, Vec<String>), StoreError> {
+    pub async fn insert_run(
+        &self,
+        new: NewRun,
+        after: Option<i64>,
+    ) -> Result<Registered, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let dead: Vec<i64> = sqlx::query_scalar(
-            "UPDATE runs SET state = 'failed', finished_ms = ?
+            "UPDATE runs SET state = iif(cancel, 'cancelled', 'failed'), finished_ms = ?
              WHERE state = 'running' AND job_id = ? AND device_id = ? RETURNING id",
         )
         .bind(now_ms())
@@ -41,15 +56,63 @@ impl Db {
         .bind(new.device)
         .fetch_all(&mut *tx)
         .await?;
-        forget_pages(&mut tx, &dead).await?;
+        forget_cancelled(&mut tx, &dead).await?;
+        let first_try: Option<i64> = sqlx::query_scalar(
+            "SELECT COALESCE(first_try, id) FROM runs
+             WHERE id = ? AND job_id = ? AND device_id = ?",
+        )
+        .bind(after)
+        .bind(new.job)
+        .bind(new.device)
+        .fetch_optional(&mut *tx)
+        .await?;
+        // Who wanted a run to end does not want the next try either. Any try counts: the device
+        // knows nothing of one when the answer to its start got lost.
+        let cancelled: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM runs
+                            WHERE job_id = ? AND cancel = 1 AND ? IN (id, first_try))",
+        )
+        .bind(new.job)
+        .bind(first_try)
+        .fetch_one(&mut *tx)
+        .await?;
+        if cancelled {
+            tx.commit().await?;
+            return Err(StoreError::Cancelled);
+        }
+        let baseline = baseline(&mut tx, new).await?;
+        let kind = match baseline {
+            Some(_) => new.kind,
+            None => BackupKind::Full,
+        };
+        // The one that got furthest; nothing it listed is taken over once it has changed. Of the
+        // same kind: a full run may not go on with what another one took over unread. And only
+        // within one order if a full one was asked for: whoever does wants every file read again.
+        let resumes: Option<i64> = sqlx::query_scalar(
+            "SELECT run_id FROM run_pages JOIN runs ON runs.id = run_id
+             WHERE job_id = ?1 AND state = 'failed' AND kind = ?2
+               AND (NOT ?3 OR ?4 IN (runs.id, first_try))
+             GROUP BY run_id ORDER BY COUNT(*) DESC, run_id DESC LIMIT 1",
+        )
+        .bind(new.job)
+        .bind(name(kind)?)
+        .bind(new.kind == BackupKind::Full)
+        .bind(first_try)
+        .fetch_optional(&mut *tx)
+        .await?;
         let run: Option<i64> = sqlx::query_scalar(
-            "INSERT INTO runs (device_id, job_id, kind, started_by, started_ms, sign_ms)
-             SELECT device_id, id, ?1, ?2, ?3, ?3 FROM jobs WHERE id = ?4 AND device_id = ?5
+            "INSERT INTO runs (device_id, job_id, kind, started_by, started_ms, sign_ms, baseline,
+                               resumes, first_try)
+             SELECT device_id, id, ?1, ?2, ?3, ?3, ?4, ?5, ?6 FROM jobs
+             WHERE id = ?7 AND device_id = ?8
              RETURNING id",
         )
-        .bind(name(new.kind)?)
+        .bind(name(kind)?)
         .bind(name(new.trigger)?)
         .bind(now_ms())
+        .bind(baseline)
+        .bind(resumes)
+        .bind(first_try)
         .bind(new.job)
         .bind(new.device)
         .fetch_optional(&mut *tx)
@@ -61,24 +124,65 @@ impl Db {
                 .fetch_one(&mut *tx)
                 .await?;
         tx.commit().await?;
-        Ok((run, from_json(&paths)?))
+        Ok(Registered {
+            run,
+            kind,
+            baseline,
+            resumes,
+            paths: from_json(&paths)?,
+        })
     }
 
     /// Ends runs without a sign of life since `before_ms`. Left running they would block every
-    /// sweep.
+    /// sweep. What they had listed stays for the next run of the job.
     pub async fn fail_runs(&self, before_ms: i64) -> Result<Vec<i64>, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let failed: Vec<i64> = sqlx::query_scalar(
-            "UPDATE runs SET state = 'failed', finished_ms = ?
+        let ended: Vec<i64> = sqlx::query_scalar(
+            "UPDATE runs SET state = iif(cancel, 'cancelled', 'failed'), finished_ms = ?
              WHERE state = 'running' AND sign_ms < ? RETURNING id",
         )
         .bind(now_ms())
         .bind(before_ms)
         .fetch_all(&mut *tx)
         .await?;
-        forget_pages(&mut tx, &failed).await?;
+        forget_cancelled(&mut tx, &ended).await?;
         tx.commit().await?;
-        Ok(failed)
+        Ok(ended)
+    }
+
+    /// Forgets the file lists of runs that broke off before `before_ms`: no run went on with them.
+    pub async fn forget_broken(&self, before_ms: i64) -> Result<(), StoreError> {
+        sqlx::query(
+            "DELETE FROM run_pages WHERE run_id IN
+             (SELECT id FROM runs WHERE state = 'failed' AND finished_ms < ?)",
+        )
+        .bind(before_ms)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
+    /// How many pages an earlier run has and where this one is, for a running run that builds upon
+    /// it. None at all when the snapshot was deleted meanwhile.
+    pub async fn earlier_page(
+        &self,
+        of: RunOf,
+        earlier: i64,
+        page: u32,
+    ) -> Result<(u32, Option<ObjectName>), StoreError> {
+        self.running(of).await?;
+        let row: Option<(u32, Option<Vec<u8>>)> = sqlx::query_as(
+            "SELECT (SELECT COALESCE(MAX(page) + 1, 0) FROM run_pages WHERE run_id = ?1),
+                    (SELECT object FROM run_pages WHERE run_id = ?1 AND page = ?2)
+             FROM runs WHERE id = ?3 AND ?1 IN (baseline, resumes)",
+        )
+        .bind(earlier)
+        .bind(page)
+        .bind(of.run)
+        .fetch_optional(&self.pool)
+        .await?;
+        let (pages, object) = row.ok_or(StoreError::NoSnapshot(earlier))?;
+        Ok((pages, object.map(object_name).transpose()?))
     }
 
     pub async fn any_running(&self) -> Result<bool, StoreError> {
@@ -174,7 +278,8 @@ impl Db {
         }
     }
 
-    /// Ends a run. Only a snapshot keeps its file list, and it has the pages 0 to `pages` - 1.
+    /// Ends a run. A snapshot has the pages 0 to `pages` - 1. A failed run keeps what it has for the
+    /// next one to go on with, a cancelled one nothing.
     pub async fn finish_run(
         &self,
         of: RunOf,
@@ -224,12 +329,17 @@ impl Db {
             if !complete {
                 return Err(StoreError::PagesMissing(of.run));
             }
-        } else {
-            sqlx::query("DELETE FROM run_pages WHERE run_id = ?")
-                .bind(of.run)
-                .execute(&mut *tx)
-                .await?;
+            // The next run builds upon this one, not upon those that broke off before it.
+            sqlx::query(
+                "DELETE FROM run_pages WHERE run_id IN
+                 (SELECT id FROM runs WHERE has_snapshot = 0 AND job_id =
+                  (SELECT job_id FROM runs WHERE id = ?))",
+            )
+            .bind(of.run)
+            .execute(&mut *tx)
+            .await?;
         }
+        forget_cancelled(&mut tx, &[of.run]).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -290,9 +400,10 @@ impl Db {
         }
     }
 
-    /// Every page in use with a snapshot that uses it, each page once: snapshots that did not
-    /// change share theirs. Fails when a snapshot lacks a page.
-    pub async fn pages_in_use(&self) -> Result<Vec<(i64, ObjectName)>, StoreError> {
+    /// Every page in use with a run that uses it, each page once: snapshots that did not change
+    /// share theirs. Says whether it is a snapshot; the others broke off. Fails when a snapshot
+    /// lacks a page.
+    pub async fn pages_in_use(&self) -> Result<Vec<(i64, bool, ObjectName)>, StoreError> {
         let incomplete: Option<i64> = sqlx::query_scalar(
             "SELECT id FROM runs WHERE has_snapshot = 1
              AND pages <> (SELECT COUNT(*) FROM run_pages WHERE run_id = runs.id) LIMIT 1",
@@ -302,12 +413,15 @@ impl Db {
         if let Some(snapshot) = incomplete {
             return Err(StoreError::PagesMissing(snapshot));
         }
-        let rows: Vec<(i64, Vec<u8>)> =
-            sqlx::query_as("SELECT MIN(run_id), object FROM run_pages GROUP BY object")
-                .fetch_all(&self.pool)
-                .await?;
+        // With a single MAX() SQLite takes the other columns from the row that has it.
+        let rows: Vec<(i64, bool, Vec<u8>)> = sqlx::query_as(
+            "SELECT run_id, MAX(has_snapshot), object FROM run_pages JOIN runs ON runs.id = run_id
+             GROUP BY object",
+        )
+        .fetch_all(&self.pool)
+        .await?;
         rows.into_iter()
-            .map(|(run, object)| Ok((run, object_name(object)?)))
+            .map(|(run, snapshot, object)| Ok((run, snapshot, object_name(object)?)))
             .collect()
     }
 
@@ -387,12 +501,34 @@ impl Db {
     }
 }
 
-async fn forget_pages(tx: &mut SqliteConnection, runs: &[i64]) -> Result<(), sqlx::Error> {
+/// The snapshot a run compares with: the last one of the job, or its last full one.
+async fn baseline(tx: &mut SqliteConnection, new: NewRun) -> Result<Option<i64>, StoreError> {
+    let full_only = match new.kind {
+        BackupKind::Full => return Ok(None),
+        BackupKind::Incremental => false,
+        BackupKind::Differential => true,
+    };
+    Ok(sqlx::query_scalar(
+        "SELECT MAX(id) FROM runs
+         WHERE job_id = ? AND has_snapshot = 1 AND (kind = 'full' OR NOT ?)",
+    )
+    .bind(new.job)
+    .bind(full_only)
+    .fetch_one(tx)
+    .await?)
+}
+
+/// Nobody goes on with a run the admin wanted to end.
+async fn forget_cancelled(tx: &mut SqliteConnection, runs: &[i64]) -> Result<(), sqlx::Error> {
     for run in runs {
-        sqlx::query("DELETE FROM run_pages WHERE run_id = ?")
-            .bind(run)
-            .execute(&mut *tx)
-            .await?;
+        sqlx::query(
+            "DELETE FROM run_pages WHERE run_id IN
+             (SELECT id FROM runs WHERE id = ? AND has_snapshot = 0
+              AND (cancel OR state = 'cancelled'))",
+        )
+        .bind(run)
+        .execute(&mut *tx)
+        .await?;
     }
     Ok(())
 }

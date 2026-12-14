@@ -107,7 +107,10 @@ impl Server {
     }
 
     pub async fn order(&self, job: i64) {
-        let kind = BackupKind::Full;
+        self.order_kind(job, BackupKind::Full).await;
+    }
+
+    pub async fn order_kind(&self, job: i64, kind: BackupKind) {
         let now = now_ms();
         self.app.commands.order_run(job, kind, now).await.unwrap();
         self.app.changes.send_replace(());
@@ -123,6 +126,13 @@ impl Server {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
         panic!("run {count} did not end");
+    }
+
+    /// Backs the job up this way and returns the run.
+    pub async fn back_up_kind(&self, job: i64, kind: BackupKind) -> Run {
+        let before = self.app.jobs.runs(Default::default()).await.unwrap().len();
+        self.order_kind(job, kind).await;
+        self.ended(before + 1).await
     }
 
     /// Backs the job up and returns the snapshot.

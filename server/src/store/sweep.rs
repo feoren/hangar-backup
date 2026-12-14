@@ -23,8 +23,9 @@ pub enum Sweep {
 }
 
 impl Store {
-    /// Deletes the chunks and pages no snapshot names. If a single file list cannot be read,
-    /// nothing is deleted: what it names is unknown.
+    /// Deletes the chunks and pages that neither a snapshot names nor a run that broke off and may
+    /// go on. If the file list of a single snapshot cannot be read, nothing is deleted: what it
+    /// names is unknown.
     pub async fn sweep(&self) -> Result<Sweep, StoreError> {
         let gate = self.gate.clone().lock_owned().await;
         if self.db.any_running().await? {
@@ -32,12 +33,17 @@ impl Store {
         }
         let mut pages_in_use = HashSet::new();
         let mut chunks_in_use = HashSet::new();
-        for (snapshot, page) in self.db.pages_in_use().await? {
+        for (run, is_snapshot, page) in self.db.pages_in_use().await? {
             if self.waiting_runs.load(Ordering::SeqCst) > 0 {
                 return Ok(Sweep::Interrupted(Swept::default()));
             }
             pages_in_use.insert(page.short());
-            for entry in self.read_page(snapshot, page).await? {
+            let entries = match self.read_page(run, page).await {
+                // Whoever goes on with a run that broke off reads these files again.
+                Err(StoreError::FileList { .. }) if !is_snapshot => continue,
+                read => read?,
+            };
+            for entry in entries {
                 if let EntryKind::File { chunks, .. } = entry.kind {
                     chunks_in_use.extend(
                         chunks
@@ -138,7 +144,7 @@ mod tests {
     async fn start(store: &Store, new: NewRun) -> RunOf {
         RunOf {
             device: new.device,
-            run: store.start_run(new).await.unwrap().run_id,
+            run: store.start_run(new, None).await.unwrap().run_id,
         }
     }
 
@@ -157,7 +163,7 @@ mod tests {
         let store = open(&folder("gate")).await.unwrap();
         let job = add_job(&store, 1).await;
         let gate = store.gate.clone().lock_owned().await;
-        let early = tokio::time::timeout(Duration::from_millis(100), store.start_run(job));
+        let early = tokio::time::timeout(Duration::from_millis(100), store.start_run(job, None));
         assert!(early.await.is_err(), "a run started during a sweep");
         assert_eq!(store.waiting_runs.load(Ordering::SeqCst), 0);
         drop(gate);
@@ -213,7 +219,7 @@ mod tests {
             async move { store.sweep().await.unwrap() }
         });
         tokio::time::sleep(Duration::from_millis(300)).await;
-        let early = tokio::time::timeout(Duration::from_millis(300), store.start_run(job));
+        let early = tokio::time::timeout(Duration::from_millis(300), store.start_run(job, None));
         assert!(
             early.await.is_err(),
             "a run started before the sweep was over"

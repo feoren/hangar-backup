@@ -77,6 +77,7 @@ mod tests {
                 chunks: vec![chunk; chunks],
             },
             modified_ns: 0,
+            changed_ns: None,
             mode: None,
             uid: None,
             gid: None,

@@ -72,6 +72,7 @@ fn file(path: &str, contents: &[&[u8]]) -> Entry {
             chunks,
         },
         modified_ns: 1_700_000_000_123_456_789,
+        changed_ns: Some(1_700_000_000_123_456_789),
         mode: Some(0o640),
         uid: Some(1000),
         gid: Some(100),
@@ -122,7 +123,7 @@ async fn add_job(store: &Store, token: u8) -> NewRun {
 async fn start(store: &Store, new: NewRun) -> RunOf {
     RunOf {
         device: new.device,
-        run: store.start_run(new).await.unwrap().run_id,
+        run: store.start_run(new, None).await.unwrap().run_id,
     }
 }
 
@@ -237,17 +238,21 @@ async fn the_sweep_deletes_only_what_no_snapshot_names() {
     let job = add_job(&store, 1).await;
     let old = back_up(&store, job, &[b"shared", b"old"]).await;
     let new = back_up(&store, job, &[b"shared", b"new"]).await;
-    let failed = start(&store, job).await;
-    put(&store, failed, b"lost").await.unwrap();
+    let cancelled = start(&store, job).await;
+    put(&store, cancelled, b"lost").await.unwrap();
     let lost = vec![folder("/"), file("/lost", &[b"lost"])];
-    store.put_page(failed, 0, lost).await.unwrap();
+    store.put_page(cancelled, 0, lost).await.unwrap();
     assert_eq!(store.sweep().await.unwrap(), Sweep::BackupRunning);
     store
-        .finish_run(failed, end(RunState::Failed, 0))
+        .finish_run(cancelled, end(RunState::Cancelled, 0))
         .await
         .unwrap();
 
-    assert_eq!(done(store.sweep().await.unwrap()), (1, 1), "the failed run");
+    assert_eq!(
+        done(store.sweep().await.unwrap()),
+        (1, 1),
+        "the cancelled run"
+    );
     assert_eq!(done(store.sweep().await.unwrap()), (0, 0));
     store.delete_snapshot(old).await.unwrap();
     assert_eq!(done(store.sweep().await.unwrap()), (1, 1), "the old one");
@@ -361,6 +366,9 @@ async fn a_run_cut_off_by_a_crash_has_failed_and_does_not_block_the_sweep() {
         put(&store, run, b"more").await,
         Err(StoreError::NotRunning(_))
     ));
+    // The next run may go on with it, but not for ever.
+    assert_eq!(done(store.sweep().await.unwrap()), (0, 0));
+    store.forget_broken(i64::MAX).await.unwrap();
     assert_eq!(done(store.sweep().await.unwrap()), (1, 1));
 }
 
@@ -601,7 +609,7 @@ async fn a_device_learns_nothing_about_the_chunks_of_another_one() {
         ..other
     };
     assert!(matches!(
-        store.start_run(wrong).await,
+        store.start_run(wrong, None).await,
         Err(StoreError::NoJob(_))
     ));
 }
@@ -997,4 +1005,351 @@ async fn folders_and_files_are_found_wherever_their_page_is() {
         store.folder(run.run, Some("/a/last"), None, 9).await,
         Err(StoreError::NotListed)
     ));
+}
+
+/// As `back_up`, with a run of this kind. Tells what it was compared with.
+async fn run_kind(store: &Store, job: NewRun, kind: BackupKind) -> (i64, BackupKind, Option<i64>) {
+    let started = store.start_run(NewRun { kind, ..job }, None).await.unwrap();
+    let run = RunOf {
+        device: job.device,
+        run: started.run_id,
+    };
+    store.put_page(run, 0, home()).await.unwrap();
+    let succeeded = end(RunState::Succeeded, 1);
+    store.finish_run(run, succeeded).await.unwrap();
+    (started.run_id, started.kind, started.baseline)
+}
+
+#[tokio::test]
+async fn each_kind_compares_with_the_right_snapshot() {
+    use BackupKind::{Differential, Full, Incremental};
+    let folders = Folders::new("baseline");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    // Another job's snapshots say nothing about this one.
+    back_up(&store, add_job(&store, 2).await, &[b"x"]).await;
+    for kind in [Incremental, Differential] {
+        let other = store.start_run(NewRun { kind, ..job }, None).await.unwrap();
+        assert_eq!((other.kind, other.baseline), (Full, None));
+    }
+    let (full, ..) = run_kind(&store, job, Full).await;
+    let (first, kind, baseline) = run_kind(&store, job, Incremental).await;
+    assert_eq!((kind, baseline), (Incremental, Some(full)));
+    let (second, _, baseline) = run_kind(&store, job, Incremental).await;
+    assert_eq!(baseline, Some(first));
+    let (third, kind, baseline) = run_kind(&store, job, Differential).await;
+    assert_eq!((kind, baseline), (Differential, Some(full)));
+    assert_eq!(run_kind(&store, job, Full).await.2, None);
+    let (_, _, baseline) = run_kind(&store, job, Differential).await;
+    assert_eq!(baseline, Some(third + 1));
+    // What is deleted or failed is no baseline.
+    let broken = start(&store, job).await;
+    store.put_page(broken, 0, home()).await.unwrap();
+    let failed = end(RunState::Failed, 0);
+    store.finish_run(broken, failed).await.unwrap();
+    for snapshot in [third, third + 1, third + 2] {
+        store.delete_snapshot(snapshot).await.unwrap();
+    }
+    assert_eq!(
+        run_kind(&store, job, Incremental).await.2,
+        Some(second),
+        "the newest that is left"
+    );
+}
+
+/// One lost chunk costs one file, a damaged page its files, and neither the backup.
+#[tokio::test]
+async fn only_files_with_all_their_chunks_are_taken_over() {
+    let folders = Folders::new("earlier");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let run = start(&store, job).await;
+    let large = vec![7u8; 5000];
+    for plain in [b"one".as_slice(), b"two", &large] {
+        put(&store, run, plain).await.unwrap();
+    }
+    let unsettled = Entry {
+        changed_ns: None,
+        ..file("/home/me/d", &[b"one"])
+    };
+    let good = file("/home/me/a", &[b"one", b"two"]);
+    let lost = file("/home/me/b", &[&large, b"one"]);
+    let empty = file("/home/me/c", &[]);
+    let files = vec![good.clone(), lost, empty.clone(), unsettled];
+    store
+        .put_page(run, 0, [home(), files].concat())
+        .await
+        .unwrap();
+    let last = file("/home/me/e", &[b"two"]);
+    store.put_page(run, 1, vec![last.clone()]).await.unwrap();
+    store
+        .finish_run(run, end(RunState::Succeeded, 2))
+        .await
+        .unwrap();
+    let chunk = folders
+        .files("chunks")
+        .into_iter()
+        .min_by_key(|path| fs::read(path).unwrap().len())
+        .unwrap();
+    assert!(fs::metadata(&chunk).unwrap().len() < 4000);
+
+    let incremental = NewRun {
+        kind: BackupKind::Incremental,
+        ..job
+    };
+    let next = start(&store, incremental).await;
+    let (entries, page) = store.earlier_files(next, run.run, 0).await.unwrap();
+    assert_eq!(entries.len(), 3);
+    assert_eq!(page, Some(1));
+    // Which file holds which chunk does not show in its name, so every one goes once.
+    let mut seen = Vec::new();
+    for path in folders.files("chunks") {
+        let bytes = fs::read(&path).unwrap();
+        fs::remove_file(&path).unwrap();
+        let (entries, _) = store.earlier_files(next, run.run, 0).await.unwrap();
+        seen.push(entries.into_iter().map(|e| e.path).collect::<Vec<_>>());
+        fs::write(&path, bytes).unwrap();
+    }
+    seen.sort();
+    assert_eq!(
+        seen,
+        [
+            vec!["/home/me/a", "/home/me/c"],
+            vec!["/home/me/b", "/home/me/c"],
+            vec!["/home/me/c"],
+        ]
+    );
+    let (entries, page) = store.earlier_files(next, run.run, 1).await.unwrap();
+    assert_eq!((entries, page), (vec![last], None));
+    let (entries, page) = store.earlier_files(next, run.run, 2).await.unwrap();
+    assert_eq!((entries.len(), page), (0, None));
+
+    for path in folders.files("pages") {
+        fs::write(&path, b"damaged").unwrap();
+    }
+    let (entries, page) = store.earlier_files(next, run.run, 0).await.unwrap();
+    assert_eq!((entries.len(), page), (0, Some(1)), "and the next page");
+    // A folder in its place cannot be read at all, as on a bad sector.
+    for path in folders.files("pages") {
+        fs::remove_file(&path).unwrap();
+        fs::create_dir(&path).unwrap();
+    }
+    let (entries, page) = store.earlier_files(next, run.run, 0).await.unwrap();
+    assert_eq!((entries.len(), page), (0, Some(1)));
+    // Deleted meanwhile: nothing to build upon any more, and no error.
+    store.delete_snapshot(run.run).await.unwrap();
+    let (entries, page) = store.earlier_files(next, run.run, 0).await.unwrap();
+    assert_eq!((entries.len(), page), (0, None));
+}
+
+#[tokio::test]
+async fn a_run_reads_only_the_lists_it_builds_upon_and_only_while_it_runs() {
+    let folders = Folders::new("earlier-access");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let stranger = add_job(&store, 2).await;
+    let foreign = back_up(&store, stranger, &[b"secret"]).await;
+    let old = back_up(&store, job, &[b"old"]).await;
+    let baseline = back_up(&store, job, &[b"new"]).await;
+    let incremental = NewRun {
+        kind: BackupKind::Incremental,
+        ..job
+    };
+    let run = start(&store, incremental).await;
+    assert!(store.earlier_files(run, baseline, 0).await.is_ok());
+    for other in [foreign, old, run.run, 99] {
+        assert!(matches!(
+            store.earlier_files(run, other, 0).await,
+            Err(StoreError::NoSnapshot(_))
+        ));
+    }
+    let as_stranger = RunOf {
+        device: stranger.device,
+        ..run
+    };
+    assert!(matches!(
+        store.earlier_files(as_stranger, baseline, 0).await,
+        Err(StoreError::NotRunning(_))
+    ));
+    let cancelled = end(RunState::Cancelled, 0);
+    store.finish_run(run, cancelled).await.unwrap();
+    assert!(matches!(
+        store.earlier_files(run, baseline, 0).await,
+        Err(StoreError::NotRunning(_))
+    ));
+}
+
+#[tokio::test]
+async fn a_run_goes_on_with_the_one_that_broke_off() {
+    let folders = Folders::new("resume");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let incremental = NewRun {
+        kind: BackupKind::Incremental,
+        ..job
+    };
+    let begin = |new: NewRun, after: Option<i64>| {
+        let store = &store;
+        async move {
+            let started = store.start_run(new, after).await.unwrap();
+            let run = RunOf {
+                device: new.device,
+                run: started.run_id,
+            };
+            (run, started)
+        }
+    };
+    // The first one gets two pages far, the second only one, the third nowhere.
+    let (far, _) = begin(job, None).await;
+    put(&store, far, b"one").await.unwrap();
+    let one = file("/home/me/one", &[b"one"]);
+    let first = [home(), vec![one.clone()]].concat();
+    store.put_page(far, 0, first.clone()).await.unwrap();
+    let two = file("/home/me/two", &[b"one"]);
+    store.put_page(far, 1, vec![two.clone()]).await.unwrap();
+    let (near, started) = begin(job, Some(far.run)).await;
+    assert_eq!(started.resumes, Some(far.run));
+    store.put_page(near, 0, first).await.unwrap();
+    let failed = end(RunState::Failed, 0);
+    store.finish_run(near, failed).await.unwrap();
+    begin(job, Some(near.run)).await;
+    assert_eq!(store.fail_runs(i64::MAX).await.unwrap().len(), 1);
+    assert_eq!(
+        done(store.sweep().await.unwrap()),
+        (0, 0),
+        "all still there"
+    );
+
+    let (run, started) = begin(job, Some(near.run + 1)).await;
+    assert_eq!(started.resumes, Some(far.run), "the one that got furthest");
+    let (entries, next) = store.earlier_files(run, far.run, 0).await.unwrap();
+    assert_eq!((entries, next), (vec![one], Some(1)));
+    let (entries, next) = store.earlier_files(run, far.run, 1).await.unwrap();
+    assert_eq!((entries, next), (vec![two], None));
+    let page = [home(), vec![file("/home/me/one", &[b"one"])]].concat();
+    store.put_page(run, 0, page).await.unwrap();
+    let succeeded = end(RunState::Succeeded, 1);
+    store.finish_run(run, succeeded).await.unwrap();
+    // Now there is a snapshot to build upon, and the pieces go.
+    let (run, started) = begin(incremental, None).await;
+    assert_eq!(started.resumes, None);
+
+    // A full run reads every file, so it does not go on with what another kind took over.
+    store.put_page(run, 0, home()).await.unwrap();
+    store.fail_runs(i64::MAX).await.unwrap();
+    let (full, started) = begin(job, Some(run.run)).await;
+    assert_eq!(started.resumes, None);
+    // Nor with that of an earlier order: somebody wants it all read again.
+    store.put_page(full, 0, home()).await.unwrap();
+    store.fail_runs(i64::MAX).await.unwrap();
+    assert_eq!(begin(job, None).await.1.resumes, None);
+    let again = begin(job, Some(full.run)).await.1;
+    assert_eq!(again.resumes, Some(full.run));
+    assert_eq!(begin(incremental, None).await.1.resumes, Some(run.run));
+}
+
+#[tokio::test]
+async fn nobody_goes_on_with_a_cancelled_run() {
+    let folders = Folders::new("resume-cancelled");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let run = start(&store, job).await;
+    store.put_page(run, 0, home()).await.unwrap();
+    store.cancel_run(run.run).await.unwrap();
+    // The line breaks before the device hears of it.
+    store.fail_runs(i64::MAX).await.unwrap();
+    let state: String = sqlx::query_scalar("SELECT state FROM runs")
+        .fetch_one(&store.pool())
+        .await
+        .unwrap();
+    assert_eq!(state, "cancelled");
+    assert!(matches!(
+        store.start_run(job, Some(run.run)).await,
+        Err(StoreError::Cancelled)
+    ));
+    let next = store.start_run(job, None).await.unwrap();
+    assert_eq!(next.resumes, None, "a new order starts anew");
+
+    // The device says itself that it failed, before it hears of the cancel.
+    let incremental = NewRun {
+        kind: BackupKind::Incremental,
+        ..job
+    };
+    back_up(&store, job, &[b"x"]).await;
+    let run = start(&store, incremental).await;
+    store.put_page(run, 0, home()).await.unwrap();
+    store.cancel_run(run.run).await.unwrap();
+    let failed = || end(RunState::Failed, 0);
+    store.finish_run(run, failed()).await.unwrap();
+    store.finish_run(run, failed()).await.unwrap();
+    let next = store.start_run(incremental, None).await.unwrap();
+    assert_eq!(next.resumes, None);
+
+    // The answer to the second try got lost, and the admin ended that one.
+    store.fail_runs(i64::MAX).await.unwrap();
+    let lost = store.start_run(incremental, Some(next.run_id)).await;
+    store.cancel_run(lost.unwrap().run_id).await.unwrap();
+    assert!(matches!(
+        store.start_run(incremental, Some(next.run_id)).await,
+        Err(StoreError::Cancelled)
+    ));
+    assert_eq!(store.fail_runs(i64::MAX).await.unwrap(), [0i64; 0], "over");
+
+    // The same, and the line was away until that one had ended for its silence.
+    let first = store.start_run(incremental, None).await.unwrap().run_id;
+    store.fail_runs(i64::MAX).await.unwrap();
+    let lost = store.start_run(incremental, Some(first)).await.unwrap();
+    store.cancel_run(lost.run_id).await.unwrap();
+    store.fail_runs(i64::MAX).await.unwrap();
+    assert!(matches!(
+        store.start_run(incremental, Some(first)).await,
+        Err(StoreError::Cancelled)
+    ));
+}
+
+#[tokio::test]
+async fn a_first_backup_goes_on_in_a_later_order_unless_a_full_one_is_wanted() {
+    let folders = Folders::new("first-goes-on");
+    let store = folders.open().await.unwrap();
+    let full = add_job(&store, 1).await;
+    let incremental = NewRun {
+        kind: BackupKind::Incremental,
+        ..full
+    };
+    let run = start(&store, incremental).await;
+    store.put_page(run, 0, home()).await.unwrap();
+    store.fail_runs(i64::MAX).await.unwrap();
+    let next = store.start_run(full, None).await.unwrap();
+    assert_eq!(next.resumes, None);
+    store.fail_runs(i64::MAX).await.unwrap();
+    let next = store.start_run(incremental, None).await.unwrap();
+    assert_eq!((next.kind, next.resumes), (BackupKind::Full, Some(run.run)));
+}
+
+#[tokio::test]
+async fn a_damaged_list_of_a_run_that_broke_off_does_not_stop_the_sweep() {
+    let folders = Folders::new("resume-damaged");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let run = start(&store, job).await;
+    put(&store, run, b"one").await.unwrap();
+    let page = [home(), vec![file("/home/me/one", &[b"one"])]].concat();
+    store.put_page(run, 0, page).await.unwrap();
+    store.fail_runs(i64::MAX).await.unwrap();
+    fs::write(folders.files("pages").remove(0), b"damaged").unwrap();
+    assert_eq!(done(store.sweep().await.unwrap()), (1, 0));
+    let (next, started) = {
+        let started = store.start_run(job, Some(run.run)).await.unwrap();
+        let run = started.run_id;
+        (
+            RunOf {
+                device: job.device,
+                run,
+            },
+            started,
+        )
+    };
+    assert_eq!(started.resumes, Some(run.run));
+    let (entries, _) = store.earlier_files(next, run.run, 0).await.unwrap();
+    assert_eq!(entries, []);
 }

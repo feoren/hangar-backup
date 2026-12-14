@@ -273,6 +273,65 @@ async fn a_run_goes_from_the_order_to_the_history() {
 }
 
 #[tokio::test]
+async fn an_incremental_run_asks_for_the_files_of_the_last_backup() {
+    let server = Server::start("earlier").await;
+    let device = server.device().await;
+    let job = server.job(&device).await;
+    let first = server.begin(&device, job).await.body["run_id"].clone();
+    let file = json!({
+        "path": "/home/me/a", "modified_ns": 1, "changed_ns": 2,
+        "kind": { "type": "file", "size": 0, "chunks": [] }
+    });
+    let folder = json!({ "path": "/home/me", "modified_ns": 1, "kind": { "type": "directory" } });
+    let page = json!({ "page": 0, "entries": [folder, file] });
+    let post = |path: String, body: Value| {
+        let server = &server;
+        let token = &device.token;
+        async move { server.agent("POST", &path, token, body).await }
+    };
+    let sent = post(format!("/runs/{first}/entries"), page).await;
+    assert_eq!(sent.status, 204);
+    let ended = post(format!("/runs/{first}/finish"), finish("succeeded", 1)).await;
+    assert_eq!(ended.status, 204);
+
+    let second = server.begin(&device, job).await.body;
+    assert_eq!(
+        (&second["kind"], &second["baseline"], &second["resumes"]),
+        (&json!("incremental"), &first, &Value::Null)
+    );
+    let run = &second["run_id"];
+    let get = |path: String| {
+        let server = &server;
+        let token = &device.token;
+        async move { server.agent("GET", &path, token, Value::Null).await }
+    };
+    let answer = get(format!("/runs/{run}/earlier/{first}?page=0")).await;
+    assert_eq!(
+        answer.body,
+        json!({ "page": 0, "entries": [file], "next_page": null })
+    );
+    assert_eq!(
+        get(format!("/runs/{run}/earlier/99?page=0")).await.status,
+        404
+    );
+    assert_eq!(
+        get(format!("/runs/{first}/earlier/{first}?page=0"))
+            .await
+            .status,
+        409
+    );
+
+    // The admin cancels it, the line breaks, and the agent wants to try again.
+    let cancel = format!("/runs/{run}/cancel");
+    let answer = server
+        .web("POST", &cancel, &device.cookie, Value::Null)
+        .await;
+    assert_eq!(answer.status, 204);
+    let again = json!({ "job_id": job, "kind": "full", "trigger": "manual", "after": run });
+    assert_eq!(post("/runs".into(), again).await.code(), "cancelled");
+}
+
+#[tokio::test]
 async fn uploads_without_or_beyond_a_length_are_refused() {
     let server = Server::start_in(&root("lengths"), false, Duration::ZERO).await;
     let device = server.device().await;

@@ -86,11 +86,12 @@ async fn a_server_that_restarts_during_a_run_costs_only_that_run() {
     server.stop().await;
 
     let server = Server::start(root, &address).await;
-    assert_eq!(server.ended(1).await.state, RunState::Failed);
-    server.order(job).await;
+    // The agent starts again by itself.
     let second = server.ended(2).await;
     assert_eq!(second.state, RunState::Succeeded);
     assert!(second.stats.bytes_uploaded < second.stats.bytes);
+    let first = server.app.jobs.run(1).await.unwrap();
+    assert_eq!((first.state, second.kind), (RunState::Failed, first.kind));
     let mut expected = BTreeMap::new();
     on_disk(&source, &path, &mut expected);
     assert!(server.read_back(second.id).await == expected);

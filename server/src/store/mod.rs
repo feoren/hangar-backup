@@ -4,11 +4,15 @@
 //! its chunks first, then the pages that name them, and ends as a snapshot. [`Store::sweep`]
 //! deletes what no snapshot names any more.
 //!
+//! A run that breaks off leaves the pages it has sent: the next one of its job goes on with them,
+//! so the sweep spares them until that one is done or they are too old.
+//!
 //! A run only names chunks its device has sent itself, at some time, and that are there. So a
 //! snapshot is complete once its pages are: nothing is deleted while a run is running.
 
 mod browse;
 mod db;
+mod earlier;
 pub(crate) mod files;
 mod key;
 mod objects;
@@ -77,6 +81,8 @@ pub enum StoreError {
     NoJob(i64),
     #[error("run {0} is not running")]
     NotRunning(i64),
+    #[error("the admin cancelled the run this one would go on with")]
+    Cancelled,
     #[error("{0} is not a snapshot")]
     NoSnapshot(i64),
     #[error("a device restores from snapshot {0}")]
@@ -364,28 +370,36 @@ impl Store {
         self.db.running(of).await.map(drop)
     }
 
-    /// Registers a run. A sweep in progress stops for it. Until there are file lists to compare
-    /// with (ADR 0002, step 5), every run is a full one.
-    pub async fn start_run(&self, new: NewRun) -> Result<StartedRun, StoreError> {
-        let kind = BackupKind::Full;
+    /// Registers a run and finds what it builds upon. A sweep in progress stops for it. `after` is
+    /// the run that broke off and is tried again.
+    pub async fn start_run(
+        &self,
+        new: NewRun,
+        after: Option<i64>,
+    ) -> Result<StartedRun, StoreError> {
         let _waiting = Waiting::new(&self.waiting_runs);
         let _gate = self.gate.lock().await;
-        let (run_id, paths) = self.db.insert_run(NewRun { kind, ..new }).await?;
+        let run = self.db.insert_run(new, after).await?;
         let list = RunList {
             job: new.job,
-            paths: paths.iter().map(|path| with_upper_drive(path)).collect(),
+            paths: run
+                .paths
+                .iter()
+                .map(|path| with_upper_drive(path))
+                .collect(),
             next_page: 0,
             last: None,
         };
         let mut lists = self.lists();
         // One run per job: an earlier one is over.
         lists.retain(|_, other| other.job != new.job);
-        lists.insert(run_id, list);
+        lists.insert(run.run, list);
         drop(lists);
         Ok(StartedRun {
-            run_id,
-            kind,
-            baseline: None,
+            run_id: run.run,
+            kind: run.kind,
+            baseline: run.baseline,
+            resumes: run.resumes,
             chunk_seed: self.key.chunk_seed(),
         })
     }
@@ -413,7 +427,7 @@ impl Store {
             for ((id, name), known) in ids.into_iter().zip(names).zip(known) {
                 let there = match known {
                     None => false,
-                    Some(_) if !read => chunks.contains(&name).map_err(ObjectError::Io)?,
+                    Some(_) if !read => chunks.contains(&name).unwrap_or(false),
                     Some(len) => match chunks.get(&name) {
                         Ok(plain) => plain.len() == chunks.mask(&name, len) as usize,
                         // One bad sector must not end the backup that could replace the chunk.
@@ -471,6 +485,24 @@ impl Store {
         .await
     }
 
+    /// The names of chunks, and whether the device has sent each one, with this length.
+    async fn sent(
+        &self,
+        device: i64,
+        refs: &[ChunkRef],
+    ) -> Result<(Vec<ObjectName>, Vec<bool>), StoreError> {
+        let names: Vec<_> = refs
+            .iter()
+            .map(|chunk| self.chunks.name_of(&chunk.id))
+            .collect();
+        let shorts: Vec<_> = names.iter().map(ObjectName::short).collect();
+        let known = self.db.known_chunks(device, &shorts).await?;
+        let asked = refs.iter().zip(&names).zip(known);
+        let sent = asked.map(|((chunk, name), len)| len == Some(self.chunks.mask(name, chunk.len)));
+        let sent = sent.collect();
+        Ok((names, sent))
+    }
+
     /// Stores one page of a run's file list, one after the other. Every chunk it names must be
     /// there.
     pub async fn put_page(
@@ -502,15 +534,9 @@ impl Store {
         if entries.len() > MAX_PAGE_ENTRIES || (entries.len() > 1 && refs.len() > MAX_PAGE_CHUNKS) {
             return Err(StoreError::PageLimits);
         }
-        let names: Vec<_> = refs
-            .iter()
-            .map(|chunk| self.chunks.name_of(&chunk.id))
-            .collect();
-        let shorts: Vec<_> = names.iter().map(ObjectName::short).collect();
         let turn = self.turn(of.device).await?;
-        let known = self.db.known_chunks(of.device, &shorts).await?;
-        let mut asked = refs.iter().zip(&names).zip(known);
-        if asked.any(|((chunk, name), len)| len != Some(self.chunks.mask(name, chunk.len))) {
+        let (names, sent) = self.sent(of.device, &refs).await?;
+        if sent.contains(&false) {
             return Err(StoreError::ChunksMissing);
         }
         let (chunks, pages, reserve) = (self.chunks.clone(), self.pages.clone(), self.reserve);
@@ -548,6 +574,12 @@ impl Store {
         let failed = self.db.fail_runs(before_ms).await?;
         self.lists().retain(|run, _| !failed.contains(run));
         Ok(failed)
+    }
+
+    /// Forgets how far the runs got that broke off before `before_ms`. The space comes back with
+    /// the next [`Store::sweep`].
+    pub async fn forget_broken(&self, before_ms: i64) -> Result<(), StoreError> {
+        self.db.forget_broken(before_ms).await
     }
 
     /// One page of a snapshot's file list, `None` after the last one.
