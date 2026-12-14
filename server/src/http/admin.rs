@@ -8,12 +8,12 @@ use axum::extract::{Extension, Path, Query, Request, State};
 use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{from_fn, from_fn_with_state, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use hangar_backup_protocol::admin::{
-    CommandStatus, Device, DeviceName, Enrollment, PasswordChange, PasswordRequest, RecoveryKey,
-    RestoreRequest, Run, RunDetails, RunJobRequest, SessionInfo, SessionState, SetupRequest,
-    SnapshotEntry, SnapshotFolder,
+    BrowseRequest, BrowseResponse, CommandStatus, Device, DeviceName, Enrollment, Overview,
+    PasswordChange, PasswordRequest, RecoveryKey, Restore, RestoreRequest, Run, RunDetails,
+    RunJobRequest, SessionInfo, SessionState, SetupRequest, SnapshotEntry, SnapshotFolder,
 };
 use hangar_backup_protocol::{validate_address, Invite, Job, JobSettings, PROTOCOL_VERSION};
 use serde::{Deserialize, Serialize};
@@ -22,7 +22,7 @@ use zeroize::Zeroizing;
 use super::error::{ApiError, ApiResult};
 use super::{download, Body, Client};
 use crate::admin::{AdminError, Session, SESSION_LIFE_MS};
-use crate::app::App;
+use crate::app::{App, Browsed};
 use crate::clock::now_ms;
 use crate::jobs::RunFilter;
 use crate::VERSION;
@@ -43,9 +43,11 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/password", post(change_password))
         .route("/recovery-key", post(recovery_key))
         .route("/recovery-key/saved", post(recovery_key_saved))
+        .route("/overview", get(overview))
         .route("/devices", get(devices))
         .route("/devices/{id}", patch(rename_device).delete(remove_device))
         .route("/enrollments", post(invite))
+        .route("/devices/{id}/browse", post(browse))
         .route("/jobs", get(jobs))
         .route("/devices/{id}/jobs", post(create_job))
         .route("/jobs/{id}", put(change_job).delete(remove_job))
@@ -53,9 +55,11 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/runs", get(runs))
         .route("/runs/{id}", get(run))
         .route("/runs/{id}/cancel", post(cancel_run))
+        .route("/snapshots/{id}", delete(remove_snapshot))
         .route("/snapshots/{id}/entries", get(folder))
         .route("/snapshots/{id}/file", get(file))
         .route("/snapshots/{id}/restore", post(restore))
+        .route("/restores", get(restores))
         .route("/commands/{id}", get(command))
         .route("/commands/{id}/cancel", post(cancel_command))
         .route_layer(from_fn_with_state(app.clone(), require_session));
@@ -219,6 +223,23 @@ async fn recovery_key_saved(State(app): State<Arc<App>>) -> ApiResult<StatusCode
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn overview(State(app): State<Arc<App>>) -> ApiResult<Json<Overview>> {
+    let mut overview = app.jobs.overview(now_ms()).await?;
+    overview.waiting = app.commands.waiting().await?;
+    for run in &mut overview.running {
+        run.current_path = app.path(run);
+    }
+    overview.stored_bytes = app.stored_bytes(overview.latest.iter().map(|run| run.id).max());
+    overview.free_bytes = match app.store.free_bytes().await {
+        Ok(bytes) => Some(bytes),
+        Err(error) => {
+            eprintln!("error: asking for the free space: {error}");
+            None
+        }
+    };
+    Ok(Json(overview))
+}
+
 async fn devices(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<Device>>> {
     Ok(Json(app.devices.list(now_ms()).await?))
 }
@@ -241,6 +262,27 @@ async fn remove_device(
     app.forget_device(device);
     app.changes.send_replace(());
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// What lies in a folder of the device, for choosing what to back up or where to restore to.
+async fn browse(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    Body(request): Body<BrowseRequest>,
+) -> ApiResult<Json<BrowseResponse>> {
+    match app.browse(path?.0, request.path).await? {
+        Browsed::Folder(entries, more) => Ok(Json(BrowseResponse { entries, more })),
+        Browsed::Refused => Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "not_listed",
+            "the device cannot list this folder",
+        )),
+        Browsed::Silent => Err(ApiError::new(
+            StatusCode::GATEWAY_TIMEOUT,
+            "silent",
+            "the device does not answer",
+        )),
+    }
 }
 
 async fn invite(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<Json<Enrollment>> {
@@ -323,6 +365,10 @@ async fn run_job(
     Ok(Json(status))
 }
 
+async fn restores(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<Restore>>> {
+    Ok(Json(app.commands.restores().await?))
+}
+
 async fn command(
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
@@ -335,6 +381,14 @@ async fn cancel_command(
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<StatusCode> {
     app.commands.cancel(path?.0, now_ms()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn remove_snapshot(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+) -> ApiResult<StatusCode> {
+    app.store.delete_snapshot(path?.0).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

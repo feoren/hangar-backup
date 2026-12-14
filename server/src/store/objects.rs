@@ -240,6 +240,24 @@ impl Objects {
             .ok_or(ObjectError::Damaged(*name))
     }
 
+    /// What all objects take on the disk; `None` once `stop` says so.
+    pub fn total_bytes(&self, stop: impl Fn() -> bool) -> io::Result<Option<u64>> {
+        let mut total = 0;
+        let flow = walk(&self.root, &mut |_, entry| {
+            if stop() {
+                return ControlFlow::Break(());
+            }
+            // One deleted meanwhile takes nothing any more.
+            total += entry.metadata().map_or(0, |meta| meta.len());
+            ControlFlow::Continue(())
+        })?;
+        Ok(flow.is_continue().then_some(total))
+    }
+
+    pub fn free_bytes(&self) -> io::Result<u64> {
+        fs4::available_space(&self.root)
+    }
+
     /// Deletes every object `keep` does not want and tells `gone` about it. Stops early, with
     /// `false`, once `stop` says so.
     pub fn remove_unless(

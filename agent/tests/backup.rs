@@ -279,7 +279,7 @@ async fn one_missing_path_among_readable_ones_is_a_warning() {
 }
 
 #[tokio::test]
-async fn unknown_jobs_and_unsupported_commands_are_answered() {
+async fn unknown_jobs_and_folders_to_list_are_answered() {
     let (_data, _config, mock, agent) = setup("commands", root, &["cache", "*.tmp"]).await;
     {
         use hangar_backup_protocol::agent::{Action, Command};
@@ -296,8 +296,11 @@ async fn unknown_jobs_and_unsupported_commands_are_answered() {
     agent.stop().await.unwrap();
     let state = mock.state();
     assert!(state.starts.is_empty());
-    for (_, result) in &state.results {
-        assert!(matches!(result, CommandResult::Failed { .. }));
+    for (id, result) in &state.results {
+        match id {
+            1 => assert!(matches!(result, CommandResult::Failed { .. })),
+            _ => assert!(matches!(result, CommandResult::Browsed { .. })),
+        }
     }
 }
 
@@ -474,4 +477,40 @@ async fn two_kinds_of_the_same_job_are_two_orders() {
     })
     .await;
     agent.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_backup_withdrawn_while_it_waits_does_not_begin() {
+    let (_data, config, mock) = prepare("withdrawn", root, &["cache", "*.tmp"]).await;
+    mock.state().result_error = Some((409, 1));
+    mock.state().commands.push(run_command(12, 3));
+    let agent = Agent::start(settings(config.path()));
+    until(&mock, "the other one", |s| s.finish.is_some()).await;
+    agent.stop().await.unwrap();
+    let state = mock.state();
+    assert_eq!(state.starts.len(), 1);
+    assert!(state.results.contains(&(12, CommandResult::Done)));
+}
+
+#[tokio::test]
+async fn the_server_hears_that_a_backup_waits_for_another_one() {
+    let (_data, config, mock) = prepare("waits", root, &["cache", "*.tmp"]).await;
+    {
+        let mut state = mock.state();
+        let mut second = state.jobs[0].clone();
+        second.id = 4;
+        state.jobs.push(second);
+        state.commands.push(run_command(12, 4));
+        state.missing_delay = Duration::from_millis(500);
+    }
+    let agent = Agent::start(settings(config.path()));
+    until(&mock, "the second is told", |s| {
+        s.polls_working.iter().any(|working| working == "[12]")
+    })
+    .await;
+    assert_eq!(mock.state().results, [(11, CommandResult::Done)]);
+    mock.state().missing_delay = Duration::ZERO;
+    until(&mock, "both", |s| s.starts.len() == 2).await;
+    agent.stop().await.unwrap();
+    assert_eq!(mock.state().results.len(), 2);
 }

@@ -665,6 +665,30 @@ impl Store {
         .await
     }
 
+    /// What chunks and file lists take on the disk. Looks at every file of the store, or gives up
+    /// with `None` once `stop` says so.
+    pub async fn stored_bytes(
+        &self,
+        stop: impl Fn() -> bool + Send + 'static,
+    ) -> Result<Option<u64>, StoreError> {
+        let (chunks, pages) = (self.chunks.clone(), self.pages.clone());
+        blocking(move || {
+            let total = || {
+                let Some(chunks) = chunks.total_bytes(&stop)? else {
+                    return Ok(None);
+                };
+                Ok(pages.total_bytes(&stop)?.map(|pages| chunks + pages))
+            };
+            Ok(total().map_err(ObjectError::Io)?)
+        })
+        .await
+    }
+
+    pub async fn free_bytes(&self) -> Result<u64, StoreError> {
+        let chunks = self.chunks.clone();
+        blocking(move || Ok(chunks.free_bytes().map_err(ObjectError::Io)?)).await
+    }
+
     /// Forgets a snapshot. Its space comes back with the next [`Store::sweep`].
     pub async fn delete_snapshot(&self, snapshot: i64) -> Result<(), StoreError> {
         self.db.delete_snapshot(snapshot).await

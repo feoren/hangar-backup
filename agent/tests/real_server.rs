@@ -6,6 +6,7 @@ use std::fs;
 use std::time::Duration;
 
 use hangar_backup_protocol::RunState;
+use hangar_backup_server::app::Browsed;
 
 mod support;
 use support::real::*;
@@ -95,6 +96,37 @@ async fn a_server_that_restarts_during_a_run_costs_only_that_run() {
     let mut expected = BTreeMap::new();
     on_disk(&source, &path, &mut expected);
     assert!(server.read_back(second.id).await == expected);
+    agent.stop().await.unwrap();
+    server.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_admin_looks_into_a_folder_of_the_device() {
+    let dir = TempDir::new("real-browse");
+    std::fs::create_dir_all(dir.path().join("source/folder")).unwrap();
+    std::fs::write(dir.path().join("source/file"), b"123").unwrap();
+    let server = Server::start(dir.path(), "127.0.0.1:0").await;
+    server.connect(dir.path()).await;
+    let agent = Agent::start(settings(&dir.path().join("agent")));
+    let device = server.app.devices.list(0).await.unwrap()[0].id;
+    let source = dir.protocol("source");
+    let Browsed::Folder(entries, false) = server
+        .app
+        .browse(device, Some(source.clone()))
+        .await
+        .unwrap()
+    else {
+        panic!("not listed");
+    };
+    let names: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
+    assert_eq!(names, ["folder", "file"]);
+    let roots = server.app.browse(device, None).await.unwrap();
+    assert!(matches!(roots, Browsed::Folder(roots, false) if !roots.is_empty()));
+    let gone = server
+        .app
+        .browse(device, Some(format!("{source}/gone")))
+        .await;
+    assert!(matches!(gone.unwrap(), Browsed::Refused));
     agent.stop().await.unwrap();
     server.stop().await;
 }

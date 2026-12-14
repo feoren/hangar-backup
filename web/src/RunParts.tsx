@@ -1,0 +1,137 @@
+// How runs are shown everywhere: their state, what they did, and the strip of the last days.
+
+import type { PastRun, Run, RunState, Warning } from "./api";
+import { bytes, count, date } from "./format";
+import type { MessageKey } from "./i18n";
+import { plain } from "./paths";
+import { text } from "./text";
+
+/** A backup that ended well and was deleted since is none any more. */
+type ShownState = RunState | "removed";
+export function shownState(run: { state: RunState; restorable: boolean }): ShownState {
+  const ended = run.state === "succeeded" || run.state === "warnings";
+  return ended && !run.restorable ? "removed" : run.state;
+}
+
+/** Shape and color, so the state can be told without either. */
+const MARKS: Record<ShownState, string> = {
+  running: "M8 2a6 6 0 1 0 6 6",
+  succeeded: "M3 8.5 6.5 12 13 4.5",
+  warnings: "M8 2 15 14H1ZM8 6.5v3.5M8 12v.5",
+  failed: "M4 4l8 8M12 4l-8 8",
+  cancelled: "M3 8h10",
+  removed: "M3 8h10",
+};
+
+export function StateMark({ state }: { state: ShownState }) {
+  return (
+    <span className="state" data-state={state}>
+      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
+        <path d={MARKS[state]} />
+      </svg>
+      {text(`state.${state}`)}
+    </span>
+  );
+}
+
+export function RunFacts({ run }: { run: Run }) {
+  const facts: [MessageKey, string][] = [
+    ["stats.files", count(run.stats.files)],
+    ["stats.size", bytes(run.stats.bytes)],
+    ["stats.read", bytes(run.stats.bytesRead)],
+    ["stats.uploaded", bytes(run.stats.bytesUploaded)],
+    ["stats.skipped", count(run.stats.filesSkipped)],
+  ];
+  return (
+    <dl className="facts">
+      {facts.map(([key, value]) => (
+        <div key={key}>
+          <dt>{text(key)}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function Warnings({
+  warnings,
+  shown,
+}: {
+  warnings: Warning[];
+  shown: (path: string) => string;
+}) {
+  return (
+    <ul className="warnings">
+      {warnings.map((warning, index) => (
+        <li key={index}>
+          <code>{shown(warning.path)}</code>
+          <span>{plain(warning.message)}</span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+const DAYS = 30;
+
+export interface Day {
+  /** Midnight of the day, where the reader is. */
+  startMs: number;
+  /** The best backup of the day, or the failed try when there is none. */
+  run: PastRun | null;
+}
+
+const RANK: Record<ShownState, number> = {
+  running: 0,
+  removed: 1,
+  cancelled: 1,
+  failed: 2,
+  warnings: 3,
+  succeeded: 4,
+};
+const worth = (run: PastRun) => RANK[shownState(run)] * 2 + (run.kind === "full" ? 1 : 0);
+
+/** The last days, oldest first. */
+export function lastDays(history: PastRun[], nowMs: number): Day[] {
+  const now = new Date(nowMs);
+  const start = (ago: number) =>
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() - ago).getTime();
+  return Array.from({ length: DAYS }, (_, index) => {
+    const ago = DAYS - 1 - index;
+    const [from, to] = [start(ago), start(ago - 1)];
+    const best = history
+      .filter((run) => run.startedAt * 1000 >= from && run.startedAt * 1000 < to)
+      .reduce<PastRun | null>(
+        (best, run) => (best && worth(best) >= worth(run) ? best : run),
+        null,
+      );
+    return { startMs: from, run: best };
+  });
+}
+
+/** One bar a day: full backups are tall, the others short, a day without one stays a dot. */
+export function DayStrip({ history, nowMs }: { history: PastRun[]; nowMs: number }) {
+  const days = lastDays(history, nowMs);
+  const covered = days.filter(({ run }) => run?.restorable).length;
+  return (
+    <div
+      className="strip"
+      role="img"
+      aria-label={text("strip", { days: count(covered), all: count(DAYS) })}
+    >
+      {days.map(({ startMs, run }) => (
+        <span
+          key={startMs}
+          data-state={run ? shownState(run) : undefined}
+          data-kind={run?.kind}
+          title={
+            run
+              ? `${date(startMs)}: ${text(`kind.${run.kind}`)}, ${text(`state.${shownState(run)}`)}`
+              : `${date(startMs)}: ${text("strip.none")}`
+          }
+        />
+      ))}
+    </div>
+  );
+}

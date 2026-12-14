@@ -144,7 +144,10 @@ pub enum Existing {
 pub enum CommandResult {
     Done,
     Browsed {
+        /// At most [`MAX_BROWSE_ENTRIES`].
         entries: Vec<BrowseEntry>,
+        /// Whether the folder holds more than that.
+        more: bool,
     },
     Restored {
         /// Files and links written, and the size of the files.
@@ -158,8 +161,13 @@ pub enum CommandResult {
     },
     Failed {
         message: String,
+        /// What a restore that ended early could not restore until then.
+        #[serde(default)]
+        warnings: Vec<Warning>,
     },
 }
+
+pub const MAX_BROWSE_ENTRIES: usize = 5000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BrowseEntry {

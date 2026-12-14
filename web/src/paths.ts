@@ -1,0 +1,41 @@
+// Paths as the protocol writes them: `C:/Users/me`, `//nas/share/x`, `/home/me`.
+
+import type { Platform } from "./api";
+
+/** Without the signs that turn the direction of the text: they can make a program look like a
+ * picture. */
+export const plain = (said: string) => said.replace(/[\u202a-\u202e\u2066-\u2069]/g, "\ufffd");
+
+/** How the device's owner knows the path. */
+export function shownPath(path: string, platform: Platform): string {
+  if (platform !== "windows") return plain(path);
+  const shown = plain(path).replaceAll("/", "\\");
+  return /^[A-Za-z]:$/.test(shown) ? `${shown}\\` : shown;
+}
+
+/** What somebody typed, in the form of the protocol. */
+export function typedPath(typed: string, platform: Platform): string {
+  const path = platform === "windows" ? typed.trim().replaceAll("\\", "/") : typed.trim();
+  return path.length > 1 ? path.replace(/\/+$/, "") || "/" : path;
+}
+
+/** The folder a path is in; `null` for a drive, a share or `/`. */
+export function parentOf(path: string): string | null {
+  const root = /^(\/\/[^/]+\/[^/]+|[A-Za-z]:|\/)/.exec(path)?.[0] ?? "";
+  if (path.length <= root.length) return null;
+  const parent = path.slice(0, path.lastIndexOf("/"));
+  return parent.length < root.length ? root : parent;
+}
+
+/** The folders on the way to a path, from the outermost one, the path itself last. */
+export function wayTo(path: string): string[] {
+  const way = [path];
+  for (let parent = parentOf(path); parent !== null; parent = parentOf(parent)) way.unshift(parent);
+  return way;
+}
+
+export const lastName = (path: string) =>
+  parentOf(path) === null ? path : path.slice(path.lastIndexOf("/") + 1);
+
+export const isBelow = (path: string, folder: string) =>
+  path !== folder && path.startsWith(folder === "/" ? "/" : `${folder}/`);

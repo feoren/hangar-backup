@@ -5,6 +5,7 @@
 mod access;
 mod api;
 mod backup;
+mod browse;
 mod changed;
 mod connect;
 mod control;

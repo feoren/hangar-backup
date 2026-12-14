@@ -33,3 +33,10 @@ time of a file, what a run that broke off leaves behind. [[overview]] updated.
 ## [2026-12-14] ingest | Times of files mapped into memory
 Own measurement after the security review: [[source-mapped-file-times]]. [[0001-foundation]],
 [[0002-roadmap]] and [[overview]] updated.
+
+## [2026-12-14] update | Web interface built
+Step 6 of [[0002-roadmap]]: devices, jobs, history, browsing, restoring, storage and settings. The
+fields for schedule and retention move to step 7. [[0001-foundation]] and [[overview]] updated.
+
+## [2026-12-14] update | Reviews of the web interface
+[[0001-foundation]]: an order to list a folder lives only in memory and ends with its request.

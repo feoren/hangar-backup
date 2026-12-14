@@ -1,0 +1,231 @@
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import { AddDevice } from "./AddDevice";
+import { NewJob } from "./JobForm";
+import { Overview } from "./Overview";
+import { RestorePage } from "./RestorePage";
+import { History, RunPage } from "./Runs";
+import { SnapshotPage } from "./SnapshotPage";
+import {
+  clear,
+  click,
+  DEVICE,
+  EMPTY_OVERVIEW,
+  RUN,
+  sent,
+  serve,
+  show,
+  shown,
+  type,
+} from "./testing";
+import { text } from "./text";
+
+const JOB = {
+  id: 3,
+  device_id: 1,
+  name: "Documents",
+  paths: ["C:/Users/me"],
+  excludes: [],
+  enabled: true,
+  schedules: [],
+  retention: { keep_last: null, keep_days: null },
+};
+
+beforeEach(() => {
+  history.replaceState(null, "", "/");
+});
+afterEach(clear);
+
+it("starts a backup from the overview and says that it waits", async () => {
+  serve(({ path }) => {
+    if (path === "/devices") return Response.json([{ ...DEVICE, online: false }]);
+    if (path === "/jobs") return Response.json([JOB]);
+    if (path === "/overview") return Response.json({ ...EMPTY_OVERVIEW, latest: [RUN] });
+    return path === "/jobs/3/run" ? Response.json({ id: 9, result: null }) : undefined;
+  });
+  await show(<Overview />);
+  expect(shown()).toContain(text("state.warnings"));
+  await click(text("run.start"));
+  expect(sent).toEqual([{ path: "/jobs/3/run", header: "1", body: { kind: "incremental" } }]);
+  expect(shown()).toContain(text("run.waits"));
+});
+
+it("shows an order given elsewhere, and withdrawing it is no refusal", async () => {
+  let waiting: object[] = [{ command_id: 9, job_id: 3, kind: "full", taken: true }];
+  serve(({ path }) => {
+    if (path === "/devices") return Response.json([DEVICE]);
+    if (path === "/jobs") return Response.json([JOB]);
+    if (path === "/overview") return Response.json({ ...EMPTY_OVERVIEW, waiting });
+    if (path === "/commands/9/cancel") waiting = [];
+    return undefined;
+  });
+  await show(<Overview />);
+  expect(shown()).toContain(text("run.queued"));
+  expect(shown()).not.toContain(text("run.start"));
+  await click(text("cancel"));
+  expect(sent.map(({ path }) => path)).toEqual(["/commands/9/cancel"]);
+  expect(shown()).toContain(text("run.start"));
+  expect(shown()).not.toContain(text("run.refused"));
+});
+
+it("counts a deleted backup as none", async () => {
+  const startedAt = Math.floor(Date.now() / 1000);
+  const past = { id: 7, job_id: 3, kind: "full", state: "succeeded", started_at: startedAt };
+  const latest = { ...RUN, state: "succeeded", restorable: false };
+  const history = [{ ...past, restorable: false }];
+  serve(({ path }) => {
+    if (path === "/devices") return Response.json([DEVICE]);
+    if (path === "/jobs") return Response.json([JOB]);
+    return path === "/overview"
+      ? Response.json({ ...EMPTY_OVERVIEW, latest: [latest], history })
+      : undefined;
+  });
+  await show(<Overview />);
+  expect(shown()).toContain(text("state.removed"));
+  expect(shown()).not.toContain(text("state.succeeded"));
+  const strip = document.querySelector(".strip")?.getAttribute("aria-label");
+  expect(strip).toBe(text("strip", { days: "0", all: "30" }));
+});
+
+it("says that it asks again after an error", async () => {
+  let answer = () => Promise.resolve(Response.json({ code: "silent" }, { status: 504 }));
+  serve(() => undefined);
+  vi.stubGlobal("fetch", () => answer());
+  await show(<NewJob deviceId={1} />);
+  expect(shown()).toContain(text("error.silent"));
+  answer = () => new Promise(() => undefined);
+  await click(text("retry"));
+  expect(shown()).not.toContain(text("error.silent"));
+  expect(shown()).toContain(text("loading"));
+});
+
+it("leads back to a restore from the history", async () => {
+  const entry = {
+    id: 11,
+    snapshot_id: 7,
+    job_name: "Documents",
+    snapshot_at: 1_700_000_000,
+    device_name: "Laptop",
+    ordered_at: 1_700_000_100,
+    state: "warnings",
+    kept: 3,
+  };
+  serve(({ path }) => Response.json(path === "/restores" ? [entry] : []));
+  await show(<History />);
+  expect(document.querySelector('a[href="/restores/11"]')).not.toBeNull();
+  expect(shown()).toContain(text("state.warnings"));
+  expect(shown()).toContain(`${text("restore.kept")}: 3`);
+});
+
+it("warns when an invite names only this computer", async () => {
+  let invite = "https://localhost:8480/invite#x.y";
+  serve(({ path }) =>
+    path === "/enrollments" ? Response.json({ invite, expires_at: 1_700_000_000 }) : undefined,
+  );
+  const dialog = <AddDevice known={[]} close={() => undefined} reload={() => Promise.resolve()} />;
+  await show(dialog);
+  expect(shown()).toContain(`hangar-backup-agent connect "${invite}"`);
+  expect(shown()).toContain(text("invite.local"));
+  clear();
+  invite = "https://localhost.example.org/invite#x.y";
+  await show(dialog);
+  expect(shown()).toContain(invite);
+  expect(shown()).not.toContain(text("invite.local"));
+});
+
+it("makes a job of folders chosen on the device", async () => {
+  serve(({ path, body }) => {
+    if (path === "/devices") return Response.json([DEVICE]);
+    if (path === "/devices/1/jobs") return Response.json(JOB);
+    if (!path.startsWith("/devices/1/browse")) return undefined;
+    const entry = (path: string, name: string) => ({ path, name, is_folder: true, size: null });
+    const top = JSON.stringify(body) === '{"path":null}';
+    return Response.json({
+      entries: top ? [entry("C:", "C:")] : [entry("C:/Users", "Users")],
+      more: false,
+    });
+  });
+  await show(<NewJob deviceId={1} />);
+  const name = document.querySelector("input");
+  if (name) type(name, " Documents ");
+  await click(text("job.paths.choose"));
+  await click("C:\\");
+  document.querySelector<HTMLInputElement>(".listing input")?.click();
+  // What no list shows can be typed, and what is in a chosen folder is chosen already.
+  for (const [typed, count] of [
+    ["\\\\nas\\share\\", "2"],
+    ["C:\\Users\\me", "2"],
+  ] as const) {
+    const input = document.querySelector<HTMLInputElement>("dialog .inline input");
+    if (input) type(input, typed);
+    await click(text("picker.add"));
+    expect(shown()).toContain(text("picker.take", { count }));
+  }
+  await click(text("picker.take", { count: "2" }));
+  expect(shown()).toContain("C:\\Users");
+  await click(text("save"));
+  expect(sent.at(-1)).toMatchObject({
+    path: "/devices/1/jobs",
+    body: { name: "Documents", paths: ["C:/Users", "//nas/share"], excludes: [] },
+  });
+  expect(location.pathname).toBe("/jobs/3");
+});
+
+it("says what overwriting means before it restores", async () => {
+  serve(({ path }) => {
+    if (path === "/runs/7") return Response.json(RUN);
+    if (path === "/devices") {
+      return Response.json([DEVICE, { ...DEVICE, id: 2, name: "Server", platform: "linux" }]);
+    }
+    if (path.startsWith("/snapshots/7/entries")) {
+      const entry = { path: "C:/Users/me", name: "me", type: "directory", size: null };
+      return Response.json({ entries: [{ ...entry, modified_ns: 0 }], next: null });
+    }
+    return path === "/snapshots/7/restore" ? Response.json({ id: 11, result: null }) : undefined;
+  });
+  await show(<SnapshotPage id={7} path={null} />);
+  await click(text("restore.all"));
+  const submit = () => document.querySelector<HTMLButtonElement>("dialog [type=submit]");
+  // Nowhere to put them yet.
+  expect(submit()?.disabled).toBe(true);
+  await click(text("restore.original"));
+  expect(shown()).not.toContain(text("restore.overwrite.lost"));
+  await click(text("restore.overwrite"));
+  expect(shown()).toContain(text("restore.overwrite.lost"));
+  await click(text("restore.submit.overwrite"));
+  expect(sent[0]?.body).toEqual({
+    device_id: 1,
+    paths: [],
+    target: { type: "original" },
+    existing: "overwrite",
+  });
+  expect(location.pathname).toBe("/restores/11");
+});
+
+it("shows failed files before restored ones", async () => {
+  const warnings = [{ path: "C:\\x\\lost.txt", message: "disk full" }];
+  let result: object = { result: "restored", files: 5, bytes: 9, kept: 1, failed: 1, warnings };
+  serve(() => Response.json({ id: 11, result }));
+  await show(<RestorePage id={11} />);
+  expect(shown()).toContain(text("restore.some_failed", { count: "1" }));
+  expect(shown()).not.toContain(text("restore.done"));
+  expect(shown().indexOf("lost.txt")).toBeGreaterThan(0);
+  expect(shown().indexOf("lost.txt")).toBeLessThan(shown().indexOf(text("restore.files")));
+  clear();
+  result = { result: "restored", files: 5, bytes: 9, kept: 1, failed: 0, warnings: [] };
+  await show(<RestorePage id={11} />);
+  expect(shown()).toContain(text("restore.done.kept"));
+  clear();
+  result = { result: "failed", message: "the server is gone", warnings };
+  await show(<RestorePage id={11} />);
+  expect(shown()).toContain(text("restore.failed"));
+  expect(shown()).toContain("the server is gone");
+  expect(shown()).toContain("lost.txt");
+});
+
+it("names the files a backup misses, and how many more there are", async () => {
+  serve(({ path }) => Response.json(path === "/devices" ? [DEVICE] : RUN));
+  await show(<RunPage id={7} />);
+  expect(shown()).toContain("C:\\Users\\me\\open.pst");
+  expect(shown()).toContain(text("warnings.more", { count: "2" }));
+});

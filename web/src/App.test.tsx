@@ -1,67 +1,62 @@
 import { act } from "react";
-import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { App } from "./App";
+import {
+  clear,
+  click,
+  EMPTY_OVERVIEW,
+  problem,
+  sent,
+  serve,
+  settle,
+  show,
+  shown,
+  type,
+} from "./testing";
 import { text } from "./text";
 
-let root: Root;
 let state: string;
-let answers: Record<string, { status: number; code?: string }>;
-const sent: { path: string; header: string | null; body: unknown }[] = [];
+let refusal: Response | undefined;
+let keySaved: boolean;
 
-vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-
-beforeEach(async () => {
-  sent.length = 0;
-  answers = {};
-  vi.stubGlobal("fetch", (path: string, init?: RequestInit) => {
-    if (path === "/api/v1/session") {
-      return Promise.resolve(Response.json({ state, server_version: "9.8.7" }));
+beforeEach(() => {
+  refusal = undefined;
+  keySaved = true;
+  history.replaceState(null, "", "/");
+  serve(({ path }) => {
+    switch (path) {
+      case "/session":
+        return Response.json({ state, server_version: "9.8.7", recovery_key_saved: keySaved });
+      case "/devices":
+      case "/jobs":
+        return state === "signed_in" ? Response.json([]) : problem(401, "signed_out");
+      case "/overview":
+        return state === "signed_in" ? Response.json(EMPTY_OVERVIEW) : problem(401, "signed_out");
+      case "/setup":
+      case "/login":
+      case "/logout":
+        if (refusal) return refusal;
+        state = path === "/logout" ? "signed_out" : "signed_in";
+        return undefined;
+      default:
+        return undefined;
     }
-    const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : null;
-    sent.push({ path, header: new Headers(init?.headers).get("x-hangar-backup"), body });
-    const { status, code } = answers[path] ?? { status: 204 };
-    if (status === 204) state = path === "/api/v1/logout" ? "signed_out" : "signed_in";
-    return Promise.resolve(
-      status === 204 ? new Response(null, { status }) : Response.json({ code }, { status }),
-    );
   });
-  await Promise.resolve();
 });
 
-afterEach(() => {
-  act(() => {
-    root.unmount();
-  });
-  document.body.innerHTML = "";
-});
+afterEach(clear);
 
 async function open(initial: string) {
   state = initial;
-  const container = document.body.appendChild(document.createElement("div"));
-  root = createRoot(container);
-  await act(async () => {
-    root.render(<App />);
-    await Promise.resolve();
-  });
-  await settle();
+  await show(<App />);
 }
-
-const settle = () =>
-  act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
 
 async function fill(values: string[]) {
   const inputs = document.querySelectorAll("input");
   expect(inputs.length).toBe(values.length);
   inputs.forEach((input, index) => {
-    act(() => {
-      // Past React's own setter, which would hide the change from it.
-      Reflect.set(HTMLInputElement.prototype, "value", values[index], input);
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    type(input, values[index] ?? "");
   });
   act(() => {
     document.querySelector("form")?.requestSubmit();
@@ -69,31 +64,26 @@ async function fill(values: string[]) {
   await settle();
 }
 
-const shown = () => document.body.textContent;
-
 it("signs in and out", async () => {
   await open("signed_out");
   await fill(["correct horse"]);
-  expect(sent).toEqual([
-    { path: "/api/v1/login", header: "1", body: { password: "correct horse" } },
-  ]);
-  expect(shown()).toContain("9.8.7");
-  act(() => {
-    document.querySelector("button")?.click();
-  });
-  await settle();
-  expect(sent[1]?.path).toBe("/api/v1/logout");
+  expect(sent).toEqual([{ path: "/login", header: "1", body: { password: "correct horse" } }]);
+  expect(shown()).toContain(text("overview.empty"));
+  // A screen reader goes on with the new page.
+  expect(document.activeElement?.textContent).toBe(text("nav.overview"));
+  await click(text("logout"));
+  expect(sent[1]?.path).toBe("/logout");
   expect(document.querySelectorAll("input").length).toBe(1);
 });
 
 it("says what is wrong and lets try again", async () => {
   await open("signed_out");
-  answers["/api/v1/login"] = { status: 403, code: "wrong_password" };
+  refusal = problem(403, "wrong_password");
   await fill(["wrong"]);
   expect(document.querySelector("[role=alert]")?.textContent).toBe(text("error.wrong_password"));
-  delete answers["/api/v1/login"];
+  refusal = undefined;
   await fill(["right"]);
-  expect(shown()).toContain(text("home.text"));
+  expect(shown()).toContain(text("overview.empty"));
 });
 
 it("checks a new password before sending it", async () => {
@@ -109,13 +99,29 @@ it("checks a new password before sending it", async () => {
   expect(sent).toEqual([]);
   await fill(["CODE", "long enough", "long enough"]);
   expect(sent[0]?.body).toEqual({ setup_code: "CODE", password: "long enough" });
-  expect(shown()).toContain(text("home.text"));
+  expect(shown()).toContain(text("overview.empty"));
 });
 
 it("goes to the sign-in when somebody else set the server up", async () => {
   await open("setup");
-  answers["/api/v1/setup"] = { status: 409, code: "already_set_up" };
+  refusal = problem(409, "already_set_up");
   state = "signed_out";
   await fill(["CODE", "long enough", "long enough"]);
   expect(document.querySelectorAll("input").length).toBe(1);
+});
+
+it("goes to the sign-in once the session is over", async () => {
+  await open("signed_in");
+  state = "signed_out";
+  await click(text("nav.runs"));
+  await click(text("nav.overview"));
+  expect(document.querySelectorAll("input[type=password]").length).toBe(1);
+});
+
+it("reminds of the recovery key until it is saved", async () => {
+  keySaved = false;
+  await open("signed_in");
+  expect(shown()).toContain(text("key.unsaved"));
+  await click(text("key.show"));
+  expect(location.pathname).toBe("/settings");
 });

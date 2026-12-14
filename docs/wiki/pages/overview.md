@@ -19,8 +19,8 @@ on a server you run yourself, controlled from a web interface. The foundation is
 - Built: the wire types, the server's store (master key, encrypted chunks and file lists, runs in
   SQLite, sweep), sign-in, invites and device tokens over TLS with an own certificate, jobs,
   full, incremental and differential backups by the agent that go on after a break, restores to a
-  folder or the original place, single files as a download. All of it is ordered through the
-  HTTP API; the interface and the schedule are missing.
+  folder or the original place, single files as a download, and the web interface for all of it in
+  12 languages. The schedule, retention and the service are missing.
 
 ## Open risks
 - Speed, chunk size and sweep are not measured. Every chunk is flushed to the disk on its own,

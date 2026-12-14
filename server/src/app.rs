@@ -2,10 +2,10 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use hangar_backup_protocol::admin::Run;
-use hangar_backup_protocol::agent::RUN_TIMEOUT_SECONDS;
+use hangar_backup_protocol::agent::{BrowseEntry, CommandResult, RUN_TIMEOUT_SECONDS};
 use hangar_backup_protocol::{Fingerprint, RunState, MAX_PATH_BYTES};
 use tokio::sync::{watch, Notify, Semaphore};
 
@@ -15,7 +15,7 @@ use crate::clock::now_ms;
 use crate::commands::Commands;
 use crate::config::Config;
 use crate::devices::Devices;
-use crate::jobs::Jobs;
+use crate::jobs::{Jobs, JobsError};
 use crate::restores::Restores;
 use crate::store::{RunOf, Store};
 
@@ -43,6 +43,9 @@ pub struct App {
     pub stopping: watch::Sender<bool>,
     /// Told after every change of jobs, commands and devices, for the polls to look again.
     pub changes: watch::Sender<()>,
+    /// How long a device may take to list a folder.
+    pub browse_wait: Duration,
+    stored: Mutex<Stored>,
     /// The open poll of each device. A new one ends it, so no device holds many connections.
     polls: Mutex<HashMap<i64, Arc<Notify>>>,
     /// What each device works on: the run and a path. Only in memory, because it names files.
@@ -52,6 +55,30 @@ pub struct App {
     /// How often silent runs and old orders are looked for.
     pub housekeeping: Duration,
     pub bodies: Bodies,
+}
+
+/// What the store takes on the disk, as measured last.
+#[derive(Default)]
+struct Stored {
+    bytes: Option<u64>,
+    measured: Option<Instant>,
+    /// How long that took.
+    took: Duration,
+    /// The newest run that had ended by then.
+    newest: Option<i64>,
+    measuring: bool,
+}
+
+/// Measuring looks at every file of the store, so the overview shows an older value meanwhile.
+const STORED_LIFE: Duration = Duration::from_secs(10 * 60);
+/// A large store rests this many times as long as measuring it took, however many runs end.
+const STORED_REST: u32 = 20;
+
+pub enum Browsed {
+    Folder(Vec<BrowseEntry>, bool),
+    /// The device could not list the folder.
+    Refused,
+    Silent,
 }
 
 /// Limits what uploads and the answers to a restore take of the memory.
@@ -102,6 +129,8 @@ impl App {
             poll_hold: Duration::from_secs(25),
             stopping: watch::Sender::new(false),
             changes: watch::Sender::new(()),
+            browse_wait: Duration::from_secs(20),
+            stored: Mutex::default(),
             polls: Mutex::default(),
             paths: Mutex::default(),
             write_timeout: Duration::from_secs(30),
@@ -165,6 +194,53 @@ impl App {
         if let Err(error) = self.commands.tidy(now_ms).await {
             eprintln!("error: withdrawing old commands: {error}");
         }
+    }
+
+    /// What the store takes on the disk: the last value, measured again in the background once it
+    /// is old or a run ended since. `newest` is the last run that ended.
+    pub fn stored_bytes(self: &Arc<Self>, newest: Option<i64>) -> Option<u64> {
+        let mut stored = locked(&self.stored);
+        let age = stored.measured.map(|at| at.elapsed());
+        let old = age.is_none_or(|age| age > STORED_LIFE);
+        let rested = age.is_none_or(|age| age > stored.took * STORED_REST);
+        if !stored.measuring && rested && (old || stored.newest != newest) {
+            stored.measuring = true;
+            stored.newest = newest;
+            let app = self.clone();
+            tokio::spawn(async move {
+                let begin = Instant::now();
+                let stopping = app.stopping.subscribe();
+                let result = app.store.stored_bytes(move || *stopping.borrow()).await;
+                let mut stored = locked(&app.stored);
+                stored.measuring = false;
+                stored.measured = Some(Instant::now());
+                stored.took = begin.elapsed();
+                match result {
+                    Ok(Some(bytes)) => stored.bytes = Some(bytes),
+                    Ok(None) => {}
+                    Err(error) => eprintln!("error: measuring the store: {error}"),
+                }
+            });
+        }
+        stored.bytes
+    }
+
+    /// Asks a device what lies in a folder and waits for the answer.
+    pub async fn browse(&self, device: i64, path: Option<String>) -> Result<Browsed, JobsError> {
+        let mut browsing = self.commands.order_browse(device, path, now_ms()).await?;
+        self.changes.send_replace(());
+        let mut stopping = self.stopping.subscribe();
+        let answer = tokio::select! {
+            answer = tokio::time::timeout(self.browse_wait, browsing.answer()) => {
+                answer.ok().flatten()
+            }
+            _ = stopping.wait_for(|stop| *stop) => None,
+        };
+        Ok(match answer {
+            Some(CommandResult::Browsed { entries, more }) => Browsed::Folder(entries, more),
+            Some(_) => Browsed::Refused,
+            None => Browsed::Silent,
+        })
     }
 
     /// Whether browsers reach the server encrypted, so the session cookie may insist on it.

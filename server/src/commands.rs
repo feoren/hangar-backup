@@ -1,14 +1,19 @@
 //! What devices are asked to do, and what they answered. Both name files, so they are encrypted in
 //! the database.
 
-use hangar_backup_protocol::admin::{CommandStatus, RestoreRequest};
+use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use hangar_backup_protocol::admin::{CommandStatus, Restore, RestoreRequest, WaitingRun};
 use hangar_backup_protocol::agent::{
-    Action, Command, CommandResult, Platform, RestoreOrder, RestoreTarget, MAX_RESTORE_PATHS,
+    Action, BrowseEntry, Command, CommandResult, Platform, RestoreOrder, RestoreTarget,
+    MAX_BROWSE_ENTRIES, MAX_RESTORE_PATHS,
 };
-use hangar_backup_protocol::{validate_path, BackupKind};
+use hangar_backup_protocol::{validate_path, BackupKind, RunState};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use sqlx::{SqliteConnection, SqlitePool};
+use tokio::sync::oneshot;
 
 use crate::jobs::JobsError;
 use crate::names::{parse, to_json};
@@ -26,9 +31,57 @@ const MAX_HANDED_OUT: usize = 100;
 /// Of a sealed action or result. Larger ones never get in.
 const MAX_SEALED_BYTES: usize = 128 * 1024 * 1024;
 
+/// Of the list of restores.
+const MAX_LISTED_RESTORES: u32 = 20;
+
 pub struct Commands {
     pool: SqlitePool,
     seal: Seal,
+    browses: Mutex<Browses>,
+}
+
+/// The folders somebody looks into right now. Only in memory: the lists name files, and nobody
+/// needs one after its request.
+#[derive(Default)]
+struct Browses {
+    last: i64,
+    open: BTreeMap<i64, OpenBrowse>,
+}
+
+struct OpenBrowse {
+    device: i64,
+    path: Option<String>,
+    sender: oneshot::Sender<CommandResult>,
+}
+
+/// A question to a device, withdrawn when this is dropped.
+pub struct Browsing<'a> {
+    commands: &'a Commands,
+    id: i64,
+    answer: oneshot::Receiver<CommandResult>,
+}
+
+impl Browsing<'_> {
+    pub async fn answer(&mut self) -> Option<CommandResult> {
+        (&mut self.answer).await.ok()
+    }
+}
+
+impl Drop for Browsing<'_> {
+    fn drop(&mut self) {
+        self.commands.browses().open.remove(&self.id);
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct RestoreRow {
+    id: i64,
+    snapshot_id: i64,
+    job_name: String,
+    started_ms: i64,
+    device_name: String,
+    created_ms: i64,
+    result: Option<Vec<u8>>,
 }
 
 /// What a sealed text in the database is. Part of the encryption, so none can take the place of
@@ -51,7 +104,11 @@ impl Part {
 
 impl Commands {
     pub fn new(pool: SqlitePool, seal: Seal) -> Self {
-        Self { pool, seal }
+        Self {
+            pool,
+            seal,
+            browses: Mutex::default(),
+        }
     }
 
     fn lock(&self, part: Part, id: i64, value: &impl Serialize) -> Result<Vec<u8>, JobsError> {
@@ -152,6 +209,128 @@ impl Commands {
         Ok(status)
     }
 
+    /// Asks a device what lies in a folder. The order is gone once nobody holds it any more.
+    pub async fn order_browse(
+        &self,
+        device: i64,
+        path: Option<String>,
+        now_ms: i64,
+    ) -> Result<Browsing<'_>, JobsError> {
+        let platform: Option<String> =
+            sqlx::query_scalar("SELECT platform FROM devices WHERE id = ?")
+                .bind(device)
+                .fetch_optional(&self.pool)
+                .await?;
+        let platform = parse(&platform.ok_or(JobsError::Unknown)?)?;
+        let fits = |path: &String| validate_path(path).is_ok() && is_path_of(platform, path);
+        if !path.as_ref().is_none_or(fits) {
+            return Err(JobsError::Paths);
+        }
+        let (sender, answer) = oneshot::channel();
+        let mut browses = self.browses();
+        // Below zero, where the database has none, and never one from before a restart.
+        let id = browses.last.saturating_sub(1).min(-now_ms);
+        browses.last = id;
+        browses.open.insert(
+            id,
+            OpenBrowse {
+                device,
+                path,
+                sender,
+            },
+        );
+        Ok(Browsing {
+            commands: self,
+            id,
+            answer,
+        })
+    }
+
+    fn browses(&self) -> MutexGuard<'_, Browses> {
+        // Every change is a single step, so a panic leaves nothing half done.
+        self.browses.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn answer_browse(&self, device: i64, id: i64, result: CommandResult) -> Result<(), JobsError> {
+        let mut browses = self.browses();
+        let asked = browses.open.get(&id).filter(|open| open.device == device);
+        let path = asked.ok_or(JobsError::Unknown)?.path.as_deref();
+        let result = match result {
+            CommandResult::Browsed { entries, more } => listed(path, entries, more),
+            CommandResult::Failed { .. } => result,
+            _ => return Err(JobsError::Answer),
+        };
+        if let Some(open) = browses.open.remove(&id) {
+            // Whoever asked may have gone in this moment.
+            let _ = open.sender.send(result);
+        }
+        Ok(())
+    }
+
+    /// The backups ordered that have not begun.
+    pub async fn waiting(&self) -> Result<Vec<WaitingRun>, JobsError> {
+        let rows: Vec<(i64, Vec<u8>, bool)> = sqlx::query_as(
+            "SELECT id, action, sign_ms IS NOT NULL FROM commands
+             WHERE result IS NULL AND snapshot_id IS NULL ORDER BY id",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|(id, action, taken)| {
+                // [`Commands::tidy`] ends one that cannot be read.
+                match self.unlock(Part::Action, id, &action).ok()? {
+                    Action::RunJob { job_id, kind } => Some(WaitingRun {
+                        command_id: id,
+                        job_id,
+                        kind,
+                        taken,
+                    }),
+                    Action::Restore(_) | Action::Browse { .. } => None,
+                }
+            })
+            .collect())
+    }
+
+    /// The newest restores, open or answered.
+    pub async fn restores(&self) -> Result<Vec<Restore>, JobsError> {
+        let rows: Vec<RestoreRow> = sqlx::query_as(
+            "SELECT commands.id, snapshot_id, json_extract(settings, '$.name') AS job_name,
+                    started_ms, devices.name AS device_name, created_ms, result
+             FROM commands JOIN runs ON runs.id = snapshot_id JOIN jobs ON jobs.id = job_id
+               JOIN devices ON devices.id = commands.device_id
+             ORDER BY commands.id DESC LIMIT ?",
+        )
+        .bind(MAX_LISTED_RESTORES)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let (state, kept) = match &row.result {
+                    None => (RunState::Running, 0),
+                    Some(sealed) => match self.unlock(Part::Result, row.id, sealed) {
+                        Ok(CommandResult::Restored {
+                            failed: 0, kept, ..
+                        }) => (RunState::Succeeded, kept),
+                        Ok(CommandResult::Restored { kept, .. }) => (RunState::Warnings, kept),
+                        _ => (RunState::Failed, 0),
+                    },
+                };
+                Restore {
+                    id: row.id,
+                    snapshot_id: row.snapshot_id,
+                    job_name: row.job_name,
+                    snapshot_at: row.started_ms / 1000,
+                    device_name: row.device_name,
+                    ordered_at: row.created_ms / 1000,
+                    state,
+                    kept,
+                }
+            })
+            .collect())
+    }
+
     async fn order(
         &self,
         tx: &mut SqliteConnection,
@@ -196,7 +375,8 @@ impl Commands {
         Ok(CommandStatus { id, result: None })
     }
 
-    /// The commands a device has not answered, without those it works on already.
+    /// The commands a device has not answered, without those it works on already. One that cannot
+    /// be read does not hold up the others; [`Commands::tidy`] ends it.
     async fn open(
         &self,
         connection: &mut SqliteConnection,
@@ -210,16 +390,15 @@ impl Commands {
         .bind(device)
         .fetch_all(connection)
         .await?;
-        rows.into_iter()
+        Ok(rows
+            .into_iter()
             .filter(|(id, _)| !working.contains(id))
-            .take(limit)
-            .map(|(id, action)| {
-                Ok(Command {
-                    id,
-                    action: self.unlock(Part::Action, id, &action)?,
-                })
+            .filter_map(|(id, action)| {
+                let action = self.unlock(Part::Action, id, &action).ok()?;
+                Some(Command { id, action })
             })
-            .collect()
+            .take(limit)
+            .collect())
     }
 
     /// What a poll hands out.
@@ -229,7 +408,21 @@ impl Commands {
         device: i64,
         working: &[i64],
     ) -> Result<Vec<Command>, JobsError> {
-        self.open(connection, device, working, MAX_HANDED_OUT).await
+        let mut commands = self
+            .open(connection, device, working, MAX_HANDED_OUT)
+            .await?;
+        let browses = self.browses();
+        let asked = browses
+            .open
+            .iter()
+            .filter(|(id, open)| open.device == device && !working.contains(id));
+        commands.extend(asked.take(MAX_HANDED_OUT).map(|(id, open)| Command {
+            id: *id,
+            action: Action::Browse {
+                path: open.path.clone(),
+            },
+        }));
+        Ok(commands)
     }
 
     /// Notes that a device still works on these.
@@ -287,8 +480,19 @@ impl Commands {
         }
     }
 
-    /// Withdraws orders nobody took, and forgets old answers.
+    /// Withdraws orders nobody took or can read, and forgets old answers.
     pub async fn tidy(&self, now_ms: i64) -> Result<(), JobsError> {
+        let open: Vec<(i64, Vec<u8>)> =
+            sqlx::query_as("SELECT id, action FROM commands WHERE result IS NULL")
+                .fetch_all(&self.pool)
+                .await?;
+        for (id, action) in open {
+            if let Err(error) = self.unlock::<Action>(Part::Action, id, &action) {
+                eprintln!("error: {error}");
+                let unreadable = failed("the order is damaged; give it again");
+                self.close(id, &unreadable, now_ms).await?;
+            }
+        }
         let silent: Vec<i64> = sqlx::query_scalar(
             "SELECT id FROM commands WHERE result IS NULL AND COALESCE(sign_ms, created_ms) <= ?",
         )
@@ -306,7 +510,8 @@ impl Commands {
         Ok(())
     }
 
-    /// The first answer counts; a repeated one is fine.
+    /// The first answer counts; a repeated one is fine. A device that says `Done` is about to start
+    /// the backup, so it hears when the order was withdrawn.
     pub async fn answer(
         &self,
         device: i64,
@@ -314,17 +519,35 @@ impl Commands {
         result: CommandResult,
         now_ms: i64,
     ) -> Result<(), JobsError> {
-        let action: Option<Vec<u8>> =
-            sqlx::query_scalar("SELECT action FROM commands WHERE id = ? AND device_id = ?")
-                .bind(command)
-                .bind(device)
-                .fetch_optional(&self.pool)
-                .await?;
-        let action = action.ok_or(JobsError::Unknown)?;
-        if !answers(&result, &self.unlock(Part::Action, command, &action)?) {
-            return Err(JobsError::Answer);
+        if command < 0 {
+            return self.answer_browse(device, command, result);
         }
-        self.close(command, &cut(result), now_ms).await.map(drop)
+        let row: Option<(Vec<u8>, bool)> = sqlx::query_as(
+            "SELECT action, result IS NOT NULL FROM commands WHERE id = ? AND device_id = ?",
+        )
+        .bind(command)
+        .bind(device)
+        .fetch_optional(&self.pool)
+        .await?;
+        let (action, over) = row.ok_or(JobsError::Unknown)?;
+        let starts = matches!(result, CommandResult::Done);
+        // One that is over may be so because its order cannot be read.
+        if !over {
+            if !answers(&result, &self.unlock(Part::Action, command, &action)?) {
+                return Err(JobsError::Answer);
+            }
+            if self.close(command, &cut(result), now_ms).await? {
+                return Ok(());
+            }
+        }
+        if !starts {
+            return Ok(());
+        }
+        match self.status(command).await {
+            Ok(status) if status.result == Some(CommandResult::Done) => Ok(()),
+            Ok(_) | Err(JobsError::Damaged(_)) => Err(JobsError::Over),
+            Err(error) => Err(error),
+        }
     }
 
     /// `false` when there is a result already.
@@ -344,6 +567,7 @@ impl Commands {
 fn failed(message: &str) -> CommandResult {
     CommandResult::Failed {
         message: message.into(),
+        warnings: Vec::new(),
     }
 }
 
@@ -352,7 +576,8 @@ fn answers(result: &CommandResult, action: &Action) -> bool {
     match result {
         CommandResult::Done => matches!(action, Action::RunJob { .. }),
         CommandResult::Restored { .. } => matches!(action, Action::Restore(_)),
-        CommandResult::Browsed { .. } => matches!(action, Action::Browse { .. }),
+        // Never in the database.
+        CommandResult::Browsed { .. } => false,
         CommandResult::Failed { .. } => true,
     }
 }
@@ -373,11 +598,41 @@ fn cut(result: CommandResult) -> CommandResult {
             failed,
             warnings: Report::new(warnings, None).warnings,
         },
-        CommandResult::Failed { message } => CommandResult::Failed {
+        CommandResult::Failed { message, warnings } => CommandResult::Failed {
             message: shortened(&message),
+            warnings: Report::new(warnings, None).warnings,
         },
-        other @ (CommandResult::Done | CommandResult::Browsed { .. }) => other,
+        CommandResult::Browsed { .. } | CommandResult::Done => result,
     }
+}
+
+/// What a device says lies in a folder, without what cannot lie there.
+fn listed(folder: Option<&str>, entries: Vec<BrowseEntry>, more: bool) -> CommandResult {
+    let all = entries.len();
+    let entries: Vec<_> = entries
+        .into_iter()
+        .filter_map(|entry| {
+            validate_path(&entry.path).ok()?;
+            let name = match folder {
+                None => is_root(&entry.path).then_some(entry.path.as_str())?,
+                Some("/") => entry.path.strip_prefix('/')?,
+                Some(folder) => entry.path.strip_prefix(folder)?.strip_prefix('/')?,
+            };
+            let name = name.to_owned();
+            let fits = folder.is_none() || !(name.is_empty() || name.contains('/'));
+            fits.then_some(BrowseEntry { name, ..entry })
+        })
+        .take(MAX_BROWSE_ENTRIES)
+        .collect();
+    CommandResult::Browsed {
+        more: more || entries.len() < all,
+        entries,
+    }
+}
+
+/// Where everything begins: `/` or a drive.
+fn is_root(path: &str) -> bool {
+    path == "/" || (path.len() == 2 && path.ends_with(':'))
 }
 
 /// Whether an absolute path has the form of this platform: a drive or a share on Windows.
@@ -402,5 +657,35 @@ mod tests {
             assert_eq!(is_path_of(Platform::Linux, path), !windows, "{path}");
             assert_eq!(is_path_of(Platform::Macos, path), !windows, "{path}");
         }
+    }
+
+    #[test]
+    fn a_list_holds_only_what_can_lie_in_the_folder() {
+        let names = |folder: Option<&str>, paths: &[&str]| {
+            let entry = |path: &&str| BrowseEntry {
+                path: (*path).into(),
+                name: "Documents".into(),
+                is_folder: true,
+                size: None,
+            };
+            match listed(folder, paths.iter().map(entry).collect(), false) {
+                CommandResult::Browsed { entries, more } => {
+                    let names: Vec<_> = entries.into_iter().map(|entry| entry.name).collect();
+                    (names.join("|"), more)
+                }
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(names(None, &["C:", "D:"]), ("C:|D:".into(), false));
+        assert_eq!(
+            names(None, &["/", "//evil/share", "/a"]),
+            ("/".into(), true)
+        );
+        assert_eq!(names(Some("/"), &["/a", "/", "/a/b"]), ("a".into(), true));
+        assert_eq!(names(Some("C:"), &["C:/a"]), ("a".into(), false));
+        let wrong = ["/etc/../x", "/etcetera", "/etc", "/etc/a/b", "//evil/share"];
+        assert_eq!(names(Some("/etc"), &wrong), (String::new(), true));
+        let long = format!("/etc/{}", "x".repeat(200_000));
+        assert_eq!(names(Some("/etc"), &[&long, "/etc/a"]), ("a".into(), true));
     }
 }

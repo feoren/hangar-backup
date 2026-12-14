@@ -476,3 +476,280 @@ async fn the_server_looks_for_silent_runs_by_itself() {
     }
     panic!("the run is still running");
 }
+
+#[tokio::test]
+async fn the_device_lists_a_folder_while_the_admin_waits() {
+    let server = Server::start_changed("browse", |app| {
+        app.browse_wait = Duration::from_millis(400);
+    })
+    .await;
+    let device = server.device().await;
+    let browse = |folder: Value| {
+        let path = format!("/devices/{}/browse", device.id);
+        let (server, cookie) = (&server, &device.cookie);
+        async move {
+            server
+                .web("POST", &path, cookie, json!({ "path": folder }))
+                .await
+        }
+    };
+    let answer_with = |action: Value, result: Value| {
+        let (server, device) = (&server, &device);
+        async move {
+            for _ in 0..100 {
+                let commands = server.poll(device, 0).await.body["commands"].clone();
+                if let Some(command) = commands.get(0) {
+                    let id = command["id"].clone();
+                    let mut expected = action.clone();
+                    expected["id"] = id.clone();
+                    assert_eq!(*command, expected);
+                    let path = format!("/commands/{id}/result");
+                    let sent = server.agent("POST", &path, &device.token, result).await;
+                    assert_eq!(sent.status, 204);
+                    return id;
+                }
+            }
+            panic!("no command came");
+        }
+    };
+    let entry = json!({ "path": "/home/me", "name": "me", "is_folder": true, "size": null });
+    let (listed, command) = tokio::join!(
+        browse(json!("/home")),
+        answer_with(
+            json!({ "action": "browse", "path": "/home" }),
+            json!({ "result": "browsed", "entries": [entry], "more": false })
+        )
+    );
+    assert_eq!(listed.body, json!({ "entries": [entry], "more": false }));
+    let path = format!("/commands/{command}");
+    let kept = server.web("GET", &path, &device.cookie, Value::Null).await;
+    assert_eq!(kept.status, 404, "nobody needs the list any more");
+
+    let (refused, _) = tokio::join!(
+        browse(Value::Null),
+        answer_with(
+            json!({ "action": "browse", "path": null }),
+            json!({ "result": "failed", "message": "no access to /home/me/secret" })
+        )
+    );
+    assert_eq!((refused.status, refused.code()), (409, "not_listed"));
+
+    let silent = browse(json!("/home")).await;
+    assert_eq!((silent.status, silent.code()), (504, "silent"));
+    assert_eq!(server.poll(&device, 0).await.body["commands"], json!([]));
+    for path in ["relative", "C:/Users", "/a/../b"] {
+        assert_eq!(browse(json!(path)).await.status, 422, "{path}");
+    }
+    let anywhere = json!({ "path": null });
+    let nobody = server.web("POST", "/devices/99/browse", &device.cookie, anywhere);
+    assert_eq!(nobody.await.status, 404);
+}
+
+#[tokio::test]
+async fn a_folder_nobody_waits_for_any_more_is_not_listed() {
+    let server = Server::start_changed("browse-gone", |app| {
+        app.browse_wait = Duration::from_secs(60);
+    })
+    .await;
+    let device = server.device().await;
+    let path = format!("/devices/{}/browse", device.id);
+    let body = json!({ "path": "/home" });
+    let browse = || server.web("POST", &path, &device.cookie, body.clone());
+    let mut command = Value::Null;
+    tokio::select! {
+        _ = browse() => panic!("answered by nobody"),
+        () = async {
+            while command.is_null() {
+                command = server.poll(&device, 1).await.body["commands"][0]["id"].clone();
+            }
+        } => {}
+    }
+    // The connection is gone with the request.
+    for _ in 0..100 {
+        if server.poll(&device, 1).await.body["commands"] == json!([]) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let result = json!({ "result": "browsed", "entries": [], "more": false });
+    let path = format!("/commands/{command}/result");
+    let late = server.agent("POST", &path, &device.token, result).await;
+    assert_eq!(late.status, 404);
+
+    // Nor does one hold up the server's end.
+    let started = Instant::now();
+    let (silent, ()) = tokio::join!(browse(), async {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        server.app.stopping.send_replace(true);
+    });
+    assert_eq!(silent.code(), "silent");
+    assert!(started.elapsed() < Duration::from_secs(20));
+}
+
+#[tokio::test]
+async fn an_order_waits_until_the_backup_begins_unless_it_is_withdrawn() {
+    let server = Server::start("waiting").await;
+    let device = server.device().await;
+    let job = server.job(&device).await;
+    let web = |method, path: String, body| {
+        let (server, cookie) = (&server, &device.cookie);
+        async move { server.web(method, &path, cookie, body).await }
+    };
+    let waiting = || async {
+        let overview = web("GET", "/overview".into(), Value::Null).await;
+        overview.body["waiting"].clone()
+    };
+    let done = |id: i64| {
+        let (server, token) = (&server, &device.token);
+        async move {
+            let path = format!("/commands/{id}/result");
+            let answer = json!({ "result": "done" });
+            server.agent("POST", &path, token, answer).await
+        }
+    };
+    for withdrawn in [false, true] {
+        let order = web(
+            "POST",
+            format!("/jobs/{job}/run"),
+            json!({ "kind": "full" }),
+        )
+        .await;
+        let id = order.body["id"].as_i64().unwrap();
+        let mut expected =
+            json!([{ "command_id": id, "job_id": job, "kind": "full", "taken": false }]);
+        assert_eq!(waiting().await, expected);
+        let path = format!("/poll?revision=1&agent_version=0.1.0&working={id}");
+        let poll = server.agent("GET", &path, &device.token, Value::Null);
+        assert_eq!(poll.await.status, 200);
+        expected[0]["taken"] = true.into();
+        assert_eq!(waiting().await, expected);
+        if withdrawn {
+            let cancel = web("POST", format!("/commands/{id}/cancel"), Value::Null);
+            assert_eq!(cancel.await.status, 204);
+            assert_eq!(done(id).await.code(), "over", "the device must not begin");
+        } else {
+            assert_eq!(done(id).await.status, 204);
+        }
+        assert_eq!(waiting().await, json!([]));
+    }
+}
+
+#[tokio::test]
+async fn an_order_that_cannot_be_read_does_not_hold_up_the_others() {
+    let server = Server::start("damaged-order").await;
+    let device = server.device().await;
+    let mut orders = Vec::new();
+    for _ in 0..2 {
+        let job = server.job(&device).await;
+        let path = format!("/jobs/{job}/run");
+        let order = server.web("POST", &path, &device.cookie, json!({ "kind": "full" }));
+        orders.push(order.await.body["id"].clone());
+    }
+    sqlx::query("UPDATE commands SET action = x'00' WHERE id = ?")
+        .bind(orders[0].as_i64())
+        .execute(&server.app.store.pool())
+        .await
+        .unwrap();
+    let commands = server.poll(&device, 0).await.body["commands"].clone();
+    assert_eq!(commands.as_array().unwrap().len(), 1);
+    assert_eq!(commands[0]["id"], orders[1]);
+    server.app.tidy(0).await;
+    for (order, result) in orders.iter().zip([json!("failed"), Value::Null]) {
+        let path = format!("/commands/{order}");
+        let status = server.web("GET", &path, &device.cookie, Value::Null).await;
+        assert_eq!(status.body["result"]["result"], result);
+    }
+    // A device that took the order before hears that it is over and goes on with the next one.
+    let path = format!("/commands/{}/result", orders[0]);
+    let begins = server.agent("POST", &path, &device.token, json!({ "result": "done" }));
+    assert_eq!(begins.await.code(), "over");
+}
+
+#[tokio::test]
+async fn the_overview_tells_how_every_job_stands() {
+    let server = Server::start("overview").await;
+    let device = server.device().await;
+    let overview = || async {
+        let answer = server.web("GET", "/overview", &device.cookie, Value::Null);
+        answer.await.body
+    };
+    let empty = overview().await;
+    assert_eq!(
+        (&empty["snapshots"], &empty["latest"]),
+        (&json!(0), &json!([]))
+    );
+    assert!(empty["free_bytes"].as_u64().unwrap() > 0);
+
+    let (one, other) = (server.job(&device).await, server.job(&device).await);
+    let end = |run: Value, state: &'static str, pages: u32| {
+        let (server, token) = (&server, &device.token);
+        async move {
+            if pages == 1 {
+                let folder = json!({
+                    "path": "/home/me", "modified_ns": 1, "kind": { "type": "directory" }
+                });
+                let page = json!({ "page": 0, "entries": [folder] });
+                let path = format!("/runs/{run}/entries");
+                assert_eq!(server.agent("POST", &path, token, page).await.status, 204);
+            }
+            let path = format!("/runs/{run}/finish");
+            let sent = server
+                .agent("POST", &path, token, finish(state, pages))
+                .await;
+            assert_eq!(sent.status, 204);
+        }
+    };
+    let mut runs = Vec::new();
+    for (state, pages) in [("succeeded", 1), ("failed", 0)] {
+        let run = server.begin(&device, one).await.body["run_id"].clone();
+        end(run.clone(), state, pages).await;
+        runs.push(run);
+    }
+    let running = server.begin(&device, other).await.body["run_id"].clone();
+    let full = overview().await;
+    let restorable = |overview: &Value| {
+        let history = overview["history"].as_array().unwrap().iter();
+        history
+            .map(|run| run["restorable"].as_bool().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(restorable(&full), [true, false]);
+    assert_eq!(full["snapshots"], 1);
+    assert_eq!(full["source_bytes"], 5);
+    assert_eq!(full["running"][0]["id"], running);
+    assert_eq!(full["latest"].as_array().unwrap().len(), 1);
+    assert_eq!(full["latest"][0]["id"], runs[1]);
+    let history: Vec<_> = full["history"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|run| run["id"].clone())
+        .collect();
+    assert_eq!(history, runs);
+    let measured = async {
+        while overview().await["stored_bytes"].as_u64() <= Some(0) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), measured)
+        .await
+        .expect("the store is measured again after the backups");
+
+    let path = format!("/snapshots/{}", runs[0]);
+    let delete = server.web("DELETE", &path, &device.cookie, Value::Null);
+    assert_eq!(delete.await.status, 204);
+    let after = overview().await;
+    assert_eq!(after["snapshots"], 0);
+    assert_eq!(restorable(&after), [false, false]);
+
+    // The numbers are the device's. Whatever they are, the page still shows every device.
+    for bytes in [i64::MAX as u64, i64::MAX as u64, u64::MAX] {
+        let of = server.begin(&device, one).await.body["run_id"].clone();
+        let mut body = finish("succeeded", 0);
+        body["stats"]["bytes"] = bytes.into();
+        let path = format!("/runs/{of}/finish");
+        let sent = server.agent("POST", &path, &device.token, body).await;
+        assert_eq!(sent.status, 204);
+    }
+    assert_eq!(overview().await["source_bytes"], u64::MAX);
+}

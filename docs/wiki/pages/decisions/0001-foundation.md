@@ -53,7 +53,9 @@ starts with; change it here when a better reason turns up.
   systemd, launchd). It connects to the server, never the other way round, so no port is opened on
   a device. One invite from the web interface connects it.
 - **The agent keeps the schedule** in the device's own time zone and catches up once after a missed
-  time. Manual runs, folder browsing and restores reach it as commands over a long poll.
+  time. Manual runs, folder browsing and restores reach it as commands over a long poll. An order
+  to list a folder lives only in memory, at most 20 seconds and no longer than the request that
+  asked, and what a device lists is never kept.
 - **TLS without a domain.** The server makes its own certificate at the first start; the invite
   carries its fingerprint and the agent accepts exactly that one. Behind a reverse proxy with a
   public certificate the normal check applies. The agent refuses plain HTTP except to loopback.

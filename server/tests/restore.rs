@@ -286,7 +286,7 @@ async fn an_order_opens_only_what_it_names_and_only_until_it_is_answered() {
     // The result of another kind of command is none to this one.
     for wrong in [
         json!({ "result": "done" }),
-        json!({ "result": "browsed", "entries": [] }),
+        json!({ "result": "browsed", "entries": [], "more": false }),
     ] {
         let answer = server.agent("POST", &path, &device.token, wrong).await;
         assert_eq!((answer.status, answer.code()), (422, "answer"));
@@ -302,6 +302,16 @@ async fn an_order_opens_only_what_it_names_and_only_until_it_is_answered() {
     assert_eq!(setup.chunk(device, &id, "second", 1).await.code(), "over");
     assert_eq!(setup.ask(device, &entries).await.code(), "over");
     delete().await.unwrap();
+    let listed = setup.get("/restores").await.body;
+    let ids: Vec<_> = listed
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| &r["id"])
+        .collect();
+    assert!(ids.contains(&&json!(id)), "found again without its address");
+    assert_eq!(listed[0]["state"], "succeeded");
+    assert_eq!(listed[0]["snapshot_id"], setup.snapshot);
 }
 
 #[tokio::test]
@@ -328,6 +338,8 @@ async fn a_withdrawn_order_ends_at_once_and_damage_is_named() {
     );
     let status = setup.get(&format!("/commands/{order}")).await;
     assert_eq!(status.body["result"]["result"], "failed");
+    let listed = setup.get("/restores").await.body;
+    assert_eq!(listed[0]["state"], "failed");
 }
 
 #[tokio::test]
@@ -427,4 +439,27 @@ async fn the_database_names_no_file_of_an_order_or_its_result() {
         .join("../tests/.tmp/access/secret-orders/data");
     let database = std::fs::read(data.join("hangar-backup.db")).unwrap();
     assert!(!database.windows(6).any(|part| part == b"secret"));
+}
+
+#[tokio::test]
+async fn the_admin_deletes_a_snapshot_unless_it_is_being_restored() {
+    let setup = Setup::new("delete").await;
+    let path = format!("/snapshots/{}", setup.snapshot);
+    let delete = || {
+        setup
+            .server
+            .web("DELETE", &path, &setup.cookie, Value::Null)
+    };
+    let order = setup.order(restore(json!([]), original())).await.body["id"].clone();
+    assert_eq!(delete().await.code(), "restoring");
+    let cancel = format!("/commands/{order}/cancel");
+    let cancelled = setup
+        .server
+        .web("POST", &cancel, &setup.cookie, Value::Null);
+    assert_eq!(cancelled.await.status, 204);
+    assert_eq!(delete().await.status, 204);
+    assert_eq!(delete().await.status, 404);
+    assert_eq!(setup.get(&format!("{path}/entries")).await.status, 404);
+    let run = setup.get(&format!("/runs/{}", setup.snapshot)).await;
+    assert_eq!(run.body["restorable"], false, "the history stays");
 }

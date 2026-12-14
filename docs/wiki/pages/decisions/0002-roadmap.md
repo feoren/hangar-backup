@@ -38,7 +38,9 @@ Thin slices, in this order:
    [[0001-foundation]]. A run that the device's own shutdown ended is not started again by itself:
    the schedule of step 7 does that.
 6. **Web interface:** overview, devices, jobs with folder picker and schedule, history, browsing and
-   restoring snapshots, storage, settings; 12 languages.
+   restoring snapshots, storage, settings; 12 languages. **Done 2026-12-14**, without the schedule
+   and retention: their fields come with step 7, until then the job form says that backups start by
+   hand. Deleting a snapshot says that the space comes back later.
    The sign-in's reviews left for this step: an invite for `localhost` works on no other computer,
    so the interface has to warn; the focus goes to the heading after signing in. For restores: say
    before overwriting what that means, and show failed files before restored ones; one that ends
@@ -60,7 +62,8 @@ Thin slices, in this order:
     that cannot keep the admin out (behind Docker Desktop all clients share one address; a cookie
     for known browsers with a count of its own); a backup of a USB stick (vfat) and of sshfs under
     Linux, whose files may have no lasting numbers, so a run could take them for lost; a file
-    replaced between looking and opening should be looked at once more; security review,
+    replaced between looking and opening should be looked at once more; a half filled job form that
+    survives the end of the session; security review,
     self-hosting guide, measurements (also of the file list an incremental run loads), signed
     packages.
 

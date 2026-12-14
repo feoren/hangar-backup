@@ -51,7 +51,7 @@ A change to the server should also pass `docker build -f server/Dockerfile .`
 - **Wire types:** change `crates/hangar-backup-protocol`, `docs/http-api.md` and `web/src/api.ts`
   together.
 - **Dependencies:** only with a reason: purpose, maintenance, license (MIT, Apache-2.0, BSD), size.
-- **Texts:** every text of the interface goes into `web/src/i18n.ts` in all 12 languages.
+- **Texts:** every text of the interface goes into `web/src/i18n/`, in all 12 languages.
 
 ## License
 

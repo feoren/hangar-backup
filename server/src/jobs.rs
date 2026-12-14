@@ -1,6 +1,6 @@
 //! Jobs and the history of runs.
 
-use hangar_backup_protocol::admin::Run;
+use hangar_backup_protocol::admin::{Overview, PastRun, Run, HISTORY_DAYS};
 use hangar_backup_protocol::agent::{AgentConfig, Command};
 use hangar_backup_protocol::{Job, JobError, JobSettings};
 use sqlx::SqlitePool;
@@ -10,6 +10,18 @@ use crate::names::{from_json, parse, to_json};
 use crate::store::SealError;
 
 const MAX_RUNS: u32 = 200;
+/// Per job, so many runs cannot make the overview slow or push those of other jobs out of it.
+const MAX_HISTORY: u32 = 1000;
+
+/// Every column of [`RunRow`].
+macro_rules! run_columns {
+    () => {
+        "SELECT runs.id, job_id, json_extract(settings, '$.name') AS job_name,
+            runs.device_id, devices.name AS device_name, kind, started_by, state,
+            started_ms, finished_ms, stats, has_snapshot
+     FROM runs JOIN jobs ON jobs.id = job_id JOIN devices ON devices.id = runs.device_id"
+    };
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum JobsError {
@@ -180,15 +192,12 @@ impl Jobs {
     }
 
     pub async fn runs(&self, filter: RunFilter) -> Result<Vec<Run>, JobsError> {
-        let rows: Vec<RunRow> = sqlx::query_as(
-            "SELECT runs.id, job_id, json_extract(settings, '$.name') AS job_name,
-                    runs.device_id, devices.name AS device_name, kind, started_by, state,
-                    started_ms, finished_ms, stats, has_snapshot
-             FROM runs JOIN jobs ON jobs.id = job_id JOIN devices ON devices.id = runs.device_id
-             WHERE (?1 IS NULL OR runs.device_id = ?1) AND (?2 IS NULL OR job_id = ?2)
+        let rows: Vec<RunRow> = sqlx::query_as(concat!(
+            run_columns!(),
+            " WHERE (?1 IS NULL OR runs.device_id = ?1) AND (?2 IS NULL OR job_id = ?2)
                AND (?3 IS NULL OR runs.id < ?3)
              ORDER BY runs.id DESC LIMIT ?4",
-        )
+        ))
         .bind(filter.device)
         .bind(filter.job)
         .bind(filter.before)
@@ -196,6 +205,69 @@ impl Jobs {
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter().map(RunRow::run).collect()
+    }
+
+    /// How the backups stand. What only the disk and the commands know is missing.
+    pub async fn overview(&self, now_ms: i64) -> Result<Overview, JobsError> {
+        let mut tx = self.pool.begin().await?;
+        // TOTAL instead of SUM: the numbers are the devices', and no sum of them may overflow.
+        let (snapshots, source_bytes): (i64, f64) = sqlx::query_as(
+            "SELECT COUNT(*), TOTAL(json_extract(stats, '$.bytes'))
+             FROM runs WHERE has_snapshot = 1",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        let running: Vec<RunRow> = sqlx::query_as(concat!(
+            run_columns!(),
+            " WHERE state = 'running' ORDER BY runs.id"
+        ))
+        .fetch_all(&mut *tx)
+        .await?;
+        let latest: Vec<RunRow> = sqlx::query_as(concat!(
+            run_columns!(),
+            " WHERE runs.id IN (SELECT MAX(id) FROM runs WHERE state <> 'running' GROUP BY job_id)
+              ORDER BY job_id"
+        ))
+        .fetch_all(&mut *tx)
+        .await?;
+        let history: Vec<(i64, i64, String, String, i64, bool)> = sqlx::query_as(
+            "SELECT runs.id, job_id, kind, state, started_ms, has_snapshot
+             FROM jobs JOIN runs ON runs.id IN
+               (SELECT id FROM runs AS own
+                WHERE own.job_id = jobs.id AND own.state <> 'running' AND own.started_ms > ?
+                ORDER BY own.id DESC LIMIT ?)
+             ORDER BY runs.id",
+        )
+        .bind(now_ms - HISTORY_DAYS as i64 * 24 * 60 * 60 * 1000)
+        .bind(MAX_HISTORY)
+        .fetch_all(&mut *tx)
+        .await?;
+        let past = |row: (i64, i64, String, String, i64, bool)| {
+            let (id, job_id, kind, state, started_ms, restorable) = row;
+            Ok(PastRun {
+                id,
+                job_id,
+                kind: parse(&kind)?,
+                state: parse(&state)?,
+                started_at: started_ms / 1000,
+                restorable,
+            })
+        };
+        let runs = |rows: Vec<RunRow>| rows.into_iter().map(RunRow::run).collect::<Result<_, _>>();
+        Ok(Overview {
+            snapshots: snapshots.unsigned_abs(),
+            // Stops at the largest number instead of wrapping around.
+            source_bytes: source_bytes as u64,
+            stored_bytes: None,
+            free_bytes: None,
+            waiting: Vec::new(),
+            running: runs(running)?,
+            latest: runs(latest)?,
+            history: history
+                .into_iter()
+                .map(past)
+                .collect::<Result<_, JobsError>>()?,
+        })
     }
 
     pub async fn run(&self, id: i64) -> Result<Run, JobsError> {

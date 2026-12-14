@@ -32,13 +32,14 @@ hardware and is open source under the MIT license.
 <a id="status"></a>
 
 > [!WARNING]
-> **Hangar Backup has just been started.** It makes full, incremental and differential backups and
-> restores them, but only when you order that through the HTTP API; the web interface only sets the
-> server up and signs you in. Do not rely on it for your data.
+> **Hangar Backup has just been started.** You can connect computers, back them up and restore
+> files in the web interface, but every backup is started by hand, and the agent is a command you
+> build yourself and keep running. Do not rely on it for your data.
 
 ## Planned features
 
-Most of this does not work yet. It is the goal for version 0.1.0; the
+Schedules, retention and the background service do not work yet. This is the goal for version
+0.1.0; the
 [order of work](docs/wiki/pages/decisions/0002-roadmap.md) is in the wiki.
 
 ### Backing up
@@ -129,7 +130,7 @@ docker compose up -d
 - **The server can read the backups.** It holds the key, so that the admin can browse and restore
   files in the web interface. Whoever takes over the running server can read them too. If only your
   devices may read your files, look at [Hangar Drive](https://github.com/feoren/hangar-drive).
-- **Losing the key means losing the backups.** The web interface will ask you to save it.
+- **Losing the key means losing the backups.** The web interface reminds you until you have saved it.
 - **A computer reaches only its own backups** and cannot delete any.
 
 Please report security issues privately as described in [SECURITY.md](SECURITY.md).
@@ -137,8 +138,8 @@ Please report security issues privately as described in [SECURITY.md](SECURITY.m
 ## FAQ
 
 **Can I use it already?**
-Not for data you care about. Backing up and restoring work, but only through the HTTP API and
-without a schedule. Please use another backup program until the first release.
+Not for data you care about. Backing up and restoring work, but without a schedule and without an
+installer for the agent. Please use another backup program until the first release.
 
 **What is the difference to Hangar Drive?**
 Hangar Drive keeps folders the same on all your computers, end-to-end encrypted. Hangar Backup will
@@ -157,8 +158,9 @@ cargo run -p hangar-backup-server     # https://localhost:8080
 cargo run -p hangar-backup-agent -- --version
 ```
 
-The agent connects with an invite (`POST /api/v1/enrollments`, see [HTTP API](docs/http-api.md)) and
-then waits for orders:
+The agent connects with an invite, which **Add computer** in the web interface shows, and then waits
+for orders. Open the web interface with the server's network address for that: an invite made on
+`localhost` works on no other computer.
 
 ```sh
 hangar-backup-agent connect "https://your-server:8480/invite#..."

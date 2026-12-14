@@ -1,63 +1,556 @@
-// The server's routes (docs/http-api.md). Answers come in as `unknown` and are checked here.
+// The server's routes and types (docs/http-api.md, crates/hangar-backup-protocol/src/admin.rs).
+// Names are the server's. Times are seconds since 1970.
 
-const SESSION_STATES = ["setup", "signed_out", "signed_in"] as const;
-export type SessionState = (typeof SESSION_STATES)[number];
-
-export interface SessionInfo {
-  state: SessionState;
-  serverVersion: string;
-}
-
-export function parseSession(value: unknown): SessionInfo | null {
-  if (typeof value !== "object" || value === null) return null;
-  if (!("state" in value) || !("server_version" in value)) return null;
-  const { server_version: serverVersion } = value;
-  const state = SESSION_STATES.find((known) => known === value.state);
-  return state && typeof serverVersion === "string" ? { state, serverVersion } : null;
-}
-
-/** The session, or `null` when the server does not answer properly. */
-export async function fetchSession(): Promise<SessionInfo | null> {
-  try {
-    const response = await fetch("/api/v1/session");
-    return response.ok ? parseSession(await response.json()) : null;
-  } catch {
-    return null;
-  }
-}
+import { field, flag, list, number, oneOf, optional, text, type Check, WrongAnswer } from "./check";
 
 /** The error codes this interface has a text for; every other one is `other`. */
-const ERROR_CODES = [
+export const ERROR_CODES = [
   "wrong_code",
   "wrong_password",
   "too_many_attempts",
   "already_set_up",
+  "signed_out",
+  "address",
+  "not_found",
+  "job",
+  "paths",
+  "target",
+  "platform",
+  "already_running",
+  "not_running",
+  "restoring",
+  "too_many_restores",
+  "over",
+  "not_listed",
+  "silent",
+  "damaged",
 ] as const;
-export type ErrorCode = (typeof ERROR_CODES)[number] | "other";
+export type ErrorCode = (typeof ERROR_CODES)[number] | "unreachable" | "other";
+
+export type Answer<T> = { ok: true; value: T } | { ok: false; error: ErrorCode };
 
 export function parseErrorCode(value: unknown): ErrorCode {
   if (typeof value !== "object" || value === null || !("code" in value)) return "other";
   return ERROR_CODES.find((known) => known === value.code) ?? "other";
 }
 
-/** Sends a request that changes something; `null` means it worked. */
-async function post(path: string, body: object): Promise<ErrorCode | null> {
+let signedOut: () => void = () => undefined;
+
+/** What happens when an answer says that the session is over. */
+export function onSignedOut(then: () => void) {
+  signedOut = then;
+}
+
+async function ask<T>(path: string, init: RequestInit, check: Check<T>): Promise<Answer<T>> {
+  let response: Response;
   try {
-    const response = await fetch(`/api/v1${path}`, {
-      method: "POST",
-      // The server refuses requests without it: another website cannot send it.
-      headers: { "content-type": "application/json", "x-hangar-backup": "1" },
-      body: JSON.stringify(body),
-    });
-    return response.ok ? null : parseErrorCode(await response.json());
+    response = await fetch(`/api/v1${path}`, init);
   } catch {
-    return "other";
+    return { ok: false, error: "unreachable" };
+  }
+  try {
+    if (response.ok) {
+      const body: unknown = response.status === 204 ? null : await response.json();
+      return { ok: true, value: check(body) };
+    }
+    const error = parseErrorCode(await response.json());
+    if (error === "signed_out") signedOut();
+    return { ok: false, error };
+  } catch (error) {
+    if (error instanceof WrongAnswer) console.error(path, error.message);
+    return { ok: false, error: "other" };
   }
 }
 
+const nothing: Check<null> = () => null;
+
+const get = <T>(path: string, check: Check<T>) => ask(path, {}, check);
+
+/** A request that changes something. */
+function send<T>(
+  method: "POST" | "PUT" | "PATCH" | "DELETE",
+  path: string,
+  body: object,
+  check: Check<T>,
+) {
+  return ask(
+    path,
+    {
+      method,
+      // The server refuses requests without it: another website cannot send it.
+      headers: { "content-type": "application/json", "x-hangar-backup": "1" },
+      body: JSON.stringify(body),
+    },
+    check,
+  );
+}
+
+const query = (values: Record<string, string | number | null>) => {
+  const search = new URLSearchParams();
+  for (const [name, value] of Object.entries(values)) {
+    if (value !== null) search.set(name, String(value));
+  }
+  const encoded = search.toString();
+  return encoded && `?${encoded}`;
+};
+
+// Session
+
+const SESSION_STATES = ["setup", "signed_out", "signed_in"] as const;
+
+export interface SessionInfo {
+  state: (typeof SESSION_STATES)[number];
+  serverVersion: string;
+  recoveryKeySaved: boolean;
+}
+
+const session: Check<SessionInfo> = (value) => ({
+  state: field(value, "state", oneOf(SESSION_STATES)),
+  serverVersion: field(value, "server_version", text),
+  recoveryKeySaved: field(value, "recovery_key_saved", flag),
+});
+
+export const fetchSession = () => get("/session", session);
+
 export const setUp = (setupCode: string, password: string) =>
-  post("/setup", { setup_code: setupCode, password });
+  send("POST", "/setup", { setup_code: setupCode, password }, nothing);
 
-export const logIn = (password: string) => post("/login", { password });
+export const logIn = (password: string) => send("POST", "/login", { password }, nothing);
 
-export const logOut = () => post("/logout", {});
+export const logOut = () => send("POST", "/logout", {}, nothing);
+
+export const changePassword = (old: string, password: string) =>
+  send("POST", "/password", { old, new: password }, nothing);
+
+export const fetchRecoveryKey = (password: string) =>
+  send("POST", "/recovery-key", { password }, (value) => field(value, "key", text));
+
+export const setRecoveryKeySaved = () => send("POST", "/recovery-key/saved", {}, nothing);
+
+// Devices
+
+const PLATFORMS = ["windows", "linux", "macos"] as const;
+export type Platform = (typeof PLATFORMS)[number];
+
+export interface Device {
+  id: number;
+  name: string;
+  platform: Platform;
+  osVersion: string;
+  agentVersion: string;
+  enrolledAt: number;
+  lastSeenAt: number | null;
+  online: boolean;
+}
+
+const device: Check<Device> = (value) => ({
+  id: field(value, "id", number),
+  name: field(value, "name", text),
+  platform: field(value, "platform", oneOf(PLATFORMS)),
+  osVersion: field(value, "os_version", text),
+  agentVersion: field(value, "agent_version", text),
+  enrolledAt: field(value, "enrolled_at", number),
+  lastSeenAt: field(value, "last_seen_at", optional(number)),
+  online: field(value, "online", flag),
+});
+
+export const fetchDevices = () => get("/devices", list(device));
+
+export const renameDevice = (id: number, name: string) =>
+  send("PATCH", `/devices/${String(id)}`, { name }, nothing);
+
+export const removeDevice = (id: number) => send("DELETE", `/devices/${String(id)}`, {}, nothing);
+
+export interface Enrollment {
+  invite: string;
+  expiresAt: number;
+}
+
+export const invite = () =>
+  send("POST", "/enrollments", {}, (value): Enrollment => ({
+    invite: field(value, "invite", text),
+    expiresAt: field(value, "expires_at", number),
+  }));
+
+export interface BrowseEntry {
+  path: string;
+  name: string;
+  isFolder: boolean;
+  size: number | null;
+}
+
+export interface Listing {
+  entries: BrowseEntry[];
+  more: boolean;
+}
+
+const listing: Check<Listing> = (value) => ({
+  entries: field(
+    value,
+    "entries",
+    list((entry) => ({
+      path: field(entry, "path", text),
+      name: field(entry, "name", text),
+      isFolder: field(entry, "is_folder", flag),
+      size: field(entry, "size", optional(number)),
+    })),
+  ),
+  more: field(value, "more", flag),
+});
+
+/** Without a path the drives or `/`. */
+export const browse = (id: number, path: string | null) =>
+  send("POST", `/devices/${String(id)}/browse`, { path }, listing);
+
+// Jobs
+
+export const KINDS = ["full", "incremental", "differential"] as const;
+export type Kind = (typeof KINDS)[number];
+
+export interface JobSettings {
+  name: string;
+  paths: string[];
+  excludes: string[];
+  /** Nothing uses these yet; they are sent back as they came. */
+  later: { enabled: unknown; schedules: unknown; retention: unknown };
+}
+
+export interface Job extends JobSettings {
+  id: number;
+  deviceId: number;
+}
+
+export const NEW_JOB: JobSettings = {
+  name: "",
+  paths: [],
+  excludes: [],
+  later: {
+    enabled: true,
+    schedules: [],
+    retention: { keep_last: null, keep_days: null },
+  },
+};
+
+const same: Check<unknown> = (value) => value;
+
+const job: Check<Job> = (value) => ({
+  id: field(value, "id", number),
+  deviceId: field(value, "device_id", number),
+  name: field(value, "name", text),
+  paths: field(value, "paths", list(text)),
+  excludes: field(value, "excludes", list(text)),
+  later: {
+    enabled: field(value, "enabled", same),
+    schedules: field(value, "schedules", same),
+    retention: field(value, "retention", same),
+  },
+});
+
+const jobBody = ({ name, paths, excludes, later }: JobSettings) => ({
+  name,
+  paths,
+  excludes,
+  ...later,
+});
+
+export const fetchJobs = () => get("/jobs", list(job));
+
+export const createJob = (deviceId: number, settings: JobSettings) =>
+  send("POST", `/devices/${String(deviceId)}/jobs`, jobBody(settings), job);
+
+export const changeJob = (id: number, settings: JobSettings) =>
+  send("PUT", `/jobs/${String(id)}`, jobBody(settings), nothing);
+
+export const removeJob = (id: number) => send("DELETE", `/jobs/${String(id)}`, {}, nothing);
+
+// Runs
+
+const RUN_STATES = ["running", "succeeded", "warnings", "failed", "cancelled"] as const;
+export type RunState = (typeof RUN_STATES)[number];
+
+export interface RunStats {
+  files: number;
+  folders: number;
+  bytes: number;
+  filesRead: number;
+  bytesRead: number;
+  bytesUploaded: number;
+  filesSkipped: number;
+}
+
+export interface Run {
+  id: number;
+  jobId: number;
+  jobName: string;
+  deviceId: number;
+  deviceName: string;
+  kind: Kind;
+  state: RunState;
+  startedAt: number;
+  finishedAt: number | null;
+  stats: RunStats;
+  currentPath: string | null;
+  message: string | null;
+  restorable: boolean;
+}
+
+const stats: Check<RunStats> = (value) => ({
+  files: field(value, "files", number),
+  folders: field(value, "folders", number),
+  bytes: field(value, "bytes", number),
+  filesRead: field(value, "files_read", number),
+  bytesRead: field(value, "bytes_read", number),
+  bytesUploaded: field(value, "bytes_uploaded", number),
+  filesSkipped: field(value, "files_skipped", number),
+});
+
+const run: Check<Run> = (value) => ({
+  id: field(value, "id", number),
+  jobId: field(value, "job_id", number),
+  jobName: field(value, "job_name", text),
+  deviceId: field(value, "device_id", number),
+  deviceName: field(value, "device_name", text),
+  kind: field(value, "kind", oneOf(KINDS)),
+  state: field(value, "state", oneOf(RUN_STATES)),
+  startedAt: field(value, "started_at", number),
+  finishedAt: field(value, "finished_at", optional(number)),
+  stats: field(value, "stats", stats),
+  currentPath: field(value, "current_path", optional(text)),
+  message: field(value, "message", optional(text)),
+  restorable: field(value, "restorable", flag),
+});
+
+export interface Warning {
+  path: string;
+  message: string;
+}
+
+const warning: Check<Warning> = (value) => ({
+  path: field(value, "path", text),
+  message: field(value, "message", text),
+});
+
+export interface RunDetails extends Run {
+  warnings: Warning[];
+}
+
+export const RUNS_PER_PAGE = 50;
+
+export const fetchRuns = (filter: { job: number | null; before: number | null }) =>
+  get(
+    `/runs${query({ job_id: filter.job, before: filter.before, limit: RUNS_PER_PAGE })}`,
+    list(run),
+  );
+
+export const fetchRun = (id: number) =>
+  get(`/runs/${String(id)}`, (value): RunDetails => ({
+    ...run(value),
+    warnings: field(value, "warnings", list(warning)),
+  }));
+
+export const cancelRun = (id: number) => send("POST", `/runs/${String(id)}/cancel`, {}, nothing);
+
+export interface PastRun {
+  id: number;
+  jobId: number;
+  kind: Kind;
+  state: RunState;
+  startedAt: number;
+  restorable: boolean;
+}
+
+/** A backup that is ordered and has not begun. */
+export interface WaitingRun {
+  commandId: number;
+  jobId: number;
+  /** The device has the order and is busy with something else. */
+  taken: boolean;
+}
+
+export interface Overview {
+  snapshots: number;
+  sourceBytes: number;
+  storedBytes: number | null;
+  freeBytes: number | null;
+  waiting: WaitingRun[];
+  running: Run[];
+  latest: Run[];
+  history: PastRun[];
+}
+
+const overview: Check<Overview> = (value) => ({
+  snapshots: field(value, "snapshots", number),
+  sourceBytes: field(value, "source_bytes", number),
+  storedBytes: field(value, "stored_bytes", optional(number)),
+  freeBytes: field(value, "free_bytes", optional(number)),
+  waiting: field(
+    value,
+    "waiting",
+    list((waiting) => ({
+      commandId: field(waiting, "command_id", number),
+      jobId: field(waiting, "job_id", number),
+      taken: field(waiting, "taken", flag),
+    })),
+  ),
+  running: field(value, "running", list(run)),
+  latest: field(value, "latest", list(run)),
+  history: field(
+    value,
+    "history",
+    list((past) => ({
+      id: field(past, "id", number),
+      jobId: field(past, "job_id", number),
+      kind: field(past, "kind", oneOf(KINDS)),
+      state: field(past, "state", oneOf(RUN_STATES)),
+      startedAt: field(past, "started_at", number),
+      restorable: field(past, "restorable", flag),
+    })),
+  ),
+});
+
+export const fetchOverview = () => get("/overview", overview);
+
+// Commands
+
+/** One of the last restores, for finding it again. */
+export interface Restore {
+  id: number;
+  jobName: string;
+  snapshotAt: number;
+  deviceName: string;
+  orderedAt: number;
+  state: RunState;
+  /** Files that were there already and stayed as they were. */
+  kept: number;
+}
+
+const restoreEntry: Check<Restore> = (value) => ({
+  id: field(value, "id", number),
+  jobName: field(value, "job_name", text),
+  snapshotAt: field(value, "snapshot_at", number),
+  deviceName: field(value, "device_name", text),
+  orderedAt: field(value, "ordered_at", number),
+  state: field(value, "state", oneOf(RUN_STATES)),
+  kept: field(value, "kept", number),
+});
+
+export const fetchRestores = () => get("/restores", list(restoreEntry));
+
+export type CommandResult =
+  | { result: "done" }
+  | {
+      result: "restored";
+      files: number;
+      bytes: number;
+      kept: number;
+      failed: number;
+      warnings: Warning[];
+    }
+  | { result: "failed"; message: string; warnings: Warning[] };
+
+export interface CommandStatus {
+  id: number;
+  /** `null` while the device has not answered. */
+  result: CommandResult | null;
+}
+
+const commandResult: Check<CommandResult> = (value) => {
+  const result = field(value, "result", oneOf(["done", "restored", "failed"] as const));
+  switch (result) {
+    case "done":
+      return { result };
+    case "restored":
+      return {
+        result,
+        files: field(value, "files", number),
+        bytes: field(value, "bytes", number),
+        kept: field(value, "kept", number),
+        failed: field(value, "failed", number),
+        warnings: field(value, "warnings", list(warning)),
+      };
+    case "failed":
+      return {
+        result,
+        message: field(value, "message", text),
+        warnings: field(value, "warnings", optional(list(warning))) ?? [],
+      };
+  }
+};
+
+const commandStatus: Check<CommandStatus> = (value) => ({
+  id: field(value, "id", number),
+  result: field(value, "result", optional(commandResult)),
+});
+
+export const runJob = (id: number, kind: Kind) =>
+  send("POST", `/jobs/${String(id)}/run`, { kind }, commandStatus);
+
+export const fetchCommand = (id: number) => get(`/commands/${String(id)}`, commandStatus);
+
+export const cancelCommand = (id: number) =>
+  send("POST", `/commands/${String(id)}/cancel`, {}, nothing);
+
+// Snapshots
+
+const ENTRY_TYPES = ["file", "directory", "symlink"] as const;
+
+export interface SnapshotEntry {
+  path: string;
+  name: string;
+  type: (typeof ENTRY_TYPES)[number];
+  size: number | null;
+  /** Milliseconds, as `Date` wants them. */
+  modifiedMs: number;
+}
+
+export interface SnapshotFolder {
+  entries: SnapshotEntry[];
+  next: string | null;
+}
+
+const snapshotFolder: Check<SnapshotFolder> = (value) => ({
+  entries: field(
+    value,
+    "entries",
+    list((entry) => ({
+      path: field(entry, "path", text),
+      name: field(entry, "name", text),
+      type: field(entry, "type", oneOf(ENTRY_TYPES)),
+      size: field(entry, "size", optional(number)),
+      modifiedMs: field(entry, "modified_ns", number) / 1e6,
+    })),
+  ),
+  next: field(value, "next", optional(text)),
+});
+
+export const fetchFolder = (snapshot: number, path: string | null, after: string | null) =>
+  get(`/snapshots/${String(snapshot)}/entries${query({ path, after })}`, snapshotFolder);
+
+export const fileAddress = (snapshot: number, path: string) =>
+  `/api/v1/snapshots/${String(snapshot)}/file${query({ path })}`;
+
+export const removeSnapshot = (id: number) =>
+  send("DELETE", `/snapshots/${String(id)}`, {}, nothing);
+
+export interface RestoreRequest {
+  deviceId: number;
+  /** Empty means everything. */
+  paths: string[];
+  /** `null` is the original place. */
+  folder: string | null;
+  overwrite: boolean;
+}
+
+export const restore = (snapshot: number, request: RestoreRequest) =>
+  send(
+    "POST",
+    `/snapshots/${String(snapshot)}/restore`,
+    {
+      device_id: request.deviceId,
+      paths: request.paths,
+      target:
+        request.folder === null ? { type: "original" } : { type: "folder", path: request.folder },
+      existing: request.overwrite ? "overwrite" : "keep",
+    },
+    commandStatus,
+  );

@@ -24,7 +24,7 @@ needs no token. Another version gets 426, an unknown token 401. A device reaches
 | --- | --- |
 | ✓ `POST /enroll` | `EnrollRequest`, `EnrollResponse`; 403 when the invite is wrong, used or older than an hour |
 | ✓ `GET /poll?revision=&agent_version=&working=` | `PollResponse`, held open for up to 25 s; a new poll ends the device's earlier one. `working` lists the commands the agent is busy with, separated by commas: they are not handed out again and stay open |
-| ✓ `POST /commands/{id}/result` | `CommandResult`; the first one counts, 422 `answer` when it is not one to this command |
+| ✓ `POST /commands/{id}/result` | `CommandResult`; the first one counts, 422 `answer` when it is not one to this command. `done` to a backup says that it begins now: 409 `over` when the order was withdrawn, and the backup must not begin |
 | ✓ `GET /commands/{id}/entries?page=` | `EntryPageResponse`: what an open restore needs of the file list, from this page on; 410 when the page is damaged |
 | ✓ `GET /commands/{id}/chunks/{chunk}?page=` | plain chunk bytes, only of a file the restore needs on this page; 410 when they are damaged or gone |
 | ✓ `POST /runs` | `StartRun`, `StartedRun` with what the run builds upon: the last snapshot of the job, for a differential one the last full one; without any it is a full run. A run of the job that is still running has died with an earlier agent and fails. 409 `cancelled` when `after` names a run the admin wanted to end |
@@ -63,17 +63,18 @@ after its last use and 30 days after signing in.
 | ✓ `POST /setup`, `POST /login`, `POST /logout` | `SetupRequest`, `PasswordRequest`, none |
 | ✓ `POST /password` | `PasswordChange`; ends other sessions and open invites |
 | ✓ `POST /recovery-key`, `POST /recovery-key/saved` | `PasswordRequest`, `RecoveryKey`; none |
-| `GET /overview` | `Overview` |
+| ✓ `GET /overview` | `Overview`; what the store takes on the disk is measured in the background |
 | ✓ `GET /devices`, `PATCH /devices/{id}`, `DELETE /devices/{id}` | `Device`; `DeviceName`; with its backups, 409 `restoring` while another device restores one |
 | ✓ `POST /enrollments` | `Enrollment`, valid for one hour; 409 without an https:// address |
-| `GET /devices/{id}/browse?path=` | `BrowseResponse`; 504 when the device does not answer |
+| ✓ `POST /devices/{id}/browse` | `BrowseRequest`, `BrowseResponse`: at most 5000 entries, folders first, without `path` the drives or `/`; no `GET`, because the device does something; 409 `not_listed` when the device cannot list it, 504 `silent` when it does not answer within 20 seconds |
 | ✓ `GET /jobs`, `POST /devices/{id}/jobs` | `Job`, `JobSettings` |
 | ✓ `PUT /jobs/{id}`, `DELETE /jobs/{id}` | `JobSettings`; with its backups, 409 `restoring` while one is being restored |
-| ✓ `POST /jobs/{id}/run` | `RunJobRequest`, `CommandStatus`; 409 while the job runs; withdrawn after a day without the device |
+| ✓ `POST /jobs/{id}/run` | `RunJobRequest`, `CommandStatus`; 409 while the job runs; open until the backup begins, withdrawn after a day without the device |
 | ✓ `GET /runs?device_id=&job_id=&before=&limit=` | `Run`, newest first |
 | ✓ `GET /runs/{id}`, `POST /runs/{id}/cancel` | `RunDetails`; the device hears of it with its next progress |
 | ✓ `GET /snapshots/{id}/entries?path=&after=` | `SnapshotFolder`, what lies directly in one folder; without `path` what the snapshot starts with; `next` is the `after` of the next question |
 | ✓ `GET /snapshots/{id}/file?path=` | the file as a download; 410 when its backup is damaged. Damage found further on cuts the download off, so it is shorter than its `Content-Length` |
 | ✓ `POST /snapshots/{id}/restore` | `RestoreRequest`, `CommandStatus`; 422 `paths` for more than 1000 or invalid ones, 422 `target` for a folder that is no path of the device; 409 `platform` for the original place on another platform, 409 `too_many_restores` with 50 open ones for the device |
-| `DELETE /snapshots/{id}` | 409 while it is being restored |
+| ✓ `DELETE /snapshots/{id}` | 409 `restoring` while it is being restored; the run stays in the history, the space comes back with the sweep of a later version |
+| ✓ `GET /restores` | `Restore`, the newest 20 that are open or were answered in the last 7 days, newest first |
 | ✓ `GET /commands/{id}`, `POST /commands/{id}/cancel` | `CommandStatus`, kept for 7 days after the answer; withdraws the command, the device hears of it with its next request |

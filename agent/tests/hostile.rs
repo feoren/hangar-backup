@@ -203,7 +203,7 @@ async fn a_list_out_of_order_ends_the_restore() {
             let pages = list.chunks(size).map(<[Entry]>::to_vec).collect();
             let name = format!("hostile-{test}-{size}");
             let setup = setup(&name, &["/h", "//h/share"], pages).await;
-            let CommandResult::Failed { message } = setup.result().await else {
+            let CommandResult::Failed { message, .. } = setup.result().await else {
                 panic!("{test} was restored");
             };
             assert!(message.contains("not in order"), "{test}: {message}");
@@ -254,6 +254,22 @@ async fn content_that_was_not_backed_up_is_never_written() {
     assert!(setup.target("h/good").exists());
     let left = fs::read_dir(setup.target("h")).unwrap().count();
     assert_eq!(left, 1, "nothing half written stays");
+    setup.agent.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_that_ends_early_names_what_had_failed_until_then() {
+    let pages = vec![vec![folder("/h"), file("/h/lost")], vec![file("/a")]];
+    let setup = setup_with("hostile-early", &[], pages, |state| {
+        state.chunks.remove(&ChunkId::of(b"/h/lost"));
+    })
+    .await;
+    let CommandResult::Failed { message, warnings } = setup.result().await else {
+        panic!("it was restored");
+    };
+    assert!(message.contains("Ended early"), "{message}");
+    assert_eq!(warnings.len(), 1);
+    assert_eq!(warnings[0].path, "/h/lost");
     setup.agent.stop().await.unwrap();
 }
 

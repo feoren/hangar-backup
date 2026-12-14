@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Instant;
 
 use hangar_backup_protocol::agent::{Action, Command, CommandResult, RestoreOrder};
@@ -14,7 +14,7 @@ use crate::access::{Access, AccessError};
 use crate::api::{Api, ApiError};
 use crate::backup::{self, Order, RunError};
 use crate::control::Control;
-use crate::{log, restore, Settings};
+use crate::{browse, log, restore, Settings};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
@@ -47,14 +47,17 @@ fn lock_folder(dir: &std::path::Path) -> Result<std::fs::File, ServiceError> {
 #[derive(Default)]
 struct State {
     jobs: Vec<Job>,
-    queue: VecDeque<Order>,
+    /// Each with the command that waits for it to begin.
+    queue: VecDeque<(Option<i64>, Order)>,
     /// Before any backup: somebody waits for their files.
     restores: VecDeque<(i64, RestoreOrder)>,
-    /// The restores that wait or run. The server is told, so it does not hand them out again.
+    /// The backups that wait, the restores that wait or run, and the folders being listed. The
+    /// server is told, so it does not hand them out again.
     working: Vec<i64>,
     /// Results that could not be delivered. Their commands come again.
     undelivered: HashMap<i64, CommandResult>,
-    /// The last commands taken: one whose answer got lost comes again and must not count twice.
+    /// The last orders to back up: one handed out before the server heard that it has begun must not
+    /// count twice.
     taken: VecDeque<i64>,
 }
 
@@ -64,7 +67,7 @@ const MAX_TAKEN: usize = 1000;
 const MAX_RUNS: u32 = 5;
 
 enum Task {
-    Backup(Job, Order),
+    Backup(Option<i64>, Job, Order),
     Restore(i64, RestoreOrder),
 }
 
@@ -80,34 +83,43 @@ impl Shared {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Takes a job into the queue unless the same order waits there already. One that runs is taken
-    /// all the same: the server only orders it when the run is over there, whatever this side
-    /// thinks.
-    fn enqueue(&self, command: i64, job_id: i64, kind: BackupKind) -> CommandResult {
+    /// Takes a job into the queue. The command stays open until the backup begins, so the admin sees
+    /// that it waits and can withdraw it. A job that runs is taken all the same: the server only
+    /// orders it when the run is over there, whatever this side thinks.
+    fn enqueue(&self, command: i64, job_id: i64, kind: BackupKind) -> Option<CommandResult> {
         let mut state = self.state();
-        if !state.jobs.iter().any(|job| job.id == job_id) {
-            return CommandResult::Failed {
-                message: "Unknown job.".into(),
-            };
-        }
         if state.taken.contains(&command) {
-            return CommandResult::Done;
+            // One that waits is answered when it begins.
+            let begun = !state.working.contains(&command);
+            return begun.then_some(CommandResult::Done);
+        }
+        if !state.jobs.iter().any(|job| job.id == job_id) {
+            return Some(CommandResult::Failed {
+                message: "Unknown job.".into(),
+                warnings: Vec::new(),
+            });
         }
         state.taken.push_back(command);
         if state.taken.len() > MAX_TAKEN {
             state.taken.pop_front();
         }
-        let waits = |order: &Order| order.job_id == job_id && order.kind == kind;
-        if !state.queue.iter().any(waits) {
-            state.queue.push_back(Order {
-                job_id,
-                kind,
-                after: None,
-                broken: 0,
-            });
-            self.wake.notify_one();
+        // One that broke off and is about to go on.
+        let waits = |(command, order): &(Option<i64>, Order)| {
+            command.is_none() && order.job_id == job_id && order.kind == kind
+        };
+        if state.queue.iter().any(waits) {
+            return Some(CommandResult::Done);
         }
-        CommandResult::Done
+        state.working.push(command);
+        let order = Order {
+            job_id,
+            kind,
+            after: None,
+            broken: 0,
+        };
+        state.queue.push_back((Some(command), order));
+        self.wake.notify_one();
+        None
     }
 
     /// The result when there already is one that got lost on the way.
@@ -125,16 +137,28 @@ impl Shared {
         None
     }
 
+    /// Until the server has answered a poll; `false` when the agent stops first.
+    async fn wait_for_server(&self, shutdown: &watch::Receiver<bool>) -> bool {
+        let (mut answered, mut stopped) = (self.answered.subscribe(), shutdown.clone());
+        tokio::select! {
+            _ = answered.changed() => true,
+            _ = stopped.wait_for(|stop| *stop) => false,
+        }
+    }
+
     fn next(&self) -> Option<Task> {
         let mut state = self.state();
         if let Some((command, order)) = state.restores.pop_front() {
             return Some(Task::Restore(command, order));
         }
-        while let Some(order) = state.queue.pop_front() {
+        while let Some((command, order)) = state.queue.pop_front() {
             let job = state.jobs.iter().find(|job| job.id == order.job_id);
             if let Some(job) = job.cloned() {
-                return Some(Task::Backup(job, order));
+                return Some(Task::Backup(command, job, order));
             }
+            // Comes again and is answered then.
+            state.working.retain(|id| Some(*id) != command);
+            state.taken.retain(|id| Some(*id) != command);
         }
         None
     }
@@ -156,13 +180,13 @@ pub async fn run(
         timing,
     )?;
     let (stop_sender, shutdown) = watch::channel(false);
-    let stop_sender = std::sync::Arc::new(stop_sender);
+    let stop_sender = Arc::new(stop_sender);
     let forward = stop_sender.clone();
     let watcher = tokio::spawn(async move {
         stop.await;
         forward.send_replace(true);
     });
-    let shared = std::sync::Arc::new(Shared {
+    let shared = Arc::new(Shared {
         state: Mutex::new(State::default()),
         wake: Notify::new(),
         answered: watch::channel(()).0,
@@ -189,7 +213,7 @@ pub async fn run(
 
 async fn poll_loop(
     api: &Api,
-    shared: &Shared,
+    shared: &Arc<Shared>,
     shutdown: &watch::Receiver<bool>,
     fatal: &mut mpsc::UnboundedReceiver<ApiError>,
     fatal_sender: &mpsc::UnboundedSender<ApiError>,
@@ -247,23 +271,51 @@ async fn poll_loop(
 
 async fn answer(
     api: &Api,
-    shared: &Shared,
+    shared: &Arc<Shared>,
     shutdown: &watch::Receiver<bool>,
     fatal: &mpsc::UnboundedSender<ApiError>,
     command: Command,
 ) {
     let result = match command.action {
-        Action::RunJob { job_id, kind } => Some(shared.enqueue(command.id, job_id, kind)),
+        Action::RunJob { job_id, kind } => shared.enqueue(command.id, job_id, kind),
         Action::Restore(order) => shared.enqueue_restore(command.id, order),
-        Action::Browse { .. } => Some(CommandResult::Failed {
-            message: "Not supported yet.".into(),
-        }),
+        Action::Browse { path } => {
+            // On its own: a slow drive must not keep the agent from asking the server.
+            let mut state = shared.state();
+            if !state.working.contains(&command.id) {
+                state.working.push(command.id);
+                tokio::spawn(browse(
+                    api.clone(),
+                    shared.clone(),
+                    shutdown.clone(),
+                    fatal.clone(),
+                    command.id,
+                    path,
+                ));
+            }
+            None
+        }
     };
     if let Some(result) = result {
         if deliver(api, shutdown, fatal, command.id, &result).await {
             shared.state().undelivered.remove(&command.id);
         }
     }
+}
+
+async fn browse(
+    api: Api,
+    shared: Arc<Shared>,
+    shutdown: watch::Receiver<bool>,
+    fatal: mpsc::UnboundedSender<ApiError>,
+    command: i64,
+    path: Option<String>,
+) {
+    let listed = tokio::task::spawn_blocking(move || browse::list(path.as_deref())).await;
+    if let Ok(result) = listed {
+        deliver(&api, &shutdown, &fatal, command, &result).await;
+    }
+    shared.state().working.retain(|id| *id != command);
 }
 
 /// `false` when the server did not get the result.
@@ -326,9 +378,50 @@ async fn run_restore(
     shared.state().working.retain(|id| *id != command);
 }
 
+enum Begin {
+    Now,
+    /// The admin withdrew the order.
+    Never,
+    /// The server does not answer.
+    Later,
+}
+
+/// Tells the server that an ordered backup begins.
+async fn begin(
+    api: &Api,
+    shared: &Shared,
+    shutdown: &watch::Receiver<bool>,
+    fatal: &mpsc::UnboundedSender<ApiError>,
+    command: i64,
+) -> Begin {
+    let control = Control::new(shutdown.clone());
+    let told = api
+        .command_result(command, &CommandResult::Done, &control)
+        .await;
+    let begin = match told {
+        Ok(()) => Begin::Now,
+        Err(error) if matches!(error.status(), Some(404 | 409)) => {
+            log(format!("the order {command} was withdrawn"));
+            Begin::Never
+        }
+        Err(ApiError::Removed) => {
+            let _ = fatal.send(ApiError::Removed);
+            Begin::Never
+        }
+        Err(error) => {
+            log(format!(
+                "the backup of order {command} has to wait: {error}"
+            ));
+            return Begin::Later;
+        }
+    };
+    shared.state().working.retain(|id| *id != command);
+    begin
+}
+
 async fn runner(
     api: Api,
-    shared: std::sync::Arc<Shared>,
+    shared: Arc<Shared>,
     shutdown: watch::Receiver<bool>,
     fatal: mpsc::UnboundedSender<ApiError>,
 ) {
@@ -345,7 +438,20 @@ async fn runner(
             continue;
         };
         let (job, order) = match task {
-            Task::Backup(job, order) => (job, order),
+            Task::Backup(None, job, order) => (job, order),
+            Task::Backup(Some(command), job, order) => {
+                match begin(&api, &shared, &shutdown, &fatal, command).await {
+                    Begin::Now => (job, order),
+                    Begin::Never => continue,
+                    Begin::Later => {
+                        if !shared.wait_for_server(&shutdown).await {
+                            return;
+                        }
+                        shared.state().queue.push_front((Some(command), order));
+                        continue;
+                    }
+                }
+            }
             Task::Restore(command, order) => {
                 run_restore(&api, &shared, &shutdown, &fatal, command, order).await;
                 continue;
@@ -371,16 +477,15 @@ async fn runner(
                     "run of job {} broke off and starts again once the server answers: {error}",
                     job.id
                 ));
-                let mut answered = shared.answered.subscribe();
-                tokio::select! {
-                    _ = answered.changed() => {}
-                    _ = stopped.wait_for(|stop| *stop) => return,
+                if !shared.wait_for_server(&shutdown).await {
+                    return;
                 }
-                shared.state().queue.push_front(Order {
+                let again = Order {
                     after: run_id,
                     broken: order.broken + 1,
                     ..order
-                });
+                };
+                shared.state().queue.push_front((None, again));
             }
             Err(error) => log(format!("run of job {} failed: {error}", job.id)),
         }

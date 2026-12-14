@@ -1,11 +1,11 @@
 import { useState, type ReactNode, type SubmitEvent } from "react";
 
-import { logIn, setUp, type ErrorCode } from "./api";
+import { logIn, setUp, type Answer, type ErrorCode } from "./api";
 import type { MessageKey } from "./i18n";
 import { text } from "./text";
 
 /** As the server counts them: characters, not UTF-16 units. */
-const MIN_PASSWORD_CHARS = 10;
+export const MIN_PASSWORD_CHARS = 10;
 
 type FieldId = "code" | "password" | "repeated";
 
@@ -138,7 +138,7 @@ const ERROR_ID = "form-error";
 interface SendingFormProps extends FormProps {
   submit: MessageKey;
   check?: () => Problem | null;
-  send: () => Promise<ErrorCode | null>;
+  send: () => Promise<Answer<null>>;
   children: (wrong: FieldId | undefined) => ReactNode;
 }
 
@@ -158,7 +158,8 @@ function Form({ submit, check, send, done, children }: SendingFormProps) {
     show(found);
     if (found) return;
     setSending(true);
-    const code = await send();
+    const answer = await send();
+    const code = answer.ok ? null : answer.error;
     setSending(false);
     if (code) {
       const field = FIELD_OF_ERROR[code];

@@ -171,24 +171,77 @@ pub struct CommandStatus {
     pub result: Option<CommandResult>,
 }
 
+/// One entry of `GET /api/v1/restores`: the restores still open and those of the last days.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Restore {
+    /// Of its command, which says more about how it went.
+    pub id: i64,
+    pub snapshot_id: i64,
+    /// The job the snapshot is of, and when that was made.
+    pub job_name: String,
+    pub snapshot_at: i64,
+    /// The device that writes the files.
+    pub device_name: String,
+    pub ordered_at: i64,
+    /// `Running` also while it waits, `Warnings` when some files could not be restored.
+    pub state: RunState,
+    /// Files that were there already and stayed as they were.
+    pub kept: u64,
+}
+
+/// `POST /api/v1/devices/{id}/browse`. No `GET`: it makes the device do something.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BrowseRequest {
+    /// `None` for where everything begins: the drives or `/`.
+    pub path: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BrowseResponse {
     pub entries: Vec<BrowseEntry>,
+    /// Whether the folder holds more than one answer does.
+    pub more: bool,
 }
 
 /// `GET /api/v1/overview`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Overview {
-    pub devices: u64,
-    pub devices_online: u64,
-    pub jobs: u64,
     pub snapshots: u64,
     /// Plain size of all files over all snapshots, against what they take on disk.
     pub source_bytes: u64,
-    pub stored_bytes: u64,
+    /// `None` until it is measured for the first time, then a few minutes old at most.
+    pub stored_bytes: Option<u64>,
     pub free_bytes: Option<u64>,
+    /// Backups ordered that have not begun.
+    pub waiting: Vec<WaitingRun>,
     pub running: Vec<Run>,
-    pub recent: Vec<Run>,
+    /// The last run of every job that has ended.
+    pub latest: Vec<Run>,
+    /// The runs that ended in the last [`HISTORY_DAYS`] days, oldest first.
+    pub history: Vec<PastRun>,
+}
+
+pub const HISTORY_DAYS: u64 = 30;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingRun {
+    pub command_id: i64,
+    pub job_id: i64,
+    pub kind: BackupKind,
+    /// Whether the device has the order and is busy with something else.
+    pub taken: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PastRun {
+    pub id: i64,
+    pub job_id: i64,
+    pub kind: BackupKind,
+    pub state: RunState,
+    pub started_at: i64,
+    /// `false` as well once its snapshot is deleted.
+    pub restorable: bool,
 }
 
 /// `POST /api/v1/recovery-key`, asked with the password.

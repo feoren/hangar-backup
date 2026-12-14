@@ -78,6 +78,7 @@ pub async fn execute(
     let failed = |message: &str| {
         Ok(Some(CommandResult::Failed {
             message: message.to_owned(),
+            warnings: Vec::new(),
         }))
     };
     match &order.target {
@@ -102,7 +103,7 @@ pub async fn execute(
         let end = restorer.run(&source);
         (end, restorer.tally)
     });
-    let Ok((end, tally)) = writer.await else {
+    let Ok((end, mut tally)) = writer.await else {
         return failed("The thread that writes the files failed.");
     };
     match end {
@@ -113,10 +114,13 @@ pub async fn execute(
         // The server speaks another version now. The order waits until the two fit again.
         Err(End::Api(ApiError::Protocol)) => Ok(None),
         Err(End::Api(error @ ApiError::Removed)) => Err(error),
-        Err(end) => failed(&format!(
-            "Ended early: {end}. {} files were restored before.",
-            tally.files
-        )),
+        Err(end) => Ok(Some(CommandResult::Failed {
+            message: format!(
+                "Ended early: {end}. {} files were restored before.",
+                tally.files
+            ),
+            warnings: tally.all_warnings(),
+        })),
     }
 }
 
@@ -180,7 +184,7 @@ impl Tally {
         }
     }
 
-    fn result(mut self) -> CommandResult {
+    fn all_warnings(&mut self) -> Vec<Warning> {
         let notes = [
             (
                 std::mem::take(&mut self.owners),
@@ -203,12 +207,16 @@ impl Tally {
                 self.warn(&note.first, text);
             }
         }
+        std::mem::take(&mut self.warnings)
+    }
+
+    fn result(mut self) -> CommandResult {
         CommandResult::Restored {
+            warnings: self.all_warnings(),
             files: self.files,
             bytes: self.bytes,
             kept: self.kept,
             failed: self.failed,
-            warnings: self.warnings,
         }
     }
 }
