@@ -281,9 +281,12 @@ of [[0002-roadmap]].
 - A device decides itself what it backs up. One that somebody has taken over can push its own good
   backups out with many new ones of the same size; `keep_days` makes that take longer. It never reaches
   those of other devices.
-- On Windows the restore works with paths, not handles: somebody who may write in the target folder
-  and exchanges an empty folder for a junction at the right moment can lead it elsewhere. Before the
-  agent runs with system rights (step 8 of [[0002-roadmap]]) this has to be closed.
+- On Windows the restore works with paths and holds the folders on the way, so nobody can move or
+  delete one. An empty folder could still be turned into a junction where it stands, and so lead an
+  agent with system rights elsewhere. So before anything in a folder is changed the agent keeps a
+  file open in it that nobody can delete or move, `.hangar-backup-restore.<random>.guard`, and that
+  says itself where it lies. It goes when the agent closes it; after a power failure one may stay.
+  A drive that cannot tell where its files lie is refused. A share that cannot is not checked.
 - A device may hold up to 8 large answers of a restore in the server's memory by reading slowly, at
   worst 512 MiB, and a few devices together all 32 places.
 - The admin can write files to every device through a restore, so the admin session is the most

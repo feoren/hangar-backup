@@ -419,3 +419,31 @@ async fn attributes_come_back_on_windows() {
     }
     setup.end().await;
 }
+
+/// Only a file was missing, and the folder still has the time from the backup.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_folder_keeps_its_time_when_a_missing_file_comes_back() {
+    let setup = Setup::new("restore-time", |source| {
+        write(&source.join("folder/kept"), b"kept");
+        write(&source.join("folder/lost"), b"lost");
+    })
+    .await;
+    let expected = setup.things("source");
+    let folder = setup.dir.path().join("source/folder");
+    let time = fs::metadata(&folder).unwrap().modified().unwrap();
+    fs::remove_file(folder.join("lost")).unwrap();
+    #[cfg(unix)]
+    let opened = fs::File::open(&folder);
+    #[cfg(windows)]
+    let opened = {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        // FILE_FLAG_BACKUP_SEMANTICS, without which Windows opens no folder.
+        let mut options = fs::File::options();
+        options.write(true).custom_flags(0x0200_0000).open(&folder)
+    };
+    opened.unwrap().set_modified(time).unwrap();
+    let restored = setup.restore(&[], "", Existing::Keep).await;
+    assert_eq!((restored.files, restored.kept), (1, 1));
+    assert_same(&setup.things("source"), &expected);
+    setup.end().await;
+}

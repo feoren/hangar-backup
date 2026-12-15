@@ -65,9 +65,33 @@ impl PlaceError {
     }
 }
 
+/// Why a folder cannot be used safely. Travels inside an [`io::Error`] to [`reason`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("{}", self.text())]
+#[cfg_attr(not(windows), allow(dead_code))] // On Unix an open folder needs no such check.
+pub enum Unsafe {
+    Exchanged,
+    Nowhere,
+}
+
+impl Unsafe {
+    fn text(self) -> &'static str {
+        match self {
+            Self::Exchanged => "the folder was exchanged for another one during the restore",
+            Self::Nowhere => {
+                "this drive does not say where its folders lie, so nothing can be restored there safely"
+            }
+        }
+    }
+}
+
 /// Never the operating system's own text, which is in the system's language and may carry the
 /// path.
 fn reason(error: &io::Error) -> &'static str {
+    let own = error.get_ref().and_then(|inner| inner.downcast_ref());
+    if let Some(own) = own.copied() {
+        return Unsafe::text(own);
+    }
     match error.kind() {
         io::ErrorKind::PermissionDenied => "access denied",
         io::ErrorKind::NotFound => "the folder or drive is not there",
@@ -224,6 +248,15 @@ impl Resolved {
         Ok(self)
     }
 }
+
+/// The file that keeps a folder in its place on Windows, see `windows.rs`. It goes by itself when
+/// the agent ends; only a power failure can leave one behind.
+pub fn is_guard(name: &str) -> bool {
+    name.starts_with(GUARD_START) && name.ends_with(GUARD_END)
+}
+
+const GUARD_START: &str = ".hangar-backup-restore.";
+const GUARD_END: &str = ".guard";
 
 /// What is there under a name from the file list.
 pub fn find(dir: &Dir, name: &str) -> Result<Option<Found>, PlaceError> {

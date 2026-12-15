@@ -712,7 +712,11 @@ mod tests {
     #[test]
     fn what_a_restore_left_behind_is_not_backed_up() {
         let (dir, root) = tree("walk-leftover");
-        for name in [".hangar-backup-restore.tmp", ".hangar-backup-restore.new"] {
+        for name in [
+            ".hangar-backup-restore.tmp",
+            ".hangar-backup-restore.new",
+            ".hangar-backup-restore.0123456789abcdef.guard",
+        ] {
             fs::write(dir.path().join("a").join(name), "half").unwrap();
         }
         fs::write(dir.path().join("a/.hangar-backup"), "mine").unwrap();

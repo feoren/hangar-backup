@@ -799,6 +799,9 @@ impl Restorer {
 
 /// A name every restore needs for itself.
 pub fn is_own_name(name: &str) -> bool {
+    if place::is_guard(name) {
+        return true;
+    }
     [TEMPORARY, MARKER]
         .iter()
         .any(|own| own.eq_ignore_ascii_case(name))

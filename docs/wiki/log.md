@@ -50,3 +50,7 @@ retention; what poor snapshots are. [[overview]] updated.
 
 ## [2026-12-15] update | Images of whole disks become a goal
 The owner wants them: step 11 of [[0002-roadmap]], no longer a non-goal in [[0001-foundation]].
+
+## [2026-12-15] update | Folders of a restore on Windows cannot be exchanged
+First part of step 8 of [[0002-roadmap]]. [[0001-foundation]]: a guard file keeps an empty folder from
+being turned into a junction while the agent restores into it.
