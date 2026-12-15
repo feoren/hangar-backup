@@ -6,7 +6,7 @@ superseded_by:
 tags: [roadmap, release]
 sources: []
 created: 2026-12-13
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # ADR 0002: Order of work up to 0.1.0
@@ -50,7 +50,8 @@ Thin slices, in this order:
    suggestion: other kinds cannot see every change on Windows. First the manifests of
    [[0001-foundation]]: without them the sweep deletes snapshots an older database does not
    know. An empty or incomplete snapshot must not push good ones out, and a run that ignores its
-   cancel must not block the sweep for good.
+   cancel must not block the sweep for good. **Done 2026-12-15**; the rules are in
+   [[0001-foundation]].
 8. **Services:** Windows service, systemd, launchd; installation in one step on each platform. With
    system rights: walk folders by handle (`openat`) when backing up, and on Windows when restoring
    too ([[0001-foundation]]), warn when a target folder on Windows was there already and others may

@@ -207,12 +207,28 @@ export const browse = (id: number, path: string | null) =>
 export const KINDS = ["full", "incremental", "differential"] as const;
 export type Kind = (typeof KINDS)[number];
 
+export interface Schedule {
+  kind: Kind;
+  /** 0 is Monday. */
+  weekdays: number[];
+  /** After midnight, by the clock of the device. */
+  minute: number;
+}
+
+/** A backup stays when one of them keeps it; with neither nothing is deleted. */
+export interface Retention {
+  keepLast: number | null;
+  keepDays: number | null;
+}
+
 export interface JobSettings {
   name: string;
+  /** Whether the schedule counts; by hand a job always starts. */
+  enabled: boolean;
   paths: string[];
   excludes: string[];
-  /** Nothing uses these yet; they are sent back as they came. */
-  later: { enabled: unknown; schedules: unknown; retention: unknown };
+  schedules: Schedule[];
+  retention: Retention;
 }
 
 export interface Job extends JobSettings {
@@ -224,14 +240,25 @@ export const NEW_JOB: JobSettings = {
   name: "",
   paths: [],
   excludes: [],
-  later: {
-    enabled: true,
-    schedules: [],
-    retention: { keep_last: null, keep_days: null },
-  },
+  enabled: true,
+  // A full one from time to time: only that one sees every change on Windows.
+  schedules: [
+    { kind: "incremental", weekdays: [0, 1, 2, 3, 4, 5], minute: 12 * 60 },
+    { kind: "full", weekdays: [6], minute: 12 * 60 },
+  ],
+  retention: { keepLast: 10, keepDays: 90 },
 };
 
-const same: Check<unknown> = (value) => value;
+const schedule: Check<Schedule> = (value) => ({
+  kind: field(value, "kind", oneOf(KINDS)),
+  weekdays: field(value, "weekdays", list(number)),
+  minute: field(value, "minute", number),
+});
+
+const retention: Check<Retention> = (value) => ({
+  keepLast: field(value, "keep_last", optional(number)),
+  keepDays: field(value, "keep_days", optional(number)),
+});
 
 const job: Check<Job> = (value) => ({
   id: field(value, "id", number),
@@ -239,18 +266,18 @@ const job: Check<Job> = (value) => ({
   name: field(value, "name", text),
   paths: field(value, "paths", list(text)),
   excludes: field(value, "excludes", list(text)),
-  later: {
-    enabled: field(value, "enabled", same),
-    schedules: field(value, "schedules", same),
-    retention: field(value, "retention", same),
-  },
+  enabled: field(value, "enabled", flag),
+  schedules: field(value, "schedules", list(schedule)),
+  retention: field(value, "retention", retention),
 });
 
-const jobBody = ({ name, paths, excludes, later }: JobSettings) => ({
+const jobBody = ({ name, enabled, paths, excludes, schedules, retention }: JobSettings) => ({
   name,
+  enabled,
   paths,
   excludes,
-  ...later,
+  schedules,
+  retention: { keep_last: retention.keepLast, keep_days: retention.keepDays },
 });
 
 export const fetchJobs = () => get("/jobs", list(job));
@@ -372,6 +399,10 @@ export interface Overview {
   sourceBytes: number;
   storedBytes: number | null;
   freeBytes: number | null;
+  /** Set while the server cannot free space; names the damaged backup when deleting it helps. */
+  sweepBlocked: { snapshotId: number | null } | null;
+  /** The database was older than the backups: no job deletes any until somebody has looked. */
+  retentionHeld: boolean;
   waiting: WaitingRun[];
   running: Run[];
   latest: Run[];
@@ -383,6 +414,11 @@ const overview: Check<Overview> = (value) => ({
   sourceBytes: field(value, "source_bytes", number),
   storedBytes: field(value, "stored_bytes", optional(number)),
   freeBytes: field(value, "free_bytes", optional(number)),
+  sweepBlocked: field(
+    value,
+    "sweep_blocked",
+    optional((blocked) => ({ snapshotId: field(blocked, "snapshot_id", optional(number)) })),
+  ),
   waiting: field(
     value,
     "waiting",
@@ -392,6 +428,7 @@ const overview: Check<Overview> = (value) => ({
       taken: field(waiting, "taken", flag),
     })),
   ),
+  retentionHeld: field(value, "retention_held", flag),
   running: field(value, "running", list(run)),
   latest: field(value, "latest", list(run)),
   history: field(
@@ -409,6 +446,8 @@ const overview: Check<Overview> = (value) => ({
 });
 
 export const fetchOverview = () => get("/overview", overview);
+
+export const resumeRetention = () => send("POST", "/retention/resume", {}, nothing);
 
 // Commands
 

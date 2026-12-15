@@ -48,6 +48,9 @@ export const de: Messages = {
   "storage.used": "{size} belegt.",
   "storage.free": "{size} frei.",
   "storage.holds": "Backups: {backups}. Einzeln wiederhergestellt wären sie {size} groß.",
+  "storage.blocked":
+    "Ein Backup ist beschädigt. Solange es da ist, wird kein Platz frei. Öffne es und lösche es.",
+  "storage.stuck": "Gerade wird kein Platz frei. Den Grund nennt das Protokoll des Servers.",
   strip: "Backups an {days} der letzten {all} Tage",
   "strip.none": "kein Backup",
 
@@ -83,8 +86,25 @@ export const de: Messages = {
   "job.excludes": "Was ausgelassen wird",
   "job.excludes.hint":
     "Ein Muster pro Zeile, zum Beispiel node_modules oder *.tmp. * steht für beliebige Zeichen.",
-  "job.by_hand":
-    "Backups startest du vorerst von Hand. Ein Zeitplan folgt in einer späteren Version.",
+  schedule: "Wann gesichert wird",
+  "schedule.hint":
+    "Es gilt die Uhr des Computers. War er aus, holt er ein verpasstes Backup einmal nach.",
+  "schedule.none": "Ohne Zeitplan startest du Backups von Hand.",
+  "schedule.add": "Zeit hinzufügen",
+  "schedule.days": "Wochentage",
+  "schedule.time": "Uhrzeit",
+  "schedule.no_day": "Wähle mindestens einen Wochentag.",
+  "schedule.no_full": "Plane auch ein volles Backup ein. Nur dieses liest jede Datei neu.",
+  "schedule.active": "Nach Zeitplan sichern",
+  "schedule.paused": "Der Zeitplan ist angehalten.",
+  retention: "Was aufgehoben wird",
+  "retention.last": "So viele der letzten Backups",
+  "retention.days": "Backups aus so vielen Tagen",
+  "retention.hint":
+    "Ein Backup bleibt, solange eine der beiden Angaben es behält. Alle anderen werden gleich nach dem Speichern endgültig gelöscht. Das neueste und das neueste volle bleiben immer. Sind beide Felder leer, wird nichts gelöscht.",
+  "retention.held":
+    "Die Datenbank des Servers war älter als die Backups und wurde ergänzt. Alte Backups werden erst wieder gelöscht, wenn du in jedem Auftrag geprüft hast, was aufgehoben wird.",
+  "retention.resume": "Geprüft, alte wieder löschen",
   "job.remove": "Auftrag {name} entfernen?",
   "job.remove.lost":
     "Alle Backups dieses Auftrags werden endgültig gelöscht. Die Dateien auf dem Computer bleiben.",
@@ -128,7 +148,7 @@ export const de: Messages = {
   "backup.top": "Backup",
   "backup.remove": "Backup löschen",
   "backup.remove.lost":
-    "Aus diesem Backup lassen sich die Dateien dann nicht mehr wiederherstellen. Andere Backups bleiben vollständig. Der Platz wird erst mit einer späteren Version frei.",
+    "Aus diesem Backup lassen sich die Dateien dann nicht mehr wiederherstellen. Andere Backups bleiben vollständig. Der Platz wird danach von selbst frei.",
   "folder.empty": "Hier ist nichts.",
   "file.changed": "Geändert",
   "file.link": "Verknüpfung",
@@ -190,7 +210,7 @@ export const de: Messages = {
   "error.address":
     "Der Server kennt seine Adresse nicht. Öffne diese Seite über https oder setze HANGAR_BACKUP_PUBLIC_URL.",
   "error.not_found": "Das gibt es nicht oder nicht mehr.",
-  "error.job": "Name, Pfad oder Muster des Auftrags ist ungültig.",
+  "error.job": "Eine Angabe im Auftrag ist ungültig.",
   "error.paths": "Der Pfad ist auf diesem Computer nicht gültig.",
   "error.target": "Der Ordner ist auf diesem Computer nicht gültig.",
   "error.platform":

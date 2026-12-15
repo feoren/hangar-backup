@@ -1,0 +1,278 @@
+//! Which snapshots of a job may go, as its retention says.
+
+use std::collections::{BTreeMap, HashSet};
+
+use hangar_backup_protocol::Retention;
+use sqlx::SqliteConnection;
+
+use super::runs::forget_snapshot;
+use super::{Store, StoreError};
+
+/// Set while no snapshot goes by itself, see [`Store::retention_held`].
+const HELD: &str = "retention_held";
+
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// What decides whether a snapshot stays.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Snapshot {
+    id: i64,
+    full: bool,
+    /// It ended without a warning.
+    complete: bool,
+    files: i64,
+    started_ms: i64,
+}
+
+#[derive(sqlx::FromRow)]
+struct Row {
+    job_id: i64,
+    keep_last: Option<u32>,
+    keep_days: Option<u32>,
+    id: i64,
+    full: bool,
+    complete: bool,
+    files: i64,
+    started_ms: i64,
+}
+
+impl Store {
+    /// Forgets the snapshots that the retention of their job does not keep. One that is being
+    /// restored goes later.
+    pub async fn retain(&self, now_ms: i64) -> Result<(), StoreError> {
+        if self.retention_held().await? {
+            return Ok(());
+        }
+        let mut connection = self.db.pool.acquire().await?;
+        if surplus(&mut connection, now_ms).await?.is_empty() {
+            return Ok(());
+        }
+        drop(connection);
+        // Looked at again where nobody can change a rule or delete one in between.
+        let mut tx = self.db.pool.begin_with("BEGIN IMMEDIATE").await?;
+        for snapshot in surplus(&mut tx, now_ms).await? {
+            match forget_snapshot(&mut tx, snapshot).await {
+                Ok(()) | Err(StoreError::Restoring(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Whether the database was an older copy or made anew, so it may know rules that the admin has
+    /// changed since. Until the admin has looked at them, nothing is deleted by such a rule.
+    pub async fn retention_held(&self) -> Result<bool, StoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM meta WHERE key = ?)")
+                .bind(HELD)
+                .fetch_one(&self.db.pool)
+                .await?,
+        )
+    }
+
+    pub async fn resume_retention(&self) -> Result<(), StoreError> {
+        sqlx::query("DELETE FROM meta WHERE key = ?")
+            .bind(HELD)
+            .execute(&self.db.pool)
+            .await?;
+        Ok(())
+    }
+}
+
+pub(super) async fn hold(connection: &mut SqliteConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO meta (key, value) VALUES (?, x'01') ON CONFLICT DO NOTHING")
+        .bind(HELD)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
+/// The snapshots of all jobs that no rule keeps. Those of a job that is being backed up wait: the
+/// run may build upon them.
+async fn surplus(connection: &mut SqliteConnection, now_ms: i64) -> Result<Vec<i64>, sqlx::Error> {
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT job_id, json_extract(settings, '$.retention.keep_last') AS keep_last,
+                json_extract(settings, '$.retention.keep_days') AS keep_days,
+                runs.id, kind = 'full' AS full, state = 'succeeded' AS complete,
+                CAST(MIN(COALESCE(json_extract(stats, '$.files'), 0), 9007199254740992) AS INTEGER)
+                  AS files, started_ms
+         FROM runs JOIN jobs ON jobs.id = job_id
+         WHERE has_snapshot = 1
+           AND COALESCE(json_extract(settings, '$.retention.keep_last'),
+                        json_extract(settings, '$.retention.keep_days')) IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM runs AS own
+                           WHERE own.job_id = jobs.id AND own.state = 'running')
+         ORDER BY runs.id DESC",
+    )
+    .fetch_all(connection)
+    .await?;
+    let mut jobs: BTreeMap<i64, (Retention, Vec<Snapshot>)> = BTreeMap::new();
+    for row in rows {
+        let retention = Retention {
+            keep_last: row.keep_last,
+            keep_days: row.keep_days,
+        };
+        let (_, snapshots) = jobs
+            .entry(row.job_id)
+            .or_insert_with(|| (retention, Vec::new()));
+        snapshots.push(Snapshot {
+            id: row.id,
+            full: row.full,
+            complete: row.complete,
+            files: row.files,
+            started_ms: row.started_ms,
+        });
+    }
+    Ok(jobs
+        .into_values()
+        .flat_map(|(retention, snapshots)| not_kept(&retention, &snapshots, now_ms))
+        .collect())
+}
+
+/// Those of one job, newest first, that nothing keeps.
+///
+/// A snapshot of an empty folder or of a drive that was gone must not push out those that still
+/// have the files. So each rule is applied twice: to all snapshots, and to the sound ones alone.
+/// A poor one may take up room for a while, but it never costs a sound one.
+fn not_kept(retention: &Retention, snapshots: &[Snapshot], now_ms: i64) -> Vec<i64> {
+    if *retention == Retention::default() {
+        return Vec::new();
+    }
+    let most = snapshots.iter().map(|one| one.files).max().unwrap_or(0);
+    let sound = |one: &Snapshot| {
+        most == 0 || (one.files > 0 && (one.complete || one.files.saturating_mul(2) >= most))
+    };
+    let all: Vec<&Snapshot> = snapshots.iter().collect();
+    let sound: Vec<&Snapshot> = snapshots.iter().filter(|one| sound(one)).collect();
+    let mut kept = HashSet::new();
+    for group in [&all, &sound] {
+        // The newest, and the newest full one: differential backups build upon that.
+        let newest = [group.first(), group.iter().find(|one| one.full)];
+        kept.extend(newest.into_iter().flatten().map(|one| one.id));
+        if let Some(count) = retention.keep_last {
+            kept.extend(group.iter().take(count as usize).map(|one| one.id));
+        }
+        if let Some(days) = retention.keep_days {
+            let days = i64::from(days) * DAY_MS;
+            // Counted from the last backup and not from today: a computer that is off keeps what it
+            // has. One from the future was made with a wrong clock and is no measure.
+            let mut past = group.iter().filter(|one| one.started_ms <= now_ms);
+            let last = past.next().map(|one| one.started_ms);
+            // After a long break, or a jump of the clock, the first new one does not yet push out
+            // everything from before.
+            let before = past.next().map(|one| one.started_ms);
+            let since = match (last, before) {
+                (Some(last), Some(before)) if last - before > days => before - days,
+                (Some(last), _) => last - days,
+                // All of them are from the future.
+                (None, _) => i64::MIN,
+            };
+            let recent = group.iter().filter(|one| one.started_ms >= since);
+            kept.extend(recent.map(|one| one.id));
+        }
+    }
+    all.iter()
+        .map(|one| one.id)
+        .filter(|id| !kept.contains(id))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One a day with 100 files, the newest first, numbered by day. Full ones every seventh day.
+    fn daily(days: i64) -> Vec<Snapshot> {
+        (1..=days)
+            .rev()
+            .map(|day| Snapshot {
+                id: day,
+                full: day % 7 == 1,
+                complete: true,
+                files: 100,
+                started_ms: day * DAY_MS,
+            })
+            .collect()
+    }
+
+    fn kept(keep_last: Option<u32>, keep_days: Option<u32>, all: &[Snapshot]) -> Vec<i64> {
+        let retention = Retention {
+            keep_last,
+            keep_days,
+        };
+        let gone = not_kept(&retention, all, 1000 * DAY_MS);
+        let ids = all.iter().map(|one| one.id);
+        ids.filter(|id| !gone.contains(id)).collect()
+    }
+
+    #[test]
+    fn a_snapshot_stays_when_any_rule_keeps_it() {
+        let all = daily(20);
+        assert_eq!(kept(None, None, &all).len(), 20, "no rule, nothing goes");
+        assert_eq!(kept(Some(3), None, &all), [20, 19, 18, 15]);
+        assert_eq!(kept(None, Some(2), &all), [20, 19, 18, 15]);
+        assert_eq!(kept(Some(2), Some(6), &all), [20, 19, 18, 17, 16, 15, 14]);
+        assert_eq!(kept(Some(100), Some(1), &all).len(), 20);
+        assert_eq!(kept(Some(1), Some(100_000), &all).len(), 20);
+        assert!(kept(Some(1), None, &[]).is_empty());
+    }
+
+    #[test]
+    fn the_newest_and_the_newest_full_one_always_stay() {
+        let all = daily(20);
+        assert_eq!(kept(Some(1), None, &all), [20, 15]);
+    }
+
+    #[test]
+    fn neither_a_wrong_clock_nor_a_long_break_empties_a_job() {
+        let mut all = daily(5);
+        // The newest one says it is from a year that has not come.
+        all[0].started_ms = 2000 * DAY_MS;
+        assert_eq!(kept(None, Some(10), &all), [5, 4, 3, 2, 1]);
+        // A year later: the first new one, and the second.
+        let next = |id, day| Snapshot {
+            id,
+            started_ms: day * DAY_MS,
+            ..daily(1)[0]
+        };
+        let mut all = daily(5);
+        all.insert(0, next(6, 400));
+        assert_eq!(kept(None, Some(10), &all), [6, 5, 4, 3, 2, 1]);
+        all.insert(0, next(7, 401));
+        assert_eq!(kept(None, Some(10), &all), [7, 6]);
+        for one in &mut all {
+            one.started_ms += 5000 * DAY_MS;
+        }
+        assert_eq!(kept(None, Some(1), &all).len(), 7);
+    }
+
+    /// A drive that was away for weeks, or somebody emptied the folder.
+    #[test]
+    fn poor_snapshots_never_push_out_sound_ones() {
+        for (files, complete) in [(0, true), (0, false), (49, false)] {
+            let mut all = daily(20);
+            for one in &mut all[..10] {
+                (one.files, one.complete) = (files, complete);
+            }
+            // Days 11 to 20 are poor; the last full one of them is day 15, of the others day 8.
+            assert_eq!(kept(Some(3), None, &all), [20, 19, 18, 15, 10, 9, 8]);
+            assert_eq!(kept(None, Some(1), &all), [20, 19, 15, 10, 9, 8]);
+        }
+    }
+
+    /// A file that is always locked must not keep everything for ever.
+    #[test]
+    fn lasting_warnings_and_fewer_files_without_a_warning_count_as_sound() {
+        let mut all = daily(20);
+        for one in &mut all {
+            one.complete = false;
+        }
+        assert_eq!(kept(Some(3), None, &all), [20, 19, 18, 15]);
+        let mut all = daily(20);
+        for one in &mut all[..10] {
+            one.files = 1;
+        }
+        assert_eq!(kept(Some(3), None, &all), [20, 19, 18, 15]);
+    }
+}

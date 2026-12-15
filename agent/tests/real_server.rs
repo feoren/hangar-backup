@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::time::Duration;
 
-use hangar_backup_protocol::RunState;
+use hangar_backup_protocol::{BackupKind, RunState, Trigger};
 use hangar_backup_server::app::Browsed;
 
 mod support;
@@ -127,6 +127,85 @@ async fn the_admin_looks_into_a_folder_of_the_device() {
         .browse(device, Some(format!("{source}/gone")))
         .await;
     assert!(matches!(gone.unwrap(), Browsed::Refused));
+    agent.stop().await.unwrap();
+    server.stop().await;
+}
+
+/// The device was off for two days: one backup makes up for both times, and it is not made again
+/// after another start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_missed_time_is_caught_up_once() {
+    let dir = TempDir::new("real-schedule");
+    let root = dir.path();
+    write(&root.join("source/file"), b"content");
+    let server = Server::start(root, "127.0.0.1:0").await;
+    server.connect(root).await;
+    let job = server.job(vec![dir.protocol("source")], Vec::new()).await;
+    server.schedule(job, BackupKind::Incremental).await;
+
+    let agent = Agent::start(settings(&root.join("agent")));
+    let note = root.join("agent/schedule.json");
+    while !note.exists() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    agent.stop().await.unwrap();
+    let runs = server.app.jobs.runs(Default::default()).await.unwrap();
+    assert!(runs.is_empty(), "a new job has missed nothing");
+
+    let mut jobs: serde_json::Value = serde_json::from_slice(&fs::read(&note).unwrap()).unwrap();
+    let key = job.to_string();
+    jobs[&key]["done"] = "2020-01-01T00:00:00Z".into();
+    fs::write(&note, jobs.to_string()).unwrap();
+    for _ in 0..2 {
+        let agent = Agent::start(settings(&root.join("agent")));
+        let run = server.ended(1).await;
+        assert_eq!(run.state, RunState::Succeeded);
+        assert_eq!(
+            (run.trigger, run.kind),
+            (Trigger::Schedule, BackupKind::Full)
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        agent.stop().await.unwrap();
+    }
+    assert_eq!(server.read_back(1).await.len(), 2);
+    server.stop().await;
+}
+
+/// Who switches the computer off in the middle of a backup gets it at the next start.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_backup_cut_off_by_the_end_of_the_agent_is_due_again() {
+    let dir = TempDir::new("real-schedule-cut");
+    let root = dir.path();
+    for n in 0..12 {
+        let path = root.join(format!("source/{n}.bin"));
+        write(&path, &noise(5_000_000, n + 1));
+    }
+    let server = Server::start(root, "127.0.0.1:0").await;
+    server.connect(root).await;
+    let job = server.job(vec![dir.protocol("source")], Vec::new()).await;
+    server.schedule(job, BackupKind::Full).await;
+    let agent = Agent::start(settings(&root.join("agent")));
+    let note = root.join("agent/schedule.json");
+    while !note.exists() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    agent.stop().await.unwrap();
+    let mut jobs: serde_json::Value = serde_json::from_slice(&fs::read(&note).unwrap()).unwrap();
+    let key = job.to_string();
+    jobs[&key]["done"] = "2020-01-01T00:00:00Z".into();
+    fs::write(&note, jobs.to_string()).unwrap();
+
+    let agent = Agent::start(settings(&root.join("agent")));
+    while chunk_files(root).len() < 5 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    agent.stop().await.unwrap();
+    assert_eq!(server.ended(1).await.state, RunState::Failed);
+    let agent = Agent::start(settings(&root.join("agent")));
+    let second = server.ended(2).await;
+    assert_eq!(second.state, RunState::Succeeded);
+    assert_eq!(second.trigger, Trigger::Schedule);
     agent.stop().await.unwrap();
     server.stop().await;
 }

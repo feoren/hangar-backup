@@ -1,7 +1,8 @@
+import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { AddDevice } from "./AddDevice";
-import { NewJob } from "./JobForm";
+import { EditJob, NewJob } from "./JobForm";
 import { Overview } from "./Overview";
 import { RestorePage } from "./RestorePage";
 import { History, RunPage } from "./Runs";
@@ -166,9 +167,111 @@ it("makes a job of folders chosen on the device", async () => {
   await click(text("save"));
   expect(sent.at(-1)).toMatchObject({
     path: "/devices/1/jobs",
-    body: { name: "Documents", paths: ["C:/Users", "//nas/share"], excludes: [] },
+    body: {
+      name: "Documents",
+      enabled: true,
+      paths: ["C:/Users", "//nas/share"],
+      excludes: [],
+      schedules: [
+        { kind: "incremental", weekdays: [0, 1, 2, 3, 4, 5], minute: 720 },
+        { kind: "full", weekdays: [6], minute: 720 },
+      ],
+      retention: { keep_last: 10, keep_days: 90 },
+    },
   });
   expect(location.pathname).toBe("/jobs/3");
+});
+
+it("changes when a job runs and what stays", async () => {
+  const schedules = [{ kind: "incremental", weekdays: [0, 1], minute: 605 }];
+  serve(({ path }) => {
+    if (path === "/devices") return Response.json([DEVICE]);
+    return path === "/jobs" ? Response.json([{ ...JOB, schedules }]) : undefined;
+  });
+  await show(<EditJob id={3} />);
+  const save = () => document.querySelector<HTMLButtonElement>("form [type=submit]");
+  const days = () => [...document.querySelectorAll<HTMLInputElement>(".days input")];
+  const time = () => document.querySelector<HTMLInputElement>("[type=time]");
+  expect(time()?.value).toBe("10:05");
+  expect(days().map((day) => day.checked)).toEqual([true, true, ...Array<boolean>(5).fill(false)]);
+  expect(shown()).toContain(text("schedule.no_full"));
+  for (const day of [0, 1]) act(() => days()[day]?.click());
+  expect(shown()).toContain(text("schedule.no_day"));
+  expect(save()?.disabled).toBe(true);
+  for (const day of [6, 2]) act(() => days()[day]?.click());
+  const input = time();
+  if (input) type(input, "23:59");
+  const kind = document.querySelector("select");
+  act(() => {
+    if (!kind) return;
+    kind.value = "full";
+    kind.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(shown()).not.toContain(text("schedule.no_full"));
+  const [last, age] = document.querySelectorAll<HTMLInputElement>("[type=number]");
+  if (last) type(last, "7");
+  if (age) type(age, "30");
+  if (age) type(age, "");
+  await click(text("schedule.active"));
+  await click(text("save"));
+  expect(sent.at(-1)).toMatchObject({
+    path: "/jobs/3",
+    body: {
+      enabled: false,
+      schedules: [{ kind: "full", weekdays: [2, 6], minute: 1439 }],
+      retention: { keep_last: 7, keep_days: null },
+    },
+  });
+});
+
+it("keeps the time of each row when another one is removed", async () => {
+  const times = [600, 700].map((minute) => ({ kind: "full", weekdays: [0], minute }));
+  serve(({ path }) => {
+    if (path === "/devices") return Response.json([DEVICE]);
+    return path === "/jobs" ? Response.json([{ ...JOB, schedules: times }]) : undefined;
+  });
+  await show(<EditJob id={3} />);
+  const typed = () =>
+    [...document.querySelectorAll<HTMLInputElement>("[type=time]")].map(({ value }) => value);
+  act(() => document.querySelector<HTMLButtonElement>(".schedule button")?.click());
+  expect(typed()).toEqual(["11:40"]);
+  await click(text("schedule.add"));
+  expect(typed()).toEqual(["11:40", "12:00"]);
+});
+
+it("leads to the damaged backup that keeps the server from freeing space", async () => {
+  let blocked: object | null = { snapshot_id: 7 };
+  serve(({ path }) => {
+    if (path === "/devices") return Response.json([DEVICE]);
+    if (path === "/jobs") return Response.json([JOB]);
+    return path === "/overview"
+      ? Response.json({ ...EMPTY_OVERVIEW, sweep_blocked: blocked })
+      : undefined;
+  });
+  await show(<Overview />);
+  expect(shown()).toContain(text("storage.blocked"));
+  expect(document.querySelector('.notice a[href="/runs/7"]')).not.toBeNull();
+  clear();
+  blocked = { snapshot_id: null };
+  await show(<Overview />);
+  expect(shown()).toContain(text("storage.stuck"));
+});
+
+it("deletes no old backups after a repair until somebody has looked", async () => {
+  let held = true;
+  serve(({ path }) => {
+    if (path === "/devices") return Response.json([DEVICE]);
+    if (path === "/jobs") return Response.json([JOB]);
+    if (path === "/retention/resume") held = false;
+    return path === "/overview"
+      ? Response.json({ ...EMPTY_OVERVIEW, retention_held: held })
+      : undefined;
+  });
+  await show(<Overview />);
+  expect(shown()).toContain(text("retention.held"));
+  await click(text("retention.resume"));
+  expect(sent.map(({ path }) => path)).toEqual(["/retention/resume"]);
+  expect(shown()).not.toContain(text("retention.held"));
 });
 
 it("says what overwriting means before it restores", async () => {

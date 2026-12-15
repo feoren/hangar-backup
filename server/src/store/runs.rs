@@ -1,12 +1,16 @@
 //! The rows of runs, their pages and the chunks a device knows.
 
+use std::sync::Arc;
+
+use hangar_backup_protocol::agent::FinishRun;
 use hangar_backup_protocol::{BackupKind, RunState, RunStats, Trigger};
 
 use sqlx::SqliteConnection;
 
 use super::db::Db;
+use super::manifest::{self, Manifests};
 use super::objects::ObjectName;
-use super::StoreError;
+use super::{blocking, StoreError};
 use crate::clock::now_ms;
 use crate::names::{from_json, name, parse, to_json};
 
@@ -133,13 +137,13 @@ impl Db {
         })
     }
 
-    /// Ends runs without a sign of life since `before_ms`. Left running they would block every
-    /// sweep. What they had listed stays for the next run of the job.
+    /// Ends runs without a sign of life since `before_ms`, and those that go on although the admin
+    /// cancelled them before that. Left running they would block every sweep. What they had listed stays for the next run of the job.
     pub async fn fail_runs(&self, before_ms: i64) -> Result<Vec<i64>, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let ended: Vec<i64> = sqlx::query_scalar(
-            "UPDATE runs SET state = iif(cancel, 'cancelled', 'failed'), finished_ms = ?
-             WHERE state = 'running' AND sign_ms < ? RETURNING id",
+            "UPDATE runs SET state = iif(cancel, 'cancelled', 'failed'), finished_ms = ?1
+             WHERE state = 'running' AND (sign_ms < ?2 OR cancel_ms < ?2) RETURNING id",
         )
         .bind(now_ms())
         .bind(before_ms)
@@ -221,11 +225,15 @@ impl Db {
     }
 
     pub async fn cancel(&self, run: i64) -> Result<(), StoreError> {
-        let changed = sqlx::query("UPDATE runs SET cancel = 1 WHERE id = ? AND state = 'running'")
-            .bind(run)
-            .execute(&self.pool)
-            .await?
-            .rows_affected();
+        let changed = sqlx::query(
+            "UPDATE runs SET cancel = 1, cancel_ms = COALESCE(cancel_ms, ?)
+             WHERE id = ? AND state = 'running'",
+        )
+        .bind(now_ms())
+        .bind(run)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
         (changed == 1)
             .then_some(())
             .ok_or(StoreError::NotRunning(run))
@@ -283,11 +291,11 @@ impl Db {
     pub async fn finish_run(
         &self,
         of: RunOf,
-        state: RunState,
-        pages: u32,
-        stats: &RunStats,
+        end: &FinishRun,
         report: Option<&ObjectName>,
+        manifests: &Arc<Manifests>,
     ) -> Result<(), StoreError> {
+        let (state, pages, stats) = (end.state, end.pages, &end.stats);
         let snapshot = state.has_snapshot();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let changed = sqlx::query(
@@ -340,6 +348,12 @@ impl Db {
             .await?;
         }
         forget_cancelled(&mut tx, &[of.run]).await?;
+        // The manifest first: were the server to end in between, the next start takes the snapshot
+        // in. The other way round there would be one that only the database knows.
+        if let Some(manifest) = manifest::describe(&mut tx, of.run).await? {
+            let manifests = manifests.clone();
+            blocking(move || manifests.write(&manifest)).await?;
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -347,28 +361,7 @@ impl Db {
     /// The run stays in the history. Not while a device restores from it.
     pub async fn delete_snapshot(&self, run: i64) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let restoring: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM commands WHERE snapshot_id = ? AND result IS NULL)",
-        )
-        .bind(run)
-        .fetch_one(&mut *tx)
-        .await?;
-        if restoring {
-            return Err(StoreError::Restoring(run));
-        }
-        let deleted =
-            sqlx::query("UPDATE runs SET has_snapshot = 0 WHERE id = ? AND has_snapshot = 1")
-                .bind(run)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
-        if deleted == 0 {
-            return Err(StoreError::NoSnapshot(run));
-        }
-        sqlx::query("DELETE FROM run_pages WHERE run_id = ?")
-            .bind(run)
-            .execute(&mut *tx)
-            .await?;
+        forget_snapshot(&mut tx, run).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -501,6 +494,32 @@ impl Db {
     }
 }
 
+/// Part of a transaction. Changes nothing when it fails.
+pub(super) async fn forget_snapshot(tx: &mut SqliteConnection, run: i64) -> Result<(), StoreError> {
+    let restoring: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM commands WHERE snapshot_id = ? AND result IS NULL)",
+    )
+    .bind(run)
+    .fetch_one(&mut *tx)
+    .await?;
+    if restoring {
+        return Err(StoreError::Restoring(run));
+    }
+    let deleted = sqlx::query("UPDATE runs SET has_snapshot = 0 WHERE id = ? AND has_snapshot = 1")
+        .bind(run)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    if deleted == 0 {
+        return Err(StoreError::NoSnapshot(run));
+    }
+    sqlx::query("DELETE FROM run_pages WHERE run_id = ?")
+        .bind(run)
+        .execute(&mut *tx)
+        .await?;
+    Ok(())
+}
+
 /// The snapshot a run compares with: the last one of the job, or its last full one.
 async fn baseline(tx: &mut SqliteConnection, new: NewRun) -> Result<Option<i64>, StoreError> {
     let full_only = match new.kind {
@@ -533,7 +552,7 @@ async fn forget_cancelled(tx: &mut SqliteConnection, runs: &[i64]) -> Result<(),
     Ok(())
 }
 
-fn object_name(bytes: Vec<u8>) -> Result<ObjectName, StoreError> {
+pub(super) fn object_name(bytes: Vec<u8>) -> Result<ObjectName, StoreError> {
     let bytes = <[u8; 32]>::try_from(bytes)
         .map_err(|_| sqlx::Error::Decode("an object name has 32 bytes".into()))?;
     Ok(ObjectName::from_bytes(bytes))

@@ -48,6 +48,10 @@ export const fr: Messages = {
   "storage.used": "{size} utilisés.",
   "storage.free": "{size} libres.",
   "storage.holds": "Sauvegardes : {backups}. Restaurées une par une, elles feraient {size}.",
+  "storage.blocked":
+    "Une sauvegarde est endommagée. Tant qu'elle est là, aucun espace n'est libéré. Ouvre-la et supprime-la.",
+  "storage.stuck":
+    "Aucun espace n'est libéré pour le moment. Le journal du serveur en donne la raison.",
   strip: "Sauvegardes sur {days} des {all} derniers jours",
   "strip.none": "aucune sauvegarde",
 
@@ -83,8 +87,25 @@ export const fr: Messages = {
   "job.excludes": "Ce qui est exclu",
   "job.excludes.hint":
     "Un motif par ligne, comme node_modules ou *.tmp. * remplace n'importe quels caractères.",
-  "job.by_hand":
-    "Pour l'instant, les sauvegardes se lancent à la main. Une planification suivra dans une version ultérieure.",
+  schedule: "Quand sauvegarder",
+  "schedule.hint":
+    "L'horloge de l'ordinateur fait foi. S'il était éteint, il rattrape une fois la sauvegarde manquée.",
+  "schedule.none": "Sans planification, tu lances les sauvegardes à la main.",
+  "schedule.add": "Ajouter une heure",
+  "schedule.days": "Jours de la semaine",
+  "schedule.time": "Heure",
+  "schedule.no_day": "Choisis au moins un jour de la semaine.",
+  "schedule.no_full": "Prévois aussi une sauvegarde complète. Elle seule relit tous les fichiers.",
+  "schedule.active": "Sauvegarder selon la planification",
+  "schedule.paused": "La planification est en pause.",
+  retention: "Ce qui est conservé",
+  "retention.last": "Nombre de dernières sauvegardes",
+  "retention.days": "Sauvegardes d'autant de jours",
+  "retention.hint":
+    "Une sauvegarde reste tant que l'un des deux réglages la conserve. Toutes les autres sont supprimées définitivement juste après l'enregistrement. La plus récente et la complète la plus récente restent toujours. Si les deux champs sont vides, rien n'est supprimé.",
+  "retention.held":
+    "La base de données du serveur était plus ancienne que les sauvegardes et a été complétée. Les anciennes sauvegardes ne seront de nouveau supprimées qu'après que tu as vérifié ce que chaque tâche conserve.",
+  "retention.resume": "Vérifié, supprimer à nouveau les anciennes",
   "job.remove": "Retirer la tâche {name} ?",
   "job.remove.lost":
     "Toutes les sauvegardes de cette tâche sont supprimées définitivement. Les fichiers de l'ordinateur restent en place.",
@@ -129,7 +150,7 @@ export const fr: Messages = {
   "backup.top": "Sauvegarde",
   "backup.remove": "Supprimer la sauvegarde",
   "backup.remove.lost":
-    "Les fichiers ne pourront alors plus être restaurés à partir de cette sauvegarde. Les autres sauvegardes restent complètes. L'espace sera libéré dans une version ultérieure.",
+    "Les fichiers ne pourront alors plus être restaurés à partir de cette sauvegarde. Les autres sauvegardes restent complètes. L'espace se libère ensuite tout seul.",
   "folder.empty": "Il n'y a rien ici.",
   "file.changed": "Modifié",
   "file.link": "Lien",
@@ -192,7 +213,7 @@ export const fr: Messages = {
   "error.address":
     "Le serveur ne connaît pas son adresse. Ouvre cette page en https ou définis HANGAR_BACKUP_PUBLIC_URL.",
   "error.not_found": "Cela n'existe pas, ou plus.",
-  "error.job": "La tâche a un nom, un chemin ou un motif non valide.",
+  "error.job": "Une indication de la tâche n'est pas valide.",
   "error.paths": "Le chemin n'est pas valide sur cet ordinateur.",
   "error.target": "Le dossier n'est pas valide sur cet ordinateur.",
   "error.platform":

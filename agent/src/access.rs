@@ -106,7 +106,8 @@ impl Access {
     }
 }
 
-fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
+/// Writes a new file only this user may read.
+pub fn write_private(path: &Path, data: &[u8]) -> io::Result<()> {
     let mut options = OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]

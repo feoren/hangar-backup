@@ -213,6 +213,11 @@ pub struct Overview {
     /// `None` until it is measured for the first time, then a few minutes old at most.
     pub stored_bytes: Option<u64>,
     pub free_bytes: Option<u64>,
+    /// Set while the server cannot give back the space of deleted backups.
+    pub sweep_blocked: Option<SweepBlocked>,
+    /// Whether the retention rests because the database was older than the backups, until
+    /// `POST /api/v1/retention/resume`.
+    pub retention_held: bool,
     /// Backups ordered that have not begun.
     pub waiting: Vec<WaitingRun>,
     pub running: Vec<Run>,
@@ -223,6 +228,13 @@ pub struct Overview {
 }
 
 pub const HISTORY_DAYS: u64 = 30;
+
+/// The server deletes nothing while it does not know what a snapshot needs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SweepBlocked {
+    /// The damaged snapshot, when deleting that one helps. The server's log says more.
+    pub snapshot_id: Option<i64>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WaitingRun {

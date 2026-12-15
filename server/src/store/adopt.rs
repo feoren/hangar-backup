@@ -1,0 +1,454 @@
+//! Manifests and the database compared: what only a manifest knows goes back into the database, at
+//! the start, before a sweep, or all of it when the database is lost.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io;
+use std::path::Path;
+use std::sync::atomic::Ordering;
+
+use hangar_backup_protocol::agent::MAX_PAGE_BYTES;
+use hangar_backup_protocol::{EntryKind, MAX_CHUNK_BYTES};
+
+use super::db::Db;
+use super::key::{KeyError, MasterKey, KEY_FILE};
+use super::manifest::{self, describe, Manifest, Manifests};
+use super::objects::{ObjectError, ObjectName, Objects};
+use super::retention::hold;
+use super::{
+    blocking, files, folder_error, lock, read_page, Store, StoreError, CHUNKS, DATABASE_FILE,
+    MANIFESTS, PAGES,
+};
+use crate::clock::now_ms;
+
+/// More runs than any server has between two copies of its database.
+const MAX_SKIPPED: i64 = 1_000_000;
+
+/// What [`Store::rebuild`] found.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Rebuilt {
+    pub snapshots: usize,
+    /// Their manifest cannot be read or contradicts a newer one, so they are not in the database.
+    pub lost: Vec<i64>,
+    /// In the database, but a part of their file list cannot be read.
+    pub damaged: Vec<i64>,
+    /// The names of the devices that may connect again. One that was removed since its last backup
+    /// may be among them.
+    pub devices: Vec<String>,
+}
+
+impl Store {
+    /// Takes in what only manifests know. Before anything else at the start: a new run must not get
+    /// the number of a snapshot this database has not heard of. What cannot be taken in stays where
+    /// it is and keeps the sweep from deleting anything.
+    pub(super) async fn adopt_unknown(&self) -> Result<(), StoreError> {
+        let manifests = self.manifests.clone();
+        let there = blocking(move || manifests.ids()).await?;
+        let accounted = self.db.accounted().await?;
+        let mut problem = None;
+        // The newest first: its name and settings of device and job are the latest.
+        for &id in there.iter().rev().filter(|id| !accounted.contains(id)) {
+            let manifests = self.manifests.clone();
+            let adopted = match blocking(move || manifests.read(id)).await? {
+                Some(manifest) => self.db.adopt(&manifest).await,
+                None => Err(StoreError::ManifestDamaged(id)),
+            };
+            match adopted {
+                Ok(()) => eprintln!("the database did not know backup {id}; it is listed again"),
+                Err(error @ (StoreError::ManifestDamaged(_) | StoreError::Conflict(_))) => {
+                    problem = Some(error);
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        if let Some(last) = there.last() {
+            self.db.skip_run_ids(*last).await?;
+        }
+        problem.map_or(Ok(()), Err)
+    }
+
+    /// Removes the manifests of deleted snapshots, also one that somebody put back. Needs no sweep:
+    /// as long as a backup runs a removed device would otherwise come back with a lost database.
+    pub async fn drop_gone(&self) -> Result<(), StoreError> {
+        let manifests = self.manifests.clone();
+        let there = blocking(move || manifests.ids()).await?;
+        let gone: Vec<i64> = sqlx::query_scalar("SELECT run_id FROM gone_snapshots")
+            .fetch_all(&self.db.pool)
+            .await?;
+        let gone: Vec<i64> = gone.into_iter().filter(|id| there.contains(id)).collect();
+        if gone.is_empty() {
+            return Ok(());
+        }
+        let manifests = self.manifests.clone();
+        blocking(move || manifests.remove(&gone)).await
+    }
+
+    /// The deleted snapshots whose space has not come back yet.
+    pub async fn unswept(&self) -> Result<Vec<i64>, StoreError> {
+        Ok(
+            sqlx::query_scalar("SELECT run_id FROM gone_snapshots WHERE swept = 0")
+                .fetch_all(&self.db.pool)
+                .await?,
+        )
+    }
+
+    pub(super) async fn note_swept(&self, snapshots: &[i64]) -> Result<(), StoreError> {
+        let mut tx = self.db.pool.begin_with("BEGIN IMMEDIATE").await?;
+        for snapshot in snapshots {
+            sqlx::query("UPDATE gone_snapshots SET swept = 1 WHERE run_id = ?")
+                .bind(snapshot)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Gives up a snapshot whose manifest cannot be taken in, so the sweep can go on. What only that
+    /// one needs goes with the next sweep.
+    pub async fn discard_manifest(&self, snapshot: i64) -> Result<(), StoreError> {
+        let manifests = self.manifests.clone();
+        let there = blocking(move || manifests.ids()).await?;
+        if !there.contains(&snapshot) || self.db.accounted().await?.contains(&snapshot) {
+            return Err(StoreError::NotDiscarded(snapshot));
+        }
+        sqlx::query("INSERT INTO gone_snapshots (run_id) VALUES (?)")
+            .bind(snapshot)
+            .execute(&self.db.pool)
+            .await?;
+        self.drop_gone().await
+    }
+
+    /// Compares every snapshot with its manifest, and writes the missing ones: those of snapshots
+    /// from before there were any, and damaged ones. `false` when a run wants to start.
+    pub(super) async fn check_manifests(&self) -> Result<bool, StoreError> {
+        let snapshots: Vec<i64> =
+            sqlx::query_scalar("SELECT id FROM runs WHERE has_snapshot = 1 ORDER BY id")
+                .fetch_all(&self.db.pool)
+                .await?;
+        for snapshot in snapshots {
+            if self.waiting_runs.load(Ordering::SeqCst) > 0 {
+                return Ok(false);
+            }
+            let mut tx = self.db.pool.begin().await?;
+            let known = describe(&mut tx, snapshot).await?;
+            tx.commit().await?;
+            // Deleted in this moment.
+            let Some(known) = known else {
+                continue;
+            };
+            let manifests = self.manifests.clone();
+            match blocking(move || manifests.read(snapshot)).await? {
+                Some(written) if written.pages == known.pages => {}
+                Some(_) => return Err(StoreError::Swapped(snapshot)),
+                // An older copy of the database also lists what was deleted since. Such a snapshot
+                // may have lost files, and a manifest vouches for a complete one.
+                None => {
+                    if !self.check_complete(snapshot, &known.pages).await? {
+                        return Ok(false);
+                    }
+                    let manifests = self.manifests.clone();
+                    blocking(move || manifests.write(&known)).await?;
+                }
+            }
+        }
+        Ok(true)
+    }
+
+    /// `false` when a run wants to start.
+    async fn check_complete(
+        &self,
+        snapshot: i64,
+        pages: &[ObjectName],
+    ) -> Result<bool, StoreError> {
+        for page in pages {
+            if self.waiting_runs.load(Ordering::SeqCst) > 0 {
+                return Ok(false);
+            }
+            let entries = self.read_page(snapshot, *page).await?;
+            let chunks = self.chunks.clone();
+            blocking(move || {
+                for entry in &entries {
+                    let EntryKind::File { chunks: refs, .. } = &entry.kind else {
+                        continue;
+                    };
+                    for chunk in refs {
+                        let name = chunks.name_of(&chunk.id);
+                        if !chunks.contains(&name).map_err(ObjectError::Io)? {
+                            return Err(StoreError::Incomplete(snapshot));
+                        }
+                    }
+                }
+                Ok(())
+            })
+            .await?;
+        }
+        Ok(true)
+    }
+
+    /// Makes the database anew from the manifests when it is lost. Devices stay connected; the
+    /// password, the history of failed runs and jobs without a backup are gone.
+    pub async fn rebuild(data: &Path, config: &Path) -> Result<Rebuilt, StoreError> {
+        let _locks = [lock(data)?, lock(config)?];
+        let database = data.join(DATABASE_FILE);
+        match fs::metadata(&database) {
+            Ok(file) if file.len() > 0 => return Err(StoreError::DatabaseThere(database)),
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                return Err(folder_error(data)(error));
+            }
+            _ => {}
+        }
+        let root = data.join(MANIFESTS);
+        let there = manifest::ids(&root).map_err(folder_error(&root))?;
+        if there.is_empty() {
+            return Err(StoreError::NoManifests(root));
+        }
+        let key_file = config.join(KEY_FILE);
+        let key = MasterKey::load(config)?.ok_or_else(|| KeyError::Missing(key_file.clone()))?;
+        let manifests = Manifests::open(root, &key).map_err(folder_error(data))?;
+        let open = |folder: &str, purpose, max_bytes| {
+            Objects::open(data.join(folder), &key, purpose, max_bytes).map_err(folder_error(data))
+        };
+        let chunks = open(CHUNKS, "chunk", MAX_CHUNK_BYTES as usize)?;
+        let pages = open(PAGES, "page", MAX_PAGE_BYTES)?;
+
+        // Beside its place until it is complete.
+        let temporary = database.with_added_extension("new");
+        remove_database(&temporary).map_err(folder_error(data))?;
+        let db = Db::open(&temporary).await?;
+        db.migrate().await?;
+        db.set_key_id(&key.id()).await?;
+        let mut rebuilt = Rebuilt::default();
+        // Snapshots share the pages that did not change: whether each could be read.
+        let mut seen: HashMap<(i64, u128), bool> = HashMap::new();
+        for &id in there.iter().rev() {
+            let Some(manifest) = manifests.read(id)? else {
+                rebuilt.lost.push(id);
+                continue;
+            };
+            match db.adopt(&manifest).await {
+                Ok(()) => rebuilt.snapshots += 1,
+                Err(StoreError::Conflict(_)) => {
+                    rebuilt.lost.push(id);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            }
+            let mut readable = true;
+            for &page in &manifest.pages {
+                let key = (manifest.device.id, page.short());
+                let page_readable = match seen.get(&key) {
+                    Some(known) => *known,
+                    None => db.know_chunks(&manifest, page, &pages, &chunks).await?,
+                };
+                seen.insert(key, page_readable);
+                readable &= page_readable;
+            }
+            if !readable {
+                rebuilt.damaged.push(id);
+            }
+        }
+        if let Some(last) = there.last() {
+            db.skip_run_ids(*last).await?;
+        }
+        rebuilt.devices = sqlx::query_scalar("SELECT name FROM devices ORDER BY id")
+            .fetch_all(&db.pool)
+            .await?;
+        db.close().await;
+        if rebuilt.snapshots == 0 {
+            remove_database(&temporary).map_err(folder_error(data))?;
+            return Err(KeyError::Wrong(key_file).into());
+        }
+        // What belonged to the lost file would be read as a part of the new one.
+        remove_database(&database)
+            .and_then(|()| fs::File::options().write(true).open(&temporary))
+            .and_then(|file| file.sync_all())
+            .and_then(|()| fs::rename(&temporary, &database))
+            .and_then(|()| files::sync_folder(data))
+            .map_err(folder_error(data))?;
+        Ok(rebuilt)
+    }
+}
+
+/// Removes a database with the files SQLite keeps beside it.
+fn remove_database(path: &Path) -> io::Result<()> {
+    ["", "-wal", "-shm"].iter().try_for_each(|end| {
+        let mut path = path.as_os_str().to_owned();
+        path.push(end);
+        files::remove_if_there(Path::new(&path))
+    })
+}
+
+impl Db {
+    /// Every manifest the database can account for: those of its snapshots and of deleted ones.
+    /// Asked in one go, so one that is deleted right now is in here either way.
+    async fn accounted(&self) -> Result<HashSet<i64>, StoreError> {
+        let ids: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM runs WHERE has_snapshot = 1 UNION SELECT run_id FROM gone_snapshots",
+        )
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(ids.into_iter().collect())
+    }
+
+    /// Takes a snapshot in that only its manifest knows, with its device and job when they are gone
+    /// too. Fails when the numbers belong to something else here.
+    async fn adopt(&self, manifest: &Manifest) -> Result<(), StoreError> {
+        let Manifest {
+            device,
+            job,
+            run,
+            pages,
+        } = manifest;
+        let conflict = || StoreError::Conflict(run.id);
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query(
+            "INSERT INTO devices (id, name, platform, os_version, agent_version, token_hash,
+                                  enrolled_ms)
+             VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+        )
+        .bind(device.id)
+        .bind(&device.name)
+        .bind(&device.platform)
+        .bind(&device.os_version)
+        .bind(&device.agent_version)
+        .bind(&device.token_hash)
+        .bind(device.enrolled_ms)
+        .execute(&mut *tx)
+        .await?;
+        let same_device: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM devices WHERE id = ? AND token_hash = ?)",
+        )
+        .bind(device.id)
+        .bind(&device.token_hash)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !same_device {
+            return Err(conflict());
+        }
+        let added = sqlx::query(
+            "INSERT INTO jobs (id, device_id, settings) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+        )
+        .bind(job.id)
+        .bind(device.id)
+        .bind(&job.settings)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if added == 1 {
+            // Differs from every number an agent that is still running may know.
+            sqlx::query("UPDATE devices SET config_revision = ? WHERE id = ?")
+                .bind(now_ms())
+                .bind(device.id)
+                .execute(&mut *tx)
+                .await?;
+        }
+        let same_job: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM jobs WHERE id = ? AND device_id = ?)")
+                .bind(job.id)
+                .bind(device.id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if !same_job {
+            return Err(conflict());
+        }
+        // The database is not up to date, and so may be the rules for deleting.
+        hold(&mut tx).await?;
+        // The run may be there without its end: the copy was made, or the server ended, before that.
+        let adopted = sqlx::query(
+            "INSERT INTO runs (id, device_id, job_id, kind, started_by, state, has_snapshot, pages,
+                               stats, report, started_ms, sign_ms, finished_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9, ?10, ?10, ?11)
+             ON CONFLICT (id) DO UPDATE SET state = excluded.state, has_snapshot = 1,
+               pages = excluded.pages, stats = excluded.stats, report = excluded.report,
+               finished_ms = excluded.finished_ms
+             WHERE device_id = ?2 AND job_id = ?3 AND started_ms = ?10",
+        )
+        .bind(run.id)
+        .bind(device.id)
+        .bind(job.id)
+        .bind(&run.kind)
+        .bind(&run.started_by)
+        .bind(&run.state)
+        .bind(i64::try_from(pages.len()).unwrap_or(i64::MAX))
+        .bind(&run.stats)
+        .bind(&run.report)
+        .bind(run.started_ms)
+        .bind(run.finished_ms)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if adopted == 0 {
+            return Err(conflict());
+        }
+        sqlx::query("DELETE FROM run_pages WHERE run_id = ?")
+            .bind(run.id)
+            .execute(&mut *tx)
+            .await?;
+        for (page, object) in (0_i64..).zip(pages) {
+            sqlx::query("INSERT INTO run_pages (run_id, page, object) VALUES (?, ?, ?)")
+                .bind(run.id)
+                .bind(page)
+                .bind(object.as_bytes().as_slice())
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// No new run takes a number up to this one. A file anybody could have named must not use up the
+    /// numbers, so this goes only so far at once; what was taken in counts anyway.
+    async fn skip_run_ids(&self, last: i64) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query(
+            "INSERT INTO sqlite_sequence (name, seq)
+             SELECT 'runs', 0 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'runs')",
+        )
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "UPDATE sqlite_sequence SET seq = MAX(seq, MIN(?, seq + ?)) WHERE name = 'runs'",
+        )
+        .bind(last)
+        .bind(MAX_SKIPPED)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Notes the chunks of a page as sent by the device of the snapshot, so it need not send them
+    /// again. `false` when the page cannot be read.
+    async fn know_chunks(
+        &self,
+        manifest: &Manifest,
+        page: ObjectName,
+        pages: &Objects,
+        chunks: &Objects,
+    ) -> Result<bool, StoreError> {
+        let Ok(entries) = read_page(pages, manifest.run.id, page) else {
+            return Ok(false);
+        };
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        for entry in entries {
+            let EntryKind::File { chunks: refs, .. } = entry.kind else {
+                continue;
+            };
+            for chunk in refs {
+                let name = chunks.name_of(&chunk.id);
+                sqlx::query(
+                    "INSERT INTO device_chunks (device_id, chunk, masked_len) VALUES (?, ?, ?)
+                     ON CONFLICT DO NOTHING",
+                )
+                .bind(manifest.device.id)
+                .bind(name.short().to_be_bytes().as_slice())
+                .bind(chunks.mask(&name, chunk.len))
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(true)
+    }
+}

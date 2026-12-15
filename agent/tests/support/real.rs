@@ -9,7 +9,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hangar_backup_protocol::admin::{RestoreRequest, Run};
 use hangar_backup_protocol::agent::CommandResult;
-use hangar_backup_protocol::{BackupKind, EntryKind, Invite, JobSettings, Retention, RunState};
+use hangar_backup_protocol::{
+    BackupKind, EntryKind, Invite, JobSettings, Retention, RunState, Schedule,
+};
 use hangar_backup_server::app::App;
 use hangar_backup_server::config::Config;
 use hangar_backup_server::serve;
@@ -104,6 +106,23 @@ impl Server {
         let job = self.app.jobs.create(device, settings).await.unwrap().id;
         self.app.changes.send_replace(());
         job
+    }
+
+    /// Every day at midnight by the clock of this computer.
+    pub async fn schedule(&self, job: i64, kind: BackupKind) {
+        let jobs = self.app.jobs.list().await.unwrap();
+        let mut settings = jobs
+            .into_iter()
+            .find(|known| known.id == job)
+            .unwrap()
+            .settings;
+        settings.schedules = vec![Schedule {
+            kind,
+            weekdays: (0..7).collect(),
+            minute: 0,
+        }];
+        self.app.jobs.change(job, &settings).await.unwrap();
+        self.app.changes.send_replace(());
     }
 
     pub async fn order(&self, job: i64) {

@@ -33,12 +33,12 @@ hardware and is open source under the MIT license.
 
 > [!WARNING]
 > **Hangar Backup has just been started.** You can connect computers, back them up and restore
-> files in the web interface, but every backup is started by hand, and the agent is a command you
-> build yourself and keep running. Do not rely on it for your data.
+> files in the web interface, by hand or on a schedule, but the agent is a command you build yourself
+> and keep running. Do not rely on it for your data.
 
 ## Planned features
 
-Schedules, retention and the background service do not work yet. This is the goal for version
+The background service does not work yet. This is the goal for version
 0.1.0; the
 [order of work](docs/wiki/pages/decisions/0002-roadmap.md) is in the wiki.
 
@@ -46,12 +46,14 @@ Schedules, retention and the background service do not work yet. This is the goa
 
 - **Full, incremental and differential.** Only a full backup reads every file. The others go by size
   and times, which a few programs on Windows do not change when they write, so make a full one from
-  time to time. By hand or on a schedule that the agent keeps in the
+  time to time. Start them by hand or on a schedule that the agent keeps in the
   computer's own time zone. A missed time is caught up once.
 - **No chain of archives.** Every backup lists all its files and restores on its own. Deleting an
   old one never breaks a newer one.
 - **Goes on after a break.** When the connection or the server fails, the agent starts again by itself
   and takes over what it had already done.
+- **Old backups go by themselves.** Keep the last few, those of some days, or both. An empty backup or
+  one with large gaps never pushes a good one out.
 - **Equal data is stored once.** Files are cut into chunks, and the same chunk takes space only
   once, so another full backup costs reading time but hardly any disk space.
 - **Honest results.** A file that could not be read is a warning with its path, never a silent gap.
@@ -123,6 +125,22 @@ docker compose run --rm server reset-password
 docker compose up -d
 ```
 
+Lost the database `hangar-backup.db` in the data volume, but not the rest? The server then refuses to
+start instead of starting anew. This makes the list of backups again:
+
+```sh
+docker compose stop server
+docker compose run --rm server rebuild-database
+docker compose up -d
+```
+
+If you put an older copy of the database back instead, check right after the start what each job
+keeps: the copy may hold older rules.
+
+`rebuild-database` names the computers that may connect again; remove those you had taken
+out. It also names backups whose entry is damaged. The server deletes nothing more until you give such
+a backup up, with the server stopped again: `docker compose run --rm server discard-manifest <number>`.
+
 ## Security and privacy
 
 - **Encrypted on the way and on the disk.** A stolen backup disk is useless without the key, which
@@ -138,8 +156,8 @@ Please report security issues privately as described in [SECURITY.md](SECURITY.m
 ## FAQ
 
 **Can I use it already?**
-Not for data you care about. Backing up and restoring work, but without a schedule and without an
-installer for the agent. Please use another backup program until the first release.
+Not for data you care about. Backing up and restoring work, but there is no installer for the agent
+yet. Please use another backup program until the first release.
 
 **What is the difference to Hangar Drive?**
 Hangar Drive keeps folders the same on all your computers, end-to-end encrypted. Hangar Backup will

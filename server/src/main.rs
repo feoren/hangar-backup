@@ -12,13 +12,16 @@ use hangar_backup_server::tls::Identity;
 use hangar_backup_server::{serve, VERSION};
 use rustls::pki_types::ServerName;
 
-const USAGE: &str = "use serve, healthcheck, reset-password or --version";
+const USAGE: &str =
+    "use serve, healthcheck, reset-password, rebuild-database, discard-manifest or --version";
 
 fn main() -> anyhow::Result<()> {
     match std::env::args().nth(1).as_deref() {
         None | Some("serve") => run(),
         Some("healthcheck") => healthcheck(),
         Some("reset-password") => reset_password(),
+        Some("rebuild-database") => rebuild_database(),
+        Some("discard-manifest") => discard_manifest(),
         Some("--version") => {
             println!("hangar-backup-server {VERSION}");
             Ok(())
@@ -83,6 +86,47 @@ async fn reset_password() -> anyhow::Result<()> {
     Admin::open(store.pool()).await?.forget_password().await?;
     store.close().await;
     println!("the password is gone; the next start shows a new setup code");
+    Ok(())
+}
+
+/// For an admin whose database is lost while the backups are still there.
+#[tokio::main]
+async fn rebuild_database() -> anyhow::Result<()> {
+    let config = Config::from_env()?;
+    let rebuilt = Store::rebuild(&config.data, &config.config)
+        .await
+        .context("the database was not made anew")?;
+    println!(
+        "the database is back with {} backups; the next start shows a new setup code",
+        rebuilt.snapshots
+    );
+    println!("these computers may connect again; remove those that should not:");
+    for name in &rebuilt.devices {
+        println!("  {name}");
+    }
+    println!("old backups stay until you have looked at what each job keeps");
+    for id in &rebuilt.lost {
+        println!(
+            "warning: the manifest of backup {id} cannot be used, so it is not in the list; \
+             no space comes back until you give it up with `discard-manifest {id}`"
+        );
+    }
+    for id in &rebuilt.damaged {
+        println!("warning: a part of the file list of backup {id} is damaged");
+    }
+    Ok(())
+}
+
+/// For an admin whose server deletes nothing any more because of one manifest.
+#[tokio::main]
+async fn discard_manifest() -> anyhow::Result<()> {
+    let id = std::env::args().nth(2).and_then(|id| id.parse().ok());
+    let id = id.context("name the number of the backup: discard-manifest <number>")?;
+    let store = open_store(&Config::from_env()?).await?;
+    let discarded = store.discard_manifest(id).await;
+    store.close().await;
+    discarded?;
+    println!("backup {id} is given up; the server deletes what only that one needs");
     Ok(())
 }
 

@@ -178,6 +178,13 @@ impl From<StoreError> for ApiError {
             | StoreError::Folder { .. }
             | StoreError::InUse(_)
             | StoreError::DatabaseLost(_)
+            | StoreError::DatabaseThere(_)
+            | StoreError::NoManifests(_)
+            | StoreError::ManifestDamaged(_)
+            | StoreError::Conflict(_)
+            | StoreError::Swapped(_)
+            | StoreError::Incomplete(_)
+            | StoreError::NotDiscarded(_)
             | StoreError::Database(_)
             | StoreError::Migration(_)
             | StoreError::FileList { .. }

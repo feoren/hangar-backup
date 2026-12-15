@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use hangar_backup_protocol::agent::{FinishRun, Progress, StartRun};
 use hangar_backup_protocol::{BackupKind, Job, RunState, RunStats, Trigger, MAX_MESSAGE_CHARS};
+use jiff::Timestamp;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, Semaphore};
 
@@ -39,6 +40,10 @@ pub enum RunError {
 pub struct Order {
     pub job_id: i64,
     pub kind: BackupKind,
+    /// Who asked for it. What the admin ordered is made although the schedule is switched off.
+    pub trigger: Trigger,
+    /// The backup counts for every time of the schedule up to this one.
+    pub until: Option<Timestamp>,
     /// The run that broke off, when this is another try.
     pub after: Option<i64>,
     /// How many runs broke off before this one.
@@ -82,7 +87,7 @@ pub async fn execute(
     let start = StartRun {
         job_id: job.id,
         kind: order.kind,
-        trigger: Trigger::Manual,
+        trigger: order.trigger,
         after: order.after,
     };
     let started = match api.start_run(&start, &control).await {

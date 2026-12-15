@@ -24,6 +24,8 @@ pub struct Timing {
     /// An answering poll that comes back at once must not turn into a busy loop.
     pub poll_min_gap: Duration,
     pub progress_interval: Duration,
+    /// How often the schedule is looked at.
+    pub schedule_interval: Duration,
     /// For the last word of a run that already failed (or was stopped).
     pub final_limit: Duration,
     /// How old the last change of a file must be when it is read, so that a later one is sure to
@@ -48,6 +50,7 @@ impl Default for Timing {
             protocol_wait: Duration::from_secs(60),
             poll_min_gap: Duration::from_secs(1),
             progress_interval: Duration::from_secs(5),
+            schedule_interval: Duration::from_secs(15),
             final_limit: Duration::from_secs(15),
             settle: Duration::from_secs(60),
         }

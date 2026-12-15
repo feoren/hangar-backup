@@ -260,6 +260,8 @@ impl Jobs {
             source_bytes: source_bytes as u64,
             stored_bytes: None,
             free_bytes: None,
+            sweep_blocked: None,
+            retention_held: false,
             waiting: Vec::new(),
             running: runs(running)?,
             latest: runs(latest)?,

@@ -48,6 +48,8 @@ export const tr: Messages = {
   "storage.used": "{size} kullanılıyor.",
   "storage.free": "{size} boş.",
   "storage.holds": "Backup sayısı: {backups}. Tek tek geri yüklenirse {size} tutarlar.",
+  "storage.blocked": "Bir backup hasarlı. O durduğu sürece alan boşalmaz. Onu aç ve sil.",
+  "storage.stuck": "Şu anda alan boşalmıyor. Nedeni sunucunun günlüğünde yazar.",
   strip: "Son {all} günün {days} gününde backup var",
   "strip.none": "backup yok",
 
@@ -83,7 +85,25 @@ export const tr: Messages = {
   "job.excludes": "Neler hariç tutulur",
   "job.excludes.hint":
     "Her satıra bir desen, örneğin node_modules veya *.tmp. * herhangi bir karakter dizisi yerine geçer.",
-  "job.by_hand": "Şimdilik backup'lar elle başlatılır. Zamanlama sonraki bir sürümde gelecek.",
+  schedule: "Ne zaman backup alınır",
+  "schedule.hint":
+    "Bilgisayarın kendi saati geçerlidir. Kapalıysa kaçırılan backup'ı bir kez sonradan alır.",
+  "schedule.none": "Zamanlama yoksa backup'ları elle başlatırsın.",
+  "schedule.add": "Saat ekle",
+  "schedule.days": "Haftanın günleri",
+  "schedule.time": "Saat",
+  "schedule.no_day": "Haftanın en az bir gününü seç.",
+  "schedule.no_full": "Tam bir backup da planla. Yalnızca o her dosyayı yeniden okur.",
+  "schedule.active": "Zamanlamaya göre backup al",
+  "schedule.paused": "Zamanlama duraklatıldı.",
+  retention: "Neler saklanır",
+  "retention.last": "Son backup'lardan kaç tanesi",
+  "retention.days": "Kaç günün backup'ları",
+  "retention.hint":
+    "İki ayardan biri koruduğu sürece bir backup kalır. Diğerlerinin hepsi kaydettikten hemen sonra kalıcı olarak silinir. En yeni olan ve en yeni tam backup her zaman kalır. İki alan da boşsa hiçbir şey silinmez.",
+  "retention.held":
+    "Sunucunun veritabanı backup'lardan daha eskiydi ve tamamlandı. Eski backup'lar ancak her görevin neyi sakladığını kontrol ettikten sonra yeniden silinir.",
+  "retention.resume": "Kontrol edildi, eskileri yeniden sil",
   "job.remove": "{name} görevi kaldırılsın mı?",
   "job.remove.lost":
     "Bu görevin tüm backup'ları kalıcı olarak silinir. Bilgisayardaki dosyalar olduğu gibi kalır.",
@@ -127,7 +147,7 @@ export const tr: Messages = {
   "backup.top": "Backup",
   "backup.remove": "Backup'ı sil",
   "backup.remove.lost":
-    "Dosyalar artık bu backup'tan geri yüklenemez. Diğer backup'lar eksiksiz kalır. Alan sonraki bir sürümle boşalır.",
+    "Dosyalar artık bu backup'tan geri yüklenemez. Diğer backup'lar eksiksiz kalır. Alan sonra kendiliğinden boşalır.",
   "folder.empty": "Burada hiçbir şey yok.",
   "file.changed": "Değiştirilme",
   "file.link": "Bağlantı",
@@ -188,7 +208,7 @@ export const tr: Messages = {
   "error.address":
     "Sunucu kendi adresini bilmiyor. Bu sayfayı https üzerinden aç veya HANGAR_BACKUP_PUBLIC_URL değerini ayarla.",
   "error.not_found": "Bu yok ya da artık yok.",
-  "error.job": "Görevin adı, yolu veya deseni geçersiz.",
+  "error.job": "Görevdeki bir bilgi geçerli değil.",
   "error.paths": "Bu yol bu bilgisayarda geçerli değil.",
   "error.target": "Bu klasör bu bilgisayarda geçerli değil.",
   "error.platform":

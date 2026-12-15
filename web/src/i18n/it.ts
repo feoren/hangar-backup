@@ -48,6 +48,9 @@ export const it: Messages = {
   "storage.used": "{size} usati.",
   "storage.free": "{size} liberi.",
   "storage.holds": "Backup: {backups}. Ripristinati uno per uno occuperebbero {size}.",
+  "storage.blocked":
+    "Un backup è danneggiato. Finché c'è, non si libera spazio. Aprilo ed eliminalo.",
+  "storage.stuck": "Al momento non si libera spazio. Il registro del server ne indica il motivo.",
   strip: "Backup in {days} degli ultimi {all} giorni",
   "strip.none": "nessun backup",
 
@@ -83,8 +86,25 @@ export const it: Messages = {
   "job.excludes": "Cosa viene escluso",
   "job.excludes.hint":
     "Un modello per riga, come node_modules o *.tmp. * sta per qualsiasi carattere.",
-  "job.by_hand":
-    "Per ora i backup si avviano a mano. Una pianificazione arriverà in una versione successiva.",
+  schedule: "Quando eseguire il backup",
+  "schedule.hint":
+    "Vale l'orologio del computer. Se era spento, recupera una volta il backup mancato.",
+  "schedule.none": "Senza pianificazione avvii i backup a mano.",
+  "schedule.add": "Aggiungi un orario",
+  "schedule.days": "Giorni della settimana",
+  "schedule.time": "Ora",
+  "schedule.no_day": "Scegli almeno un giorno della settimana.",
+  "schedule.no_full": "Pianifica anche un backup completo. Solo quello rilegge ogni file.",
+  "schedule.active": "Esegui i backup secondo la pianificazione",
+  "schedule.paused": "La pianificazione è in pausa.",
+  retention: "Cosa si conserva",
+  "retention.last": "Quanti degli ultimi backup",
+  "retention.days": "Backup di quanti giorni",
+  "retention.hint":
+    "Un backup resta finché uno dei due valori lo conserva. Tutti gli altri vengono eliminati definitivamente subito dopo il salvataggio. Il più recente e il completo più recente restano sempre. Con entrambi i campi vuoti non si elimina nulla.",
+  "retention.held":
+    "Il database del server era più vecchio dei backup ed è stato completato. I vecchi backup verranno eliminati di nuovo solo dopo che avrai controllato cosa conserva ogni attività.",
+  "retention.resume": "Controllato, elimina di nuovo i vecchi",
   "job.remove": "Rimuovere l'attività {name}?",
   "job.remove.lost":
     "Tutti i backup di questa attività vengono eliminati definitivamente. I file sul computer restano al loro posto.",
@@ -128,7 +148,7 @@ export const it: Messages = {
   "backup.top": "Backup",
   "backup.remove": "Elimina backup",
   "backup.remove.lost":
-    "Dopo l'eliminazione i file non potranno più essere ripristinati da questo backup. Gli altri backup restano completi. Lo spazio verrà liberato in una versione successiva.",
+    "Dopo l'eliminazione i file non potranno più essere ripristinati da questo backup. Gli altri backup restano completi. Lo spazio si libera poi da solo.",
   "folder.empty": "Qui non c'è nulla.",
   "file.changed": "Modificato",
   "file.link": "Collegamento",
@@ -191,7 +211,7 @@ export const it: Messages = {
   "error.address":
     "Il server non conosce il proprio indirizzo. Apri questa pagina tramite https oppure imposta HANGAR_BACKUP_PUBLIC_URL.",
   "error.not_found": "Questo non esiste, o non esiste più.",
-  "error.job": "L'attività ha un nome, un percorso o un modello non valido.",
+  "error.job": "Un dato dell'attività non è valido.",
   "error.paths": "Il percorso non è valido su questo computer.",
   "error.target": "La cartella non è valida su questo computer.",
   "error.platform":

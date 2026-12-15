@@ -751,5 +751,6 @@ async fn the_overview_tells_how_every_job_stands() {
         let sent = server.agent("POST", &path, &device.token, body).await;
         assert_eq!(sent.status, 204);
     }
-    assert_eq!(overview().await["source_bytes"], u64::MAX);
+    // Each one is cut to what SQLite and browsers keep exact.
+    assert_eq!(overview().await["source_bytes"], 3_u64 << 53);
 }

@@ -13,6 +13,7 @@ import {
 import { FolderPicker } from "./FolderPicker";
 import { shownPath } from "./paths";
 import { navigate } from "./router";
+import { RetentionFields, ScheduleFields } from "./Schedule";
 import { text } from "./text";
 import { ErrorText, Field, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
@@ -83,6 +84,9 @@ function JobForm({ title, device, settings, back, save }: JobFormProps) {
   const [name, setName] = useState(settings.name);
   const [paths, setPaths] = useState(settings.paths);
   const [excludes, setExcludes] = useState(settings.excludes.join("\n"));
+  const [enabled, setEnabled] = useState(settings.enabled);
+  const [schedules, setSchedules] = useState(settings.schedules);
+  const [retention, setRetention] = useState(settings.retention);
   const [picking, setPicking] = useState(false);
   const { sending, error, send } = useSending();
 
@@ -92,8 +96,14 @@ function JobForm({ title, device, settings, back, save }: JobFormProps) {
       .split("\n")
       .map((line) => line.trim())
       .filter(Boolean);
-    await send(() => save({ ...settings, name: name.trim(), paths, excludes: patterns }));
+    await send(() =>
+      save({ name: name.trim(), enabled, paths, excludes: patterns, schedules, retention }),
+    );
   };
+  const complete =
+    paths.length > 0 &&
+    name.trim() !== "" &&
+    schedules.every(({ weekdays }) => weekdays.length > 0);
 
   return (
     <>
@@ -151,7 +161,13 @@ function JobForm({ title, device, settings, back, save }: JobFormProps) {
           />
           <small id="excludes-hint">{text("job.excludes.hint")}</small>
         </div>
-        <p className="notice">{text("job.by_hand")}</p>
+        <ScheduleFields
+          schedules={schedules}
+          enabled={enabled}
+          change={setSchedules}
+          enable={setEnabled}
+        />
+        <RetentionFields retention={retention} change={setRetention} />
         <div role="alert">
           <ErrorText error={error} />
         </div>
@@ -165,7 +181,7 @@ function JobForm({ title, device, settings, back, save }: JobFormProps) {
           >
             {text("cancel")}
           </button>
-          <button type="submit" disabled={sending || paths.length === 0 || name.trim() === ""}>
+          <button type="submit" disabled={sending || !complete}>
             {text("save")}
           </button>
         </div>

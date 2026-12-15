@@ -518,6 +518,7 @@ pub fn fast() -> Timing {
         protocol_wait: Duration::from_millis(100),
         poll_min_gap: Duration::from_millis(20),
         progress_interval: Duration::from_millis(50),
+        schedule_interval: Duration::from_millis(50),
         final_limit: Duration::from_secs(2),
         settle: Duration::from_secs(3),
     }

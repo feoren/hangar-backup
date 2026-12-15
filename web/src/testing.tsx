@@ -94,6 +94,8 @@ export const EMPTY_OVERVIEW = {
   source_bytes: 0,
   stored_bytes: null,
   free_bytes: null,
+  sweep_blocked: null,
+  retention_held: false,
   waiting: [],
   running: [],
   latest: [],

@@ -48,6 +48,9 @@ export const pl: Messages = {
   "storage.used": "Zajęte: {size}.",
   "storage.free": "Wolne: {size}.",
   "storage.holds": "Backupy: {backups}. Przywrócone osobno zajęłyby {size}.",
+  "storage.blocked":
+    "Jeden z backupów jest uszkodzony. Dopóki istnieje, miejsce się nie zwalnia. Otwórz go i usuń.",
+  "storage.stuck": "W tej chwili miejsce się nie zwalnia. Przyczynę podaje dziennik serwera.",
   strip: "Backupy w {days} z ostatnich {all} dni",
   "strip.none": "brak backupu",
 
@@ -83,8 +86,24 @@ export const pl: Messages = {
   "job.excludes": "Co jest pomijane",
   "job.excludes.hint":
     "Jeden wzorzec w wierszu, na przykład node_modules lub *.tmp. Znak * zastępuje dowolne znaki.",
-  "job.by_hand":
-    "Na razie backupy uruchamia się ręcznie. Harmonogram pojawi się w jednej z następnych wersji.",
+  schedule: "Kiedy robić backup",
+  "schedule.hint": "Liczy się zegar komputera. Jeśli był wyłączony, raz nadrobi pominięty backup.",
+  "schedule.none": "Bez harmonogramu uruchamiasz backupy ręcznie.",
+  "schedule.add": "Dodaj godzinę",
+  "schedule.days": "Dni tygodnia",
+  "schedule.time": "Godzina",
+  "schedule.no_day": "Wybierz co najmniej jeden dzień tygodnia.",
+  "schedule.no_full": "Zaplanuj też pełny backup. Tylko on czyta ponownie każdy plik.",
+  "schedule.active": "Rób backupy według harmonogramu",
+  "schedule.paused": "Harmonogram jest wstrzymany.",
+  retention: "Co zostaje",
+  "retention.last": "Tyle ostatnich backupów",
+  "retention.days": "Backupy z tylu dni",
+  "retention.hint":
+    "Backup zostaje, dopóki zachowuje go jedno z tych ustawień. Wszystkie inne są trwale usuwane zaraz po zapisaniu. Najnowszy i najnowszy pełny zostają zawsze. Gdy oba pola są puste, nic nie jest usuwane.",
+  "retention.held":
+    "Baza danych serwera była starsza niż backupy i została uzupełniona. Stare backupy będą znów usuwane dopiero, gdy sprawdzisz, co zachowuje każde zadanie.",
+  "retention.resume": "Sprawdzone, usuwaj znów stare",
   "job.remove": "Usunąć zadanie {name}?",
   "job.remove.lost":
     "Wszystkie backupy tego zadania zostaną usunięte bezpowrotnie. Pliki na komputerze pozostaną.",
@@ -128,7 +147,7 @@ export const pl: Messages = {
   "backup.top": "Backup",
   "backup.remove": "Usuń backup",
   "backup.remove.lost":
-    "Plików nie będzie już można przywrócić z tego backupu. Pozostałe backupy pozostaną kompletne. Miejsce zostanie zwolnione w jednej z następnych wersji.",
+    "Plików nie będzie już można przywrócić z tego backupu. Pozostałe backupy pozostaną kompletne. Miejsce zwolni się potem samo.",
   "folder.empty": "Nic tu nie ma.",
   "file.changed": "Zmieniono",
   "file.link": "Łącze",
@@ -190,7 +209,7 @@ export const pl: Messages = {
   "error.address":
     "Serwer nie zna swojego adresu. Otwórz tę stronę przez https lub ustaw HANGAR_BACKUP_PUBLIC_URL.",
   "error.not_found": "Tego nie ma albo już nie ma.",
-  "error.job": "Zadanie ma nieprawidłową nazwę, ścieżkę lub wzorzec.",
+  "error.job": "Jedno z ustawień zadania jest nieprawidłowe.",
   "error.paths": "Ta ścieżka jest nieprawidłowa na tym komputerze.",
   "error.target": "Ten folder jest nieprawidłowy na tym komputerze.",
   "error.platform":

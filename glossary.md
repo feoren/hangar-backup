@@ -29,6 +29,8 @@ One English term per German domain term. Code, comments and documentation use th
 | Aufbewahrung | retention | which snapshots stay |
 | Aufräumen | sweep | deletes chunks and pages no snapshot uses |
 | Wiederherstellen | restore | |
-| Verzeichnis einer Sicherung | manifest | encrypted list of a snapshot's pages, planned |
+| Verzeichnis einer Sicherung | manifest | encrypted file with all the database knows about a snapshot |
+| Zeitplan | schedule | when a job runs, by the clock of the device |
+| Nachholen | catch up | one backup for all the times that passed while the device was off |
 | Hauptschlüssel | master key | in `/config`, opens the backups |
 | Wiederherstellungsschlüssel | recovery key | the master key as the admin saves it |

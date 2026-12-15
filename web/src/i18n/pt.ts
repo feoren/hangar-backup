@@ -48,6 +48,9 @@ export const pt: Messages = {
   "storage.used": "{size} usados.",
   "storage.free": "{size} livres.",
   "storage.holds": "Cópias de segurança: {backups}. Restauradas uma a uma, ocupariam {size}.",
+  "storage.blocked":
+    "Uma cópia de segurança está danificada. Enquanto existir, não se liberta espaço. Abre-a e elimina-a.",
+  "storage.stuck": "De momento não se liberta espaço. O registo do servidor indica o motivo.",
   strip: "Cópias de segurança em {days} dos últimos {all} dias",
   "strip.none": "sem cópia de segurança",
 
@@ -83,8 +86,26 @@ export const pt: Messages = {
   "job.excludes": "O que fica de fora",
   "job.excludes.hint":
     "Um padrão por linha, como node_modules ou *.tmp. * representa quaisquer caracteres.",
-  "job.by_hand":
-    "Por agora, as cópias de segurança iniciam-se à mão. Um agendamento virá numa versão posterior.",
+  schedule: "Quando fazer a cópia",
+  "schedule.hint":
+    "Conta o relógio do computador. Se estava desligado, recupera uma vez a cópia de segurança perdida.",
+  "schedule.none": "Sem agendamento, inicias as cópias de segurança à mão.",
+  "schedule.add": "Adicionar uma hora",
+  "schedule.days": "Dias da semana",
+  "schedule.time": "Hora",
+  "schedule.no_day": "Escolhe pelo menos um dia da semana.",
+  "schedule.no_full":
+    "Agenda também uma cópia de segurança completa. Só essa volta a ler todos os ficheiros.",
+  "schedule.active": "Fazer cópias segundo o agendamento",
+  "schedule.paused": "O agendamento está em pausa.",
+  retention: "O que se guarda",
+  "retention.last": "Quantas das últimas cópias de segurança",
+  "retention.days": "Cópias de segurança de quantos dias",
+  "retention.hint":
+    "Uma cópia de segurança fica enquanto um dos dois valores a mantiver. Todas as outras são eliminadas definitivamente logo depois de guardares. A mais recente e a completa mais recente ficam sempre. Com ambos os campos vazios, nada é eliminado.",
+  "retention.held":
+    "A base de dados do servidor era mais antiga do que as cópias de segurança e foi completada. As cópias antigas só voltam a ser eliminadas depois de verificares o que cada tarefa guarda.",
+  "retention.resume": "Verificado, voltar a eliminar as antigas",
   "job.remove": "Remover a tarefa {name}?",
   "job.remove.lost":
     "Todas as cópias de segurança desta tarefa são eliminadas definitivamente. Os ficheiros no computador mantêm-se.",
@@ -129,7 +150,7 @@ export const pt: Messages = {
   "backup.top": "Cópia de segurança",
   "backup.remove": "Eliminar cópia de segurança",
   "backup.remove.lost":
-    "Depois, os ficheiros já não poderão ser restaurados a partir desta cópia de segurança. As outras cópias de segurança continuam completas. O espaço será libertado numa versão posterior.",
+    "Depois, os ficheiros já não poderão ser restaurados a partir desta cópia de segurança. As outras cópias de segurança continuam completas. O espaço liberta-se depois por si.",
   "folder.empty": "Não há nada aqui.",
   "file.changed": "Alterado",
   "file.link": "Ligação",
@@ -192,7 +213,7 @@ export const pt: Messages = {
   "error.address":
     "O servidor não conhece o seu endereço. Abre esta página por https ou define HANGAR_BACKUP_PUBLIC_URL.",
   "error.not_found": "Isto não existe, ou já não existe.",
-  "error.job": "A tarefa tem um nome, um caminho ou um padrão inválido.",
+  "error.job": "Um dado da tarefa não é válido.",
   "error.paths": "O caminho não é válido neste computador.",
   "error.target": "A pasta não é válida neste computador.",
   "error.platform":

@@ -10,12 +10,15 @@
 //! A run only names chunks its device has sent itself, at some time, and that are there. So a
 //! snapshot is complete once its pages are: nothing is deleted while a run is running.
 
+mod adopt;
 mod browse;
 mod db;
 mod earlier;
 pub(crate) mod files;
 mod key;
+mod manifest;
 mod objects;
+mod retention;
 mod runs;
 mod seal;
 mod sweep;
@@ -39,6 +42,7 @@ use sqlx::SqlitePool;
 use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore};
 use zeroize::Zeroizing;
 
+pub use adopt::Rebuilt;
 pub use key::{KeyError, KEY_FILE};
 pub use objects::{ObjectError, ObjectName, Removed, Stored};
 pub use runs::{NewRun, RunOf};
@@ -47,16 +51,21 @@ pub use sweep::{Sweep, Swept};
 
 use db::Db;
 use key::MasterKey;
+use manifest::Manifests;
 use objects::Objects;
 
 const DATABASE_FILE: &str = "hangar-backup.db";
 const LOCK_FILE: &str = "hangar-backup.lock";
 const CHUNKS: &str = "chunks";
 const PAGES: &str = "pages";
+const MANIFESTS: &str = "manifests";
 /// Encryption, compression and the disk at the same time; more wait. It bounds the memory too.
 const MAX_WORK: usize = 4;
 /// So no device keeps the others waiting.
 const MAX_WORK_PER_DEVICE: usize = 2;
+/// Of one run, so its manifest stays readable: at least 500 million files, or as many with 4 MiB of
+/// names in every 2000.
+const MAX_PAGES: u32 = 250_000;
 /// Backups stop before the disk is full: SQLite needs space even to open its database, and
 /// without it nobody could delete anything.
 const DISK_RESERVE: u64 = 1024 * 1024 * 1024;
@@ -71,8 +80,14 @@ pub enum StoreError {
     Folder { path: PathBuf, source: io::Error },
     #[error("another server already uses the folder {0}")]
     InUse(PathBuf),
-    #[error("there are backups, but their database {0} is missing or empty")]
+    #[error(
+        "there are backups, but their database {0} is missing or empty; rebuild-database makes it anew"
+    )]
     DatabaseLost(PathBuf),
+    #[error("the database {0} is there; move it away first to make it anew")]
+    DatabaseThere(PathBuf),
+    #[error("there are no manifests in {0} to make the database from")]
+    NoManifests(PathBuf),
     #[error("the database: {0}")]
     Database(#[from] sqlx::Error),
     #[error("updating the database: {0}")]
@@ -107,14 +122,44 @@ pub enum StoreError {
     NotAnEnd,
     #[error("the file list of snapshot {snapshot} cannot be read: {source}")]
     FileList { snapshot: i64, source: ObjectError },
+    #[error(
+        "the manifest of backup {0} is damaged, and the database does not know that backup; \
+         `discard-manifest {0}` gives that backup up"
+    )]
+    ManifestDamaged(i64),
+    #[error(
+        "the manifest of backup {0} names another device, job or run than the database; \
+         `discard-manifest {0}` gives that backup up"
+    )]
+    Conflict(i64),
+    #[error("the file list of backup {0} is not the one its manifest names")]
+    Swapped(i64),
+    #[error("the database knows backup {0}, or there is no manifest of it")]
+    NotDiscarded(i64),
+    #[error("files of backup {0} are gone")]
+    Incomplete(i64),
     #[error("the server is stopping")]
     Stopping,
+}
+
+impl StoreError {
+    /// The snapshot that keeps the sweep from deleting anything, if the admin can see and delete it.
+    pub fn blocking_snapshot(&self) -> Option<i64> {
+        match self {
+            Self::FileList { snapshot, .. }
+            | Self::PagesMissing(snapshot)
+            | Self::Swapped(snapshot)
+            | Self::Incomplete(snapshot) => Some(*snapshot),
+            _ => None,
+        }
+    }
 }
 
 pub struct Store {
     db: Db,
     chunks: Arc<Objects>,
     pages: Arc<Objects>,
+    manifests: Arc<Manifests>,
     key: MasterKey,
     /// Held while a run is registered and during a whole sweep: a run counts on chunks that no
     /// snapshot names yet, so the two must not overlap.
@@ -257,6 +302,9 @@ impl Store {
         for root in &roots {
             has_objects |= Objects::any_in(root).map_err(folder_error(root))?;
         }
+        let manifests = data.join(MANIFESTS);
+        let ids = manifest::ids(&manifests).map_err(folder_error(&manifests))?;
+        has_objects |= !ids.is_empty();
         // Without its database every backup looks unused, and a sweep would delete it.
         if has_objects && !has_database {
             return Err(StoreError::DatabaseLost(database));
@@ -264,6 +312,7 @@ impl Store {
         for root in &roots {
             Objects::remove_half_written(root).map_err(folder_error(root))?;
         }
+        manifest::remove_half_written(&manifests).map_err(folder_error(&manifests))?;
         let db = Db::open(&database).await?;
         let key_id = db.key_id().await?;
         let key = match (&key_id, MasterKey::load(config)?) {
@@ -289,10 +338,12 @@ impl Store {
             .map_err(folder_error(data))?;
         let pages =
             Objects::open(pages, &key, "page", MAX_PAGE_BYTES).map_err(folder_error(data))?;
-        Ok(Self {
+        let manifests = Manifests::open(manifests, &key).map_err(folder_error(data))?;
+        let store = Self {
             db,
             chunks: Arc::new(chunks),
             pages: Arc::new(pages),
+            manifests: Arc::new(manifests),
             key,
             work: Arc::new(Semaphore::new(MAX_WORK)),
             device_work: std::sync::Mutex::default(),
@@ -301,7 +352,15 @@ impl Store {
             gate: Arc::default(),
             waiting_runs: Arc::default(),
             locks,
-        })
+        };
+        store.drop_gone().await?;
+        match store.adopt_unknown().await {
+            Err(error @ (StoreError::ManifestDamaged(_) | StoreError::Conflict(_))) => {
+                eprintln!("error: no space comes back until this is solved: {error}");
+            }
+            adopted => adopted?,
+        }
+        Ok(store)
     }
 
     /// Stops a sweep and writes the database's journal back; nothing is lost without it.
@@ -514,7 +573,7 @@ impl Store {
         self.db.running(of).await?;
         entries.iter().try_for_each(Entry::validate)?;
         // An empty one would say nothing and only be in the way of whoever looks for a path.
-        if entries.is_empty() {
+        if entries.is_empty() || page >= MAX_PAGES {
             return Err(StoreError::PageLimits);
         }
         let last = {
@@ -562,7 +621,7 @@ impl Store {
 
     /// Takes the sign of life down and tells whether the admin wants the run to end.
     pub async fn progress(&self, of: RunOf, stats: &RunStats) -> Result<bool, StoreError> {
-        self.db.progress(of, stats).await
+        self.db.progress(of, &stats.clone().limited()).await
     }
 
     pub async fn cancel_run(&self, run: i64) -> Result<(), StoreError> {
@@ -616,6 +675,7 @@ impl Store {
 
     /// Ends a run. A snapshot must have all its pages. The same end again is fine.
     pub async fn finish_run(&self, of: RunOf, mut end: FinishRun) -> Result<(), StoreError> {
+        end.stats = end.stats.limited();
         if end.state == RunState::Running {
             return Err(StoreError::NotAnEnd);
         }
@@ -625,7 +685,7 @@ impl Store {
         if end.state == RunState::Succeeded && hides {
             end.state = RunState::Warnings;
         }
-        let report = Report::new(end.warnings, end.message);
+        let report = Report::new(std::mem::take(&mut end.warnings), end.message.take());
         let report = if report == Report::default() {
             None
         } else {
@@ -646,7 +706,7 @@ impl Store {
             )
         };
         self.db
-            .finish_run(of, end.state, end.pages, &end.stats, report.as_ref())
+            .finish_run(of, &end, report.as_ref(), &self.manifests)
             .await?;
         self.lists().remove(&of.run);
         Ok(())

@@ -46,6 +46,8 @@ export const zh: Messages = {
   "storage.used": "已用 {size}。",
   "storage.free": "可用 {size}。",
   "storage.holds": "备份数量：{backups}。逐个还原后，总大小为 {size}。",
+  "storage.blocked": "有一个备份已损坏。只要它还在，就无法释放空间。请打开并删除它。",
+  "storage.stuck": "目前无法释放空间。原因请查看服务器日志。",
   strip: "最近 {all} 天中有 {days} 天有备份",
   "strip.none": "无备份",
 
@@ -79,7 +81,24 @@ export const zh: Messages = {
   "job.paths.drop": "移除 {path}",
   "job.excludes": "排除内容",
   "job.excludes.hint": "每行一个匹配规则，例如 node_modules 或 *.tmp。* 代表任意字符。",
-  "job.by_hand": "目前需要手动开始备份，计划功能将在以后的版本中提供。",
+  schedule: "何时备份",
+  "schedule.hint": "以电脑自身的时钟为准。如果当时电脑关机，错过的备份会补做一次。",
+  "schedule.none": "没有计划时，需要手动开始备份。",
+  "schedule.add": "添加时间",
+  "schedule.days": "星期",
+  "schedule.time": "时间",
+  "schedule.no_day": "请至少选择一天。",
+  "schedule.no_full": "请同时安排完整备份。只有完整备份会重新读取每个文件。",
+  "schedule.active": "按计划备份",
+  "schedule.paused": "计划已暂停。",
+  retention: "保留哪些备份",
+  "retention.last": "保留最近的备份数量",
+  "retention.days": "保留多少天内的备份",
+  "retention.hint":
+    "只要符合其中一项，备份就会保留，其他备份会在保存后立即被永久删除。最新的备份和最新的完整备份始终保留。两项都留空则不删除任何备份。",
+  "retention.held":
+    "服务器的数据库比备份旧，现已补全。在你检查每个任务保留哪些备份之前，不会再删除旧备份。",
+  "retention.resume": "已检查，恢复删除旧备份",
   "job.remove": "删除任务 {name}？",
   "job.remove.lost": "此任务的所有备份将被永久删除。电脑上的文件不受影响。",
 
@@ -121,8 +140,7 @@ export const zh: Messages = {
   "backup.title": "{job} 中的文件",
   "backup.top": "备份",
   "backup.remove": "删除备份",
-  "backup.remove.lost":
-    "删除后，将无法再从此备份还原文件。其他备份保持完整。占用的空间要到以后的版本才会释放。",
+  "backup.remove.lost": "删除后，将无法再从此备份还原文件。其他备份保持完整。之后空间会自动释放。",
   "folder.empty": "这里没有内容。",
   "file.changed": "修改时间",
   "file.link": "链接",
@@ -181,7 +199,7 @@ export const zh: Messages = {
   "error.address":
     "服务器不知道自己的地址。请通过 https 打开此页面，或设置 HANGAR_BACKUP_PUBLIC_URL。",
   "error.not_found": "该内容不存在，或已不存在。",
-  "error.job": "任务的名称、路径或匹配规则无效。",
+  "error.job": "任务中有一项设置无效。",
   "error.paths": "此路径在这台电脑上无效。",
   "error.target": "此文件夹在这台电脑上无效。",
   "error.platform": "只有在相同类型的系统上才能还原到原位置。请选择一个文件夹。",

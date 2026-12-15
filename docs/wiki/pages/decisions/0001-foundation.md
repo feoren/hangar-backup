@@ -6,7 +6,7 @@ superseded_by:
 tags: [scope, architecture, storage, encryption, agent, web]
 sources: ["[[source-mapped-file-times]]"]
 created: 2026-12-13
-updated: 2026-12-14
+updated: 2026-12-15
 ---
 
 # ADR 0001: Foundation of Hangar Backup
@@ -120,6 +120,53 @@ starts with; change it here when a better reason turns up.
   runs: a running one relies on chunks no finished snapshot names yet. A starting backup stops the
   sweep, and one unreadable file list stops it before anything is deleted.
 
+- **Manifest** `manifests/<number>.manifest`: everything the database knows about one snapshot, its
+  device and its job, encrypted with a key of its own and tied to the number. It is written before
+  the database calls the run a snapshot, and goes before any chunk of a deleted snapshot does.
+
+## Manifests and the database
+- **Whatever only a manifest knows comes back.** At the start and before each sweep the server takes
+  snapshots in that the database has never heard of, with their device and job. So an older copy of
+  the database costs no backup, and no new run gets the number of an existing one. What was deleted on
+  purpose stays noted in the database for good, so neither it nor a removed device comes back with
+  an old file. The manifests of a removed device go at once, also while a backup runs.
+- **Then the retention rests.** The rules in an older copy, and those in the manifests, may be older
+  than what the admin has set since. So after taking in unknown snapshots nothing is deleted by a
+  rule until the admin confirms in the web interface that the rules are right. When no backup was made
+  since the copy, nothing shows that it is old, and its rules count at once.
+- **One doubt stops the sweep.** A manifest that cannot be read and belongs to no known snapshot, a
+  file list other than the one its manifest names, or a snapshot without a manifest whose files are
+  gone: nothing is deleted, and the web interface says so and names the snapshot when deleting it
+  helps. An older copy of the database lists what was deleted since; that is the last case. A manifest
+  that nobody can use is given up with `discard-manifest <number>`.
+- **A lost database is made anew** with `rebuild-database`, from the manifests. Devices stay connected
+  and need not send anything again. The password, the history of failed runs and jobs without a
+  backup are gone. It never replaces a database that is there. It names the devices that may connect
+  again: the manifests do not tell which tokens the admin has taken back since.
+
+## Schedule
+- The agent notes for each job up to when every time is done (`schedule.json` in its folder). A time
+  counts from the moment the agent first saw that schedule, so a new or changed job has missed
+  nothing. Several missed times make one backup, of the kind that reads most.
+- A backup that the end of the agent cut off is due again. One that failed otherwise waits for the
+  next time; a broken line is tried again at once, see below.
+- A time the clocks skip in spring is the one after the jump, one that comes twice in autumn the first.
+- The suggestion for a new job is incremental on six days and full on the seventh, keeping the last 10
+  and those of 90 days. The form warns about a schedule without a full backup.
+
+## Retention
+- A snapshot stays when `keep_last` or `keep_days` keeps it. The newest and the newest full one always
+  stay, and with no rule set nothing is deleted.
+- **A poor snapshot pushes no sound one out.** Poor is one without files, or one with warnings and less
+  than half the files of the largest. Each rule is applied twice, to all snapshots and to the sound ones
+  alone. Warnings alone do not make a snapshot poor: one file that is always locked would otherwise
+  keep everything for ever.
+- The days count back from the newest snapshot, not from today: a computer that is off keeps what it
+  has. After a break longer than the days, the first new snapshot does not yet push the old ones out,
+  the second does. One from the future was made with a wrong clock and is no measure.
+- The sweep reads every file list. So it runs when something was deleted, else once a day, and rests 20
+  times as long as it took.
+
 ## Comparing with earlier backups
 - **The disk decides, the list only saves reading.** A file is taken over when it is there now with
   the size and both times of the earlier list. What is gone is not in the new snapshot, and what the
@@ -201,8 +248,8 @@ copies to cloud storage, a desktop app.
   same name goes unnoticed: its number is only to be had with unsafe code.
 - **Windows does not note writes to a file mapped into memory** ([[source-mapped-file-times]]):
   neither time changes, also after the file was closed. If its size stays the same too, only a full
-  backup sees them. Some databases write like that. The schedule of step 7 of [[0002-roadmap]] has to
-  include full backups from time to time.
+  backup sees them. Some databases write like that. So the suggested
+  schedule has a full backup every week.
 - An incremental run loads the whole file list of the earlier one, for a million files a few hundred
   megabytes. A copy on the device would save that and be one more thing to go wrong: measure first.
 - Access lists, extended attributes and alternate data streams are not kept in version 1; the
@@ -210,12 +257,14 @@ copies to cloud storage, a desktop app.
 - Losing the key means losing the backups: the reminder in the web interface stays until the admin
   saved it.
 - A device's token may add backups but must not delete or read those of another device.
-- Losing the database means losing the list of snapshots, although the encrypted pages are still
-  there. Worse, with an **older copy** of the database the next sweep deletes every newer snapshot.
-  Before the sweep is ever called (step 7 of [[0002-roadmap]]) each snapshot therefore gets an
-  encrypted manifest beside its pages, which the sweep compares and from which the database can be
-  rebuilt. It also shows when somebody swapped pages in the database. Turning back disk and
-  database together stays unnoticed.
+- Turning back disk and database together to an older state stays unnoticed.
+- A device whose runs never end, or begin again and again, keeps the sweep from deleting anything. A
+  longest time for a run would hit real first backups, so the web interface says after two days that
+  no space comes back (counted from the server's start); cancelling the run or removing the device helps.
+- A download in the browser is cut off, noticeably, when its snapshot is deleted and swept meanwhile.
+- A device decides itself what it backs up. One that somebody has taken over can push its own good
+  backups out with many new ones of the same size; `keep_days` makes that take longer. It never reaches
+  those of other devices.
 - On Windows the restore works with paths, not handles: somebody who may write in the target folder
   and exchanges an empty folder for a junction at the right moment can lead it elsewhere. Before the
   agent runs with system rights (step 8 of [[0002-roadmap]]) this has to be closed.
@@ -228,6 +277,10 @@ copies to cloud storage, a desktop app.
 - `crates/hangar-backup-protocol` (wire types with tests) and `docs/http-api.md` (routes).
 - `server/src/store/` with its tests and `server/tests/store.rs`: damaged, cut, missing and swapped
   files, wrong keys, a lost database, runs that start during a sweep.
+- `server/src/store/manifest.rs`, `adopt.rs` and `server/tests/manifests.rs`: an older copy of the
+  database, a lost one, damaged and swapped manifests, a server that ends in between.
+- `server/src/store/retention.rs`, `server/tests/retention.rs` and `agent/src/schedule.rs`: rules, time zones
+  and missed times.
 - `agent/` with `agent/tests/real_server.rs`: agent and real server together, contents, names, times
   and modes compared after a backup, healing of a damaged chunk, a server restart during a run.
 - `agent/src/restore.rs`, `agent/src/place/`, `agent/tests/restore.rs` (with the real server) and

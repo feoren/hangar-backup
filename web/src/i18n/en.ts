@@ -48,6 +48,9 @@ export const en = {
   "storage.used": "{size} used.",
   "storage.free": "{size} free.",
   "storage.holds": "Backups: {backups}. Restored one by one they would be {size}.",
+  "storage.blocked":
+    "A backup is damaged. As long as it is there, no space becomes free. Open it and delete it.",
+  "storage.stuck": "No space becomes free at the moment. The server's log says why.",
   strip: "Backups on {days} of the last {all} days",
   "strip.none": "no backup",
 
@@ -83,7 +86,25 @@ export const en = {
   "job.excludes": "What is left out",
   "job.excludes.hint":
     "One pattern per line, such as node_modules or *.tmp. * stands for any characters.",
-  "job.by_hand": "Backups start by hand for now. A schedule follows in a later version.",
+  schedule: "When to back up",
+  "schedule.hint":
+    "The computer's own clock counts. If it was off, it makes up for a missed backup once.",
+  "schedule.none": "Without a schedule you start backups by hand.",
+  "schedule.add": "Add a time",
+  "schedule.days": "Days of the week",
+  "schedule.time": "Time",
+  "schedule.no_day": "Choose at least one day of the week.",
+  "schedule.no_full": "Plan a full backup as well. Only that one reads every file again.",
+  "schedule.active": "Back up on schedule",
+  "schedule.paused": "The schedule is paused.",
+  retention: "What is kept",
+  "retention.last": "This many of the last backups",
+  "retention.days": "Backups from this many days",
+  "retention.hint":
+    "A backup stays as long as one of the two keeps it. All others are deleted for good right after you save. The newest and the newest full one always stay. With both fields empty nothing is deleted.",
+  "retention.held":
+    "The server's database was older than the backups and has been completed. Old backups are deleted again only after you have checked what each job keeps.",
+  "retention.resume": "Checked, delete old ones again",
   "job.remove": "Remove the job {name}?",
   "job.remove.lost":
     "All backups of this job are deleted for good. The files on the computer stay.",
@@ -127,7 +148,7 @@ export const en = {
   "backup.top": "Backup",
   "backup.remove": "Delete backup",
   "backup.remove.lost":
-    "The files can then no longer be restored from this backup. Other backups stay complete. The space becomes free with a later version.",
+    "The files can then no longer be restored from this backup. Other backups stay complete. The space becomes free by itself afterwards.",
   "folder.empty": "Nothing in here.",
   "file.changed": "Changed",
   "file.link": "Link",
@@ -189,7 +210,7 @@ export const en = {
   "error.address":
     "The server does not know its address. Open this page over https or set HANGAR_BACKUP_PUBLIC_URL.",
   "error.not_found": "This does not exist, or no longer.",
-  "error.job": "The job has an invalid name, path or pattern.",
+  "error.job": "Something in the job is not valid.",
   "error.paths": "The path is not valid on this computer.",
   "error.target": "The folder is not valid on this computer.",
   "error.platform":

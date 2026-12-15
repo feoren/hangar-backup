@@ -4,16 +4,19 @@
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use hangar_backup_protocol::agent::{Action, Command, CommandResult, RestoreOrder};
-use hangar_backup_protocol::{BackupKind, Job};
+use hangar_backup_protocol::{BackupKind, Job, Trigger};
+use jiff::tz::TimeZone;
+use jiff::Timestamp;
 use tokio::sync::{mpsc, watch, Notify};
 
 use crate::access::{Access, AccessError};
 use crate::api::{Api, ApiError};
 use crate::backup::{self, Order, RunError};
 use crate::control::Control;
+use crate::schedule::{thoroughness, Clock};
 use crate::{browse, log, restore, Settings};
 
 #[derive(Debug, thiserror::Error)]
@@ -44,9 +47,9 @@ fn lock_folder(dir: &std::path::Path) -> Result<std::fs::File, ServiceError> {
     }
 }
 
-#[derive(Default)]
 struct State {
     jobs: Vec<Job>,
+    clock: Clock,
     /// Each with the command that waits for it to begin.
     queue: VecDeque<(Option<i64>, Order)>,
     /// Before any backup: somebody waits for their files.
@@ -103,23 +106,68 @@ impl Shared {
         if state.taken.len() > MAX_TAKEN {
             state.taken.pop_front();
         }
-        // One that broke off and is about to go on.
-        let waits = |(command, order): &(Option<i64>, Order)| {
+        // One that broke off and is about to go on, or one whose time has come.
+        let waits = |(command, order): &&mut (Option<i64>, Order)| {
             command.is_none() && order.job_id == job_id && order.kind == kind
         };
-        if state.queue.iter().any(waits) {
+        if let Some((_, order)) = state.queue.iter_mut().find(waits) {
+            order.trigger = Trigger::Manual;
             return Some(CommandResult::Done);
         }
         state.working.push(command);
         let order = Order {
             job_id,
             kind,
+            trigger: Trigger::Manual,
+            until: None,
             after: None,
             broken: 0,
         };
         state.queue.push_back((Some(command), order));
         self.wake.notify_one();
         None
+    }
+
+    fn set_jobs(&self, jobs: Vec<Job>) {
+        let mut state = self.state();
+        noted(state.clock.set_jobs(&jobs, Timestamp::now()));
+        state.jobs = jobs;
+    }
+
+    /// Takes the backups whose time has come into the queue.
+    fn enqueue_due(&self) {
+        let mut state = self.state();
+        for due in state.clock.due(Timestamp::now(), &TimeZone::system()) {
+            // One that waits and reads as much does for both.
+            let waits = |(_, order): &&mut (Option<i64>, Order)| {
+                order.job_id == due.job_id && thoroughness(order.kind) >= thoroughness(due.kind)
+            };
+            if let Some((_, order)) = state.queue.iter_mut().find(waits) {
+                order.until = Some(due.until);
+                continue;
+            }
+            let order = Order {
+                job_id: due.job_id,
+                kind: due.kind,
+                trigger: Trigger::Schedule,
+                until: Some(due.until),
+                after: None,
+                broken: 0,
+            };
+            state.queue.push_back((None, order));
+            self.wake.notify_one();
+        }
+    }
+
+    /// After the last try of an order. With `again` its time is due once more: the agent was stopped
+    /// in the middle, or the admin took back the order that stood for it.
+    fn settle(&self, order: Order, again: bool) {
+        let mut state = self.state();
+        match order.until {
+            Some(_) if again => state.clock.drop(order.job_id),
+            Some(until) => noted(state.clock.done(order.job_id, until)),
+            None => {}
+        }
     }
 
     /// The result when there already is one that got lost on the way.
@@ -152,15 +200,38 @@ impl Shared {
             return Some(Task::Restore(command, order));
         }
         while let Some((command, order)) = state.queue.pop_front() {
-            let job = state.jobs.iter().find(|job| job.id == order.job_id);
+            // Disabled meanwhile: that stops the schedule, not what the admin orders.
+            let wanted = |job: &&Job| {
+                job.id == order.job_id && (order.trigger == Trigger::Manual || job.settings.enabled)
+            };
+            let job = state.jobs.iter().find(wanted);
             if let Some(job) = job.cloned() {
                 return Some(Task::Backup(command, job, order));
             }
+            state.clock.drop(order.job_id);
             // Comes again and is answered then.
             state.working.retain(|id| Some(*id) != command);
             state.taken.retain(|id| Some(*id) != command);
         }
         None
+    }
+}
+
+/// Without the note a missed time is not caught up after the next start; the backups go on.
+fn noted(saved: std::io::Result<()>) {
+    if let Err(error) = saved {
+        log(format!("the schedule cannot be noted: {error}"));
+    }
+}
+
+/// Looks at the schedule until the agent stops.
+async fn keep_schedule(shared: Arc<Shared>, interval: Duration, shutdown: watch::Receiver<bool>) {
+    let mut stopped = shutdown.clone();
+    while tokio::time::timeout(interval, stopped.wait_for(|stop| *stop))
+        .await
+        .is_err()
+    {
+        shared.enqueue_due();
     }
 }
 
@@ -187,7 +258,15 @@ pub async fn run(
         forward.send_replace(true);
     });
     let shared = Arc::new(Shared {
-        state: Mutex::new(State::default()),
+        state: Mutex::new(State {
+            jobs: Vec::new(),
+            clock: Clock::load(&settings.dir),
+            queue: VecDeque::new(),
+            restores: VecDeque::new(),
+            working: Vec::new(),
+            undelivered: HashMap::new(),
+            taken: VecDeque::new(),
+        }),
         wake: Notify::new(),
         answered: watch::channel(()).0,
     });
@@ -198,6 +277,11 @@ pub async fn run(
         shutdown.clone(),
         fatal_sender.clone(),
     ));
+    let schedule = tokio::spawn(keep_schedule(
+        shared.clone(),
+        timing.schedule_interval,
+        shutdown.clone(),
+    ));
     log(format!(
         "connected as device {} to {}",
         access.device_id, access.address
@@ -207,6 +291,7 @@ pub async fn run(
     // Whatever ended the polling, the runner ends too; a run in progress is told to stop.
     stop_sender.send_replace(true);
     let _ = runner.await;
+    let _ = schedule.await;
     watcher.abort();
     result.map_err(ServiceError::from)
 }
@@ -235,7 +320,7 @@ async fn poll_loop(
                 error_wait = timing.poll_error_first;
                 if let Some(config) = response.config {
                     revision = config.revision;
-                    shared.state().jobs = config.jobs;
+                    shared.set_jobs(config.jobs);
                 }
                 shared.answered.send_replace(());
                 for command in response.commands {
@@ -442,7 +527,10 @@ async fn runner(
             Task::Backup(Some(command), job, order) => {
                 match begin(&api, &shared, &shutdown, &fatal, command).await {
                     Begin::Now => (job, order),
-                    Begin::Never => continue,
+                    Begin::Never => {
+                        shared.settle(order, true);
+                        continue;
+                    }
                     Begin::Later => {
                         if !shared.wait_for_server(&shutdown).await {
                             return;
@@ -459,7 +547,10 @@ async fn runner(
         };
         log(format!("run of job {} starts", job.id));
         let control = Control::new(shutdown.clone());
-        match backup::execute(&api, &job, order, control).await {
+        let ended = backup::execute(&api, &job, order, control).await;
+        // A backup that was complete before the agent stopped counts.
+        let complete = matches!(&ended, Ok(finished) if finished.state.has_snapshot());
+        match ended {
             Ok(finished) => log(format!(
                 "run {} ended: {:?}, {} files, {} bytes read, {} uploaded, {} skipped",
                 finished.run_id,
@@ -486,8 +577,100 @@ async fn runner(
                     ..order
                 };
                 shared.state().queue.push_front((None, again));
+                continue;
             }
             Err(error) => log(format!("run of job {} failed: {error}", job.id)),
         }
+        shared.settle(order, !complete && *shutdown.borrow());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use hangar_backup_protocol::{JobSettings, Retention, Schedule};
+
+    use super::*;
+    use crate::testutil::TempDir;
+
+    fn job(enabled: bool) -> Job {
+        Job {
+            id: 1,
+            device_id: 1,
+            settings: JobSettings {
+                name: "Test".into(),
+                enabled,
+                paths: vec!["/a".into()],
+                excludes: Vec::new(),
+                schedules: vec![Schedule {
+                    kind: BackupKind::Full,
+                    weekdays: (0..7).collect(),
+                    minute: 0,
+                }],
+                retention: Retention::default(),
+            },
+        }
+    }
+
+    /// An agent whose one job has missed a time.
+    fn late(dir: &TempDir) -> Shared {
+        let long_ago = Timestamp::UNIX_EPOCH;
+        let mut clock = Clock::load(dir.path());
+        clock.set_jobs(&[job(true)], long_ago).unwrap();
+        let shared = Shared {
+            state: Mutex::new(State {
+                jobs: Vec::new(),
+                clock,
+                queue: VecDeque::new(),
+                restores: VecDeque::new(),
+                working: Vec::new(),
+                undelivered: HashMap::new(),
+                taken: VecDeque::new(),
+            }),
+            wake: Notify::new(),
+            answered: watch::channel(()).0,
+        };
+        shared.set_jobs(vec![job(true)]);
+        shared
+    }
+
+    #[test]
+    fn one_backup_does_for_an_order_and_a_missed_time() {
+        let dir = TempDir::new("service-order-first");
+        let shared = late(&dir);
+        assert_eq!(shared.enqueue(7, 1, BackupKind::Full), None);
+        shared.enqueue_due();
+        assert_eq!(shared.state().queue.len(), 1);
+        let Some(Task::Backup(Some(7), _, order)) = shared.next() else {
+            panic!("the order waits");
+        };
+        // Withdrawn: the missed time still wants its backup.
+        shared.settle(order, true);
+        shared.enqueue_due();
+        assert_eq!(shared.state().queue.len(), 1);
+    }
+
+    #[test]
+    fn less_than_the_schedule_wants_does_not_do_for_it() {
+        let dir = TempDir::new("service-less");
+        let shared = late(&dir);
+        shared.enqueue(7, 1, BackupKind::Incremental);
+        shared.enqueue_due();
+        assert_eq!(shared.state().queue.len(), 2);
+    }
+
+    #[test]
+    fn an_order_taken_stays_when_the_schedule_is_switched_off() {
+        let dir = TempDir::new("service-off");
+        let shared = late(&dir);
+        shared.enqueue_due();
+        let taken = shared.enqueue(7, 1, BackupKind::Full);
+        assert_eq!(taken, Some(CommandResult::Done));
+        shared.set_jobs(vec![job(false)]);
+        assert!(shared.next().is_some());
+
+        let shared = late(&TempDir::new("service-off-alone"));
+        shared.enqueue_due();
+        shared.set_jobs(vec![job(false)]);
+        assert!(shared.next().is_none());
     }
 }

@@ -18,6 +18,7 @@ pub mod paths;
 mod place;
 mod read;
 mod restore;
+mod schedule;
 mod service;
 mod shared;
 mod timing;

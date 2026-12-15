@@ -40,10 +40,18 @@ pages, ends and results need a `Content-Length`. Of these and of the answers to 
 server holds 32 at a time, 8 per device, and works on 4, 2 per device; more wait. They have 10 minutes, every other request has one. Of warnings
 and messages the server keeps 1000 characters, and only the message when the disk is full.
 
-A run without progress for 10 minutes counts as failed, and so does one the server's end cut off. What
+A run without progress for 10 minutes counts as failed, and so does one the server's end cut off. One
+that goes on for 10 minutes after the admin cancelled it is ended as cancelled. What
 it had listed is kept for 7 days or until the job's next snapshot: the next run of the same kind
 `resumes` it, an ordered full one only when `after` says that it is another try of that order. An agent
 whose line broke starts that run by itself.
+
+The agent keeps the schedules of its jobs itself, by the clock of the device, and starts those runs
+with the trigger `schedule`. The server looks every half minute for what `Retention` no longer keeps and deletes
+it, so a lower number takes effect right after it was saved. The space comes back with a sweep, never
+while a backup runs. With `keep_last` and `keep_days` a snapshot stays when one of them keeps it; the days count back
+from the newest snapshot. After the server found its database older than the backups, or made anew,
+`retention_held` is set and nothing is deleted this way until the admin has looked at the rules.
 
 A restore gives its device access to what was chosen from the one snapshot, and the folders on the
 way there, for as long as the command is open; afterwards the answer is 409 `over`. It is open until
@@ -63,7 +71,8 @@ after its last use and 30 days after signing in.
 | ✓ `POST /setup`, `POST /login`, `POST /logout` | `SetupRequest`, `PasswordRequest`, none |
 | ✓ `POST /password` | `PasswordChange`; ends other sessions and open invites |
 | ✓ `POST /recovery-key`, `POST /recovery-key/saved` | `PasswordRequest`, `RecoveryKey`; none |
-| ✓ `GET /overview` | `Overview`; what the store takes on the disk is measured in the background |
+| ✓ `GET /overview` | `Overview`; what the store takes on the disk is measured in the background; `sweep_blocked` is set while the server cannot delete anything, with the damaged snapshot when deleting that one helps; `retention_held` while old backups stay until `POST /retention/resume` |
+| ✓ `POST /retention/resume` | none; the admin has checked what each job keeps |
 | ✓ `GET /devices`, `PATCH /devices/{id}`, `DELETE /devices/{id}` | `Device`; `DeviceName`; with its backups, 409 `restoring` while another device restores one |
 | ✓ `POST /enrollments` | `Enrollment`, valid for one hour; 409 without an https:// address |
 | ✓ `POST /devices/{id}/browse` | `BrowseRequest`, `BrowseResponse`: at most 5000 entries, folders first, without `path` the drives or `/`; no `GET`, because the device does something; 409 `not_listed` when the device cannot list it, 504 `silent` when it does not answer within 20 seconds |
@@ -75,6 +84,6 @@ after its last use and 30 days after signing in.
 | ✓ `GET /snapshots/{id}/entries?path=&after=` | `SnapshotFolder`, what lies directly in one folder; without `path` what the snapshot starts with; `next` is the `after` of the next question |
 | ✓ `GET /snapshots/{id}/file?path=` | the file as a download; 410 when its backup is damaged. Damage found further on cuts the download off, so it is shorter than its `Content-Length` |
 | ✓ `POST /snapshots/{id}/restore` | `RestoreRequest`, `CommandStatus`; 422 `paths` for more than 1000 or invalid ones, 422 `target` for a folder that is no path of the device; 409 `platform` for the original place on another platform, 409 `too_many_restores` with 50 open ones for the device |
-| ✓ `DELETE /snapshots/{id}` | 409 `restoring` while it is being restored; the run stays in the history, the space comes back with the sweep of a later version |
+| ✓ `DELETE /snapshots/{id}` | 409 `restoring` while it is being restored; the run stays in the history, the space comes back with the next sweep |
 | ✓ `GET /restores` | `Restore`, the newest 20 that are open or were answered in the last 7 days, newest first |
 | ✓ `GET /commands/{id}`, `POST /commands/{id}/cancel` | `CommandStatus`, kept for 7 days after the answer; withdraws the command, the device hears of it with its next request |

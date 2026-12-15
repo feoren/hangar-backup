@@ -4,6 +4,7 @@ import {
   fetchDevices,
   fetchJobs,
   fetchOverview,
+  resumeRetention,
   type Answer,
   type Device,
   type Job,
@@ -14,7 +15,7 @@ import { ago, bytes, count } from "./format";
 import { JobRow } from "./JobRow";
 import { Link } from "./router";
 import { text } from "./text";
-import { PageTitle, Waiting } from "./ui";
+import { ErrorText, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
 export interface Everything {
@@ -94,7 +95,7 @@ export function Overview() {
           <JobList device={device} all={value} reload={reload} />
         </section>
       ))}
-      {devices.length > 0 && <Storage overview={overview} />}
+      {devices.length > 0 && <Storage overview={overview} reload={reload} />}
       {adding && <AddDevice known={devices} close={close} reload={reload} />}
     </>
   );
@@ -137,8 +138,15 @@ export function JobList({ device, all, reload }: JobListProps) {
   );
 }
 
-function Storage({ overview }: { overview: OverviewData }) {
-  const { storedBytes: stored, freeBytes: free, sourceBytes, snapshots } = overview;
+interface StorageProps {
+  overview: OverviewData;
+  reload: () => Promise<void>;
+}
+
+function Storage({ overview, reload }: StorageProps) {
+  const { sending, error, send } = useSending();
+  const { storedBytes: stored, freeBytes: free, sourceBytes, snapshots, sweepBlocked } = overview;
+  const damaged = sweepBlocked?.snapshotId ?? null;
   return (
     <section className="storage">
       <h2>{text("storage")}</h2>
@@ -159,6 +167,32 @@ function Storage({ overview }: { overview: OverviewData }) {
       <p className="muted">
         {text("storage.holds", { backups: count(snapshots), size: bytes(sourceBytes) })}
       </p>
+      {overview.retentionHeld && (
+        <div className="notice">
+          <p>{text("retention.held")}</p>
+          <button
+            type="button"
+            className="quiet"
+            disabled={sending}
+            onClick={() => void send(resumeRetention).then(reload)}
+          >
+            {text("retention.resume")}
+          </button>
+          <ErrorText error={error} />
+        </div>
+      )}
+      {sweepBlocked !== null && (
+        <p className="notice">
+          {damaged === null ? (
+            text("storage.stuck")
+          ) : (
+            <>
+              {text("storage.blocked")}{" "}
+              <Link to={`/runs/${String(damaged)}`}>{text("backup.open")}</Link>
+            </>
+          )}
+        </p>
+      )}
     </section>
   );
 }

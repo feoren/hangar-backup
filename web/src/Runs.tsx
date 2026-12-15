@@ -20,6 +20,7 @@ import { fetchEverything, REFRESH_MS } from "./Overview";
 import { plain, shownPath } from "./paths";
 import { Link, navigate, snapshotAddress } from "./router";
 import { RunFacts, shownState, StateMark, Warnings } from "./RunParts";
+import { ScheduleText } from "./Schedule";
 import { text } from "./text";
 import { Confirm, ErrorText, PageTitle, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
@@ -203,6 +204,8 @@ export function JobPage({ id }: { id: number }) {
       <ul className="jobs">
         <JobRow job={job} device={device} all={value} reload={reload} alone />
       </ul>
+      <h2>{text("schedule")}</h2>
+      <ScheduleText job={job} />
       <p className="muted">{text("kind.hint")}</p>
       <h2>{text("nav.runs")}</h2>
       <RunTable job={id} />

@@ -48,6 +48,9 @@ export const ja: Messages = {
   "storage.used": "使用済み: {size}",
   "storage.free": "空き: {size}",
   "storage.holds": "バックアップ: {backups}。1 つずつ復元した場合の合計は {size} です。",
+  "storage.blocked":
+    "破損したバックアップがあります。これがある間は空き容量が増えません。開いて削除してください。",
+  "storage.stuck": "現在、空き容量を増やせません。理由はサーバーのログにあります。",
   strip: "直近 {all} 日のうち {days} 日にバックアップあり",
   "strip.none": "バックアップなし",
 
@@ -83,8 +86,26 @@ export const ja: Messages = {
   "job.excludes": "除外するもの",
   "job.excludes.hint":
     "1 行に 1 つのパターンを入力します。例: node_modules、*.tmp。* は任意の文字列を表します。",
-  "job.by_hand":
-    "現在、バックアップは手動で開始します。スケジュール機能は今後のバージョンで追加されます。",
+  schedule: "バックアップの日時",
+  "schedule.hint":
+    "コンピューターの時計に従います。電源が切れていた場合、逃したバックアップを一度だけ行います。",
+  "schedule.none": "スケジュールがない場合、バックアップは手動で開始します。",
+  "schedule.add": "時刻を追加",
+  "schedule.days": "曜日",
+  "schedule.time": "時刻",
+  "schedule.no_day": "曜日を 1 つ以上選んでください。",
+  "schedule.no_full":
+    "フルバックアップも予定に入れてください。すべてのファイルを読み直すのはフルだけです。",
+  "schedule.active": "スケジュールどおりにバックアップする",
+  "schedule.paused": "スケジュールは一時停止中です。",
+  retention: "残すバックアップ",
+  "retention.last": "直近のバックアップの数",
+  "retention.days": "残す日数",
+  "retention.hint":
+    "どちらかの条件に当てはまるバックアップは残り、それ以外は保存後すぐに完全に削除されます。最新のものと最新のフルバックアップは必ず残ります。両方とも空欄なら何も削除されません。",
+  "retention.held":
+    "サーバーのデータベースがバックアップより古かったため、補完しました。各ジョブで残すバックアップを確認するまで、古いバックアップは削除されません。",
+  "retention.resume": "確認済み、古いものの削除を再開",
   "job.remove": "ジョブ {name} を削除しますか?",
   "job.remove.lost":
     "このジョブのバックアップはすべて完全に削除されます。コンピューター上のファイルは残ります。",
@@ -128,7 +149,7 @@ export const ja: Messages = {
   "backup.top": "バックアップ",
   "backup.remove": "バックアップを削除",
   "backup.remove.lost":
-    "このバックアップからは、ファイルを復元できなくなります。他のバックアップは完全なまま残ります。空き容量が増えるのは今後のバージョンからです。",
+    "このバックアップからは、ファイルを復元できなくなります。他のバックアップは完全なまま残ります。空き容量はその後自動的に増えます。",
   "folder.empty": "ここには何もありません。",
   "file.changed": "更新日時",
   "file.link": "リンク",
@@ -190,7 +211,7 @@ export const ja: Messages = {
   "error.address":
     "サーバーが自分のアドレスを認識できません。このページを https で開くか、HANGAR_BACKUP_PUBLIC_URL を設定してください。",
   "error.not_found": "存在しないか、すでに削除されています。",
-  "error.job": "ジョブの名前、パス、またはパターンが無効です。",
+  "error.job": "ジョブの設定に無効な項目があります。",
   "error.paths": "このパスはこのコンピューターでは使えません。",
   "error.target": "このフォルダーはこのコンピューターでは使えません。",
   "error.platform":

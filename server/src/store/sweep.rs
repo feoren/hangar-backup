@@ -24,16 +24,25 @@ pub enum Sweep {
 
 impl Store {
     /// Deletes the chunks and pages that neither a snapshot names nor a run that broke off and may
-    /// go on. If the file list of a single snapshot cannot be read, nothing is deleted: what it
-    /// names is unknown.
+    /// go on. If the file list of a single snapshot cannot be read or does not fit its manifest,
+    /// nothing is deleted: what it names is unknown.
     pub async fn sweep(&self) -> Result<Sweep, StoreError> {
         let gate = self.gate.clone().lock_owned().await;
         if self.db.any_running().await? {
             return Ok(Sweep::BackupRunning);
         }
+        // The database may be an older copy that does not know every snapshot. So what only a
+        // manifest tells is taken in first, and nothing is deleted as long as one does not fit.
+        let gone = self.unswept().await?;
+        self.drop_gone().await?;
+        self.adopt_unknown().await?;
+        let pages = self.db.pages_in_use().await?;
+        if !self.check_manifests().await? {
+            return Ok(Sweep::Interrupted(Swept::default()));
+        }
         let mut pages_in_use = HashSet::new();
         let mut chunks_in_use = HashSet::new();
-        for (run, is_snapshot, page) in self.db.pages_in_use().await? {
+        for (run, is_snapshot, page) in pages {
             if self.waiting_runs.load(Ordering::SeqCst) > 0 {
                 return Ok(Sweep::Interrupted(Swept::default()));
             }
@@ -59,7 +68,7 @@ impl Store {
         let (chunks, pages) = (self.chunks.clone(), self.pages.clone());
         let waiting = self.waiting_runs.clone();
         let locks = self.locks.clone();
-        let (sweep, gone, held) = blocking(move || {
+        let (sweep, chunks_gone, held) = blocking(move || {
             // Moved in: were this request dropped, the deleting would go on, and no run may start
             // before it ended, not even in another server.
             let held = (gate, locks);
@@ -87,7 +96,10 @@ impl Store {
         })
         .await?;
         // Still held: a run that starts now would send chunks this is about to forget.
-        self.db.forget_chunks(&gone).await?;
+        self.db.forget_chunks(&chunks_gone).await?;
+        if matches!(sweep, Sweep::Done(_)) {
+            self.note_swept(&gone).await?;
+        }
         drop(held);
         Ok(sweep)
     }

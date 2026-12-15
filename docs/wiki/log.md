@@ -40,3 +40,7 @@ fields for schedule and retention move to step 7. [[0001-foundation]] and [[over
 
 ## [2026-12-14] update | Reviews of the web interface
 [[0001-foundation]]: an order to list a folder lives only in memory and ends with its request.
+
+## [2026-12-15] update | Schedule, retention and manifests built
+Step 7 of [[0002-roadmap]]. [[0001-foundation]]: sections on manifests and the database, schedule and
+retention; what poor snapshots are. [[overview]] updated.

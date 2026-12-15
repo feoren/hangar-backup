@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use hangar_backup_protocol::admin::Run;
+use hangar_backup_protocol::admin::{Run, SweepBlocked};
 use hangar_backup_protocol::agent::{BrowseEntry, CommandResult, RUN_TIMEOUT_SECONDS};
 use hangar_backup_protocol::{Fingerprint, RunState, MAX_PATH_BYTES};
 use tokio::sync::{watch, Notify, Semaphore};
@@ -17,7 +17,7 @@ use crate::config::Config;
 use crate::devices::Devices;
 use crate::jobs::{Jobs, JobsError};
 use crate::restores::Restores;
-use crate::store::{RunOf, Store};
+use crate::store::{RunOf, Store, StoreError, Sweep};
 
 /// Bodies of chunks and pages in memory, received or sent, at the same time, altogether and per device.
 const MAX_BODIES: usize = 32;
@@ -46,6 +46,7 @@ pub struct App {
     /// How long a device may take to list a folder.
     pub browse_wait: Duration,
     stored: Mutex<Stored>,
+    sweeps: Mutex<Sweeps>,
     /// The open poll of each device. A new one ends it, so no device holds many connections.
     polls: Mutex<HashMap<i64, Arc<Notify>>>,
     /// What each device works on: the run and a path. Only in memory, because it names files.
@@ -74,11 +75,63 @@ const STORED_LIFE: Duration = Duration::from_secs(10 * 60);
 /// A large store rests this many times as long as measuring it took, however many runs end.
 const STORED_REST: u32 = 20;
 
+/// How the last sweep went.
+#[derive(Default)]
+struct Sweeps {
+    /// When it ended, and how long it took.
+    last: Option<(Instant, Duration)>,
+    /// When one looked at everything.
+    complete: Option<Instant>,
+    /// Since when deleted snapshots wait because backups run.
+    waiting: Option<Instant>,
+    blocked: Option<SweepBlocked>,
+    /// The deleted snapshots that waited for it.
+    tried: Vec<i64>,
+}
+
+/// Also without a deleted snapshot: runs that broke off leave chunks behind.
+const SWEEP_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// A sweep reads every file list, so the store rests this many times as long as that took.
+const SWEEP_REST: u32 = 20;
+/// What keeps a sweep from deleting rarely goes away by itself.
+const BLOCKED_REST: Duration = Duration::from_secs(60 * 60);
+
+/// After that the admin hears that backups leave no time for a sweep.
+const MAX_WAITING: Duration = Duration::from_secs(48 * 60 * 60);
+
 pub enum Browsed {
     Folder(Vec<BrowseEntry>, bool),
     /// The device could not list the folder.
     Refused,
     Silent,
+}
+
+impl Sweeps {
+    /// A backup came before the sweep was through. No device may keep it from ever ending without
+    /// the admin knowing.
+    fn put_off(&mut self, gone: bool) {
+        let since = *self.waiting.get_or_insert_with(Instant::now);
+        if gone && since.elapsed() > MAX_WAITING && self.blocked.is_none() {
+            eprintln!("error: nothing can be deleted: backups have been running for two days");
+            self.blocked = Some(SweepBlocked { snapshot_id: None });
+        }
+    }
+
+    /// `gone`: the deleted snapshots that wait for a sweep.
+    fn due(&self, gone: &[i64]) -> bool {
+        let Some((ended, took)) = self.last else {
+            return true;
+        };
+        let rested = |rest| ended.elapsed() > rest;
+        match &self.blocked {
+            // The admin may just have deleted what was in the way.
+            Some(_) => gone.iter().any(|id| !self.tried.contains(id)) || rested(BLOCKED_REST),
+            None => {
+                let complete = self.complete.is_some_and(|at| at.elapsed() < SWEEP_EVERY);
+                (!gone.is_empty() || !complete) && rested(took * SWEEP_REST)
+            }
+        }
+    }
 }
 
 /// Limits what uploads and the answers to a restore take of the memory.
@@ -131,6 +184,7 @@ impl App {
             changes: watch::Sender::new(()),
             browse_wait: Duration::from_secs(20),
             stored: Mutex::default(),
+            sweeps: Mutex::default(),
             polls: Mutex::default(),
             paths: Mutex::default(),
             write_timeout: Duration::from_secs(30),
@@ -180,7 +234,77 @@ impl App {
             .is_err()
         {
             self.tidy(now_ms()).await;
+            let mut stopped = self.stopping.subscribe();
+            tokio::select! {
+                () = self.clean() => {}
+                _ = stopped.wait_for(|stop| *stop) => return,
+            }
         }
+    }
+
+    /// Deletes the snapshots no job keeps any more, and what belongs to none.
+    pub async fn clean(&self) {
+        let gone = match self.forget_old().await {
+            Ok(gone) => gone,
+            Err(error) => {
+                eprintln!("error: deleting old backups: {error}");
+                locked(&self.sweeps).blocked = Some(SweepBlocked { snapshot_id: None });
+                return;
+            }
+        };
+        if !locked(&self.sweeps).due(&gone) {
+            return;
+        }
+        let begin = Instant::now();
+        let swept = self.store.sweep().await;
+        let mut sweeps = locked(&self.sweeps);
+        match &swept {
+            // Nothing was looked at: the next round asks again.
+            Ok(Sweep::BackupRunning) => return sweeps.put_off(!gone.is_empty()),
+            Ok(Sweep::Interrupted(_)) => {
+                sweeps.complete = None;
+                sweeps.put_off(!gone.is_empty());
+            }
+            Ok(Sweep::Done(swept)) => {
+                sweeps.complete = Some(Instant::now());
+                sweeps.waiting = None;
+                sweeps.blocked = None;
+                if swept.chunks.objects + swept.pages.objects > 0 {
+                    println!(
+                        "deleted {} unused chunks and {} unused lists, {} bytes",
+                        swept.chunks.objects,
+                        swept.pages.objects,
+                        swept.chunks.bytes + swept.pages.bytes
+                    );
+                    // Measured again as soon as the store has rested.
+                    locked(&self.stored).newest = None;
+                }
+            }
+            Err(StoreError::Stopping) => return,
+            Err(error) => {
+                eprintln!("error: nothing can be deleted: {error}");
+                sweeps.blocked = Some(SweepBlocked {
+                    snapshot_id: error.blocking_snapshot(),
+                });
+            }
+        }
+        // One that was interrupted has not shown yet whether the deleting helped.
+        if !matches!(swept, Ok(Sweep::Interrupted(_))) {
+            sweeps.tried = gone;
+        }
+        sweeps.last = Some((Instant::now(), begin.elapsed()));
+    }
+
+    /// Names the deleted snapshots that wait for a sweep.
+    async fn forget_old(&self) -> Result<Vec<i64>, StoreError> {
+        self.store.retain(now_ms()).await?;
+        self.store.drop_gone().await?;
+        self.store.unswept().await
+    }
+
+    /// Why no space comes back at the moment.
+    pub fn sweep_blocked(&self) -> Option<SweepBlocked> {
+        locked(&self.sweeps).blocked.clone()
     }
 
     pub async fn tidy(&self, now_ms: i64) {
@@ -268,6 +392,21 @@ mod tests {
             .await
             .ok()
             .flatten()
+    }
+
+    #[test]
+    fn a_blocked_sweep_rests_until_something_else_is_deleted() {
+        let mut sweeps = Sweeps {
+            last: Some((Instant::now(), Duration::ZERO)),
+            blocked: Some(SweepBlocked { snapshot_id: None }),
+            tried: vec![1],
+            ..Sweeps::default()
+        };
+        assert!(!sweeps.due(&[1]), "that one has been tried");
+        assert!(sweeps.due(&[1, 2]));
+        assert!(!sweeps.due(&[]));
+        sweeps.blocked = None;
+        assert!(sweeps.due(&[1]));
     }
 
     #[tokio::test]

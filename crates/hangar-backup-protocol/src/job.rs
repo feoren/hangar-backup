@@ -153,6 +153,23 @@ pub struct RunStats {
     pub files_skipped: u64,
 }
 
+impl RunStats {
+    /// The numbers come from a device. Above 2^53 neither SQLite's JSON nor a browser keeps them
+    /// exact, and no real one is that large.
+    pub fn limited(self) -> Self {
+        let limited = |number: u64| number.min(1 << 53);
+        Self {
+            files: limited(self.files),
+            folders: limited(self.folders),
+            bytes: limited(self.bytes),
+            files_read: limited(self.files_read),
+            bytes_read: limited(self.bytes_read),
+            bytes_uploaded: limited(self.bytes_uploaded),
+            files_skipped: limited(self.files_skipped),
+        }
+    }
+}
+
 /// Something that could not be backed up.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

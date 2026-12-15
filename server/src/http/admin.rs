@@ -44,6 +44,7 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/recovery-key", post(recovery_key))
         .route("/recovery-key/saved", post(recovery_key_saved))
         .route("/overview", get(overview))
+        .route("/retention/resume", post(resume_retention))
         .route("/devices", get(devices))
         .route("/devices/{id}", patch(rename_device).delete(remove_device))
         .route("/enrollments", post(invite))
@@ -230,6 +231,8 @@ async fn overview(State(app): State<Arc<App>>) -> ApiResult<Json<Overview>> {
         run.current_path = app.path(run);
     }
     overview.stored_bytes = app.stored_bytes(overview.latest.iter().map(|run| run.id).max());
+    overview.sweep_blocked = app.sweep_blocked();
+    overview.retention_held = app.store.retention_held().await?;
     overview.free_bytes = match app.store.free_bytes().await {
         Ok(bytes) => Some(bytes),
         Err(error) => {
@@ -260,6 +263,10 @@ async fn remove_device(
     let device = path?.0;
     app.devices.remove(device).await?;
     app.forget_device(device);
+    // It must not return with a lost database. The next round tries again.
+    if let Err(error) = app.store.drop_gone().await {
+        eprintln!("error: removing the manifests of device {device}: {error}");
+    }
     app.changes.send_replace(());
     Ok(StatusCode::NO_CONTENT)
 }
@@ -381,6 +388,11 @@ async fn cancel_command(
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<StatusCode> {
     app.commands.cancel(path?.0, now_ms()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn resume_retention(State(app): State<Arc<App>>) -> ApiResult<StatusCode> {
+    app.store.resume_retention().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

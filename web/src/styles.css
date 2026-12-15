@@ -240,6 +240,40 @@ legend {
   overflow-wrap: anywhere;
 }
 
+.schedule {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+}
+
+.schedule select,
+.schedule input[type="time"] {
+  flex: 1 1 120px;
+  width: auto;
+}
+
+.notice button {
+  margin-top: 10px;
+}
+
+.days {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+}
+
+.days .choice {
+  align-items: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.days input {
+  margin-top: 0;
+}
+
 .inline {
   display: flex;
   flex-wrap: wrap;
@@ -793,8 +827,13 @@ dialog[open] {
   overflow-y: auto;
 }
 
+@media (max-width: 1180px) {
+  .job {
+    grid-template-columns: minmax(0, 1fr) 250px;
+  }
+}
+
 @media (max-width: 960px) {
-  .job,
   .job.alone {
     grid-template-columns: minmax(0, 1fr) 250px;
   }
