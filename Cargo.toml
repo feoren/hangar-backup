@@ -30,11 +30,10 @@ rustls = { version = "0.23.48", default-features = false, features = ["aws_lc_rs
 [profile.dev]
 debug = "line-tables-only"
 
+# Hashing, encrypting and compressing dominate the tests, which back up tens of megabytes: without
+# optimization they run into their own time limits on a slow machine.
 [profile.dev.package."*"]
 debug = false
-
-# Hashing dominates the tests; optimizing this dependency alone keeps them fast.
-[profile.dev.package.sha2]
 opt-level = 3
 
 # A length or count computed from a peer's input must not wrap silently in a release build.
