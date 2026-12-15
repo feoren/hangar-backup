@@ -47,3 +47,6 @@ retention; what poor snapshots are. [[overview]] updated.
 
 ## [2026-12-15] update | Icon beside the clock built
 [[0001-foundation]]: section on the icon and what its colors mean. [[overview]] updated.
+
+## [2026-12-15] update | Images of whole disks become a goal
+The owner wants them: step 11 of [[0002-roadmap]], no longer a non-goal in [[0001-foundation]].

@@ -248,8 +248,11 @@ starts with; change it here when a better reason turns up.
   is not noticed. On Unix the marker counts only in a folder that is still as the agent made it.
 
 ## Non-goals of version 1
-Images of whole disks and bare-metal restore, databases and mail servers, several admins or roles,
+Databases and mail servers, several admins or roles,
 copies to cloud storage, a desktop app.
+
+Images of whole disks were one of them until the owner asked for them **(owner, 2026-12-15)**: step 11
+of [[0002-roadmap]].
 
 ## Consequences
 - Open files on Windows need Volume Shadow Copy; until that is built they are reported as skipped.

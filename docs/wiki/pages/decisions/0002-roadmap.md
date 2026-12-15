@@ -67,6 +67,11 @@ Thin slices, in this order:
     survives the end of the session; security review,
     self-hosting guide, measurements (also of the file list an incremental run loads), signed
     packages.
+11. **Image of a whole disk (owner, 2026-12-15):** a full backup as an image, later ones with the
+    changed blocks only, and two ways back: from a boot stick that starts without the operating
+    system, connects to the server and writes the disk back; and single drives, folders and files
+    out of the image while the system runs. Needs the service with system rights (step 8) and shadow
+    copies (step 9). Format, platforms and how the stick is made need an ADR first.
 
 ## Consequences
 Server, agent and web can be worked on in parallel once the wire types are fixed for a slice. A
