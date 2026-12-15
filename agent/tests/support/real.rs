@@ -77,6 +77,15 @@ impl Server {
     }
 
     pub async fn connect(&self, root: &Path) {
+        self.invite(root, false).await;
+    }
+
+    /// Instead of the server the agent had before.
+    pub async fn connect_again(&self, root: &Path) {
+        self.invite(root, true).await;
+    }
+
+    async fn invite(&self, root: &Path, replace: bool) {
         let (code, _) = self.app.devices.invite(now_ms()).await.unwrap();
         let invite = Invite {
             address: format!("https://{}", self.address),
@@ -87,7 +96,7 @@ impl Server {
             &settings(&root.join("agent")),
             &invite.to_string(),
             Some("Test"),
-            false,
+            replace,
         )
         .await
         .unwrap();

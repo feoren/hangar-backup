@@ -72,7 +72,7 @@ The background service does not work yet. This is the goal for version
 - **No domain needed.** The server makes its own certificate, and the invite tells the agent which
   one to trust.
 - **Runs in the background.** The agent is a service on Windows, Linux (systemd) and macOS
-  (launchd), without a window.
+  (launchd), without a window. An icon beside the clock shows how the backups stand.
 
 ### Not part of the first version
 
@@ -184,6 +184,11 @@ for orders. Open the web interface with the server's network address for that: a
 hangar-backup-agent connect "https://your-server:8480/invite#..."
 hangar-backup-agent run
 ```
+
+On Windows and macOS `hangar-backup-tray` shows an icon beside the clock, the logo with a dot: green
+when everything is backed up, yellow when a backup is missing or has gaps, red when the last one
+failed, blue while one is running, and gray when the agent is not running or has no job. Windows may
+first hide it behind the arrow beside the clock.
 
 It keeps its access in your user folder; `HANGAR_BACKUP_AGENT_DIR` names another one. It backs up
 what your user may read. Pipes, sockets and devices are left out, on Linux also `/proc`, `/sys`,

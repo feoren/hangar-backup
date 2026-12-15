@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use hangar_backup_protocol::agent::{Action, Command, CommandResult, RestoreOrder};
-use hangar_backup_protocol::{BackupKind, Job, Trigger};
+use hangar_backup_protocol::{BackupKind, Job, RunState, Trigger};
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use tokio::sync::{mpsc, watch, Notify};
@@ -17,6 +17,7 @@ use crate::api::{Api, ApiError};
 use crate::backup::{self, Order, RunError};
 use crate::control::Control;
 use crate::schedule::{thoroughness, Clock};
+use crate::status::Board;
 use crate::{browse, log, restore, Settings};
 
 #[derive(Debug, thiserror::Error)]
@@ -50,6 +51,7 @@ fn lock_folder(dir: &std::path::Path) -> Result<std::fs::File, ServiceError> {
 struct State {
     jobs: Vec<Job>,
     clock: Clock,
+    board: Board,
     /// Each with the command that waits for it to begin.
     queue: VecDeque<(Option<i64>, Order)>,
     /// Before any backup: somebody waits for their files.
@@ -131,12 +133,17 @@ impl Shared {
     fn set_jobs(&self, jobs: Vec<Job>) {
         let mut state = self.state();
         noted(state.clock.set_jobs(&jobs, Timestamp::now()));
+        shown(state.board.set_jobs(&jobs));
         state.jobs = jobs;
     }
 
     /// Takes the backups whose time has come into the queue.
     fn enqueue_due(&self) {
         let mut state = self.state();
+        // Until the server has named the jobs nothing can begin. They are late meanwhile.
+        if state.jobs.is_empty() {
+            return;
+        }
         for due in state.clock.due(Timestamp::now(), &TimeZone::system()) {
             // One that waits and reads as much does for both.
             let waits = |(_, order): &&mut (Option<i64>, Order)| {
@@ -224,6 +231,13 @@ fn noted(saved: std::io::Result<()>) {
     }
 }
 
+/// The icon beside the clock then says nothing or something old; the backups go on.
+fn shown(saved: std::io::Result<()>) {
+    if let Err(error) = saved {
+        log(format!("the status cannot be shown: {error}"));
+    }
+}
+
 /// Looks at the schedule until the agent stops.
 async fn keep_schedule(shared: Arc<Shared>, interval: Duration, shutdown: watch::Receiver<bool>) {
     let mut stopped = shutdown.clone();
@@ -232,6 +246,9 @@ async fn keep_schedule(shared: Arc<Shared>, interval: Duration, shutdown: watch:
         .is_err()
     {
         shared.enqueue_due();
+        let mut state = shared.state();
+        let late = state.clock.late(Timestamp::now(), &TimeZone::system());
+        shown(state.board.refresh(late));
     }
 }
 
@@ -244,6 +261,7 @@ pub async fn run(
     let access = Access::load(&settings.dir)?;
     let _lock = lock_folder(&settings.dir)?;
     let timing = settings.timing;
+    let origin = access.origin();
     let api = Api::new(
         &access.address,
         access.fingerprint,
@@ -260,7 +278,8 @@ pub async fn run(
     let shared = Arc::new(Shared {
         state: Mutex::new(State {
             jobs: Vec::new(),
-            clock: Clock::load(&settings.dir),
+            clock: Clock::load(&settings.dir, &origin),
+            board: Board::load(&settings.dir, &origin),
             queue: VecDeque::new(),
             restores: VecDeque::new(),
             working: Vec::new(),
@@ -292,6 +311,7 @@ pub async fn run(
     stop_sender.send_replace(true);
     let _ = runner.await;
     let _ = schedule.await;
+    shown(shared.state().board.leave());
     watcher.abort();
     result.map_err(ServiceError::from)
 }
@@ -547,9 +567,21 @@ async fn runner(
         };
         log(format!("run of job {} starts", job.id));
         let control = Control::new(shutdown.clone());
-        let ended = backup::execute(&api, &job, order, control).await;
+        let begun = || shown(shared.state().board.begin(&job));
+        let ended = backup::execute(&api, &job, order, control, begun).await;
         // A backup that was complete before the agent stopped counts.
         let complete = matches!(&ended, Ok(finished) if finished.state.has_snapshot());
+        let stopped = !complete && *shutdown.borrow();
+        let result = match &ended {
+            Ok(finished) if !stopped => Some(finished.state),
+            Err(RunError::BrokeOff { .. }) if order.broken + 1 < MAX_RUNS => None,
+            // Between two tries.
+            Err(RunError::Api(error)) if error.is_cancelled() => Some(RunState::Cancelled),
+            Err(RunError::Api(ApiError::Removed | ApiError::Halted(_))) => None,
+            Err(_) if !stopped => Some(RunState::Failed),
+            Ok(_) | Err(_) => None,
+        };
+        shown(shared.state().board.end(&job, result));
         match ended {
             Ok(finished) => log(format!(
                 "run {} ended: {:?}, {} files, {} bytes read, {} uploaded, {} skipped",
@@ -581,7 +613,7 @@ async fn runner(
             }
             Err(error) => log(format!("run of job {} failed: {error}", job.id)),
         }
-        shared.settle(order, !complete && *shutdown.borrow());
+        shared.settle(order, stopped);
     }
 }
 
@@ -614,12 +646,13 @@ mod tests {
     /// An agent whose one job has missed a time.
     fn late(dir: &TempDir) -> Shared {
         let long_ago = Timestamp::UNIX_EPOCH;
-        let mut clock = Clock::load(dir.path());
+        let mut clock = Clock::load(dir.path(), "here");
         clock.set_jobs(&[job(true)], long_ago).unwrap();
         let shared = Shared {
             state: Mutex::new(State {
                 jobs: Vec::new(),
                 clock,
+                board: Board::load(dir.path(), "here"),
                 queue: VecDeque::new(),
                 restores: VecDeque::new(),
                 working: Vec::new(),

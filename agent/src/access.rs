@@ -8,7 +8,7 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use hangar_backup_protocol::agent::{DeviceToken, Platform};
-use hangar_backup_protocol::{validate_address, Fingerprint};
+use hangar_backup_protocol::{validate_address, ChunkId, Fingerprint};
 use serde::{Deserialize, Serialize};
 
 pub const FILE_NAME: &str = "access.json";
@@ -50,6 +50,14 @@ struct Stored {
 impl Access {
     pub fn exists(dir: &Path) -> bool {
         dir.join(FILE_NAME).exists()
+    }
+
+    /// Tells what the agent noted with this access from what it noted with an earlier one: every
+    /// server counts its jobs from 1. Nothing of the token can be learned from it.
+    pub fn origin(&self) -> String {
+        let mut origin = ChunkId::of(self.token.0.as_bytes()).to_string();
+        origin.truncate(16);
+        origin
     }
 
     pub fn load(dir: &Path) -> Result<Self, AccessError> {

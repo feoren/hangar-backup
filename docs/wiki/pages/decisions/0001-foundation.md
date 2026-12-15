@@ -154,6 +154,19 @@ starts with; change it here when a better reason turns up.
 - The suggestion for a new job is incremental on six days and full on the seventh, keeping the last 10
   and those of 90 days. The form warns about a schedule without a full backup.
 
+## Icon beside the clock
+- A program of its own, `tray/`: a service has no desktop. It only shows; everything is managed in the
+  web interface **(owner, 2026-12-15)**. Logo and dot are drawn at build time as in Hangar Drive.
+- **Green** saved, **yellow** a backup is missing, **red** failed, **blue** running **(owner)**. Yellow
+  also stands for a backup with gaps, one that was cancelled or cut off, one whose time passed ten
+  minutes ago, also while the server does not answer, and a job that names other folders since.
+  Gray, as in Hangar Drive: the agent is not running or has no job. Blue comes first, then red, then
+  yellow. The tooltip says the same in words.
+- The agent writes `status.json` in its folder and touches it every few seconds. A file older than 90
+  seconds says that no agent is running. It holds no names, and what was noted for another server does not count. The agent only knows the backups it made
+  itself: one the admin deletes on the server does not change the color.
+- Not on Linux yet: the libraries need GTK and its development files there.
+
 ## Retention
 - A snapshot stays when `keep_last` or `keep_days` keeps it. The newest and the newest full one always
   stay, and with no rule set nothing is deleted.
@@ -279,6 +292,8 @@ copies to cloud storage, a desktop app.
   files, wrong keys, a lost database, runs that start during a sweep.
 - `server/src/store/manifest.rs`, `adopt.rs` and `server/tests/manifests.rs`: an older copy of the
   database, a lost one, damaged and swapped manifests, a server that ends in between.
+- `agent/src/status.rs`, `tray/` and `agent/tests/real_server.rs`: what the icon shows. Run on Windows,
+  not on macOS.
 - `server/src/store/retention.rs`, `server/tests/retention.rs` and `agent/src/schedule.rs`: rules, time zones
   and missed times.
 - `agent/` with `agent/tests/real_server.rs`: agent and real server together, contents, names, times

@@ -21,7 +21,7 @@ on a server you run yourself, controlled from a web interface. The foundation is
   full, incremental and differential backups by the agent that go on after a break, restores to a
   folder or the original place, single files as a download, the web interface for all of it in
   12 languages, the schedule, retention with the sweep, and manifests from which a lost database is
-  made anew. The service is missing.
+  made anew, and an icon beside the clock on Windows and macOS. The service is missing.
 
 ## Open risks
 - Speed, chunk size and sweep are not measured. Every chunk is flushed to the disk on its own,

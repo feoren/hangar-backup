@@ -77,11 +77,13 @@ impl End {
     }
 }
 
+/// Calls `begun` once the server knows the run.
 pub async fn execute(
     api: &Api,
     job: &Job,
     order: Order,
     control: Arc<Control>,
+    begun: impl FnOnce(),
 ) -> Result<Finished, RunError> {
     let timing = *api.timing();
     let start = StartRun {
@@ -100,6 +102,7 @@ pub async fn execute(
         }
         Err(error) => return Err(error.into()),
     };
+    begun();
     let run_id = started.run_id;
     let broke_off = |error| RunError::BrokeOff {
         run_id: Some(run_id),

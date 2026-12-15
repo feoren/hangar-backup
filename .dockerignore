@@ -6,6 +6,7 @@
 !crates/
 !server/
 !agent/Cargo.toml
+!tray/Cargo.toml
 !web/
 web/node_modules/
 web/dist/

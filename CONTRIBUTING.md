@@ -14,6 +14,7 @@ For larger changes, open an issue first so we can agree on the approach. Decisio
 | `crates/hangar-backup-tls` | TLS client that accepts exactly the server's own certificate |
 | `server` | server (Rust, axum) and its `Dockerfile` |
 | `agent` | agent for Windows, Linux and macOS (Rust) |
+| `tray` | icon beside the clock for Windows and macOS (Rust) |
 | `web` | web interface (React, TypeScript), embedded in the server |
 
 ## Development

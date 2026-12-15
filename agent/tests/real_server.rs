@@ -3,8 +3,9 @@
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
+use hangar_backup_agent::{read_status, Status};
 use hangar_backup_protocol::{BackupKind, RunState, Trigger};
 use hangar_backup_server::app::Browsed;
 
@@ -155,7 +156,7 @@ async fn a_missed_time_is_caught_up_once() {
 
     let mut jobs: serde_json::Value = serde_json::from_slice(&fs::read(&note).unwrap()).unwrap();
     let key = job.to_string();
-    jobs[&key]["done"] = "2020-01-01T00:00:00Z".into();
+    jobs["jobs"][&key]["done"] = "2020-01-01T00:00:00Z".into();
     fs::write(&note, jobs.to_string()).unwrap();
     for _ in 0..2 {
         let agent = Agent::start(settings(&root.join("agent")));
@@ -193,7 +194,7 @@ async fn a_backup_cut_off_by_the_end_of_the_agent_is_due_again() {
     agent.stop().await.unwrap();
     let mut jobs: serde_json::Value = serde_json::from_slice(&fs::read(&note).unwrap()).unwrap();
     let key = job.to_string();
-    jobs[&key]["done"] = "2020-01-01T00:00:00Z".into();
+    jobs["jobs"][&key]["done"] = "2020-01-01T00:00:00Z".into();
     fs::write(&note, jobs.to_string()).unwrap();
 
     let agent = Agent::start(settings(&root.join("agent")));
@@ -206,6 +207,78 @@ async fn a_backup_cut_off_by_the_end_of_the_agent_is_due_again() {
     let second = server.ended(2).await;
     assert_eq!(second.state, RunState::Succeeded);
     assert_eq!(second.trigger, Trigger::Schedule);
+    agent.stop().await.unwrap();
+    server.stop().await;
+}
+
+/// What the icon beside the clock shows, from the first job to the end of the agent.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_status_follows_the_backups() {
+    let dir = TempDir::new("real-status");
+    let root = dir.path();
+    for n in 0..12 {
+        let path = root.join(format!("source/{n}.bin"));
+        write(&path, &noise(5_000_000, n + 1));
+    }
+    let server = Server::start(root, "127.0.0.1:0").await;
+    server.connect(root).await;
+    let folder = root.join("agent");
+    let until = async |status: Status| {
+        // A server without optimization reads the whole backup twice in one of them.
+        for _ in 0..12_000 {
+            if read_status(&folder, SystemTime::now()) == status {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        let shown = read_status(&folder, SystemTime::now());
+        panic!("{status:?} never came, only {shown:?}");
+    };
+    let agent = Agent::start(settings(&folder));
+    let job = server.job(vec![dir.protocol("source")], Vec::new()).await;
+    until(Status::Missing).await;
+    server.order(job).await;
+    until(Status::Running).await;
+    until(Status::Saved).await;
+    // The agent ends in the middle of a backup, however long that end takes.
+    server.order(job).await;
+    until(Status::Running).await;
+    agent.stop().await.unwrap();
+    assert_eq!(read_status(&folder, SystemTime::now()), Status::Idle);
+    let agent = Agent::start(settings(&folder));
+    until(Status::Missing).await;
+    fs::rename(root.join("source"), root.join("gone")).unwrap();
+    server.order(job).await;
+    until(Status::Failed).await;
+    agent.stop().await.unwrap();
+
+    // Without the server the missed time shows all the same.
+    fs::rename(root.join("gone"), root.join("source")).unwrap();
+    let agent = Agent::start(settings(&folder));
+    server.schedule(job, BackupKind::Incremental).await;
+    server.order(job).await;
+    until(Status::Saved).await;
+    agent.stop().await.unwrap();
+    server.stop().await;
+    let note = folder.join("schedule.json");
+    let mut jobs: serde_json::Value = serde_json::from_slice(&fs::read(&note).unwrap()).unwrap();
+    jobs["jobs"][&job.to_string()]["done"] = "2020-01-01T00:00:00Z".into();
+    fs::write(&note, jobs.to_string()).unwrap();
+    let agent = Agent::start(settings(&folder));
+    until(Status::Missing).await;
+    agent.stop().await.unwrap();
+
+    // Another server also has a job 1.
+    let server = Server::start(&root.join("other"), "127.0.0.1:0").await;
+    server.connect_again(root).await;
+    let agent = Agent::start(settings(&folder));
+    assert_eq!(
+        server.job(vec![dir.protocol("source")], Vec::new()).await,
+        job
+    );
+    until(Status::Missing).await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(read_status(&folder, SystemTime::now()), Status::Missing);
     agent.stop().await.unwrap();
     server.stop().await;
 }

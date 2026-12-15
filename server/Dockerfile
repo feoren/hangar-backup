@@ -22,9 +22,10 @@ ENV CARGO_PROFILE_RELEASE_LTO=fat \
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ crates/
 COPY server/ server/
-# Cargo reads every workspace member; the agent itself is not built here.
+# Cargo reads every workspace member; the agent and its icon are not built here.
 COPY agent/Cargo.toml agent/
-RUN mkdir -p agent/src && echo 'fn main() {}' > agent/src/main.rs
+COPY tray/Cargo.toml tray/
+RUN for member in agent tray; do mkdir -p $member/src && echo 'fn main() {}' > $member/src/main.rs; done
 COPY --from=web /web/dist web/dist
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \

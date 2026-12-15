@@ -21,6 +21,7 @@ mod restore;
 mod schedule;
 mod service;
 mod shared;
+mod status;
 mod timing;
 mod upload;
 mod walk;
@@ -36,6 +37,7 @@ pub use backup::RunError;
 pub use connect::{connect, ConnectError, Connected};
 pub use device::platform;
 pub use service::{run, ServiceError};
+pub use status::{read as read_status, Status};
 pub use timing::Timing;
 
 #[derive(Debug, Clone)]

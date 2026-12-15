@@ -68,6 +68,11 @@ impl ApiError {
         }
     }
 
+    /// Whether the admin wanted the run to end that this one would go on with.
+    pub fn is_cancelled(&self) -> bool {
+        matches!(self, Self::Status { status: 409, code } if code.as_deref() == Some("cancelled"))
+    }
+
     /// Whether it is the line or the server's state that failed, not what was asked: once the server
     /// answers again, the same run may well succeed. Also when the server gave the run up meanwhile.
     pub fn is_break(&self) -> bool {
@@ -577,5 +582,17 @@ mod tests {
         assert_eq!(code(""), None);
         assert_eq!(code(&"a".repeat(41)), None);
         assert_eq!(code(&"a".repeat(40)).map(|c| c.len()), Some(40));
+    }
+
+    #[test]
+    fn only_the_admins_cancel_counts_as_one() {
+        let refused = |status, code: &str| ApiError::Status {
+            status,
+            code: Some(code.into()),
+        };
+        assert!(refused(409, "cancelled").is_cancelled());
+        assert!(!refused(409, "page_conflict").is_cancelled());
+        assert!(!refused(500, "cancelled").is_cancelled());
+        assert!(!ApiError::Timeout.is_cancelled());
     }
 }

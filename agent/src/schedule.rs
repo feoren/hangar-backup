@@ -9,12 +9,14 @@ use std::path::{Path, PathBuf};
 
 use hangar_backup_protocol::{BackupKind, Job, Schedule};
 use jiff::tz::TimeZone;
-use jiff::{Timestamp, ToSpan as _, ZonedDateTime};
+use jiff::{SignedDuration, Timestamp, ToSpan as _, ZonedDateTime};
 use serde::{Deserialize, Serialize};
 
 use crate::access::write_private;
 
 const FILE_NAME: &str = "schedule.json";
+/// A backup that is not made so long after its time is called late.
+const LATE: SignedDuration = SignedDuration::from_mins(10);
 
 /// The times of one job.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -28,8 +30,16 @@ struct Times {
     ordered: bool,
 }
 
+#[derive(Serialize, Deserialize)]
+struct Stored {
+    /// [`crate::Access::origin`].
+    origin: String,
+    jobs: BTreeMap<i64, Times>,
+}
+
 pub struct Clock {
     path: PathBuf,
+    origin: String,
     jobs: BTreeMap<i64, Times>,
 }
 
@@ -43,14 +53,19 @@ pub struct Due {
 }
 
 impl Clock {
-    /// Without a readable file every time before now is past.
-    pub fn load(dir: &Path) -> Self {
+    /// Without a readable file of this access every time before now is past.
+    pub fn load(dir: &Path, origin: &str) -> Self {
         let path = dir.join(FILE_NAME);
         let jobs = fs::read(&path)
             .ok()
-            .and_then(|text| serde_json::from_slice(&text).ok())
-            .unwrap_or_default();
-        Self { path, jobs }
+            .and_then(|text| serde_json::from_slice::<Stored>(&text).ok())
+            .filter(|stored| stored.origin == origin)
+            .map_or_else(BTreeMap::new, |stored| stored.jobs);
+        Self {
+            path,
+            origin: origin.to_owned(),
+            jobs,
+        }
     }
 
     /// Takes the jobs over as the admin has set them. A time counts only from the moment its
@@ -107,6 +122,18 @@ impl Clock {
         due
     }
 
+    /// The jobs whose backup should long have been made, whatever keeps it: the device was off, or
+    /// the server does not answer.
+    pub fn late(&self, now: Timestamp, zone: &TimeZone) -> Vec<i64> {
+        let is_late = |times: &Times| {
+            let long_ago = now - LATE;
+            let mut schedules = times.schedules.iter();
+            schedules.any(|schedule| has_passed(schedule, times.done, long_ago, zone))
+        };
+        let late = self.jobs.iter().filter(|(_, times)| is_late(times));
+        late.map(|(id, _)| *id).collect()
+    }
+
     /// The backup for every time up to `until` was made, or failed in a way that the next time
     /// may do better.
     pub fn done(&mut self, job_id: i64, until: Timestamp) -> io::Result<()> {
@@ -127,7 +154,10 @@ impl Clock {
 
     /// Complete or as it was before.
     fn save(&self) -> io::Result<()> {
-        let text = serde_json::to_vec_pretty(&self.jobs)?;
+        let text = serde_json::to_vec_pretty(&Stored {
+            origin: self.origin.clone(),
+            jobs: self.jobs.clone(),
+        })?;
         let temporary = self.path.with_added_extension("tmp");
         let _ = fs::remove_file(&temporary);
         write_private(&temporary, &text).and_then(|()| fs::rename(&temporary, &self.path))
@@ -230,7 +260,7 @@ mod tests {
     fn a_time_is_due_once_in_the_time_zone_of_the_device() {
         use BackupKind::{Full, Incremental};
         let dir = TempDir::new("schedule-due");
-        let mut clock = Clock::load(dir.path());
+        let mut clock = Clock::load(dir.path(), "here");
         // 2026-12-14 is a Monday. In winter Berlin is one hour ahead.
         let schedules = vec![
             schedule(Incremental, &[0, 1, 2, 3, 4, 5], 12, 30),
@@ -289,7 +319,7 @@ mod tests {
                 ],
             ),
         ] {
-            let mut clock = Clock::load(&dir.path().join(&begin[..10]));
+            let mut clock = Clock::load(&dir.path().join(&begin[..10]), "here");
             fs::create_dir_all(dir.path().join(&begin[..10])).unwrap();
             let jobs = [job(vec![schedule(BackupKind::Full, EVERY_DAY, 2, 30)])];
             clock.set_jobs(&jobs, at(begin)).unwrap();
@@ -302,33 +332,40 @@ mod tests {
     fn what_passed_while_the_agent_was_off_is_caught_up_once() {
         let dir = TempDir::new("schedule-file");
         let jobs = [job(vec![schedule(BackupKind::Full, EVERY_DAY, 12, 0)])];
-        let mut clock = Clock::load(dir.path());
+        let mut clock = Clock::load(dir.path(), "here");
         clock.set_jobs(&jobs, at("2026-12-14T12:00Z")).unwrap();
         let next = at("2026-12-15T12:00Z");
         assert_eq!(clock.due(next, &berlin()).len(), 1);
         assert!(clock.due(next, &berlin()).is_empty(), "it waits or runs");
+        // Noon in Berlin was an hour ago.
+        assert_eq!(clock.late(next, &berlin()), [1]);
+        assert!(clock.late(at("2026-12-15T11:09Z"), &berlin()).is_empty());
 
         // The agent ended in the middle of it.
-        let mut clock = Clock::load(dir.path());
+        let mut clock = Clock::load(dir.path(), "here");
         clock.set_jobs(&jobs, next).unwrap();
         let due = clock.due(next, &berlin());
         assert_eq!(due.len(), 1);
         clock.drop(1);
         assert_eq!(clock.due(next, &berlin()), due);
+        assert_eq!(clock.late(next, &berlin()), [1], "nothing came of it");
         clock.done(1, next).unwrap();
+        assert!(clock.late(next, &berlin()).is_empty());
+        let other = Clock::load(dir.path(), "other");
+        assert!(other.jobs.is_empty(), "the notes of another access");
 
-        let mut clock = Clock::load(dir.path());
+        let mut clock = Clock::load(dir.path(), "here");
         clock.set_jobs(&jobs, next).unwrap();
         assert!(clock.due(next, &berlin()).is_empty());
         // Nobody knows what a damaged file said.
         fs::write(dir.path().join(FILE_NAME), b"{").unwrap();
-        assert!(Clock::load(dir.path()).jobs.is_empty());
+        assert!(Clock::load(dir.path(), "here").jobs.is_empty());
     }
 
     #[test]
     fn new_changed_and_disabled_jobs_have_missed_nothing() {
         let dir = TempDir::new("schedule-jobs");
-        let mut clock = Clock::load(dir.path());
+        let mut clock = Clock::load(dir.path(), "here");
         let mut one = job(vec![schedule(BackupKind::Full, EVERY_DAY, 12, 0)]);
         clock
             .set_jobs(std::slice::from_ref(&one), at("2026-12-14T12:00Z"))
@@ -353,7 +390,7 @@ mod tests {
     #[test]
     fn a_clock_that_was_ahead_does_not_stop_the_schedule() {
         let dir = TempDir::new("schedule-ahead");
-        let mut clock = Clock::load(dir.path());
+        let mut clock = Clock::load(dir.path(), "here");
         let jobs = [job(vec![schedule(BackupKind::Full, EVERY_DAY, 12, 0)])];
         clock.set_jobs(&jobs, at("2099-01-01T00:00Z")).unwrap();
         let moments = ["2026-12-14T12:00Z", "2026-12-15T12:00Z"];

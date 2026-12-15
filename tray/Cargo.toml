@@ -1,0 +1,26 @@
+[package]
+name = "hangar-backup-tray"
+description = "Hangar Backup icon beside the clock: shows how the backups of this computer stand"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+
+# The icon beside the clock and its event loop, as in Hangar Drive through Tauri. MIT/Apache-2.0 and
+# Apache-2.0, tauri-apps. Alternative: the system calls by hand, all unsafe. Linux needs GTK and its
+# development files for these, so the icon is not built there yet.
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+# The status file and the agent's folder.
+hangar-backup-agent = { path = "../agent" }
+tao = { version = "0.37", default-features = false }
+tray-icon = { version = "0.25", default-features = false }
+# The language of the system. MIT/Apache-2.0, 1Password. Alternative: one system call per platform.
+sys-locale = "0.3"
+
+[build-dependencies]
+# Draws the logo with its dot at build time, as in Hangar Drive. Apache-2.0/MIT, linebender.
+resvg = { version = "0.50", default-features = false }

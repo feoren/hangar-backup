@@ -2,7 +2,7 @@
 # server and the agent share the wire types by path, so a change is built against both.
 [workspace]
 resolver = "2"
-members = ["crates/hangar-backup-protocol", "crates/hangar-backup-tls", "server", "agent"]
+members = ["crates/hangar-backup-protocol", "crates/hangar-backup-tls", "server", "agent", "tray"]
 
 [workspace.package]
 version = "0.1.0"
