@@ -1,18 +1,23 @@
-# Hangar Backup server, built from this repository:
+# Hangar Backup server, one file, no other files needed. Early development: do not rely on it yet.
 #
-#   docker compose up -d --build
-#   docker compose logs server    (shows the certificate's fingerprint and the setup code)
-#   then open https://localhost:8480. The browser warns, because the server made the certificate
-#   itself. Compare its SHA-256 fingerprint with the log before you enter anything.
+# Docker Compose:   put this file into a folder, then
+#                   docker compose up -d
+#                   docker compose logs server    (the certificate's fingerprint and the setup code)
+# Portainer stack:  paste this file. The container's log shows fingerprint and setup code.
 #
-# Settings go into a .env file next to this one (see .env.example; never commit it).
+# Then open https://localhost:8480, or the address of this machine. The browser warns, because the
+# server made the certificate itself. Compare its SHA-256 fingerprint with the log before you enter
+# anything.
+#
+# Every setting has a default. Others go into a .env file next to this one (.env.example in the
+# repository; never commit it), in Portainer into the environment variables of the stack.
+# Building from source instead of the published image: docker-compose.build.yml.
+
+name: hangar-backup
 
 services:
   server:
-    build:
-      context: .
-      dockerfile: server/Dockerfile
-    image: hangar-backup-server:local
+    image: ghcr.io/feoren/hangar-backup-server:${HANGAR_BACKUP_VERSION:-0.1.0-dev.1}
     restart: unless-stopped
     volumes:
       - backup-data:/data

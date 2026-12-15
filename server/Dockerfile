@@ -39,7 +39,7 @@ LABEL org.opencontainers.image.title="Hangar Backup server" \
       org.opencontainers.image.source="https://github.com/feoren/hangar-backup" \
       org.opencontainers.image.licenses="MIT"
 COPY --from=build /hangar-backup-server /usr/local/bin/hangar-backup-server
-COPY LICENSE /licenses/
+COPY LICENSE THIRD_PARTY_LICENSES.md /licenses/
 # Backups and key apart (ADR 0001): a stolen backup disk is useless without the key volume.
 COPY --from=build --chown=65532:65532 /empty /data
 COPY --from=build --chown=65532:65532 /empty /config

@@ -54,3 +54,9 @@ The owner wants them: step 11 of [[0002-roadmap]], no longer a non-goal in [[000
 ## [2026-12-15] update | Folders of a restore on Windows cannot be exchanged
 First part of step 8 of [[0002-roadmap]]. [[0001-foundation]]: a guard file keeps an empty folder from
 being turned into a junction while the agent restores into it.
+
+## [2026-12-15] update | Server image for a stack
+`docker-compose.yml` uses the published image `ghcr.io/feoren/hangar-backup-server`, so it works on its
+own as a Compose project or Portainer stack; `docker-compose.build.yml` builds from source. The image
+carries the license texts (`tools/licenses.py`). Development versions are named `0.1.0-dev.N`, there is
+no `latest`.

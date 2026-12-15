@@ -93,11 +93,15 @@ the parts in the [HTTP API](docs/http-api.md).
 
 ## Try the skeleton
 
-You need Docker with Compose. In the folder of this repository, run:
+You need Docker with Compose, on a 64 bit Intel, AMD or ARM machine. Put
+[`docker-compose.yml`](docker-compose.yml) into a folder and run:
 
 ```sh
-docker compose up -d --build
+docker compose up -d
 ```
+
+In Portainer paste the file as a stack instead. Nothing else is needed: the image comes from
+`ghcr.io/feoren/hangar-backup-server`. It is a development version and changes without notice.
 
 The log shows the fingerprint of the server's certificate and a setup code for the first visit:
 
@@ -168,7 +172,13 @@ Nothing. Server, agent and web interface are open source under the MIT license.
 
 ## Build from source
 
-You need Rust, Node.js 24 and pnpm. Build the web interface first, because the server embeds it:
+The server as a container, from this checkout:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.build.yml up -d --build
+```
+
+Without Docker you need Rust, Node.js 24 and pnpm. Build the web interface first, because the server embeds it:
 
 ```sh
 cd web && pnpm install && pnpm build && cd ..

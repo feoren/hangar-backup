@@ -39,7 +39,9 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-A change to the server should also pass `docker build -f server/Dockerfile .`
+A change to the server should also pass `docker build -f server/Dockerfile .` After a change of the
+server's or the web interface's dependencies run `python tools/licenses.py`: the image carries the
+license texts of everything in it.
 
 ## Guidelines
 
