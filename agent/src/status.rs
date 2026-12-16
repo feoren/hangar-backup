@@ -1,15 +1,18 @@
 //! How the backups of this device stand, for the icon beside the clock. The icon is a program of its
 //! own (`tray/`), because a service has no desktop; it reads the small file this module writes, and
-//! that says nothing but the state. What the state follows from stays in the agent's own folder.
+//! that says nothing but the state. Beside it lies the journal for the icon's window: the names of
+//! the jobs and how their last backups ended, never a path or the name of a file. What the state
+//! follows from stays in the agent's own folder.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use hangar_backup_protocol::{ChunkId, Job, RunState};
+use hangar_backup_protocol::{BackupKind, ChunkId, Job, RunState, RunStats};
+use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
 use crate::access::write_private;
@@ -17,6 +20,10 @@ use crate::log::Trouble;
 
 /// For the icon.
 const FILE_NAME: &str = "status.json";
+/// For the icon's window.
+const JOURNAL: &str = "journal.json";
+/// How many ended backups the journal keeps.
+const KEPT: usize = 60;
 /// For the agent itself, after its next start.
 const NOTES: &str = "board.json";
 /// An agent that runs writes the file more often than this.
@@ -49,6 +56,54 @@ struct Stored {
     active: BTreeMap<i64, String>,
     /// The last backup of each job.
     jobs: BTreeMap<i64, Last>,
+    /// The name of every job, also of the disabled ones.
+    #[serde(default)]
+    names: BTreeMap<i64, String>,
+    /// The last ended backups, the newest last.
+    #[serde(default)]
+    recent: VecDeque<Entry>,
+}
+
+/// How a backup ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Outcome {
+    pub state: RunState,
+    pub kind: BackupKind,
+    pub stats: RunStats,
+}
+
+/// One ended backup: counts and sizes, no path and no name of a file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub job: i64,
+    pub kind: BackupKind,
+    pub state: RunState,
+    /// Seconds since 1970, UTC.
+    pub started: i64,
+    pub ended: i64,
+    pub files: u64,
+    pub bytes_read: u64,
+    pub bytes_uploaded: u64,
+    pub files_skipped: u64,
+}
+
+/// What the icon's window shows. Every user of the computer may read it, as the state.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Journal {
+    pub jobs: Vec<JobLine>,
+    /// The newest last.
+    pub runs: Vec<Entry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JobLine {
+    pub id: i64,
+    /// As the admin named it.
+    pub name: String,
+    /// Not disabled.
+    pub active: bool,
+    pub last: Option<RunState>,
+    pub running: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +134,8 @@ pub struct Board {
     /// The jobs whose backup is late.
     late: Vec<i64>,
     running: bool,
+    /// The job whose backup runs, and since when, in seconds since 1970.
+    started: Option<(i64, i64)>,
 }
 
 impl Board {
@@ -100,6 +157,7 @@ impl Board {
             sign: Sign::new(status_dir.join(FILE_NAME), public)?,
             late: Vec::new(),
             running: false,
+            started: None,
         })
     }
 
@@ -108,11 +166,17 @@ impl Board {
         self.stored.active = enabled.map(|job| (job.id, contents(job))).collect();
         let known = |id: &i64| jobs.iter().any(|job| job.id == *id);
         self.stored.jobs.retain(|id, _| known(id));
+        self.stored.recent.retain(|entry| known(&entry.job));
+        self.stored.names = jobs
+            .iter()
+            .map(|job| (job.id, job.settings.name.clone()))
+            .collect();
         self.tell();
     }
 
     pub fn begin(&mut self, job: &Job) {
         self.running = true;
+        self.started = Some((job.id, Timestamp::now().as_second()));
         let last = self.stored.jobs.entry(job.id).or_insert_with(|| Last {
             result: None,
             of: String::new(),
@@ -123,11 +187,28 @@ impl Board {
     }
 
     /// `None` when it has no result: it is tried again, or the agent ends.
-    pub fn end(&mut self, job: &Job, result: Option<RunState>) {
+    pub fn end(&mut self, job: &Job, outcome: Option<Outcome>) {
         self.running = false;
-        if result.is_some() {
+        let started = self.started.take().filter(|(id, _)| *id == job.id);
+        if let Some(outcome) = outcome {
+            let ended = Timestamp::now().as_second();
+            let stats = &outcome.stats;
+            self.stored.recent.push_back(Entry {
+                job: job.id,
+                kind: outcome.kind,
+                state: outcome.state,
+                started: started.map_or(ended, |(_, at)| at),
+                ended,
+                files: stats.files,
+                bytes_read: stats.bytes_read,
+                bytes_uploaded: stats.bytes_uploaded,
+                files_skipped: stats.files_skipped,
+            });
+            while self.stored.recent.len() > KEPT {
+                self.stored.recent.pop_front();
+            }
             let last = Last {
-                result,
+                result: Some(outcome.state),
                 of: contents(job),
                 begun: false,
             };
@@ -144,7 +225,7 @@ impl Board {
 
     /// The agent ends: from now on nobody knows how things stand.
     pub fn leave(&self) {
-        self.sign.show(Status::Idle);
+        self.sign.show(Status::Idle, self.journal(false));
         // If it takes longer, the file gets old and says the same.
         self.sign.wait(LAST_WORD);
     }
@@ -152,7 +233,22 @@ impl Board {
     fn tell(&mut self) {
         let saved = self.save();
         self.trouble.note(saved);
-        self.sign.show(self.status());
+        self.sign.show(self.status(), self.journal(self.running));
+    }
+
+    fn journal(&self, running: bool) -> Journal {
+        let running = self.started.filter(|_| running).map(|(id, _)| id);
+        let jobs = self.stored.names.iter().map(|(id, name)| JobLine {
+            id: *id,
+            name: name.clone(),
+            active: self.stored.active.contains_key(id),
+            last: self.stored.jobs.get(id).and_then(|last| last.result),
+            running: running == Some(*id),
+        });
+        Journal {
+            jobs: jobs.collect(),
+            runs: self.stored.recent.iter().cloned().collect(),
+        }
     }
 
     /// Writes only what the file does not hold yet.
@@ -211,6 +307,7 @@ struct SignState {
 #[derive(Default)]
 struct Wanted {
     status: Status,
+    journal: Journal,
     /// Counts what was asked for, and up to where it is done, with success or without.
     asked: u64,
     done: u64,
@@ -228,9 +325,10 @@ impl Sign {
     }
 
     /// Only the newest one counts.
-    fn show(&self, status: Status) {
+    fn show(&self, status: Status, journal: Journal) {
         let mut wanted = self.0.lock();
         wanted.status = status;
+        wanted.journal = journal;
         wanted.asked += 1;
         self.0.changed.notify_all();
     }
@@ -261,6 +359,9 @@ impl SignState {
 
     fn keep(&self, path: &Path, public: bool) {
         let mut trouble = Trouble::new("the status cannot be shown");
+        let journal_path = path.with_file_name(JOURNAL);
+        // What the journal holds; written again only when that changes.
+        let mut journal_written: Option<Vec<u8>> = None;
         loop {
             let nothing = |wanted: &mut Wanted| wanted.done == wanted.asked && !wanted.over;
             let waited = self.changed.wait_while(self.lock(), nothing);
@@ -269,17 +370,31 @@ impl SignState {
             if wanted.done == asked {
                 return;
             }
+            let journal = serde_json::to_vec(&wanted.journal);
             // Nobody waits for the lock while the system writes.
             drop(wanted);
-            trouble.note(put(path, public, status));
+            let shown = serde_json::to_vec(&Shown { status });
+            let written = shown
+                .map_err(io::Error::from)
+                .and_then(|shown| put(path, public, &shown));
+            let journal = journal.map_err(io::Error::from).and_then(|journal| {
+                if journal_written.as_ref() != Some(&journal) {
+                    journal_written = None;
+                    put(&journal_path, public, &journal)?;
+                    journal_written = Some(journal);
+                }
+                Ok(())
+            });
+            trouble.note(written.and(journal));
             self.lock().done = asked;
             self.changed.notify_all();
         }
     }
 }
 
-/// Always anew: the age of the file tells that the agent is alive. It need not survive a power cut.
-fn put(path: &Path, public: bool, status: Status) -> io::Result<()> {
+/// Always anew: the age of the file tells that the agent is alive. Neither file needs to survive a
+/// power cut: the journal comes from `board.json`, which is synced, and is written anew at the start.
+fn put(path: &Path, public: bool, text: &[u8]) -> io::Result<()> {
     let temporary = path.with_added_extension("tmp");
     let _ = fs::remove_file(&temporary);
     let mut options = fs::File::options();
@@ -287,7 +402,7 @@ fn put(path: &Path, public: bool, status: Status) -> io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(&temporary)?;
-    file.write_all(&serde_json::to_vec(&Shown { status })?)?;
+    file.write_all(text)?;
     // On Windows the folder has the rules.
     #[cfg(unix)]
     if public {
@@ -319,6 +434,11 @@ pub fn read(dir: &Path, now: SystemTime) -> Status {
     }
 }
 
+/// The icon's side: the journal of the agent of this folder, also when it does not run.
+pub fn read_journal(dir: &Path) -> Option<Journal> {
+    load(&dir.join(JOURNAL))
+}
+
 fn load<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
@@ -346,6 +466,19 @@ mod tests {
         }
     }
 
+    fn done(state: RunState) -> Option<Outcome> {
+        let stats = RunStats {
+            files: 3,
+            bytes_uploaded: 7,
+            ..RunStats::default()
+        };
+        Some(Outcome {
+            state,
+            kind: BackupKind::Full,
+            stats,
+        })
+    }
+
     fn board(dir: &TempDir, origin: &str) -> Board {
         Board::load(dir.path(), dir.path(), origin, false).unwrap()
     }
@@ -367,9 +500,9 @@ mod tests {
         assert_eq!(shown(&own), Status::Missing);
         own.begin(&job(1, true));
         assert_eq!(shown(&own), Status::Running);
-        own.end(&job(1, true), Some(RunState::Succeeded));
+        own.end(&job(1, true), done(RunState::Succeeded));
         assert_eq!(shown(&own), Status::Missing, "the other one has none yet");
-        own.end(&job(2, true), Some(RunState::Succeeded));
+        own.end(&job(2, true), done(RunState::Succeeded));
         assert_eq!(shown(&own), Status::Saved);
         own.refresh(vec![2]);
         assert_eq!(shown(&own), Status::Missing, "late");
@@ -379,7 +512,7 @@ mod tests {
             (RunState::Cancelled, Status::Missing),
             (RunState::Failed, Status::Failed),
         ] {
-            own.end(&job(1, true), Some(result));
+            own.end(&job(1, true), done(result));
             assert_eq!(shown(&own), status);
         }
         own.begin(&job(1, true));
@@ -406,7 +539,7 @@ mod tests {
         let dir = TempDir::new("status-alive");
         let mut own = board(&dir, "here");
         own.set_jobs(&[job(1, true)]);
-        own.end(&job(1, true), Some(RunState::Succeeded));
+        own.end(&job(1, true), done(RunState::Succeeded));
         assert_eq!(shown(&own), Status::Saved);
         let later = SystemTime::now() + ALIVE;
         assert_eq!(read(dir.path(), later), Status::Idle);
@@ -424,14 +557,14 @@ mod tests {
         let mut own = board(&dir, "here");
         let mut one = job(1, true);
         own.set_jobs(std::slice::from_ref(&one));
-        own.end(&one, Some(RunState::Succeeded));
+        own.end(&one, done(RunState::Succeeded));
         one.settings.name = "Other".into();
         own.set_jobs(std::slice::from_ref(&one));
         assert_eq!(shown(&own), Status::Saved);
         one.settings.paths.push("/b".into());
         own.set_jobs(std::slice::from_ref(&one));
         assert_eq!(shown(&own), Status::Missing, "a new folder");
-        own.end(&one, Some(RunState::Succeeded));
+        own.end(&one, done(RunState::Succeeded));
         assert_eq!(shown(&own), Status::Saved);
         // The agent ends in the middle of the next one.
         own.begin(&one);
@@ -448,12 +581,12 @@ mod tests {
         for name in [FILE_NAME, NOTES] {
             let mut own = board(&dir, "here");
             own.set_jobs(std::slice::from_ref(&one));
-            own.end(&one, Some(RunState::Succeeded));
+            own.end(&one, done(RunState::Succeeded));
             assert_eq!(shown(&own), Status::Saved);
             // A folder in the way of the file.
             let blocked = dir.path().join(format!("{name}.tmp"));
             fs::create_dir(&blocked).unwrap();
-            own.end(&one, Some(RunState::Failed));
+            own.end(&one, done(RunState::Failed));
             let expected = match name {
                 FILE_NAME => Status::Saved,
                 _ => Status::Failed,
@@ -479,13 +612,67 @@ mod tests {
         assert_eq!(text, r#"{"status":"missing"}"#);
     }
 
+    /// Names of jobs and sizes, never a path; it outlives the agent.
+    #[test]
+    fn the_journal_tells_how_the_last_backups_ended() {
+        let dir = TempDir::new("status-journal");
+        assert_eq!(read_journal(dir.path()), None);
+        let mut own = board(&dir, "here");
+        let (one, two) = (job(1, true), job(2, false));
+        own.set_jobs(&[one.clone(), two.clone()]);
+        own.begin(&one);
+        shown(&own);
+        let journal = read_journal(dir.path()).unwrap();
+        assert_eq!(journal.jobs.len(), 2);
+        assert!(journal.jobs[0].running && journal.jobs[0].active);
+        assert!(!journal.jobs[1].running && !journal.jobs[1].active);
+        own.end(&one, done(RunState::Warnings));
+        own.end(&two, done(RunState::Failed));
+        own.end(&one, None);
+        shown(&own);
+        let journal = read_journal(dir.path()).unwrap();
+        assert!(journal.jobs.iter().all(|line| !line.running));
+        assert_eq!(journal.jobs[0].last, Some(RunState::Warnings));
+        let runs: Vec<_> = journal
+            .runs
+            .iter()
+            .map(|run| (run.job, run.state))
+            .collect();
+        assert_eq!(runs, [(1, RunState::Warnings), (2, RunState::Failed)]);
+        let run = &journal.runs[0];
+        assert_eq!(
+            (run.files, run.bytes_uploaded, run.kind),
+            (3, 7, BackupKind::Full)
+        );
+        assert!(run.started <= run.ended);
+        let text = fs::read_to_string(dir.path().join(JOURNAL)).unwrap();
+        assert!(text.contains("Test") && !text.contains("/a"), "{text}");
+        // Only so many, and only of the jobs there are.
+        for _ in 0..KEPT - 1 {
+            own.end(&one, done(RunState::Succeeded));
+        }
+        own.set_jobs(std::slice::from_ref(&one));
+        own.leave();
+        let journal = read_journal(dir.path()).unwrap();
+        assert_eq!(
+            journal.runs.len(),
+            KEPT - 1,
+            "the oldest and the other job's are gone"
+        );
+        assert!(journal.runs.iter().all(|run| run.job == 1));
+        let mut again = board(&dir, "here");
+        again.refresh(Vec::new());
+        shown(&again);
+        assert_eq!(read_journal(dir.path()).unwrap().runs.len(), KEPT - 1);
+    }
+
     /// As when a user makes the system hold back whoever writes the file.
     #[test]
     fn a_file_that_cannot_be_written_holds_up_nothing() {
         let sign = Sign(Arc::new(SignState::default()));
-        sign.show(Status::Saved);
+        sign.show(Status::Saved, Journal::default());
         assert!(!sign.wait(Duration::from_millis(50)));
-        sign.show(Status::Failed);
+        sign.show(Status::Failed, Journal::default());
         assert_eq!(sign.0.lock().status, Status::Failed);
     }
 }

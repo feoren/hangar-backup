@@ -17,7 +17,7 @@ use crate::api::{Api, ApiError};
 use crate::backup::{self, Order, RunError};
 use crate::control::Control;
 use crate::schedule::{thoroughness, Clock};
-use crate::status::Board;
+use crate::status::{Board, Outcome};
 use crate::{browse, log, restore, Settings};
 
 #[derive(Debug, thiserror::Error)]
@@ -575,7 +575,15 @@ async fn runner(
             Err(_) if !stopped => Some(RunState::Failed),
             Ok(_) | Err(_) => None,
         };
-        shared.state().board.end(&job, result);
+        let outcome = result.map(|state| Outcome {
+            state,
+            kind: order.kind,
+            stats: ended
+                .as_ref()
+                .map(|finished| finished.stats.clone())
+                .unwrap_or_default(),
+        });
+        shared.state().board.end(&job, outcome);
         match ended {
             Ok(finished) => log(format!(
                 "run {} ended: {:?}, {} files, {} bytes read, {} uploaded, {} skipped",

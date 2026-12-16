@@ -33,6 +33,8 @@ One English term per German domain term. Code, comments and documentation use th
 | Verzeichnis einer Sicherung | manifest | encrypted file with all the database knows about a snapshot |
 | Dienst | service | the agent started by the system, with system rights, for the files of every user |
 | Symbol | icon | beside the clock, `tray/`; shows the status |
+| Statusfenster | status window | opens with a click on the icon: state, chart, jobs, history |
+| Journal | journal | what the agent writes for the status window: job names and the last backups, no paths |
 | Status | status | how the backups of a device stand: saved, missing, failed, running or idle |
 | Zeitplan | schedule | when a job runs, by the clock of the device |
 | Nachholen | catch up | one backup for all the times that passed while the device was off |
