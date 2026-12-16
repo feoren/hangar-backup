@@ -68,7 +68,8 @@ export const fr: Messages = {
   "device.remove.lost":
     "Toutes les sauvegardes de cet ordinateur sont supprimées définitivement et il ne peut plus se connecter. Ses propres fichiers restent en place.",
 
-  "invite.run": "Exécute ces deux commandes sur l'ordinateur, l'une après l'autre :",
+  "invite.run":
+    "Exécute cette commande sur l'ordinateur dans un terminal en tant qu'administrateur, sous Linux avec sudo devant :",
   "invite.local":
     "Cette invitation ne fonctionne que sur l'ordinateur où tourne le serveur. Pour un autre ordinateur, ouvre cette page avec l'adresse réseau du serveur au lieu de localhost et ajoute l'ordinateur à partir de là.",
   "invite.expires": "L'invitation ne fonctionne qu'une fois, jusqu'au {when}.",

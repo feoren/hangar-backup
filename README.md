@@ -33,12 +33,12 @@ hardware and is open source under the MIT license.
 
 > [!WARNING]
 > **Hangar Backup has just been started.** You can connect computers, back them up and restore
-> files in the web interface, by hand or on a schedule, but the agent is a command you build yourself
-> and keep running. Do not rely on it for your data.
+> files in the web interface, by hand or on a schedule, but you still build the agent yourself. Do not
+> rely on it for your data.
 
 ## Planned features
 
-The background service does not work yet. This is the goal for version
+There is no ready-made agent to download yet. This is the goal for version
 0.1.0; the
 [order of work](docs/wiki/pages/decisions/0002-roadmap.md) is in the wiki.
 
@@ -160,8 +160,8 @@ Please report security issues privately as described in [SECURITY.md](SECURITY.m
 ## FAQ
 
 **Can I use it already?**
-Not for data you care about. Backing up and restoring work, but there is no installer for the agent
-yet. Please use another backup program until the first release.
+Not for data you care about. Backing up and restoring work, but there is no ready-made agent to
+download yet. Please use another backup program until the first release.
 
 **What is the difference to Hangar Drive?**
 Hangar Drive keeps folders the same on all your computers, end-to-end encrypted. Hangar Backup will
@@ -186,9 +186,22 @@ cargo run -p hangar-backup-server     # https://localhost:8080
 cargo run -p hangar-backup-agent -- --version
 ```
 
-The agent connects with an invite, which **Add computer** in the web interface shows, and then waits
-for orders. Open the web interface with the server's network address for that: an invite made on
-`localhost` works on no other computer.
+The agent connects with an invite, which **Add computer** in the web interface shows. Open the web
+interface with the server's network address for that: an invite made on `localhost` works on no other
+computer. Then install the agent as a service, in a terminal as administrator or with `sudo`:
+
+```sh
+cargo build --release
+target/release/hangar-backup-agent install "https://your-server:8480/invite#..."
+```
+
+Run it from a folder that only you can write to. The service starts with the computer, also when
+nobody signs in, and backs up the files of every user. `install` without an invite updates it to
+this version, `uninstall` removes it. The icon beside the clock, `hangar-backup-tray`, is installed
+too when it lies beside the agent. On Windows everything lies in `C:\Program Files\Hangar Backup`,
+on Linux it needs systemd. On macOS it is untested so far.
+
+For your own files only, without administrator rights, run it by hand instead:
 
 ```sh
 hangar-backup-agent connect "https://your-server:8480/invite#..."
@@ -200,9 +213,9 @@ when everything is backed up, yellow when a backup is missing or has gaps, red w
 failed, blue while one is running, and gray when the agent is not running or has no job. Windows may
 first hide it behind the arrow beside the clock.
 
-It keeps its access in your user folder; `HANGAR_BACKUP_AGENT_DIR` names another one. It backs up
-what your user may read. Pipes, sockets and devices are left out, on Linux also `/proc`, `/sys`,
-`/dev` and `/run`.
+Run by hand it keeps its access in your user folder; `HANGAR_BACKUP_AGENT_DIR` names another one. It
+backs up what your user may read. Pipes, sockets and devices are left out, on Linux also `/proc`,
+`/sys`, `/dev` and `/run`.
 
 Without other settings the server keeps its data in `data/` and its key in `config/` of the current
 folder; `HANGAR_BACKUP_DATA` and `HANGAR_BACKUP_CONFIG` name others.

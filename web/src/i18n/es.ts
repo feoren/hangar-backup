@@ -67,7 +67,8 @@ export const es: Messages = {
   "device.remove.lost":
     "Todas las copias de seguridad de este equipo se eliminan de forma definitiva y el equipo ya no podrá conectarse. Sus propios archivos se conservan.",
 
-  "invite.run": "Ejecuta estos dos comandos en el equipo, uno después del otro:",
+  "invite.run":
+    "Ejecuta este comando en el equipo en una terminal como administrador, en Linux con sudo delante:",
   "invite.local":
     "Esta invitación solo funciona en el equipo en el que se ejecuta el servidor. Para otro equipo, abre esta página con la dirección de red del servidor en lugar de localhost y añade allí el equipo.",
   "invite.expires": "La invitación sirve una sola vez, hasta {when}.",

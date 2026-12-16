@@ -526,8 +526,8 @@ pub fn fast() -> Timing {
 
 pub fn settings(dir: &Path) -> Settings {
     Settings {
-        dir: dir.to_owned(),
         timing: fast(),
+        ..Settings::new(dir.to_owned())
     }
 }
 

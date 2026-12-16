@@ -21,7 +21,7 @@ pub fn host_name() -> String {
         .find_map(|name| std::env::var(name).ok());
     let name = from_env
         .or_else(|| std::fs::read_to_string("/etc/hostname").ok())
-        .or_else(|| run(&["hostname"]))
+        .or_else(|| run(&["/bin/hostname"]))
         .map(|name| name.trim().to_owned())
         .filter(|name| !name.is_empty());
     name.unwrap_or_else(|| "device".to_owned())
@@ -29,8 +29,10 @@ pub fn host_name() -> String {
 
 pub fn os_version() -> String {
     let text = match platform() {
-        Platform::Windows => run(&["cmd", "/C", "ver"]),
-        Platform::Macos => run(&["sw_vers", "-productVersion"]).map(|v| format!("macOS {v}")),
+        Platform::Windows => windows_version(),
+        Platform::Macos => {
+            run(&["/usr/bin/sw_vers", "-productVersion"]).map(|v| format!("macOS {v}"))
+        }
         Platform::Linux => std::fs::read_to_string("/etc/os-release")
             .ok()
             .and_then(|text| {
@@ -44,11 +46,41 @@ pub fn os_version() -> String {
         .unwrap_or_else(|| std::env::consts::OS.to_owned())
 }
 
-/// Runs a program (never through a shell) and returns what it printed.
+#[cfg(windows)]
+fn windows_version() -> Option<String> {
+    let ((major, minor, build), server) = crate::real::windows_version()?;
+    let name = match (server, build) {
+        (true, _) => "Windows Server",
+        // It still calls itself 10.0.
+        (false, 22000..) => "Windows 11",
+        (false, _) => "Windows 10",
+    };
+    Some(format!("{name} ({major}.{minor}.{build})"))
+}
+
+#[cfg(not(windows))]
+fn windows_version() -> Option<String> {
+    None
+}
+
+/// Runs a program (never through a shell) and returns what it printed. By its full path: a program
+/// of the same name could lie beside this one, where an administrator starts the installation.
 fn run(argv: &[&str]) -> Option<String> {
     let output = Command::new(argv.first()?).args(&argv[1..]).output().ok()?;
     output
         .status
         .success()
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_tells_its_version() {
+        let version = os_version();
+        assert!(version.starts_with("Windows "), "{version}");
+        assert!(version.contains("(10.0."), "{version}");
+    }
 }

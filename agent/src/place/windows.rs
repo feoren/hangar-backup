@@ -7,37 +7,31 @@
 //! folder is not empty and stays a folder. The guard goes when the agent closes it.
 
 use std::cell::RefCell;
-use std::ffi::OsString;
 use std::fs::{self, File, FileTimes, OpenOptions};
 use std::hash::{BuildHasher as _, Hasher as _, RandomState};
 use std::io;
-use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
+use std::os::windows::ffi::OsStrExt as _;
 use std::os::windows::fs::{symlink_dir, symlink_file, MetadataExt as _, OpenOptionsExt as _};
 use std::os::windows::io::AsRawHandle as _;
-use std::path::{Component, Path, PathBuf};
-use std::ptr;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hangar_backup_protocol::Entry;
-use windows_sys::Win32::Foundation::{LocalFree, INVALID_HANDLE_VALUE};
-use windows_sys::Win32::Security::Authorization::{
-    ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-};
-use windows_sys::Win32::Security::{PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES};
+use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateDirectoryW, FileBasicInfo, FileDispositionInfoEx, FindClose, FindFirstFileW,
-    GetFinalPathNameByHandleW, MoveFileExW, SetFileInformationByHandle, FILE_ATTRIBUTE_ARCHIVE,
-    FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM,
-    FILE_BASIC_INFO, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_ON_CLOSE,
+    FileBasicInfo, FileDispositionInfoEx, FindClose, FindFirstFileW, MoveFileExW,
+    SetFileInformationByHandle, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN,
+    FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM, FILE_BASIC_INFO,
+    FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_ON_CLOSE,
     FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_NAME_NORMALIZED,
-    FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES,
-    VOLUME_NAME_DOS, WIN32_FIND_DATAW,
+    FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+    FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, WIN32_FIND_DATAW,
 };
 
 use super::{Found, Handover, Kind, Lacking, Unsafe, GUARD_END, GUARD_START};
 use crate::paths;
 use crate::read::modified_ns;
+use crate::real::{self, lies_in, real_path};
 
 /// The name on the disk, which is one of its folder's own: a file also answers to other cases.
 pub type Key = String;
@@ -166,37 +160,7 @@ impl Dir {
         if path.as_os_str().to_string_lossy().starts_with(r"\\?\UNC\") {
             return fs::create_dir(path);
         }
-        let text = wide(Path::new(PRIVATE));
-        let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
-        // SAFETY: the text ends with a zero, `descriptor` outlives the call, and the size may be
-        // left out.
-        let parsed = unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                text.as_ptr(),
-                SDDL_REVISION_1,
-                &raw mut descriptor,
-                ptr::null_mut(),
-            )
-        };
-        if parsed == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let attributes = SECURITY_ATTRIBUTES {
-            nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
-            lpSecurityDescriptor: descriptor,
-            bInheritHandle: 0,
-        };
-        let path = wide(&path);
-        // SAFETY: the path ends with a zero, and the attributes and their descriptor, which the
-        // system has just made, outlive the call.
-        let made = unsafe { CreateDirectoryW(path.as_ptr(), &raw const attributes) };
-        let result = match made {
-            0 => Err(io::Error::last_os_error()),
-            _ => Ok(()),
-        };
-        // SAFETY: the system allocated it above, and nothing uses it any more.
-        unsafe { LocalFree(descriptor) };
-        result
+        real::make_folder(&path, PRIVATE)
     }
 
     pub fn look(&self, name: &str) -> io::Result<Option<Found>> {
@@ -393,46 +357,6 @@ fn dispose(file: &File, flags: u32) -> io::Result<()> {
     }
 }
 
-/// Whether `path` is one name below `folder`. The start of a share has no slash at its end, the
-/// paths below it have one there, and to the standard library these are different.
-fn lies_in(path: &Path, folder: &Path) -> bool {
-    let mut rest = match path.strip_prefix(folder) {
-        Ok(rest) => rest.components(),
-        Err(_) => return false,
-    }
-    .filter(|part| *part != Component::RootDir);
-    matches!(
-        (rest.next(), rest.next()),
-        (Some(Component::Normal(_)), None)
-    )
-}
-
-/// Where an open file or folder lies, without any link on the way.
-fn real_path(file: &File) -> io::Result<PathBuf> {
-    let mut path = vec![0_u16; 512];
-    loop {
-        let room = u32::try_from(path.len()).map_err(|_| io::ErrorKind::InvalidInput)?;
-        // SAFETY: the handle is open for as long as `file` lives, and the call writes at most
-        // `room` units into `path`.
-        let length = unsafe {
-            GetFinalPathNameByHandleW(
-                file.as_raw_handle(),
-                path.as_mut_ptr(),
-                room,
-                FILE_NAME_NORMALIZED | VOLUME_NAME_DOS,
-            )
-        } as usize;
-        if length == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if length < path.len() {
-            path.truncate(length);
-            return Ok(OsString::from_wide(&path).into());
-        }
-        path.resize(length + 1, 0);
-    }
-}
-
 /// The name something has in its folder, whichever of its names it was asked for by.
 fn real_name(path: &Path) -> io::Result<String> {
     let path = wide(path);
@@ -509,6 +433,8 @@ fn set_attributes(file: &File, entry: &Entry, others: u32) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::ptr;
+
     use super::*;
 
     #[test]
@@ -668,23 +594,6 @@ mod tests {
     fn the_admin_learns_that_a_folder_was_exchanged() {
         let error = io::Error::other(Unsafe::Exchanged);
         assert_eq!(super::super::reason(&error), Unsafe::Exchanged.to_string());
-    }
-
-    #[test]
-    fn only_what_is_directly_in_a_folder_lies_in_it() {
-        for (path, folder, inside) in [
-            (r"\\?\C:\a", r"\\?\C:\", true),
-            (r"\\?\C:\a\b", r"\\?\C:\a", true),
-            (r"\\?\C:\a\b", r"\\?\C:\", false),
-            (r"\\?\C:\ab", r"\\?\C:\a", false),
-            (r"\\?\C:\a", r"\\?\C:\a", false),
-            (r"\\?\UNC\nas\share\a", r"\\?\UNC\nas\share", true),
-            (r"\\?\UNC\nas\share\a\b", r"\\?\UNC\nas\share", false),
-            (r"\\?\UNC\nas\other\a", r"\\?\UNC\nas\share", false),
-            (r"\\?\UNC\nas\share\", r"\\?\UNC\nas\share", false),
-        ] {
-            assert_eq!(lies_in(path.as_ref(), folder.as_ref()), inside, "{path}");
-        }
     }
 
     #[test]

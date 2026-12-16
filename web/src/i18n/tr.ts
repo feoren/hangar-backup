@@ -66,7 +66,8 @@ export const tr: Messages = {
   "device.remove.lost":
     "Bu bilgisayarın tüm backup'ları kalıcı olarak silinir ve bilgisayar artık bağlanamaz. Kendi dosyaları olduğu gibi kalır.",
 
-  "invite.run": "Bu iki komutu bilgisayarda sırayla çalıştır:",
+  "invite.run":
+    "Bu komutu bilgisayarda yönetici olarak açılmış bir terminalde çalıştır, Linux'ta başına sudo yaz:",
   "invite.local":
     "Bu davet yalnızca sunucunun çalıştığı bilgisayarda geçerlidir. Başka bir bilgisayar için bu sayfayı localhost yerine sunucunun ağ adresiyle aç ve bilgisayarı orada ekle.",
   "invite.expires": "Davet bir kez kullanılabilir, son tarih: {when}.",

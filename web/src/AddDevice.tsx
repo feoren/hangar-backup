@@ -35,7 +35,7 @@ export function AddDevice({ known, close, reload }: AddDeviceProps) {
   }, [added, reload]);
 
   const { value, error } = enrollment;
-  const command = value && `hangar-backup-agent connect "${value.invite}"`;
+  const command = value && `hangar-backup-agent install "${value.invite}"`;
   return (
     <Dialog title={text("device.add")} close={close} wide>
       {added ? (
@@ -61,7 +61,6 @@ export function AddDevice({ known, close, reload }: AddDeviceProps) {
             <>
               <p>{text("invite.run")}</p>
               <pre className="command">{command}</pre>
-              <pre className="command">hangar-backup-agent run</pre>
               {isLocal(value.invite) && <p className="notice">{text("invite.local")}</p>}
               <p className="muted">
                 {text("invite.expires", { when: dateTime(value.expiresAt * 1000) })}

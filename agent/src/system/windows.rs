@@ -1,0 +1,347 @@
+//! A Windows service that runs as the system. Everything lies below `Program Files`, where no user
+//! can make a folder before the installation does.
+
+use std::ffi::OsString;
+use std::fs::File;
+use std::io;
+use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
+use std::path::{Path, PathBuf};
+use std::ptr;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use tokio::sync::oneshot;
+use windows_service::service::{
+    Service, ServiceAccess, ServiceAction, ServiceActionType, ServiceControl, ServiceControlAccept,
+    ServiceErrorControl, ServiceExitCode, ServiceFailureActions, ServiceFailureResetPeriod,
+    ServiceInfo, ServiceStartType, ServiceState, ServiceStatus, ServiceType,
+};
+use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
+use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
+use windows_service::{define_windows_service, service_dispatcher};
+use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SERVICE_DOES_NOT_EXIST};
+use windows_sys::Win32::System::Com::CoTaskMemFree;
+use windows_sys::Win32::System::Registry::{
+    RegDeleteKeyValueW, RegSetKeyValueW, HKEY_LOCAL_MACHINE, REG_SZ,
+};
+use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath};
+
+use super::{failed, Layout, SystemError};
+use crate::{log::log, real, ApiError, ServiceError};
+
+const NAME: &str = "HangarBackupAgent";
+const TITLE: &str = "Hangar Backup Agent";
+const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+const RUN_VALUE: &str = "Hangar Backup";
+const STOP_LIMIT: Duration = Duration::from_secs(60);
+
+/// Owned by the administrators, who alone may change anything besides the system. Who made a file
+/// gets no rights by that: an administrator's programs without elevation have the same user.
+const PUBLIC: &str =
+    "O:BAG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;RC;;;OW)(A;OICI;0x1200a9;;;BU)";
+const SECRET: &str = "O:BAG:SYD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;RC;;;OW)";
+
+fn refused(error: windows_service::Error) -> SystemError {
+    match error {
+        windows_service::Error::Winapi(error) if is(&error, ERROR_ACCESS_DENIED) => {
+            SystemError::NotAdmin
+        }
+        windows_service::Error::Winapi(source) => failed("the service")(source),
+        other => SystemError::System(other.to_string()),
+    }
+}
+
+fn is(error: &io::Error, code: u32) -> bool {
+    error.raw_os_error().map(i32::cast_unsigned) == Some(code)
+}
+
+fn wide(text: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
+    text.as_ref().encode_wide().chain([0]).collect()
+}
+
+/// From the system and not from the environment, which a user can change for programs that an
+/// administrator starts.
+fn program_files() -> io::Result<PathBuf> {
+    let mut found = ptr::null_mut();
+    // SAFETY: the id is a constant, and the call writes the address of a string into `found`.
+    let result =
+        unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramFiles, 0, ptr::null_mut(), &raw mut found) };
+    let path = if result == 0 && !found.is_null() {
+        let mut length = 0;
+        // SAFETY: the system ends the string with a zero, and nothing is read behind that.
+        while unsafe { *found.add(length) } != 0 {
+            length += 1;
+        }
+        // SAFETY: `length` units were just read, and the string is freed only below.
+        let text = unsafe { std::slice::from_raw_parts(found, length) };
+        Ok(PathBuf::from(OsString::from_wide(text)))
+    } else {
+        Err(io::Error::other(
+            "the system does not name its program folder",
+        ))
+    };
+    // SAFETY: the system allocated it, or it is null, and nothing uses it any more.
+    unsafe { CoTaskMemFree(found.cast()) };
+    path
+}
+
+pub fn layout() -> Result<Layout, SystemError> {
+    let base = program_files()
+        .map_err(failed("Program Files"))?
+        .join("Hangar Backup");
+    Ok(Layout {
+        // Who may read a program can keep the system from starting it.
+        agent: base.join("service").join("hangar-backup-agent.exe"),
+        tray: Some(base.join("hangar-backup-tray.exe")),
+        data: base.join("data"),
+        status: base.join("status"),
+        base,
+    })
+}
+
+fn manager(access: ServiceManagerAccess) -> Result<ServiceManager, SystemError> {
+    ServiceManager::local_computer(None::<&str>, access).map_err(refused)
+}
+
+pub fn check_admin() -> Result<(), SystemError> {
+    manager(ServiceManagerAccess::CREATE_SERVICE).map(drop)
+}
+
+fn installed(access: ServiceAccess) -> Result<Option<Service>, SystemError> {
+    match manager(ServiceManagerAccess::CONNECT)?.open_service(NAME, access) {
+        Ok(service) => Ok(Some(service)),
+        Err(windows_service::Error::Winapi(error)) if is(&error, ERROR_SERVICE_DOES_NOT_EXIST) => {
+            Ok(None)
+        }
+        Err(error) => Err(refused(error)),
+    }
+}
+
+/// Waits until the service is in this state. `false` when it takes too long.
+fn reaches(service: &Service, state: ServiceState, limit: Duration) -> Result<bool, SystemError> {
+    let begin = Instant::now();
+    loop {
+        if service.query_status().map_err(refused)?.current_state == state {
+            return Ok(true);
+        }
+        if begin.elapsed() > limit {
+            return Ok(false);
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+pub fn stop() -> Result<(), SystemError> {
+    let access = ServiceAccess::STOP | ServiceAccess::QUERY_STATUS;
+    let Some(service) = installed(access)? else {
+        return Ok(());
+    };
+    let state = service.query_status().map_err(refused)?.current_state;
+    if state != ServiceState::Stopped {
+        // It may have stopped by itself in this moment; the state below tells.
+        let _ = service.stop();
+        if !reaches(&service, ServiceState::Stopped, STOP_LIMIT)? {
+            return Err(SystemError::System("the service does not stop".into()));
+        }
+    }
+    Ok(())
+}
+
+pub fn make_folders(layout: &Layout) -> Result<(), SystemError> {
+    let service = layout.agent.parent().unwrap_or(&layout.base);
+    for (folder, rules) in [
+        (layout.base.as_path(), PUBLIC),
+        (&layout.status, PUBLIC),
+        (&layout.data, SECRET),
+        (service, SECRET),
+    ] {
+        let made = match real::make_folder(folder, rules) {
+            // Whoever made it: from now on these rules hold.
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+                real::set_rules(folder, rules)
+            }
+            made => made,
+        };
+        made.map_err(failed(folder.display().to_string()))?;
+    }
+    Ok(())
+}
+
+/// The folder has given it its rules.
+pub fn own(_program: &File) -> io::Result<()> {
+    Ok(())
+}
+
+pub fn register(layout: &Layout) -> Result<(), SystemError> {
+    let info = ServiceInfo {
+        name: NAME.into(),
+        display_name: TITLE.into(),
+        service_type: ServiceType::OWN_PROCESS,
+        start_type: ServiceStartType::AutoStart,
+        error_control: ServiceErrorControl::Normal,
+        executable_path: layout.agent.clone(),
+        launch_arguments: vec!["service".into()],
+        dependencies: Vec::new(),
+        // The system itself: it backs up the files of every user.
+        account_name: None,
+        account_password: None,
+    };
+    let access = ServiceAccess::CHANGE_CONFIG | ServiceAccess::START;
+    let service = match installed(access)? {
+        Some(service) => {
+            service.change_config(&info).map_err(refused)?;
+            service
+        }
+        None => manager(ServiceManagerAccess::CREATE_SERVICE)?
+            .create_service(&info, access)
+            .map_err(refused)?,
+    };
+    let again = ServiceAction {
+        action_type: ServiceActionType::Restart,
+        delay: Duration::from_secs(60),
+    };
+    service
+        .set_description("Backs up this computer to your own Hangar Backup server.")
+        .and_then(|()| service.set_delayed_auto_start(true))
+        .and_then(|()| {
+            service.update_failure_actions(ServiceFailureActions {
+                reset_period: ServiceFailureResetPeriod::After(Duration::from_secs(24 * 60 * 60)),
+                reboot_msg: None,
+                command: None,
+                actions: Some(vec![again; 3]),
+            })
+        })
+        // Also when it ends with an error and not only when it crashes.
+        .and_then(|()| service.set_failure_actions_on_non_crash_failures(true))
+        .map_err(refused)?;
+    if let Some(tray) = layout.tray.as_ref().filter(|tray| tray.exists()) {
+        start_with_windows(tray).map_err(failed("the icon beside the clock"))?;
+    }
+    Ok(())
+}
+
+/// The icon starts for everybody who signs in.
+fn start_with_windows(program: &Path) -> io::Result<()> {
+    let command = wide(format!("\"{}\"", program.display()));
+    let (key, value) = (wide(RUN_KEY), wide(RUN_VALUE));
+    let size = u32::try_from(command.len() * 2).map_err(|_| io::ErrorKind::InvalidInput)?;
+    // SAFETY: all three strings end with a zero and outlive the call, and `size` is the length of
+    // the last one in bytes.
+    let set = unsafe {
+        RegSetKeyValueW(
+            HKEY_LOCAL_MACHINE,
+            key.as_ptr(),
+            value.as_ptr(),
+            REG_SZ,
+            command.as_ptr().cast(),
+            size,
+        )
+    };
+    match set {
+        0 => Ok(()),
+        code => Err(io::Error::from_raw_os_error(code.cast_signed())),
+    }
+}
+
+pub fn start(layout: &Layout) -> Result<(), SystemError> {
+    let access = ServiceAccess::START | ServiceAccess::QUERY_STATUS;
+    let service = installed(access)?.ok_or(SystemError::NotInstalled)?;
+    service.start::<&str>(&[]).map_err(refused)?;
+    let started = reaches(&service, ServiceState::Running, Duration::from_secs(30))?;
+    // A service that ends at once has started all the same.
+    std::thread::sleep(Duration::from_secs(2));
+    match started && reaches(&service, ServiceState::Running, Duration::ZERO)? {
+        true => Ok(()),
+        false => Err(SystemError::NotRunning(layout.log().display().to_string())),
+    }
+}
+
+/// `false` when there was no service.
+pub fn unregister() -> Result<bool, SystemError> {
+    let (key, value) = (wide(RUN_KEY), wide(RUN_VALUE));
+    // SAFETY: both strings end with a zero and outlive the call. That there is no such value is
+    // fine.
+    unsafe { RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), value.as_ptr()) };
+    let service = installed(ServiceAccess::DELETE)?;
+    if let Some(service) = &service {
+        service.delete().map_err(refused)?;
+    }
+    Ok(service.is_some())
+}
+
+define_windows_service!(service_entry, service_main);
+
+pub fn serve(_layout: &Layout) -> Result<(), SystemError> {
+    service_dispatcher::start(NAME, service_entry).map_err(|_| {
+        SystemError::System("only Windows starts the service; use `install` or `run`".into())
+    })
+}
+
+/// There is no terminal: everything goes to the log.
+fn service_main(_arguments: Vec<OsString>) {
+    let Ok(layout) = layout() else {
+        return;
+    };
+    crate::log::to_file(&layout.log());
+    if let Err(error) = run_service(&layout) {
+        log(format!("the service ended: {error}"));
+    }
+}
+
+fn run_service(layout: &Layout) -> Result<(), SystemError> {
+    let (stop, stopped) = oneshot::channel::<()>();
+    let stop = Arc::new(Mutex::new(Some(stop)));
+    let handler = move |control| match control {
+        ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
+        ServiceControl::Stop | ServiceControl::Shutdown => {
+            let sender = stop.lock().unwrap_or_else(PoisonError::into_inner).take();
+            if let Some(sender) = sender {
+                let _ = sender.send(());
+            }
+            ServiceControlHandlerResult::NoError
+        }
+        _ => ServiceControlHandlerResult::NotImplemented,
+    };
+    let status = service_control_handler::register(NAME, handler).map_err(refused)?;
+    let tell = |state, exit_code| {
+        let accepted = match state {
+            ServiceState::Running => ServiceControlAccept::STOP | ServiceControlAccept::SHUTDOWN,
+            _ => ServiceControlAccept::empty(),
+        };
+        status
+            .set_service_status(ServiceStatus {
+                service_type: ServiceType::OWN_PROCESS,
+                current_state: state,
+                controls_accepted: accepted,
+                exit_code,
+                checkpoint: 0,
+                wait_hint: Duration::ZERO,
+                process_id: None,
+            })
+            .map_err(refused)
+    };
+    tell(ServiceState::Running, ServiceExitCode::NO_ERROR)?;
+    log(format!("version {} starts", env!("CARGO_PKG_VERSION")));
+    let ended = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(ServiceError::from)
+        .and_then(|runtime| {
+            let result = runtime.block_on(crate::run(&layout.settings(), async {
+                let _ = stopped.await;
+            }));
+            // A thread stuck in a read of a dead drive must not keep the service from ending.
+            runtime.shutdown_timeout(Duration::from_secs(5));
+            result
+        });
+    let exit_code = match &ended {
+        // Nothing gets better by starting again.
+        Ok(()) | Err(ServiceError::Api(ApiError::Removed)) => ServiceExitCode::NO_ERROR,
+        Err(_) => ServiceExitCode::ServiceSpecific(1),
+    };
+    match &ended {
+        Ok(()) => log("stopped".into()),
+        Err(error) => log(format!("stopped: {error}")),
+    }
+    tell(ServiceState::Stopped, exit_code)
+}

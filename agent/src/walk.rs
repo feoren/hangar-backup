@@ -10,7 +10,7 @@
 //! now and unchanged, never because it was there once.
 
 use std::collections::HashSet;
-use std::fs::{self, Metadata};
+use std::fs::Metadata;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -20,9 +20,10 @@ use crate::changed;
 use crate::earlier::Earlier;
 use crate::exclude::Excludes;
 use crate::paths;
-use crate::read::{self, describe, Attrs, FileId, Outcome};
+use crate::read::{self, describe, Attrs, Failure, FileId, Outcome};
 use crate::restore::is_own_name;
 use crate::shared::Shared;
+use crate::within::Within;
 
 /// The run is over (cancelled, or the receiving end is gone); not an error of the walk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -111,6 +112,8 @@ pub struct Walker<'a, S: Sink> {
     named: HashSet<String>,
     seen: HashSet<ChunkId>,
     stack: Vec<Frame>,
+    /// The current path of the job.
+    within: Option<Within>,
     /// Something of the current path of the job went missing in a way no deletion explains.
     lost: bool,
 }
@@ -136,6 +139,7 @@ impl<'a, S: Sink> Walker<'a, S> {
             named: HashSet::new(),
             seen: HashSet::new(),
             stack: Vec::new(),
+            within: None,
             lost: false,
         }
     }
@@ -155,6 +159,18 @@ impl<'a, S: Sink> Walker<'a, S> {
         })
     }
 
+    /// Always there while a path of the job is walked.
+    fn within(&self) -> Result<&Within, Failure> {
+        self.within.as_ref().ok_or(Failure::Gone)
+    }
+
+    /// Whether a folder is still there and still the one with this identity.
+    fn intact(&self, system: &Path, id: Option<FileId>) -> bool {
+        self.within()
+            .and_then(|within| within.look(system))
+            .is_ok_and(|meta| meta.is_dir() && id.is_none_or(|id| read::file_id(&meta) == Some(id)))
+    }
+
     fn warn(&self, path: &str, message: &str) {
         self.shared.warn(path, message, true);
     }
@@ -169,13 +185,21 @@ impl<'a, S: Sink> Walker<'a, S> {
             return Ok(false);
         }
         let system = paths::to_system(path);
-        let seen = match fs::symlink_metadata(&system) {
-            Ok(meta) => self.visit(path, &system, &meta)?,
-            Err(error) => {
-                self.warn(path, &describe("Cannot be read", &error));
+        let looked = Within::new(&system).and_then(|within| {
+            let meta = within.look(&system)?;
+            Ok((within, meta))
+        });
+        let meta = match looked {
+            Ok((within, meta)) => {
+                self.within = Some(within);
+                meta
+            }
+            Err(failure) => {
+                self.warn(path, &failure.reason());
                 return Ok(false);
             }
         };
+        let seen = self.visit(path, &system, &meta)?;
         self.drain()?;
         let reason = match seen {
             Seen::Read => return Ok(!self.lost),
@@ -210,7 +234,7 @@ impl<'a, S: Sink> Walker<'a, S> {
     /// A folder is only finished when it is still the one that was listed: an unmounted drive
     /// leaves an empty folder of the same name behind.
     fn close(&mut self, frame: &Frame) {
-        if !intact(&frame.system, frame.id) {
+        if !self.intact(&frame.system, frame.id) {
             self.warn(
                 &frame.path,
                 "The folder changed or went away while it was read; it may have been unmounted.",
@@ -218,7 +242,7 @@ impl<'a, S: Sink> Walker<'a, S> {
             // Somebody may well delete a folder meanwhile. Only without the path of the job itself
             // is this no backup of it any more.
             let root = self.stack.first().unwrap_or(frame);
-            self.lost |= !intact(&root.system, root.id);
+            self.lost |= !self.intact(&root.system, root.id);
         }
     }
 
@@ -230,7 +254,7 @@ impl<'a, S: Sink> Walker<'a, S> {
         if self.excludes.matches(name, path) || self.virtual_folder(path) {
             return Ok(());
         }
-        match fs::symlink_metadata(system) {
+        match self.within().and_then(|within| within.look(system)) {
             Ok(meta) if is_own_name(name) => {
                 // What an unfinished restore left behind is nobody's file. It never makes folders
                 // of this name, and whoever does must not hide anything in one.
@@ -240,12 +264,12 @@ impl<'a, S: Sink> Walker<'a, S> {
                 Ok(())
             }
             Ok(meta) => self.visit(path, system, &meta).map(drop),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(Failure::Gone) => {
                 self.gone(path);
                 Ok(())
             }
-            Err(error) => {
-                self.warn(path, &describe("Cannot be read", &error));
+            Err(failure) => {
+                self.warn(path, &failure.reason());
                 Ok(())
             }
         }
@@ -255,7 +279,7 @@ impl<'a, S: Sink> Walker<'a, S> {
     /// that was listed. Otherwise nothing else in it can be trusted to be there.
     fn gone(&mut self, path: &str) {
         match self.stack.last() {
-            Some(folder) if intact(&folder.system, folder.id) => {}
+            Some(folder) if self.intact(&folder.system, folder.id) => {}
             Some(_) => {
                 if let Some(frame) = self.stack.pop() {
                     self.close(&frame);
@@ -309,10 +333,10 @@ impl<'a, S: Sink> Walker<'a, S> {
     }
 
     fn link(&mut self, path: &str, system: &Path, meta: &Metadata) -> Result<Seen, Stopped> {
-        let target = match fs::read_link(system) {
+        let target = match self.within().and_then(|within| within.target(system)) {
             Ok(target) => target,
-            Err(error) => {
-                self.warn(path, &describe("Link cannot be read", &error));
+            Err(failure) => {
+                self.warn(path, &failure.reason());
                 return Ok(Seen::Failed);
             }
         };
@@ -338,34 +362,28 @@ impl<'a, S: Sink> Walker<'a, S> {
             Attrs::of(meta),
         )?;
         Shared::add(&self.shared.folders, 1);
-        let listing = match fs::read_dir(system) {
-            Ok(listing) => listing,
-            Err(error) => {
+        let (listed, error) = match self.within().and_then(|within| within.names(system)) {
+            Ok(names) => names,
+            Err(Failure::Io(error)) => {
                 self.warn(path, &describe("Folder cannot be listed", &error));
                 return Ok(Seen::Failed);
             }
+            Err(failure) => {
+                self.warn(path, &failure.reason());
+                return Ok(Seen::Failed);
+            }
         };
+        if let Some(error) = &error {
+            self.warn(path, &describe("Folder cannot be listed completely", error));
+        }
         let mut names = Vec::new();
-        let mut listed = 0usize;
-        for item in listing {
-            listed += 1;
-            match item {
-                Ok(item) => match paths::name_text(&item.file_name()) {
-                    Some(name) => names.push(name.to_owned()),
-                    None => {
-                        let lossy = item.file_name().to_string_lossy().into_owned();
-                        self.warn(
-                            &paths::join(path, &lossy),
-                            "The name cannot be written as text.",
-                        );
-                    }
-                },
-                Err(error) => {
-                    self.warn(
-                        path,
-                        &describe("Folder cannot be listed completely", &error),
-                    );
-                }
+        for name in &listed {
+            match paths::name_text(name) {
+                Some(name) => names.push(name.to_owned()),
+                None => self.warn(
+                    &paths::join(path, &name.to_string_lossy()),
+                    "The name cannot be written as text.",
+                ),
             }
         }
         names.sort_unstable();
@@ -375,7 +393,7 @@ impl<'a, S: Sink> Walker<'a, S> {
             id: read::file_id(meta),
             names: names.into_iter(),
         };
-        if listed == 0 {
+        if listed.is_empty() && error.is_none() {
             self.close(&frame);
             return Ok(Seen::Empty);
         }
@@ -411,7 +429,11 @@ impl<'a, S: Sink> Walker<'a, S> {
             }
         };
         let on_read = |bytes| Shared::add(&shared.bytes_read, bytes);
+        let Some(within) = &self.within else {
+            return Ok(Seen::Failed);
+        };
         let outcome = read::read_file(
+            within,
             system,
             read::file_id(meta),
             self.seed,
@@ -470,14 +492,10 @@ fn unchanged(entry: &Entry, system: &Path, meta: &Metadata) -> bool {
         && entry.changed_ns == changed::of_path(system, meta)
 }
 
-/// Whether a folder is still there and still the one with this identity.
-fn intact(system: &Path, id: Option<FileId>) -> bool {
-    fs::symlink_metadata(system)
-        .is_ok_and(|meta| meta.is_dir() && id.is_none_or(|id| read::file_id(&meta) == Some(id)))
-}
-
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
     use crate::testutil::TempDir;
 

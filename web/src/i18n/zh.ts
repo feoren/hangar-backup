@@ -63,7 +63,7 @@ export const zh: Messages = {
   "device.remove": "删除 {name}？",
   "device.remove.lost": "这台电脑的所有备份将被永久删除，它也无法再连接。电脑上的文件不受影响。",
 
-  "invite.run": "请在这台电脑上依次运行这两条命令：",
+  "invite.run": "请在这台电脑上以管理员身份打开终端并运行以下命令，在 Linux 上需在前面加上 sudo：",
   "invite.local":
     "此邀请只能在运行服务器的电脑上使用。要添加其他电脑，请用服务器的网络地址（而不是 localhost）打开此页面，然后在那里添加。",
   "invite.expires": "此邀请只能使用一次，有效期至 {when}。",

@@ -67,7 +67,8 @@ export const pl: Messages = {
   "device.remove.lost":
     "Wszystkie backupy tego komputera zostaną usunięte bezpowrotnie, a on nie będzie mógł się już połączyć. Jego własne pliki pozostaną.",
 
-  "invite.run": "Uruchom na komputerze te dwa polecenia, jedno po drugim:",
+  "invite.run":
+    "Uruchom to polecenie na komputerze w terminalu jako administrator, w systemie Linux z sudo na początku:",
   "invite.local":
     "To zaproszenie działa tylko na komputerze, na którym działa serwer. Dla innego komputera otwórz tę stronę pod adresem sieciowym serwera zamiast localhost i dodaj komputer tam.",
   "invite.expires": "Zaproszenie działa jednorazowo, do {when}.",

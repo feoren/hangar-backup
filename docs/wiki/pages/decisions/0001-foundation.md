@@ -154,6 +154,37 @@ starts with; change it here when a better reason turns up.
 - The suggestion for a new job is incremental on six days and full on the seventh, keeping the last 10
   and those of 90 days. The form warns about a schedule without a full backup.
 
+## Service
+- `install` copies the agent and its icon, connects with an invite and registers a service that runs as
+  the system: LocalSystem on Windows, root under systemd and launchd. It needs these rights to read the
+  files of every user and to restore them with their owners. After a crash it starts again within
+  minutes, except when the server has removed the device.
+- **What decides what it does lies where only administrators write.** On Windows that is below
+  `C:\Program Files`, because below `ProgramData` any user could make the folder first and keep rights
+  in it. Access, schedule and log are closed to users; the status for the icon is open to read. Whoever
+  made a file gets no rights by that, since programs of an administrator without elevation have the
+  same user. No connection is taken over from a user's folder either: it could name a foreign server.
+- Folders of the system and helper programs are asked for or named in full, never found through the
+  environment, which a user can change for programs an administrator starts.
+- **Reading follows no link below the path of a job**, also when somebody exchanges a folder between
+  looking and opening: on Unix every file is opened from folder to folder, on Windows it says itself
+  where it lies. Otherwise a user could have files backed up as their own that they may not read. Names,
+  sizes and times are read the same way.
+- A link above the path of a job is followed only when it belongs to the system, an administrator or the
+  agent's own user, because whoever owns a folder on the way could put one there long before. On Unix
+  the folder that holds the link must be closed to others too. On Windows whoever may write to a folder
+  can turn it into a link, and it keeps its owner: the service follows none that others may change. Owner,
+  rules and target are read from one handle. On a share the server's own names are accepted.
+- The agent's program lies in a folder of its own (`service`) that users cannot read. Who may read a
+  program could hold it open and so block an update.
+- **An update stops the old service only when the new one lies ready**, and brings the old one back when
+  anything after that fails, also when the new one does not start. Owner and rules of the folders are set again each time.
+- The status for the icon holds one word and nothing about the jobs. It is written by a thread of its
+  own: whoever may read a file on Windows can also make its writer wait.
+- The Windows programs bring the C runtime along and take libraries from the system's folder only, so
+  one that lies beside a downloaded agent is not loaded with the administrator's rights.
+- No option of the systemd unit may hide a folder: it would be missing in the backups without a word.
+
 ## Icon beside the clock
 - A program of its own, `tray/`: a service has no desktop. It only shows; everything is managed in the
   web interface **(owner, 2026-12-15)**. Logo and dot are drawn at build time as in Hangar Drive.

@@ -67,7 +67,8 @@ export const de: Messages = {
   "device.remove.lost":
     "Alle Backups dieses Computers werden endgültig gelöscht, und er kann sich nicht mehr verbinden. Seine eigenen Dateien bleiben.",
 
-  "invite.run": "Führe diese zwei Befehle nacheinander auf dem Computer aus:",
+  "invite.run":
+    "Führe diesen Befehl auf dem Computer in einem Terminal als Administrator aus, unter Linux mit sudo davor:",
   "invite.local":
     "Diese Einladung funktioniert nur auf dem Computer, auf dem der Server läuft. Öffne diese Seite für einen anderen Computer mit der Netzwerkadresse des Servers statt mit localhost und füge ihn dort hinzu.",
   "invite.expires": "Die Einladung gilt einmal, bis {when}.",

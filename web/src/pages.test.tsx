@@ -125,7 +125,7 @@ it("warns when an invite names only this computer", async () => {
   );
   const dialog = <AddDevice known={[]} close={() => undefined} reload={() => Promise.resolve()} />;
   await show(dialog);
-  expect(shown()).toContain(`hangar-backup-agent connect "${invite}"`);
+  expect(shown()).toContain(`hangar-backup-agent install "${invite}"`);
   expect(shown()).toContain(text("invite.local"));
   clear();
   invite = "https://localhost.example.org/invite#x.y";

@@ -133,7 +133,7 @@ impl Shared {
     fn set_jobs(&self, jobs: Vec<Job>) {
         let mut state = self.state();
         noted(state.clock.set_jobs(&jobs, Timestamp::now()));
-        shown(state.board.set_jobs(&jobs));
+        state.board.set_jobs(&jobs);
         state.jobs = jobs;
     }
 
@@ -231,13 +231,6 @@ fn noted(saved: std::io::Result<()>) {
     }
 }
 
-/// The icon beside the clock then says nothing or something old; the backups go on.
-fn shown(saved: std::io::Result<()>) {
-    if let Err(error) = saved {
-        log(format!("the status cannot be shown: {error}"));
-    }
-}
-
 /// Looks at the schedule until the agent stops.
 async fn keep_schedule(shared: Arc<Shared>, interval: Duration, shutdown: watch::Receiver<bool>) {
     let mut stopped = shutdown.clone();
@@ -248,7 +241,7 @@ async fn keep_schedule(shared: Arc<Shared>, interval: Duration, shutdown: watch:
         shared.enqueue_due();
         let mut state = shared.state();
         let late = state.clock.late(Timestamp::now(), &TimeZone::system());
-        shown(state.board.refresh(late));
+        state.board.refresh(late);
     }
 }
 
@@ -262,6 +255,7 @@ pub async fn run(
     let _lock = lock_folder(&settings.dir)?;
     let timing = settings.timing;
     let origin = access.origin();
+    let public = settings.status_dir != settings.dir;
     let api = Api::new(
         &access.address,
         access.fingerprint,
@@ -279,7 +273,7 @@ pub async fn run(
         state: Mutex::new(State {
             jobs: Vec::new(),
             clock: Clock::load(&settings.dir, &origin),
-            board: Board::load(&settings.dir, &origin),
+            board: Board::load(&settings.dir, &settings.status_dir, &origin, public)?,
             queue: VecDeque::new(),
             restores: VecDeque::new(),
             working: Vec::new(),
@@ -311,7 +305,7 @@ pub async fn run(
     stop_sender.send_replace(true);
     let _ = runner.await;
     let _ = schedule.await;
-    shown(shared.state().board.leave());
+    shared.state().board.leave();
     watcher.abort();
     result.map_err(ServiceError::from)
 }
@@ -567,7 +561,7 @@ async fn runner(
         };
         log(format!("run of job {} starts", job.id));
         let control = Control::new(shutdown.clone());
-        let begun = || shown(shared.state().board.begin(&job));
+        let begun = || shared.state().board.begin(&job);
         let ended = backup::execute(&api, &job, order, control, begun).await;
         // A backup that was complete before the agent stopped counts.
         let complete = matches!(&ended, Ok(finished) if finished.state.has_snapshot());
@@ -581,7 +575,7 @@ async fn runner(
             Err(_) if !stopped => Some(RunState::Failed),
             Ok(_) | Err(_) => None,
         };
-        shown(shared.state().board.end(&job, result));
+        shared.state().board.end(&job, result);
         match ended {
             Ok(finished) => log(format!(
                 "run {} ended: {:?}, {} files, {} bytes read, {} uploaded, {} skipped",
@@ -652,7 +646,7 @@ mod tests {
             state: Mutex::new(State {
                 jobs: Vec::new(),
                 clock,
-                board: Board::load(dir.path(), "here"),
+                board: Board::load(dir.path(), dir.path(), "here", false).unwrap(),
                 queue: VecDeque::new(),
                 restores: VecDeque::new(),
                 working: Vec::new(),

@@ -60,3 +60,11 @@ being turned into a junction while the agent restores into it.
 own as a Compose project or Portainer stack; `docker-compose.build.yml` builds from source. The image
 carries the license texts (`tools/licenses.py`). Development versions are named `0.1.0-dev.N`, there is
 no `latest`.
+
+## [2026-12-15] update | Agent as a service built
+Step 8 of [[0002-roadmap]]. [[0001-foundation]]: section on the service, where its things lie and how it
+reads. Installed, updated, crashed, used and removed on Windows 11; on Linux and macOS not installed.
+
+## [2026-12-16] update | Service after its reviews
+[[0001-foundation]] and [[0002-roadmap]]: which links are followed, how an update goes back, the folder of
+the agent's program, the status as one word, libraries, what the systemd unit must not do, open points.

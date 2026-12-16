@@ -56,7 +56,11 @@ Thin slices, in this order:
    system rights: walk folders by handle (`openat`) when backing up, and on Windows when restoring
    too ([[0001-foundation]]), warn when a target folder on Windows was there already and others may
    change it, protect the access file with an access list on
-   Windows and check its owner, start helper programs by their full path.
+   Windows and check its owner, start helper programs by their full path. **Done 2026-12-16** for
+   Windows and Linux; on Linux the installation itself and on macOS everything is untested. The rules
+   are in [[0001-foundation]]. Still open: the warning about a target folder others may change, a check
+   of who owns the access file, files that a user's program holds back with an oplock and that slow a
+   run on Windows (shadow copies of step 9 help), and hard links to files of others.
 9. **Windows shadow copies.**
 10. **Release:** tests for a full disk and for a download damaged in the middle; one slow client must
     not hold the only place for large pages, nor a few the places for answers; an attempt limit
@@ -66,7 +70,7 @@ Thin slices, in this order:
     replaced between looking and opening should be looked at once more; a half filled job form that
     survives the end of the session; security review,
     self-hosting guide, measurements (also of the file list an incremental run loads), signed
-    packages.
+    packages, also because an administrator installs the agent from a folder with downloads.
 11. **Image of a whole disk (owner, 2026-12-15):** a full backup as an image, later ones with the
     changed blocks only, and two ways back: from a boot stick that starts without the operating
     system, connects to the server and writes the disk back; and single drives, folders and files

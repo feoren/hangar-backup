@@ -1,16 +1,25 @@
-//! Hangar Backup agent: `connect <invite> [--name <name>] [--replace]`, `run`, `--version`.
+//! Hangar Backup agent: `install`, `uninstall`, `connect`, `run`, `--version`; see [`USAGE`].
 
 use std::process::ExitCode;
 
 use anyhow::{bail, Context as _, Result};
 use hangar_backup_agent::{
-    connect, default_dir, platform, run, ServiceError, Settings, DIR_VARIABLE,
+    connect, default_dir, only_system_libraries, platform, run_in_foreground, system, ServiceError,
+    Settings, DIR_VARIABLE,
 };
 use hangar_backup_protocol::PROTOCOL_VERSION;
 
-const USAGE: &str = "usage: hangar-backup-agent connect <invite> [--name <name>] [--replace]\n       hangar-backup-agent run\n       hangar-backup-agent --version";
+const USAGE: &str = "usage:
+  as a service that starts with the computer and backs up every user's files (administrator):
+    hangar-backup-agent install [<invite>] [--name <name>] [--replace]
+    hangar-backup-agent uninstall [--delete-data]
+  by hand, for the files you may read yourself:
+    hangar-backup-agent connect <invite> [--name <name>] [--replace]
+    hangar-backup-agent run
+  hangar-backup-agent --version";
 
 fn main() -> ExitCode {
+    only_system_libraries();
     match start() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -35,43 +44,89 @@ fn start() -> Result<()> {
             Ok(())
         }
         Some("connect") => {
-            let (mut invite, mut name, mut replace) = (None, None, false);
-            while let Some(arg) = args.next() {
-                match arg.as_str() {
-                    "--name" => name = Some(args.next().context("--name needs a value")?),
-                    "--replace" => replace = true,
-                    _ if invite.is_none() && !arg.starts_with("--") => invite = Some(arg),
-                    _ => bail!("unexpected argument\n{USAGE}"),
-                }
-            }
-            let mut invite = invite.with_context(|| format!("the invite is missing\n{USAGE}"))?;
-            if invite == "-" {
-                invite.clear();
-                std::io::stdin()
-                    .read_line(&mut invite)
-                    .context("the invite cannot be read from stdin")?;
-            }
+            let wanted = Wanted::parse(args)?;
+            let invite = wanted
+                .invite
+                .with_context(|| format!("the invite is missing\n{USAGE}"))?;
             let settings = settings()?;
-            let connected =
-                runtime()?.block_on(connect(&settings, &invite, name.as_deref(), replace))?;
+            let connecting = connect(&settings, &invite, wanted.name.as_deref(), wanted.replace);
+            let connected = runtime()?.block_on(connecting)?;
             println!(
                 "Connected to {} as device {}. Start the agent with: hangar-backup-agent run",
                 connected.address, connected.device_id
             );
             Ok(())
         }
-        Some("run") if args.next().is_none() => {
-            let settings = settings()?;
-            let runtime = runtime()?;
-            let result = runtime.block_on(run(&settings, shutdown_signal()));
-            // A thread stuck in a read of a dead drive must not keep the agent from ending.
-            runtime.shutdown_timeout(std::time::Duration::from_secs(5));
-            match result {
-                Err(ServiceError::Api(error)) => Err(error.into()),
-                other => other.map_err(Into::into),
+        Some("install") => {
+            let wanted = Wanted::parse(args)?;
+            let installing = system::install(
+                wanted.invite.as_deref(),
+                wanted.name.as_deref(),
+                wanted.replace,
+            );
+            let layout = runtime()?.block_on(installing)?;
+            println!(
+                "Installed as {}. The agent runs now and starts with the computer.",
+                layout.agent.display()
+            );
+            Ok(())
+        }
+        Some("uninstall") => {
+            let with_data = match (args.next().as_deref(), args.next()) {
+                (None, _) => false,
+                (Some("--delete-data"), None) => true,
+                _ => bail!("unexpected argument\n{USAGE}"),
+            };
+            let left = system::uninstall(with_data)?;
+            println!("The service is removed. The backups stay on the server.");
+            for path in left {
+                println!("Still in use, delete it later: {}", path.display());
+            }
+            if !with_data {
+                println!(
+                    "Its connection stays too, for another installation; --delete-data removes it."
+                );
+            }
+            Ok(())
+        }
+        // Only for the system.
+        Some("service") if args.next().is_none() => Ok(system::serve()?),
+        Some("run") if args.next().is_none() => match run_in_foreground(&settings()?) {
+            Err(ServiceError::Api(error)) => Err(error.into()),
+            other => other.map_err(Into::into),
+        },
+        _ => bail!("{USAGE}"),
+    }
+}
+
+/// What `connect` and `install` take.
+#[derive(Default)]
+struct Wanted {
+    invite: Option<String>,
+    name: Option<String>,
+    replace: bool,
+}
+
+impl Wanted {
+    fn parse(mut args: impl Iterator<Item = String>) -> Result<Self> {
+        let mut wanted = Self::default();
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--name" => wanted.name = Some(args.next().context("--name needs a value")?),
+                "--replace" => wanted.replace = true,
+                _ if wanted.invite.is_none() && (arg == "-" || !arg.starts_with('-')) => {
+                    wanted.invite = Some(arg);
+                }
+                _ => bail!("unexpected argument\n{USAGE}"),
             }
         }
-        _ => bail!("{USAGE}"),
+        if let Some(invite) = wanted.invite.as_mut().filter(|invite| *invite == "-") {
+            invite.clear();
+            std::io::stdin()
+                .read_line(invite)
+                .context("the invite cannot be read from stdin")?;
+        }
+        Ok(wanted)
     }
 }
 
@@ -87,18 +142,20 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
         .build()?)
 }
 
-/// Ctrl+C everywhere, SIGTERM where there is one.
-async fn shutdown_signal() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{signal, SignalKind};
-        if let Ok(mut term) = signal(SignalKind::terminate()) {
-            tokio::select! {
-                _ = tokio::signal::ctrl_c() => {}
-                _ = term.recv() => {}
-            }
-            return;
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_option_nobody_knows_is_no_invite() {
+        let parse = |args: &[&str]| Wanted::parse(args.iter().map(|arg| (*arg).to_owned()));
+        let wanted = parse(&["invite", "--replace", "--name", "-x"]).unwrap();
+        assert_eq!(wanted.invite.as_deref(), Some("invite"));
+        assert_eq!(wanted.name.as_deref(), Some("-x"));
+        assert!(wanted.replace);
+        assert!(parse(&[]).unwrap().invite.is_none());
+        for args in [&["-h"][..], &["--force"], &["one", "two"], &["--name"]] {
+            assert!(parse(args).is_err(), "{args:?}");
         }
     }
-    let _ = tokio::signal::ctrl_c().await;
 }

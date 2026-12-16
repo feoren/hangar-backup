@@ -67,7 +67,8 @@ export const pt: Messages = {
   "device.remove.lost":
     "Todas as cópias de segurança deste computador são eliminadas definitivamente e o computador deixa de se poder ligar. Os seus próprios ficheiros mantêm-se.",
 
-  "invite.run": "Executa estes dois comandos no computador, um a seguir ao outro:",
+  "invite.run":
+    "Executa este comando no computador num terminal como administrador, em Linux com sudo à frente:",
   "invite.local":
     "Este convite só funciona no computador onde o servidor está a correr. Para outro computador, abre esta página com o endereço de rede do servidor em vez de localhost e adiciona lá o computador.",
   "invite.expires": "O convite só funciona uma vez, até {when}.",

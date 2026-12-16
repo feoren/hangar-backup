@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context as _;
-use hangar_backup_agent::{default_dir, platform, read_status, Status, DIR_VARIABLE};
+use hangar_backup_agent::{default_dir, platform, read_status, system, Status, DIR_VARIABLE};
 use tao::event::{Event, StartCause};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -20,11 +20,21 @@ const LOOK_EVERY: Duration = Duration::from_secs(2);
 
 /// Shows the icon until somebody closes it. Returns at once when there is one already.
 pub fn show() -> anyhow::Result<()> {
-    let dir = default_dir(platform(), &|name| std::env::var_os(name))
+    let own = default_dir(platform(), &|name| std::env::var_os(name))
         .with_context(|| format!("no folder for the agent's data; set {DIR_VARIABLE}"))?;
-    fs::create_dir_all(&dir)?;
-    let Some(only_one) = lock(&dir)? else {
+    fs::create_dir_all(&own)?;
+    let Some(only_one) = lock(&own)? else {
         return Ok(());
+    };
+    let service = system::Layout::system().map(|layout| layout.status).ok();
+    let status = move || {
+        // The agent somebody runs by hand, and otherwise the service.
+        let now = SystemTime::now();
+        let by_hand = read_status(&own, now);
+        match (&service, by_hand) {
+            (Some(service), Status::Idle) => read_status(service, now),
+            _ => by_hand,
+        }
     };
     let language = sys_locale::get_locale().unwrap_or_default();
     let texts = Texts::for_language(&language);
@@ -45,7 +55,7 @@ pub fn show() -> anyhow::Result<()> {
         *flow = ControlFlow::WaitUntil(Instant::now() + LOOK_EVERY);
         match event {
             Event::NewEvents(StartCause::Init | StartCause::ResumeTimeReached { .. }) => {
-                let status = read_status(&dir, SystemTime::now());
+                let status = status();
                 let drawn = match &mut shown {
                     Some(shown) => shown.change(status, texts, size),
                     None => Shown::new(status, texts, size).map(|new| shown = Some(new)),

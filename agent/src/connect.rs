@@ -29,6 +29,19 @@ pub struct Connected {
     pub address: String,
 }
 
+/// What can be told without asking the server.
+pub fn check(invite: &str, name: Option<&str>) -> Result<(Invite, String), ConnectError> {
+    let invite = invite.parse()?;
+    let name = match name {
+        Some(name) => name.trim().to_owned(),
+        None => device::host_name().chars().take(100).collect(),
+    };
+    if !(1..=100).contains(&name.chars().count()) || name.chars().any(char::is_control) {
+        return Err(ConnectError::Name);
+    }
+    Ok((invite, name))
+}
+
 /// Enrolls with the invite and saves the access in `settings.dir`. An existing access is only
 /// replaced with `replace`; that is checked before the invite, which works only once, is used.
 pub async fn connect(
@@ -37,16 +50,9 @@ pub async fn connect(
     name: Option<&str>,
     replace: bool,
 ) -> Result<Connected, ConnectError> {
-    let invite: Invite = invite.parse()?;
+    let (invite, name) = check(invite, name)?;
     if !replace && Access::exists(&settings.dir) {
         return Err(ConnectError::AlreadyConnected);
-    }
-    let name = match name {
-        Some(name) => name.trim().to_owned(),
-        None => device::host_name().chars().take(100).collect(),
-    };
-    if !(1..=100).contains(&name.chars().count()) || name.chars().any(char::is_control) {
-        return Err(ConnectError::Name);
     }
     let api = Api::new(&invite.address, invite.fingerprint, None, settings.timing)
         .map_err(ConnectError::Api)?;

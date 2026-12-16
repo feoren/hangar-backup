@@ -30,6 +30,7 @@ One English term per German domain term. Code, comments and documentation use th
 | Aufräumen | sweep | deletes chunks and pages no snapshot uses |
 | Wiederherstellen | restore | |
 | Verzeichnis einer Sicherung | manifest | encrypted file with all the database knows about a snapshot |
+| Dienst | service | the agent started by the system, with system rights, for the files of every user |
 | Symbol | icon | beside the clock, `tray/`; shows the status |
 | Status | status | how the backups of a device stand: saved, missing, failed, running or idle |
 | Zeitplan | schedule | when a job runs, by the clock of the device |

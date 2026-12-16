@@ -1,0 +1,5 @@
+# Windows: the programs bring the C runtime along, which a fresh computer may not have, and take every
+# library from the system's folder. Otherwise one that somebody put beside the agent would run with the
+# rights of the administrator who installs it.
+[target.'cfg(all(windows, target_env = "msvc"))']
+rustflags = ["-C", "target-feature=+crt-static", "-C", "link-arg=/DEPENDENTLOADFLAG:0x800"]

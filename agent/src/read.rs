@@ -1,6 +1,6 @@
 //! Reading one file into chunks.
 
-use std::fs::{File, Metadata, OpenOptions};
+use std::fs::Metadata;
 use std::io::{self, Read as _};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -13,6 +13,7 @@ use hangar_backup_protocol::{
 
 use crate::changed;
 use crate::walk::Stopped;
+use crate::within::Within;
 
 /// Reads again when the file changed while it was read, this often before the last read stays.
 const ATTEMPTS: u32 = 3;
@@ -112,8 +113,9 @@ pub enum Outcome {
 
 /// Cuts `path` with the server's seed. `emit` gets each chunk with its id, in file order;
 /// `on_read` every chunk's length as soon as it is read. `expected` is what the walk saw at the
-/// path: another file there now was swapped in.
+/// path: another file there now was swapped in, as was one that `within` does not lead to.
 pub fn read_file(
+    within: &Within,
     path: &Path,
     expected: Option<FileId>,
     seed: u64,
@@ -123,7 +125,7 @@ pub fn read_file(
 ) -> Result<Outcome, Stopped> {
     let mut attempt = 1;
     loop {
-        let read = match attempt_once(path, expected, seed, emit, on_read, halted) {
+        let read = match attempt_once(within, path, expected, seed, emit, on_read, halted) {
             Ok(read) => read,
             Err(Failure::Stopped) => return Err(Stopped),
             Err(Failure::Gone) if attempt == 1 => return Ok(Outcome::Gone),
@@ -131,17 +133,7 @@ pub fn read_file(
                 return Ok(Outcome::Failed("Disappeared while being read.".into()))
             }
             Err(Failure::TooMany) => return Ok(Outcome::TooManyChunks),
-            Err(Failure::NotRegular) => {
-                return Ok(Outcome::Failed("Is no regular file any more.".into()))
-            }
-            Err(Failure::Swapped) => {
-                return Ok(Outcome::Failed(
-                    "Replaced by something else while it was opened.".into(),
-                ))
-            }
-            Err(Failure::Io(error)) => {
-                return Ok(Outcome::Failed(describe("Cannot be read", &error)))
-            }
+            Err(failure) => return Ok(Outcome::Failed(failure.reason())),
         };
         if !read.changed || attempt == ATTEMPTS {
             return Ok(Outcome::Read(read));
@@ -150,18 +142,42 @@ pub fn read_file(
     }
 }
 
-enum Failure {
+/// Why a file could not be read.
+pub enum Failure {
     Stopped,
     Gone,
     TooMany,
     NotRegular,
     Swapped,
+    /// On the way to the path of the job, see [`crate::within`].
+    StrangeLink,
     Io(io::Error),
+}
+
+impl Failure {
+    /// A short English reason for a warning.
+    pub fn reason(&self) -> String {
+        let fixed = match self {
+            Self::Io(error) => return describe("Cannot be read", error),
+            Self::Stopped => "Stopped.",
+            Self::Gone => "Cannot be read: not found.",
+            Self::TooMany => "The file is too large for one backup.",
+            Self::NotRegular => "Is no regular file any more.",
+            Self::Swapped => "Replaced by something else while it was opened.",
+            Self::StrangeLink => {
+                "A link on the way there can be changed by others; name the folder it leads to."
+            }
+        };
+        fixed.to_owned()
+    }
 }
 
 impl From<io::Error> for Failure {
     fn from(error: io::Error) -> Self {
-        Self::Io(error)
+        match error.kind() {
+            io::ErrorKind::NotFound => Self::Gone,
+            _ => Self::Io(error),
+        }
     }
 }
 
@@ -171,26 +187,8 @@ impl From<Stopped> for Failure {
     }
 }
 
-/// Never follows a link and never waits for a pipe: whoever swaps the path after the walk looked
-/// at it gets a warning, not a hang or a file from elsewhere.
-fn open(path: &Path) -> Result<File, Failure> {
-    let mut options = OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    match options.open(path) {
-        Ok(file) => Ok(file),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Err(Failure::Gone),
-        #[cfg(unix)]
-        Err(error) if error.raw_os_error() == Some(libc::ELOOP) => Err(Failure::Swapped),
-        Err(error) => Err(error.into()),
-    }
-}
-
 fn attempt_once(
+    within: &Within,
     path: &Path,
     expected: Option<FileId>,
     seed: u64,
@@ -199,20 +197,12 @@ fn attempt_once(
     halted: &dyn Fn() -> bool,
 ) -> Result<FileRead, Failure> {
     let opened = SystemTime::now();
-    let file = open(path)?;
+    let file = within.open(path)?;
     let before = file.metadata()?;
     if !before.is_file() {
         return Err(Failure::NotRegular);
     }
     if expected.is_some() && file_id(&before) != expected {
-        return Err(Failure::Swapped);
-    }
-    // Windows would follow a link swapped in; a file opened through one looks regular, so the
-    // path is looked at again, as the link it would be.
-    #[cfg(windows)]
-    if !std::fs::symlink_metadata(path)
-        .is_ok_and(|meta| meta.is_file() && !meta.file_type().is_symlink())
-    {
         return Err(Failure::Swapped);
     }
     let size = before.len();
@@ -298,6 +288,19 @@ mod tests {
     use super::*;
     use crate::testutil::TempDir;
 
+    /// A file in the folder a job names.
+    fn read_alone(
+        path: &Path,
+        expected: Option<FileId>,
+        seed: u64,
+        emit: &mut dyn FnMut(ChunkId, Vec<u8>) -> Result<(), Stopped>,
+        on_read: &dyn Fn(u64),
+        halted: &dyn Fn() -> bool,
+    ) -> Result<Outcome, Stopped> {
+        let within = Within::new(path.parent().unwrap()).ok().unwrap();
+        read_file(&within, path, expected, seed, emit, on_read, halted)
+    }
+
     fn pseudo(len: usize, seed: u64) -> Vec<u8> {
         let mut state = seed;
         (0..len)
@@ -311,7 +314,7 @@ mod tests {
     }
 
     fn cut(path: &Path, seed: u64) -> Vec<ChunkRef> {
-        let outcome = read_file(path, None, seed, &mut |_, _| Ok(()), &|_| (), &|| false)
+        let outcome = read_alone(path, None, seed, &mut |_, _| Ok(()), &|_| (), &|| false)
             .ok()
             .unwrap();
         match outcome {
@@ -371,7 +374,7 @@ mod tests {
     #[test]
     fn a_missing_file_is_gone() {
         let dir = TempDir::new("read-gone");
-        let outcome = read_file(
+        let outcome = read_alone(
             &dir.path().join("none"),
             None,
             0,
@@ -399,7 +402,7 @@ mod tests {
             std::io::Write::write_all(&mut handle, b"more").unwrap();
             Ok(())
         };
-        let Ok(Outcome::Read(read)) = read_file(&file, None, 0, &mut emit, &|_| (), &|| false)
+        let Ok(Outcome::Read(read)) = read_alone(&file, None, 0, &mut emit, &|_| (), &|| false)
         else {
             panic!("not read");
         };
@@ -424,7 +427,7 @@ mod tests {
             }
             Ok(())
         };
-        let Ok(Outcome::Read(read)) = read_file(&file, None, 0, &mut emit, &|_| (), &|| false)
+        let Ok(Outcome::Read(read)) = read_alone(&file, None, 0, &mut emit, &|_| (), &|| false)
         else {
             panic!("not read");
         };
@@ -437,7 +440,7 @@ mod tests {
         let dir = TempDir::new("read-stop");
         let file = dir.path().join("a");
         std::fs::write(&file, pseudo(1_000_000, 8)).unwrap();
-        assert!(read_file(&file, None, 0, &mut |_, _| Ok(()), &|_| (), &|| true).is_err());
+        assert!(read_alone(&file, None, 0, &mut |_, _| Ok(()), &|_| (), &|| true).is_err());
     }
 
     #[cfg(unix)]
@@ -448,11 +451,11 @@ mod tests {
         let file = dir.path().join("secret");
         std::fs::write(&file, b"x").unwrap();
         std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
-        if File::open(&file).is_ok() {
+        if std::fs::File::open(&file).is_ok() {
             return; // running as root
         }
         let Ok(Outcome::Failed(message)) =
-            read_file(&file, None, 0, &mut |_, _| Ok(()), &|_| (), &|| false)
+            read_alone(&file, None, 0, &mut |_, _| Ok(()), &|_| (), &|| false)
         else {
             panic!("expected a failure");
         };
@@ -481,7 +484,7 @@ mod tests {
     #[cfg(unix)]
     fn failed(path: std::path::PathBuf, expected: Option<FileId>) -> String {
         with_timeout(move || {
-            match read_file(&path, expected, 0, &mut |_, _| Ok(()), &|_| (), &|| false) {
+            match read_alone(&path, expected, 0, &mut |_, _| Ok(()), &|_| (), &|| false) {
                 Ok(Outcome::Failed(message)) => message,
                 _ => "not a failure".to_owned(),
             }
@@ -533,7 +536,7 @@ mod tests {
             "Replaced by something else while it was opened."
         );
         let now = file_id(&std::fs::symlink_metadata(&file).unwrap());
-        let ok = read_file(&file, now, 0, &mut |_, _| Ok(()), &|_| (), &|| false);
+        let ok = read_alone(&file, now, 0, &mut |_, _| Ok(()), &|_| (), &|| false);
         assert!(matches!(ok, Ok(Outcome::Read(_))));
     }
 
@@ -543,7 +546,7 @@ mod tests {
         let file = dir.path().join("a");
         std::fs::write(&file, pseudo(3_000_000, 9)).unwrap();
         let seen = std::cell::Cell::new(0u64);
-        let outcome = read_file(
+        let outcome = read_alone(
             &file,
             None,
             0,

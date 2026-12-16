@@ -67,7 +67,8 @@ export const en = {
   "device.remove.lost":
     "All backups of this computer are deleted for good, and it can no longer connect. Its own files stay.",
 
-  "invite.run": "Run these two commands on the computer, one after the other:",
+  "invite.run":
+    "Run this command on the computer in a terminal as administrator, on Linux with sudo in front:",
   "invite.local":
     "This invite works only on the computer the server runs on. For another computer, open this page with the server's network address instead of localhost and add the computer there.",
   "invite.expires": "The invite works once, until {when}.",
