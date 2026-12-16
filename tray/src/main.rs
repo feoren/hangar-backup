@@ -1,7 +1,7 @@
 //! The icon beside the clock: the logo with a dot that says how the backups of this computer stand.
 //! Green: everything is backed up. Yellow: a backup is missing. Red: the last one failed. Blue: one
-//! is running. Gray: the agent does not run or has nothing to do. It only shows; everything is
-//! managed in the web interface.
+//! is running. Gray: the agent does not run or has nothing to do. A click opens a window with the last
+//! backups; everything is managed in the web interface.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
@@ -9,6 +9,8 @@
 mod icon;
 #[cfg(any(windows, target_os = "macos"))]
 mod texts;
+#[cfg(any(windows, target_os = "macos"))]
+mod window;
 
 #[cfg(any(windows, target_os = "macos"))]
 fn main() -> anyhow::Result<()> {

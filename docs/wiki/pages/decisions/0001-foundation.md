@@ -187,7 +187,8 @@ starts with; change it here when a better reason turns up.
   program could hold it open and so block an update.
 - **An update stops the old service only when the new one lies ready**, and brings the old one back when
   anything after that fails, also when the new one does not start. Owner and rules of the folders are set again each time.
-- The status for the icon holds one word and nothing about the jobs. It is written by a thread of its
+- The status for the icon holds one word and nothing about the jobs; the journal beside it holds the
+  names of the jobs and their last backups, see "Icon beside the clock". It is written by a thread of its
   own: whoever may read a file on Windows can also make its writer wait.
 - The Windows programs bring the C runtime along and take libraries from the system's folder only, so
   one that lies beside a downloaded agent is not loaded with the administrator's rights.
@@ -204,6 +205,16 @@ starts with; change it here when a better reason turns up.
 - The agent writes `status.json` in its folder and touches it every few seconds. A file older than 90
   seconds says that no agent is running. It holds no names, and what was noted for another server does not count. The agent only knows the backups it made
   itself: one the admin deletes on the server does not change the color.
+- A click opens a window with the state, a chart of the new data of the last backups, the jobs and
+  the history **(owner, 2026-12-17)**. The agent writes `journal.json` beside `status.json` for it,
+  readable by every user of the computer like the state: the names the admin gave the jobs and, for
+  the last 60 backups, kind, result, times, counts and sizes. Never a path, the name of a file or an
+  error text. It outlives the agent, so the window also shows the history while the agent is stopped.
+- The window is the web view of the system (WebView2, WKWebView) through `wry`, as in Hangar Drive. It
+  loads only the pages built into `hangar-backup-tray` from a scheme of its own, under a policy that
+  allows no other source; navigation elsewhere, new windows, downloads, developer tools, its context
+  menu and browser keys are off. The figures come from the icon as JSON through the script, never
+  from a network. It follows the system's light or dark mode. Without WebView2 the icon goes on alone.
 - Not on Linux yet: the libraries need GTK and its development files there.
 
 ## Retention

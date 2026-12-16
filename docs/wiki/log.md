@@ -77,3 +77,7 @@ and full backups renew its chunks.
 The owner wants either incremental or differential backups between the full ones, never both in a job:
 the method is chosen with the job and stays. New [[0003-version-scheme]]. [[0001-foundation]], Formats:
 after the security review of AES, when old chunks are sealed anew and that there is no way back.
+
+## [2026-12-17] update | Status window of the icon
+The owner wants the history with a chart behind a click on the icon. [[0001-foundation]], Icon beside
+the clock: the journal beside the status, what it holds, and the web view and its limits.

@@ -16,8 +16,17 @@ anyhow.workspace = true
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 # The status file and the agent's folder.
 hangar-backup-agent = { path = "../agent" }
-tao = { version = "0.37", default-features = false }
+# `rwh_06`: the handle of a window, for the web view.
+tao = { version = "0.37", default-features = false, features = ["rwh_06"] }
 tray-icon = { version = "0.25", default-features = false }
+# The window a click opens: the web view of the system (WebView2, WKWebView), from the makers of
+# tao and the icon and as in Hangar Drive through Tauri. MIT/Apache-2.0, tauri-apps. Alternative: a
+# toolkit such as egui that draws everything itself, with its own look and no screen reader support
+# on every system.
+wry = { version = "0.57", default-features = false }
+# What the window is shown, as JSON for its script.
+serde.workspace = true
+serde_json.workspace = true
 # The language of the system. MIT/Apache-2.0, 1Password. Alternative: one system call per platform.
 sys-locale = "0.3"
 

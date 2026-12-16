@@ -1,6 +1,17 @@
 # cargo-deny: permissive licenses only, crates.io only, no known advisories.
 [graph]
 all-features = false
+# The platforms something is built for; what a crate pulls only elsewhere (Android) is not checked.
+targets = [
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-unknown-linux-musl",
+    "aarch64-unknown-linux-musl",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
 
 [licenses]
 version = 2
@@ -13,6 +24,8 @@ exceptions = [
     # Apache-2.0 with fewer duties. Only in the lock file: GTK would pull it on Linux, where the icon
     # is not built.
     { crate = "target-lexicon", allow = ["Apache-2.0 WITH LLVM-exception"] },
+    # Only in the lock file: wry pulls it on Linux through dirs, where the icon is not built.
+    { crate = "option-ext", allow = ["MPL-2.0"] },
 ]
 
 [sources]
@@ -23,6 +36,11 @@ allow-registry = ["https://github.com/rust-lang/crates.io-index"]
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+    # Unmaintained, not unsafe: a build macro of the GTK crates that tao pulls on Linux, where the
+    # icon is not built.
+    { id = "RUSTSEC-2024-0370", reason = "only through GTK on Linux, where the icon is not built" },
+]
 
 [bans]
 multiple-versions = "allow"
