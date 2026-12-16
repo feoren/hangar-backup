@@ -40,8 +40,10 @@ rust-embed = { version = "8", default-features = false }
 # launchbadge; same version and features as Hangar Drive's server. Alternative: rusqlite, which is
 # synchronous and has no migrations of its own.
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite-bundled", "migrate", "macros"] }
-# XChaCha20-Poly1305 for chunks and file lists: 192 bit nonces may be random. MIT/Apache-2.0,
-# RustCrypto; as in Hangar Drive. Alternative: AES-GCM, whose short nonces need a counter.
+# AES-256-GCM for chunks and file lists, with the processor's own instructions. ISC/Apache-2.0, AWS;
+# already in the tree as the provider of rustls. Alternative: aes-gcm of RustCrypto.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
+# XChaCha20-Poly1305, only to open what was stored before AES. MIT/Apache-2.0, RustCrypto.
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc", "zeroize"] }
 # Keys per purpose from the master key (RFC 5869), and keyed file names. MIT/Apache-2.0, RustCrypto.
 hkdf = "0.13"

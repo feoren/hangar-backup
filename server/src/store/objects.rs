@@ -21,7 +21,7 @@ use zeroize::Zeroizing;
 
 use super::files;
 use super::key::MasterKey;
-use super::seal::{Seal, SealError, OVERHEAD_BYTES};
+use super::seal::{is_current, Seal, SealError, OVERHEAD_BYTES};
 
 const TEMPORARY: &str = "tmp";
 
@@ -216,13 +216,31 @@ impl Objects {
         }
         let name = self.name_of(id);
         // Missing, damaged or on a bad sector: written anew in any case.
-        if self.get(&name).is_ok() {
+        if self.check(&name, reserve).is_ok() {
             // Whoever wrote it may not have come this far yet.
             if let Some(folder) = self.path(&name).parent() {
                 files::sync_folder(folder)?;
             }
             return Ok((name, Stored::Known));
         }
+        self.write(&name, plain, reserve)?;
+        Ok((name, Stored::New))
+    }
+
+    /// Reads an object to find damage, and seals one anew that was sealed in an older way.
+    pub fn check(&self, name: &ObjectName, reserve: u64) -> Result<usize, ObjectError> {
+        let (sealed, plain) = self.read(name)?;
+        if !is_current(&sealed) {
+            match self.write(name, &plain, reserve) {
+                // It stays readable as it is; the next full backup tries again.
+                Ok(()) | Err(ObjectError::Full(_)) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(plain.len())
+    }
+
+    fn write(&self, name: &ObjectName, plain: &[u8], reserve: u64) -> Result<(), ObjectError> {
         let sealed = self.seal.seal(&name.0, plain)?;
         if fs4::available_space(&self.root)? < reserve.saturating_add(sealed.len() as u64) {
             return Err(ObjectError::Full(reserve));
@@ -233,12 +251,17 @@ impl Objects {
             .root
             .join(TEMPORARY)
             .join(format!("{:032x}", u128::from_be_bytes(random)));
-        files::write_durably(&temporary, &self.path(&name), &sealed)?;
-        Ok((name, Stored::New))
+        files::write_durably(&temporary, &self.path(name), &sealed)?;
+        Ok(())
     }
 
     /// The plain bytes, checked: damaged, swapped or foreign files are an error, never content.
     pub fn get(&self, name: &ObjectName) -> Result<Vec<u8>, ObjectError> {
+        self.read(name).map(|(_, plain)| plain)
+    }
+
+    /// The file as it is, and the plain bytes.
+    fn read(&self, name: &ObjectName) -> Result<(Vec<u8>, Vec<u8>), ObjectError> {
         let limit = OVERHEAD_BYTES + zstd::zstd_safe::compress_bound(self.max_bytes);
         let mut sealed = Vec::new();
         match fs::File::open(self.path(name)) {
@@ -248,10 +271,12 @@ impl Objects {
             }
             Err(error) => return Err(error.into()),
         };
-        self.seal
+        let plain = self
+            .seal
             .open(&name.0, &sealed, self.max_bytes)
             .filter(|plain| self.name_of(&ChunkId::of(plain)) == *name)
-            .ok_or(ObjectError::Damaged(*name))
+            .ok_or(ObjectError::Damaged(*name))?;
+        Ok((sealed, plain))
     }
 
     /// What all objects take on the disk; `None` once `stop` says so.
@@ -481,8 +506,17 @@ mod tests {
             .iter()
             .map(|pair| u8::from_str_radix(str::from_utf8(pair).unwrap(), 16).unwrap())
             .collect();
-        fs::write(objects.path(&name), sealed).unwrap();
+        fs::write(objects.path(&name), &sealed).unwrap();
         assert_eq!(objects.get(&name).unwrap(), plain);
+        // A full backup seals it anew, but not on a full disk.
+        assert_eq!(objects.check(&name, u64::MAX).unwrap(), plain.len());
+        assert_eq!(fs::read(objects.path(&name)).unwrap(), sealed);
+        assert_eq!(objects.check(&name, 0).unwrap(), plain.len());
+        let renewed = fs::read(objects.path(&name)).unwrap();
+        assert!(is_current(&renewed));
+        assert_eq!(objects.get(&name).unwrap(), plain);
+        objects.check(&name, 0).unwrap();
+        assert_eq!(fs::read(objects.path(&name)).unwrap(), renewed, "only once");
     }
 
     #[test]

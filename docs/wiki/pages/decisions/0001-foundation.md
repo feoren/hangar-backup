@@ -74,11 +74,14 @@ starts with; change it here when a better reason turns up.
 - **Stack:** Rust workspace (axum, SQLite through sqlx) as in Hangar Drive, React 19 and TypeScript
   strict for the web interface, built into the server's image. License MIT like Hangar Drive.
 
-## Formats (version 1)
-- Chunk file `chunks/<first two hex digits>/<name>`: version byte, 24 byte random nonce,
-  XChaCha20-Poly1305 over the zstd-compressed bytes, with the version byte and the name as
-  associated data. The keys are derived from the master key with HKDF-SHA-256 and a label per
-  purpose.
+## Formats
+- Chunk file `chunks/<first two hex digits>/<name>`: version byte, 24 random bytes, then
+  **AES-256-GCM (owner, 2026-12-16)** over the zstd-compressed bytes, with the version byte and the name
+  as associated data. The keys are derived from the master key with HKDF-SHA-256 and a label per
+  purpose, and from those key and nonce of each file with its random bytes as salt: the 12 byte nonce of
+  AES-GCM is too short to draw at random for every file there will ever be.
+- Version 1 was XChaCha20-Poly1305 with the random bytes as nonce. It still opens, and the next full
+  backup seals the chunks it names anew. File lists and settings of earlier backups stay as they are.
 - The name is HMAC-SHA-256 of the chunk's id with a key of its own, not the id itself: the plain
   SHA-256 would tell whoever steals the disk which known files are in the backups. The sizes of the
   chunk files stay visible, and with public cutting rules the sizes of a large known file are

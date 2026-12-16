@@ -68,3 +68,7 @@ reads. Installed, updated, crashed, used and removed on Windows 11; on Linux and
 ## [2026-12-16] update | Service after its reviews
 [[0001-foundation]] and [[0002-roadmap]]: which links are followed, how an update goes back, the folder of
 the agent's program, the status as one word, libraries, what the systemd unit must not do, open points.
+
+## [2026-12-16] update | Backups are sealed with AES-256-GCM
+The owner wants AES. [[0001-foundation]], Formats: version 2 of every sealed file, version 1 still opens
+and full backups renew its chunks.

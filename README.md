@@ -147,8 +147,8 @@ a backup up, with the server stopped again: `docker compose run --rm server disc
 
 ## Security and privacy
 
-- **Encrypted on the way and on the disk.** A stolen backup disk is useless without the key, which
-  lives in a volume of its own.
+- **Encrypted on the way (TLS) and on the disk (AES-256-GCM).** A stolen backup disk is useless
+  without the key, which lives in a volume of its own.
 - **The server can read the backups.** It holds the key, so that the admin can browse and restore
   files in the web interface. Whoever takes over the running server can read them too. If only your
   devices may read your files, look at [Hangar Drive](https://github.com/feoren/hangar-drive).

@@ -479,7 +479,7 @@ impl Store {
         let names: Vec<_> = ids.iter().map(|id| self.chunks.name_of(id)).collect();
         let shorts: Vec<_> = names.iter().map(ObjectName::short).collect();
         let known = self.db.known_chunks(of.device, &shorts).await?;
-        let chunks = self.chunks.clone();
+        let (chunks, reserve) = (self.chunks.clone(), self.reserve);
         blocking(move || {
             let _turn = turn;
             let mut missing = Vec::new();
@@ -487,8 +487,8 @@ impl Store {
                 let there = match known {
                     None => false,
                     Some(_) if !read => chunks.contains(&name).unwrap_or(false),
-                    Some(len) => match chunks.get(&name) {
-                        Ok(plain) => plain.len() == chunks.mask(&name, len) as usize,
+                    Some(len) => match chunks.check(&name, reserve) {
+                        Ok(bytes) => bytes == chunks.mask(&name, len) as usize,
                         // One bad sector must not end the backup that could replace the chunk.
                         Err(_) => false,
                     },
