@@ -50,3 +50,16 @@ export function duration(seconds: number): string {
     .map((part, index) => (index === 0 ? String(part) : String(part).padStart(2, "0")))
     .join(":");
 }
+
+/** 0.938 as "93 %": never more than it is. The small step keeps 0.29 from turning into 28.99. */
+export const share = (part: number) =>
+  new Intl.NumberFormat(language, { style: "percent" }).format(Math.floor(part * 100 + 1e-9) / 100);
+
+const short = new Intl.DateTimeFormat(language, {
+  day: "numeric",
+  month: "short",
+  timeZone: "UTC",
+});
+
+/** A day counted in milliseconds from 1970, without its year. */
+export const shortDay = (ms: number) => short.format(ms);

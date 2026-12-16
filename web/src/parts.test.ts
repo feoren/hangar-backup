@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { PastRun } from "./api";
-import { ago, bytes, duration } from "./format";
+import { ago, bytes, duration, share } from "./format";
 import { isBelow, lastName, parentOf, shownPath, typedPath, wayTo } from "./paths";
 import { parseRoute, snapshotAddress } from "./router";
 import { lastDays, shownState } from "./RunParts";
@@ -106,4 +106,9 @@ describe("the strip of a job", () => {
     expect(shownState(deleted)).toBe("removed");
     expect(shownState(past(day, "failed", "full"))).toBe("failed");
   });
+});
+
+it("rounds a share down, but not below what it is", () => {
+  const number = (part: number) => Number(/\d+/.exec(share(part))?.[0]);
+  expect([0.29, 0.57, 0.938, 0.999, 1].map(number)).toEqual([29, 57, 93, 99, 100]);
 });

@@ -43,11 +43,9 @@ export const fr: Messages = {
 
   "overview.empty":
     "Aucun ordinateur n'est encore connecté. Ajoute le premier, puis choisis lesquels de ses dossiers sont sauvegardés.",
-  storage: "Stockage",
   "storage.measuring": "L'espace utilisé est en cours de mesure.",
   "storage.used": "{size} utilisés.",
   "storage.free": "{size} libres.",
-  "storage.holds": "Sauvegardes : {backups}. Restaurées une par une, elles feraient {size}.",
   "storage.blocked":
     "Une sauvegarde est endommagée. Tant qu'elle est là, aucun espace n'est libéré. Ouvre-la et supprime-la.",
   "storage.stuck":
@@ -230,4 +228,39 @@ export const fr: Messages = {
   "error.damaged": "Cette partie de la sauvegarde est endommagée.",
   "error.unreachable": "Le serveur ne répond pas.",
   "error.other": "Cela n'a pas fonctionné. Réessaie.",
+
+  "theme.dark": "Affichage sombre",
+  "menu.fold": "Replier le menu",
+  "menu.unfold": "Déplier le menu",
+  whatsnew: "Nouveautés",
+  "whatsnew.current": "cette version",
+  "whatsnew.upcoming": "pas encore publiée",
+  "health.good": "Tout est sauvegardé",
+  "health.running": "Une sauvegarde est en cours",
+  "health.look": "Tâches à vérifier : {count}",
+  "health.none": "Rien n'est encore sauvegardé",
+  "health.last": "Dernière sauvegarde {when}",
+  statistics: "Statistiques",
+  "stat.used": "Espace occupé",
+  "stat.backups": "Sauvegardes conservées",
+  "stat.backups.hint": "{size} si chacune est restaurée",
+  "stat.saved": "Espace économisé",
+  "stat.saved.hint": "{size} de moins, car les données identiques ne sont stockées qu'une fois",
+  "stat.success": "Sauvegardes réussies",
+  "stat.success.hint": "{good} sur {all} sur la période",
+  "chart.range": "Période",
+  "chart.days": "{count} jours",
+  "chart.new": "Nouvelles données par jour",
+  "chart.results": "Sauvegardes par jour",
+  "chart.devices": "Nouvelles données par ordinateur",
+  "chart.day": "Jour",
+  "chart.table": "Sous forme de tableau",
+  "chart.empty": "Aucune sauvegarde sur cette période.",
+  method: "Entre les sauvegardes complètes",
+  "method.incremental":
+    "Sauvegarde ce qui a changé depuis la dernière sauvegarde. C'est le plus rapide.",
+  "method.differential": "Sauvegarde tout ce qui a changé depuis la dernière sauvegarde complète.",
+  "method.fixed": "Cela vaut tant que la tâche existe. Pour l'autre type, crée une nouvelle tâche.",
+  "error.method":
+    "Cette tâche ne fait que des sauvegardes complètes et du type choisi à sa création.",
 };

@@ -14,9 +14,13 @@ export function Settings({ session, refresh }: SettingsProps) {
   return (
     <>
       <PageTitle title={text("nav.settings")} />
-      <RecoveryKey saved={session.recoveryKeySaved} refresh={refresh} />
-      <Password />
-      <p className="muted">{text("server.version", { version: session.serverVersion })}</p>
+      <div className="cards">
+        <RecoveryKey saved={session.recoveryKeySaved} refresh={refresh} />
+        <Password />
+      </div>
+      {session.serverVersion !== null && (
+        <p className="muted">{text("server.version", { version: session.serverVersion })}</p>
+      )}
     </>
   );
 }
@@ -43,7 +47,7 @@ function RecoveryKey({ saved, refresh }: RecoveryKeyProps) {
     await refresh();
   };
   return (
-    <section className="settings">
+    <section className="settings card">
       <h2>{text("key")}</h2>
       <p>{text("key.text")}</p>
       {!saved && <p className="notice">{text("key.unsaved")}</p>}
@@ -107,7 +111,7 @@ function Password() {
     setChanged(true);
   };
   return (
-    <section className="settings">
+    <section className="settings card">
       <h2>{text("password.change")}</h2>
       <p>{text("password.change.text")}</p>
       <form onSubmit={(event) => void submit(event)}>

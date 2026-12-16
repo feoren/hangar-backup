@@ -13,6 +13,7 @@ export const ERROR_CODES = [
   "address",
   "not_found",
   "job",
+  "method",
   "paths",
   "target",
   "platform",
@@ -100,13 +101,14 @@ const SESSION_STATES = ["setup", "signed_out", "signed_in"] as const;
 
 export interface SessionInfo {
   state: (typeof SESSION_STATES)[number];
-  serverVersion: string;
+  /** Only for whoever is signed in. */
+  serverVersion: string | null;
   recoveryKeySaved: boolean;
 }
 
 const session: Check<SessionInfo> = (value) => ({
   state: field(value, "state", oneOf(SESSION_STATES)),
-  serverVersion: field(value, "server_version", text),
+  serverVersion: field(value, "server_version", optional(text)),
   recoveryKeySaved: field(value, "recovery_key_saved", flag),
 });
 
@@ -207,6 +209,10 @@ export const browse = (id: number, path: string | null) =>
 export const KINDS = ["full", "incremental", "differential"] as const;
 export type Kind = (typeof KINDS)[number];
 
+/** What a job makes between its full backups, for as long as it exists. */
+export const METHODS = ["incremental", "differential"] as const;
+export type Method = (typeof METHODS)[number];
+
 export interface Schedule {
   kind: Kind;
   /** 0 is Monday. */
@@ -225,6 +231,7 @@ export interface JobSettings {
   name: string;
   /** Whether the schedule counts; by hand a job always starts. */
   enabled: boolean;
+  method: Method;
   paths: string[];
   excludes: string[];
   schedules: Schedule[];
@@ -241,6 +248,7 @@ export const NEW_JOB: JobSettings = {
   paths: [],
   excludes: [],
   enabled: true,
+  method: "incremental",
   // A full one from time to time: only that one sees every change on Windows.
   schedules: [
     { kind: "incremental", weekdays: [0, 1, 2, 3, 4, 5], minute: 12 * 60 },
@@ -267,16 +275,18 @@ const job: Check<Job> = (value) => ({
   paths: field(value, "paths", list(text)),
   excludes: field(value, "excludes", list(text)),
   enabled: field(value, "enabled", flag),
+  method: field(value, "method", oneOf(METHODS)),
   schedules: field(value, "schedules", list(schedule)),
   retention: field(value, "retention", retention),
 });
 
-const jobBody = ({ name, enabled, paths, excludes, schedules, retention }: JobSettings) => ({
-  name,
-  enabled,
-  paths,
-  excludes,
-  schedules,
+const jobBody = ({ retention, ...settings }: JobSettings) => ({
+  name: settings.name,
+  enabled: settings.enabled,
+  method: settings.method,
+  paths: settings.paths,
+  excludes: settings.excludes,
+  schedules: settings.schedules,
   retention: { keep_last: retention.keepLast, keep_days: retention.keepDays },
 });
 
@@ -448,6 +458,29 @@ const overview: Check<Overview> = (value) => ({
 export const fetchOverview = () => get("/overview", overview);
 
 export const resumeRetention = () => send("POST", "/retention/resume", {}, nothing);
+
+/** What the runs of one day on one device did. Days without any are missing. */
+export interface DayFigures {
+  /** Days since 1970 by this clock. */
+  day: number;
+  deviceId: number;
+  succeeded: number;
+  warnings: number;
+  failed: number;
+  bytesUploaded: number;
+}
+
+const dayFigures: Check<DayFigures> = (value) => ({
+  day: field(value, "day", number),
+  deviceId: field(value, "device_id", number),
+  succeeded: field(value, "succeeded", number),
+  warnings: field(value, "warnings", number),
+  failed: field(value, "failed", number),
+  bytesUploaded: field(value, "bytes_uploaded", number),
+});
+
+export const fetchStatistics = (days: number, offsetMinutes: number) =>
+  get(`/statistics${query({ days, offset_minutes: offsetMinutes })}`, list(dayFigures));
 
 // Commands
 

@@ -2,9 +2,16 @@
 
 import { useId, useState } from "react";
 
-import { KINDS, type JobSettings, type Retention, type Schedule } from "./api";
+import {
+  METHODS,
+  type JobSettings,
+  type Kind,
+  type Method,
+  type Retention,
+  type Schedule,
+} from "./api";
 import { language, text } from "./text";
-import { Field } from "./ui";
+import { Choice, Field } from "./ui";
 
 const weekday = new Intl.DateTimeFormat(language, { weekday: "short", timeZone: "UTC" });
 const several = new Intl.ListFormat(language, { type: "conjunction", style: "narrow" });
@@ -45,20 +52,51 @@ export function ScheduleText({ job }: { job: JobSettings }) {
   );
 }
 
-const NEW_SCHEDULE: Schedule = {
-  kind: "incremental",
-  weekdays: [0, 1, 2, 3, 4, 5, 6],
+const newSchedule = (kind: Kind): Schedule => ({
+  kind,
+  weekdays: kind === "full" ? [6] : [0, 1, 2, 3, 4, 5],
   minute: 720,
-};
+});
+
+interface MethodFieldsProps {
+  method: Method;
+  /** The job exists: it keeps what it was made with. */
+  fixed: boolean;
+  change: (method: Method) => void;
+}
+
+/** What is made between the full backups: one or the other, never both. */
+export function MethodFields({ method, fixed, change }: MethodFieldsProps) {
+  return (
+    <fieldset>
+      <legend>{text("method")}</legend>
+      {(fixed ? [method] : METHODS).map((known) => (
+        <Choice
+          key={known}
+          name="method"
+          checked={known === method}
+          choose={() => {
+            change(known);
+          }}
+          label={text(`kind.${known}`)}
+          hint={text(`method.${known}`)}
+        />
+      ))}
+      <small>{text("method.fixed")}</small>
+    </fieldset>
+  );
+}
 
 interface ScheduleFieldsProps {
+  method: Method;
   schedules: Schedule[];
   enabled: boolean;
   change: (schedules: Schedule[]) => void;
   enable: (enabled: boolean) => void;
 }
 
-export function ScheduleFields({ schedules, enabled, change, enable }: ScheduleFieldsProps) {
+export function ScheduleFields(props: ScheduleFieldsProps) {
+  const { method, schedules, enabled, change, enable } = props;
   // The time fields keep what is typed, so each row needs a name of its own when another one goes.
   const [rows, setRows] = useState(() => schedules.map((_, index) => index));
   const replace = (index: number, next: Partial<Schedule>) => {
@@ -81,29 +119,37 @@ export function ScheduleFields({ schedules, enabled, change, enable }: ScheduleF
           {text("schedule.active")}
         </label>
       )}
-      {schedules.map((schedule, index) => (
-        <ScheduleRow
-          key={rows[index]}
-          schedule={schedule}
-          change={(next) => {
-            replace(index, next);
-          }}
-          remove={() => {
-            setRows(rows.filter((_, other) => other !== index));
-            change(schedules.filter((_, other) => other !== index));
-          }}
-        />
+      {(["full", method] as const).map((kind) => (
+        <div key={kind === "full" ? "full" : "between"} className="times">
+          <h3>{text(`kind.${kind}`)}</h3>
+          {schedules.map(
+            (schedule, index) =>
+              schedule.kind === kind && (
+                <ScheduleRow
+                  key={rows[index]}
+                  schedule={schedule}
+                  change={(next) => {
+                    replace(index, next);
+                  }}
+                  remove={() => {
+                    setRows(rows.filter((_, other) => other !== index));
+                    change(schedules.filter((_, other) => other !== index));
+                  }}
+                />
+              ),
+          )}
+          <button
+            type="button"
+            className="quiet"
+            onClick={() => {
+              setRows([...rows, Math.max(-1, ...rows) + 1]);
+              change([...schedules, newSchedule(kind)]);
+            }}
+          >
+            {text("schedule.add")}
+          </button>
+        </div>
       ))}
-      <button
-        type="button"
-        className="quiet"
-        onClick={() => {
-          setRows([...rows, Math.max(-1, ...rows) + 1]);
-          change([...schedules, NEW_SCHEDULE]);
-        }}
-      >
-        {text("schedule.add")}
-      </button>
       {schedules.length > 0 && (
         <>
           {!schedules.some(({ kind }) => kind === "full") && (
@@ -124,7 +170,7 @@ interface ScheduleRowProps {
 
 function ScheduleRow({ schedule, change, remove }: ScheduleRowProps) {
   const error = useId();
-  const { kind, weekdays, minute } = schedule;
+  const { weekdays, minute } = schedule;
   const toggle = (day: number) => {
     const others = weekdays.filter((other) => other !== day);
     change({
@@ -134,19 +180,6 @@ function ScheduleRow({ schedule, change, remove }: ScheduleRowProps) {
   return (
     <div className="schedule" role="group" aria-label={sentence(schedule)}>
       <div className="inline">
-        <select
-          aria-label={text("kind")}
-          value={kind}
-          onChange={(event) => {
-            change({ kind: KINDS.find((known) => known === event.target.value) ?? "full" });
-          }}
-        >
-          {KINDS.map((known) => (
-            <option key={known} value={known}>
-              {text(`kind.${known}`)}
-            </option>
-          ))}
-        </select>
         <input
           type="time"
           aria-label={text("schedule.time")}

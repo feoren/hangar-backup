@@ -13,7 +13,7 @@ import {
 import { FolderPicker } from "./FolderPicker";
 import { shownPath } from "./paths";
 import { navigate } from "./router";
-import { RetentionFields, ScheduleFields } from "./Schedule";
+import { MethodFields, RetentionFields, ScheduleFields } from "./Schedule";
 import { text } from "./text";
 import { ErrorText, Field, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
@@ -28,6 +28,7 @@ export function NewJob({ deviceId }: { deviceId: number }) {
       title={text("job.new")}
       device={device}
       settings={NEW_JOB}
+      isNew
       back={`/devices/${String(deviceId)}`}
       save={async (settings) => {
         const answer = await createJob(deviceId, settings);
@@ -76,15 +77,18 @@ interface JobFormProps {
   title: string;
   device: Device;
   settings: JobSettings;
+  /** Only then can the method be chosen. */
+  isNew?: boolean;
   back: string;
   save: (settings: JobSettings) => Promise<Answer<unknown>>;
 }
 
-function JobForm({ title, device, settings, back, save }: JobFormProps) {
+function JobForm({ title, device, settings, isNew, back, save }: JobFormProps) {
   const [name, setName] = useState(settings.name);
   const [paths, setPaths] = useState(settings.paths);
   const [excludes, setExcludes] = useState(settings.excludes.join("\n"));
   const [enabled, setEnabled] = useState(settings.enabled);
+  const [method, setMethod] = useState(settings.method);
   const [schedules, setSchedules] = useState(settings.schedules);
   const [retention, setRetention] = useState(settings.retention);
   const [picking, setPicking] = useState(false);
@@ -97,7 +101,15 @@ function JobForm({ title, device, settings, back, save }: JobFormProps) {
       .map((line) => line.trim())
       .filter(Boolean);
     await send(() =>
-      save({ name: name.trim(), enabled, paths, excludes: patterns, schedules, retention }),
+      save({
+        name: name.trim(),
+        enabled,
+        method,
+        paths,
+        excludes: patterns,
+        schedules,
+        retention,
+      }),
     );
   };
   const complete =
@@ -109,65 +121,80 @@ function JobForm({ title, device, settings, back, save }: JobFormProps) {
     <>
       <PageTitle title={title} />
       <p className="muted">{device.name}</p>
-      <form className="settings" onSubmit={(event) => void submit(event)}>
-        <Field
-          label={text("name")}
-          hint={text("job.name.hint")}
-          value={name}
-          change={setName}
-          maxLength={100}
-          required
-        />
-        <fieldset>
-          <legend>{text("job.paths")}</legend>
-          <ul className="paths">
-            {paths.map((path) => (
-              <li key={path}>
-                <code>{shownPath(path, device.platform)}</code>
-                <button
-                  type="button"
-                  className="quiet"
-                  aria-label={text("job.paths.drop", { path: shownPath(path, device.platform) })}
-                  onClick={() => {
-                    setPaths(paths.filter((other) => other !== path));
-                  }}
-                >
-                  {text("remove")}
-                </button>
-              </li>
-            ))}
-          </ul>
-          <button
-            type="button"
-            className="quiet"
-            onClick={() => {
-              setPicking(true);
-            }}
-          >
-            {text("job.paths.choose")}
-          </button>
-        </fieldset>
-        <div className="field">
-          <label htmlFor="excludes">{text("job.excludes")}</label>
-          <textarea
-            id="excludes"
-            rows={4}
-            spellCheck={false}
-            aria-describedby="excludes-hint"
-            value={excludes}
-            onChange={(event) => {
-              setExcludes(event.target.value);
+      <form className="job-form" onSubmit={(event) => void submit(event)}>
+        <div className="card form-part">
+          <Field
+            label={text("name")}
+            hint={text("job.name.hint")}
+            value={name}
+            change={setName}
+            maxLength={100}
+            required
+          />
+          <fieldset>
+            <legend>{text("job.paths")}</legend>
+            <ul className="paths">
+              {paths.map((path) => (
+                <li key={path}>
+                  <code>{shownPath(path, device.platform)}</code>
+                  <button
+                    type="button"
+                    className="quiet"
+                    aria-label={text("job.paths.drop", { path: shownPath(path, device.platform) })}
+                    onClick={() => {
+                      setPaths(paths.filter((other) => other !== path));
+                    }}
+                  >
+                    {text("remove")}
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => {
+                setPicking(true);
+              }}
+            >
+              {text("job.paths.choose")}
+            </button>
+          </fieldset>
+          <div className="field">
+            <label htmlFor="excludes">{text("job.excludes")}</label>
+            <textarea
+              id="excludes"
+              rows={4}
+              spellCheck={false}
+              aria-describedby="excludes-hint"
+              value={excludes}
+              onChange={(event) => {
+                setExcludes(event.target.value);
+              }}
+            />
+            <small id="excludes-hint">{text("job.excludes.hint")}</small>
+          </div>
+          <RetentionFields retention={retention} change={setRetention} />
+        </div>
+        <div className="card form-part">
+          <MethodFields
+            method={method}
+            fixed={!isNew}
+            change={(next) => {
+              setMethod(next);
+              setSchedules(
+                schedules.map((old) => (old.kind === "full" ? old : { ...old, kind: next })),
+              );
             }}
           />
-          <small id="excludes-hint">{text("job.excludes.hint")}</small>
+          <ScheduleFields
+            method={method}
+            schedules={schedules}
+            enabled={enabled}
+            change={setSchedules}
+            enable={setEnabled}
+          />
         </div>
-        <ScheduleFields
-          schedules={schedules}
-          enabled={enabled}
-          change={setSchedules}
-          enable={setEnabled}
-        />
-        <RetentionFields retention={retention} change={setRetention} />
         <div role="alert">
           <ErrorText error={error} />
         </div>

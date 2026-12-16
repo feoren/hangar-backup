@@ -42,7 +42,7 @@ function Restores() {
   return (
     <section>
       <h2>{text("restores")}</h2>
-      <div className="scroll">
+      <div className="scroll card">
         <table>
           <thead>
             <tr>
@@ -110,7 +110,7 @@ function RunTable({ job }: { job: number | null }) {
   return (
     <>
       {error && <Waiting error={error} />}
-      <div className="scroll">
+      <div className="scroll card">
         <table>
           <thead>
             <tr>
@@ -194,19 +194,21 @@ export function JobPage({ id }: { id: number }) {
         <Link to={`/devices/${String(device.id)}`}>{device.name}</Link>
       </p>
       {error && <Waiting error={error} />}
-      <ul>
-        {job.paths.map((path) => (
-          <li key={path}>
-            <code>{shownPath(path, device.platform)}</code>
-          </li>
-        ))}
-      </ul>
-      <ul className="jobs">
-        <JobRow job={job} device={device} all={value} reload={reload} alone />
-      </ul>
-      <h2>{text("schedule")}</h2>
-      <ScheduleText job={job} />
-      <p className="muted">{text("kind.hint")}</p>
+      <div className="card job-facts">
+        <ul>
+          {job.paths.map((path) => (
+            <li key={path}>
+              <code>{shownPath(path, device.platform)}</code>
+            </li>
+          ))}
+        </ul>
+        <ul className="jobs">
+          <JobRow job={job} device={device} all={value} reload={reload} alone />
+        </ul>
+        <h2>{text("schedule")}</h2>
+        <ScheduleText job={job} />
+        <p className="muted">{text("kind.hint")}</p>
+      </div>
       <h2>{text("nav.runs")}</h2>
       <RunTable job={id} />
       {removing && (

@@ -43,7 +43,7 @@ export function DevicePage({ id }: { id: number }) {
       <p>
         <Presence device={device} nowMs={value.nowMs} />
       </p>
-      <dl className="facts">
+      <dl className="facts card">
         <div>
           <dt>{text("device.system")}</dt>
           <dd>{device.osVersion}</dd>
@@ -57,7 +57,7 @@ export function DevicePage({ id }: { id: number }) {
           <dd>{date(device.enrolledAt * 1000)}</dd>
         </div>
       </dl>
-      <section className="device">
+      <section className="device card">
         <header>
           <h2>{text("jobs")}</h2>
           {value.jobs.some((job) => job.deviceId === id) && (

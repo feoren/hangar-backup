@@ -56,14 +56,16 @@ interface LinkProps {
   to: string;
   className?: string;
   current?: boolean;
+  title?: string;
   children: ReactNode;
 }
 
-export function Link({ to, className, current, children }: LinkProps) {
+export function Link({ to, className, current, title, children }: LinkProps) {
   return (
     <a
       href={to}
       className={className}
+      title={title}
       aria-current={current ? "page" : undefined}
       onClick={(event) => {
         // A new tab or window stays the browser's business.

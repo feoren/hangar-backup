@@ -1,6 +1,6 @@
 /* The tokens of the Hangar family with this app's own accent. */
 :root {
-  color-scheme: dark light;
+  color-scheme: dark;
   --bg: #0e1116;
   --panel: #151a21;
   --raised: #1c222b;
@@ -14,27 +14,33 @@
   --error: #f47067;
   --danger: #b3392f;
   --shade: rgb(0 0 0 / 60%);
+  /* Charts. Told apart also by color blind readers on the panel they lie on. */
+  --mark: #9a7bf0;
+  --mark-warn: #c99419;
+  --mark-fail: #e04a52;
   --mono: Consolas, "DejaVu Sans Mono", monospace;
   font-family: "Segoe UI", system-ui, sans-serif;
   line-height: 1.45;
 }
 
-@media (prefers-color-scheme: light) {
-  :root {
-    --bg: #f4f6f9;
-    --panel: #ffffff;
-    --raised: #e9edf3;
-    --border: #cdd5df;
-    --text: #1d2530;
-    --muted: #566273;
-    --accent: #6a45c9;
-    --on-accent: #ffffff;
-    --ok: #2c7a32;
-    --warn: #8f6200;
-    --error: #b3261e;
-    --danger: #b3261e;
-    --shade: rgb(20 28 40 / 45%);
-  }
+:root[data-theme="light"] {
+  color-scheme: light;
+  --bg: #f4f6f9;
+  --panel: #ffffff;
+  --raised: #e9edf3;
+  --border: #cdd5df;
+  --text: #1d2530;
+  --muted: #566273;
+  --accent: #6a45c9;
+  --on-accent: #ffffff;
+  --ok: #2c7a32;
+  --warn: #8f6200;
+  --error: #b3261e;
+  --danger: #b3261e;
+  --shade: rgb(20 28 40 / 45%);
+  --mark: #6a45c9;
+  --mark-warn: #b98000;
+  --mark-fail: #a81f18;
 }
 
 * {
@@ -49,6 +55,7 @@ body {
 
 h1,
 h2,
+h3,
 p,
 dl,
 dd,
@@ -59,8 +66,9 @@ fieldset {
 }
 
 h1 {
-  font-size: 26px;
-  font-weight: 600;
+  font-size: 28px;
+  font-weight: 650;
+  letter-spacing: -0.01em;
   line-height: 1.2;
   overflow-wrap: anywhere;
 }
@@ -72,6 +80,11 @@ h1:focus {
 
 h2 {
   font-size: 17px;
+  font-weight: 600;
+}
+
+h3 {
+  font-size: 15px;
   font-weight: 600;
 }
 
@@ -124,12 +137,13 @@ textarea {
   padding: 0 14px;
   font: inherit;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 10px;
 }
 
 button,
 .button {
   display: inline-flex;
+  gap: 8px;
   align-items: center;
   justify-content: center;
   color: var(--on-accent);
@@ -148,6 +162,34 @@ button,
 
 .quiet:hover {
   background: var(--raised);
+}
+
+/* In the menu: an icon with its name. */
+.plain {
+  color: var(--muted);
+  background: transparent;
+}
+
+.plain:hover {
+  color: var(--text);
+  background: var(--raised);
+}
+
+.icon {
+  flex: none;
+  fill: none;
+  stroke: currentcolor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+}
+
+.card {
+  min-width: 0;
+  padding: 20px 22px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 16px;
 }
 
 .danger {
@@ -248,7 +290,6 @@ legend {
   border-top: 1px solid var(--border);
 }
 
-.schedule select,
 .schedule input[type="time"] {
   flex: 1 1 120px;
   width: auto;
@@ -323,8 +364,12 @@ legend {
 }
 
 .start form {
-  width: min(320px, 100%);
+  width: min(400px, 100%);
   margin-top: 12px;
+  padding: 28px 28px 30px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 20px;
   text-align: start;
 }
 
@@ -342,30 +387,57 @@ legend {
 
 .shell {
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-columns: 248px minmax(0, 1fr);
   min-height: 100vh;
+}
+
+.shell[data-folded] {
+  grid-template-columns: 76px minmax(0, 1fr);
 }
 
 aside {
   position: sticky;
   top: 0;
+  z-index: 2;
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 28px;
   height: 100vh;
-  padding: 20px 14px;
+  overflow-y: auto;
+  padding: 18px 14px;
   background: var(--panel);
   border-inline-end: 1px solid var(--border);
+}
+
+.aside-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   padding: 0 8px;
   color: var(--text);
-  font-weight: 600;
+  font-size: 17px;
+  font-weight: 650;
   text-decoration: none;
+  white-space: nowrap;
+}
+
+aside .plain {
+  justify-content: start;
+  padding: 0 13px;
+  text-align: start;
+}
+
+aside .label small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.2;
 }
 
 aside nav {
@@ -376,29 +448,89 @@ aside nav {
 }
 
 aside nav a {
-  padding: 9px 12px;
-  color: var(--text);
-  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  padding: 0 13px;
+  color: var(--muted);
+  border-radius: 10px;
   text-decoration: none;
+  white-space: nowrap;
 }
 
 aside nav a:hover {
+  color: var(--text);
   background: var(--raised);
 }
 
 aside nav a[aria-current] {
   color: var(--accent);
-  background: var(--raised);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   font-weight: 600;
+}
+
+.aside-end {
+  display: grid;
+  gap: 4px;
+}
+
+/* Only the icons. The names stay for screen readers. */
+.shell[data-folded] .aside-top {
+  flex-direction: column;
+  gap: 12px;
+}
+
+.shell[data-folded] .label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.shell[data-folded] .theme-switch .icon {
+  display: none;
+}
+
+.theme-switch {
+  gap: 10px;
+}
+
+.knob {
+  display: inline-flex;
+  align-items: center;
+  width: 38px;
+  height: 22px;
+  padding: 3px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+}
+
+.shell[data-folded] .theme-switch {
+  padding: 0 5px;
+}
+
+.knob::before {
+  width: 14px;
+  height: 14px;
+  background: var(--accent);
+  border-radius: 50%;
+  content: "";
+}
+
+[aria-checked="true"] > .knob::before {
+  transform: translateX(16px);
 }
 
 .shell main {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 24px;
   width: 100%;
-  max-width: 1080px;
-  padding: 28px 32px 64px;
+  padding: 30px clamp(20px, 2.6vw, 48px) 64px;
 }
 
 .page-title {
@@ -434,8 +566,102 @@ section.empty {
 
 .settings {
   display: grid;
-  gap: 16px;
-  max-width: 560px;
+  align-content: start;
+  gap: 18px;
+  width: 100%;
+  max-width: 720px;
+}
+
+/* What is backed up on the left, when on the right. */
+.job-form {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  max-width: 1460px;
+}
+
+.job-form > :not(.form-part) {
+  grid-column: 1 / -1;
+}
+
+.form-part {
+  display: grid;
+  align-content: start;
+  gap: 22px;
+}
+
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
+  gap: 20px;
+  max-width: 1460px;
+}
+
+.times {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  width: 100%;
+}
+
+.job-facts {
+  display: grid;
+  gap: 14px;
+}
+
+.news {
+  display: grid;
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.news details {
+  border-top: 1px solid var(--border);
+}
+
+.news summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 12px 4px;
+  cursor: pointer;
+}
+
+.news summary:focus-visible {
+  outline-offset: -2px;
+  border-radius: 8px;
+}
+
+.news summary::before {
+  width: 7px;
+  height: 7px;
+  margin: 0 4px;
+  border: solid var(--muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+  content: "";
+}
+
+.news [open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.news summary small {
+  margin-inline-start: auto;
+}
+
+.news ul {
+  display: grid;
+  gap: 8px;
+  padding: 0 4px 16px 37px;
+  list-style: disc;
+}
+
+.badge {
+  padding: 1px 9px;
+  color: var(--accent);
+  font-size: 13px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  border-radius: 10px;
 }
 
 .command {
@@ -466,19 +692,351 @@ section.empty {
   font-variant-numeric: tabular-nums;
 }
 
+/* Whether everything is backed up, before anything else */
+
+.shell main > .health {
+  --state: var(--muted);
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 24px 26px;
+  background: color-mix(in srgb, var(--state) 12%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--state) 38%, var(--panel));
+  border-radius: 20px;
+}
+
+.shell main > .health[data-state="good"] {
+  --state: var(--ok);
+}
+
+.shell main > .health[data-state="look"] {
+  --state: var(--warn);
+}
+
+.shell main > .health[data-state="running"] {
+  --state: var(--accent);
+}
+
+.health svg {
+  flex: none;
+  padding: 10px;
+  fill: none;
+  stroke: var(--panel);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 3.2;
+  background: var(--state);
+  border-radius: 50%;
+}
+
+.health ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+}
+
+.health-line {
+  font-size: clamp(20px, 2.2vw, 28px);
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  line-height: 1.25;
+}
+
+.statistics {
+  display: grid;
+  gap: 16px;
+}
+
+.statistics > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.segments {
+  display: flex;
+  padding: 3px;
+  background: var(--raised);
+  border-radius: 10px;
+}
+
+.segments button {
+  min-height: 34px;
+  color: var(--muted);
+  background: transparent;
+  border-radius: 8px;
+}
+
+.segments button[aria-pressed="true"] {
+  color: var(--text);
+  background: var(--panel);
+}
+
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 16px;
+}
+
+.tile {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+}
+
+.tile dt {
+  color: var(--muted);
+}
+
+.tile .muted {
+  font-size: 13px;
+}
+
+.tile meter {
+  display: block;
+  margin: 4px 0 8px;
+}
+
+.figure {
+  font-size: 30px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+}
+
+.charts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  gap: 16px;
+}
+
+.chart {
+  display: grid;
+  align-content: start;
+  gap: 14px;
+}
+
+.chart h3 {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.chart .figure {
+  font-size: 24px;
+}
+
+[data-tone="accent"] {
+  --tone: var(--mark);
+}
+
+[data-tone="warn"] {
+  --tone: var(--mark-warn);
+}
+
+[data-tone="fail"] {
+  --tone: var(--mark-fail);
+}
+
+.legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.legend li::before,
+.tip [data-tone]::before {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-inline-end: 7px;
+  background: var(--tone);
+  border-radius: 3px;
+  content: "";
+}
+
+.plot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 12px;
+}
+
+.axis,
+.days-axis {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* The middle of each number lies on its line. */
+.axis {
+  flex-direction: column;
+  height: 198px;
+  margin-top: -9px;
+  text-align: end;
+}
+
+.days-axis {
+  grid-column: 2;
+}
+
+.columns {
+  display: flex;
+  gap: 2px;
+  height: 180px;
+  background:
+    linear-gradient(var(--border), var(--border)) 0 0 / 100% 1px no-repeat,
+    linear-gradient(var(--border), var(--border)) 0 50% / 100% 1px no-repeat,
+    linear-gradient(var(--border), var(--border)) 0 100% / 100% 1px no-repeat;
+}
+
+.columns[data-many] {
+  gap: 1px;
+}
+
+.column {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: end;
+  align-items: center;
+  min-width: 0;
+}
+
+.column:hover {
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+.stack {
+  display: flex;
+  flex-direction: column-reverse;
+  gap: 2px;
+  width: 100%;
+  max-width: 26px;
+  overflow: hidden;
+  border-radius: 4px 4px 0 0;
+}
+
+.stack span {
+  min-height: 2px;
+  background: var(--tone);
+}
+
+.tip {
+  position: absolute;
+  bottom: calc(100% - 40px);
+  z-index: 1;
+  display: none;
+  gap: 2px;
+  padding: 9px 12px;
+  font-size: 13px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  max-width: min(260px, 80vw);
+  pointer-events: none;
+  white-space: nowrap;
+}
+
+.column:hover .tip {
+  display: grid;
+}
+
+.column[data-side="start"] .tip {
+  left: calc(100% + 6px);
+}
+
+.column[data-side="end"] .tip {
+  right: calc(100% + 6px);
+}
+
+.data summary {
+  width: fit-content;
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.data .scroll {
+  max-height: 240px;
+  margin-top: 8px;
+}
+
+.bar-list {
+  display: grid;
+  gap: 14px;
+}
+
+.bar-list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px 12px;
+}
+
+.bar-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.track {
+  grid-column: 1 / -1;
+  height: 10px;
+  background: var(--raised);
+  border-radius: 4px;
+}
+
+.track span {
+  display: block;
+  height: 100%;
+  background: var(--mark);
+  border-radius: 4px;
+}
+
 /* Devices and their jobs */
+
+.devices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
+  gap: 16px;
+}
+
+.devices:empty {
+  display: none;
+}
 
 .device {
   display: grid;
-  gap: 4px;
+  align-content: start;
+  gap: 10px;
 }
 
 .device > header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 14px;
-  min-height: 40px;
+  gap: 6px 12px;
+  min-height: 32px;
+}
+
+.device .presence {
+  margin-inline-start: auto;
+}
+
+/* A job has the room of its card and not of the window. */
+.jobs {
+  container-type: inline-size;
+}
+
+.job a:not(:hover) {
+  text-decoration: none;
 }
 
 .device h2 a {
@@ -517,16 +1075,11 @@ section.empty {
 
 .job {
   display: grid;
-  grid-template-columns: minmax(140px, 1fr) auto 130px 265px;
+  grid-template-columns: minmax(0, 1fr);
   align-items: center;
   gap: 10px 24px;
   padding: 14px 0;
   border-top: 1px solid var(--border);
-}
-
-.job.alone {
-  grid-template-columns: auto 130px 265px;
-  justify-content: start;
 }
 
 .job-name {
@@ -608,7 +1161,7 @@ meter {
 
 .strip span[data-state] {
   height: 14px;
-  background: var(--accent);
+  background: var(--mark);
 }
 
 .strip span[data-kind="full"] {
@@ -620,7 +1173,7 @@ meter {
 }
 
 .strip span[data-state="warnings"] {
-  background: var(--warn);
+  background: var(--mark-warn);
 }
 
 /* Hollow: nothing can be restored from these. */
@@ -629,7 +1182,7 @@ meter {
 .strip span[data-state="removed"] {
   height: 14px;
   background: transparent;
-  border: 1.5px solid var(--error);
+  border: 1.5px solid var(--mark-fail);
 }
 
 .strip span[data-state="cancelled"],
@@ -680,15 +1233,11 @@ meter {
   }
 }
 
-.storage {
-  display: grid;
-  gap: 8px;
-  max-width: 560px;
-}
-
 /* Lists */
 
+/* Also what is placed absolutely inside stays inside. */
 .scroll {
+  position: relative;
   overflow-x: auto;
 }
 
@@ -787,7 +1336,7 @@ dialog {
   color: var(--text);
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: 18px;
 }
 
 dialog.wide {
@@ -827,46 +1376,110 @@ dialog[open] {
   overflow-y: auto;
 }
 
-@media (max-width: 1180px) {
+@container (min-width: 440px) {
   .job {
-    grid-template-columns: minmax(0, 1fr) 250px;
+    grid-template-columns: minmax(0, 1fr) 265px;
   }
 }
 
-@media (max-width: 960px) {
+@container (min-width: 860px) {
+  .job {
+    grid-template-columns: minmax(140px, 1fr) auto 130px 265px;
+  }
+
   .job.alone {
-    grid-template-columns: minmax(0, 1fr) 250px;
+    grid-template-columns: auto 130px 265px;
+    justify-content: start;
   }
 }
 
-@media (max-width: 720px) {
-  .shell {
+/* A phone: the menu lies under the thumb, the rest at the top. */
+@media (max-width: 760px) {
+  .shell,
+  .shell[data-folded] {
     display: block;
   }
 
   aside {
-    position: static;
-    flex-flow: row wrap;
+    flex-direction: row;
     align-items: center;
+    justify-content: space-between;
     gap: 10px;
     height: auto;
-    padding: 12px 16px;
+    padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
     border-inline-end: 0;
     border-block-end: 1px solid var(--border);
   }
 
+  aside {
+    min-width: 0;
+  }
+
   .brand {
-    flex: 1;
+    min-width: 0;
+    font-size: 16px;
+  }
+
+  .brand .label {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .fold,
+  .theme-switch .icon,
+  .aside-end .label {
+    display: none;
+  }
+
+  .aside-end {
+    display: flex;
+    gap: 0;
+  }
+
+  aside .plain {
+    padding: 0 11px;
   }
 
   aside nav {
+    position: fixed;
+    inset: auto 0 0;
     display: flex;
-    flex: 1 0 100%;
-    order: 1;
+    gap: 4px;
+    padding: 6px 10px calc(6px + env(safe-area-inset-bottom));
+    background: var(--panel);
+    border-block-start: 1px solid var(--border);
+  }
+
+  aside nav a,
+  .shell[data-folded] aside nav a {
+    flex: 1;
+    flex-direction: column;
+    justify-content: center;
+    gap: 2px;
+    min-height: 50px;
+    padding: 0 4px;
+    font-size: 12px;
+  }
+
+  .shell[data-folded] .label {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
   }
 
   .shell main {
-    padding: 20px 16px 48px;
+    gap: 18px;
+    padding: 20px 14px calc(88px + env(safe-area-inset-bottom));
+  }
+
+  .card {
+    padding: 16px;
+  }
+
+  .shell main > .health {
+    gap: 14px;
+    padding: 18px 16px;
   }
 
   .extra {
@@ -879,16 +1492,18 @@ dialog[open] {
     font-size: 14px;
   }
 
-  .job,
-  .job.alone {
+  .job {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .start-run {
     justify-content: start;
   }
+}
 
-  .start-run select {
-    flex: 0 1 180px;
+/* The narrowest phones: the logo says enough. */
+@media (max-width: 360px) {
+  .brand .label {
+    display: none;
   }
 }

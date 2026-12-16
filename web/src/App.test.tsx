@@ -2,6 +2,7 @@ import { act } from "react";
 import { afterEach, beforeEach, expect, it } from "vitest";
 
 import { App } from "./App";
+import { CHANGELOG } from "./changelog";
 import {
   clear,
   click,
@@ -21,6 +22,8 @@ let refusal: Response | undefined;
 let keySaved: boolean;
 
 beforeEach(() => {
+  localStorage.clear();
+  document.documentElement.dataset["theme"] = "dark";
   refusal = undefined;
   keySaved = true;
   history.replaceState(null, "", "/");
@@ -33,6 +36,8 @@ beforeEach(() => {
         return state === "signed_in" ? Response.json([]) : problem(401, "signed_out");
       case "/overview":
         return state === "signed_in" ? Response.json(EMPTY_OVERVIEW) : problem(401, "signed_out");
+      case "/statistics":
+        return Response.json([]);
       case "/setup":
       case "/login":
       case "/logout":
@@ -124,4 +129,35 @@ it("reminds of the recovery key until it is saved", async () => {
   expect(shown()).toContain(text("key.unsaved"));
   await click(text("key.show"));
   expect(location.pathname).toBe("/settings");
+});
+
+it("switches between dark and light and folds the menu, and remembers both", async () => {
+  await open("signed_in");
+  const root = document.documentElement;
+  const theme = () => document.querySelector<HTMLButtonElement>("[role=switch]");
+  expect(theme()?.getAttribute("aria-checked")).toBe("true");
+  act(() => theme()?.click());
+  expect(root.dataset["theme"]).toBe("light");
+  expect(theme()?.getAttribute("aria-checked")).toBe("false");
+  act(() => document.querySelector<HTMLButtonElement>(".fold")?.click());
+  expect(document.querySelector("[data-folded]")).not.toBeNull();
+  clear();
+  await open("signed_in");
+  expect(theme()?.getAttribute("aria-checked")).toBe("false");
+  expect(document.querySelector("[data-folded]")).not.toBeNull();
+});
+
+it("shows what is new on request, and by itself only after an update", async () => {
+  await open("signed_in");
+  expect(document.querySelector(".news")).toBeNull();
+  await click(text("whatsnew"));
+  const entries = () => [...document.querySelectorAll<HTMLDetailsElement>(".news details")];
+  expect(entries().map((entry) => entry.open)).toEqual(CHANGELOG.map((_, index) => index === 0));
+  clear();
+  await open("signed_in");
+  expect(document.querySelector(".news")).toBeNull();
+  clear();
+  localStorage.setItem("hangar-backup-seen-version", "0.0.1");
+  await open("signed_in");
+  expect(document.querySelector(".news")).not.toBeNull();
 });

@@ -11,9 +11,12 @@ import {
   type Overview as OverviewData,
 } from "./api";
 import { AddDevice } from "./AddDevice";
-import { ago, bytes, count } from "./format";
+import { ago } from "./format";
+import { Health } from "./Health";
+import { Icon } from "./Icon";
 import { JobRow } from "./JobRow";
 import { Link } from "./router";
+import { Statistics } from "./Statistics";
 import { text } from "./text";
 import { ErrorText, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
@@ -66,6 +69,7 @@ export function Overview() {
               setAdding(true);
             }}
           >
+            <Icon name="plus" />
             {text("device.add")}
           </button>
         )}
@@ -80,22 +84,32 @@ export function Overview() {
               setAdding(true);
             }}
           >
+            <Icon name="plus" />
             {text("device.add")}
           </button>
         </section>
       )}
-      {devices.map((device) => (
-        <section key={device.id} className="device">
-          <header>
-            <h2>
-              <Link to={`/devices/${String(device.id)}`}>{device.name}</Link>
-            </h2>
-            <Presence device={device} nowMs={value.nowMs} />
-          </header>
-          <JobList device={device} all={value} reload={reload} />
-        </section>
-      ))}
-      {devices.length > 0 && <Storage overview={overview} reload={reload} />}
+      {devices.length > 0 && (
+        <>
+          <Health {...value} />
+          <Notices overview={overview} reload={reload} />
+        </>
+      )}
+      <div className="devices">
+        {devices.map((device) => (
+          <section key={device.id} className="device card">
+            <header>
+              <Icon name="computer" />
+              <h2>
+                <Link to={`/devices/${String(device.id)}`}>{device.name}</Link>
+              </h2>
+              <Presence device={device} nowMs={value.nowMs} />
+            </header>
+            <JobList device={device} all={value} reload={reload} />
+          </section>
+        ))}
+      </div>
+      {devices.length > 0 && <Statistics devices={devices} overview={overview} />}
       {adding && <AddDevice known={devices} close={close} reload={reload} />}
     </>
   );
@@ -138,35 +152,18 @@ export function JobList({ device, all, reload }: JobListProps) {
   );
 }
 
-interface StorageProps {
+interface NoticesProps {
   overview: OverviewData;
   reload: () => Promise<void>;
 }
 
-function Storage({ overview, reload }: StorageProps) {
+/** What keeps the server from freeing space. */
+function Notices({ overview, reload }: NoticesProps) {
   const { sending, error, send } = useSending();
-  const { storedBytes: stored, freeBytes: free, sourceBytes, snapshots, sweepBlocked } = overview;
+  const { sweepBlocked } = overview;
   const damaged = sweepBlocked?.snapshotId ?? null;
   return (
-    <section className="storage">
-      <h2>{text("storage")}</h2>
-      {stored !== null && free !== null && (
-        <meter
-          min={0}
-          max={stored + free}
-          value={stored}
-          aria-label={text("storage.used", { size: bytes(stored) })}
-        />
-      )}
-      <p>
-        {stored === null
-          ? text("storage.measuring")
-          : text("storage.used", { size: bytes(stored) })}
-        {free !== null && ` ${text("storage.free", { size: bytes(free) })}`}
-      </p>
-      <p className="muted">
-        {text("storage.holds", { backups: count(snapshots), size: bytes(sourceBytes) })}
-      </p>
+    <>
       {overview.retentionHeld && (
         <div className="notice">
           <p>{text("retention.held")}</p>
@@ -193,6 +190,6 @@ function Storage({ overview, reload }: StorageProps) {
           )}
         </p>
       )}
-    </section>
+    </>
   );
 }

@@ -12,6 +12,7 @@ import {
   click,
   DEVICE,
   EMPTY_OVERVIEW,
+  problem,
   RUN,
   sent,
   serve,
@@ -28,6 +29,7 @@ const JOB = {
   paths: ["C:/Users/me"],
   excludes: [],
   enabled: true,
+  method: "incremental",
   schedules: [],
   retention: { keep_last: null, keep_days: null },
 };
@@ -170,6 +172,7 @@ it("makes a job of folders chosen on the device", async () => {
     body: {
       name: "Documents",
       enabled: true,
+      method: "incremental",
       paths: ["C:/Users", "//nas/share"],
       excludes: [],
       schedules: [
@@ -201,12 +204,10 @@ it("changes when a job runs and what stays", async () => {
   for (const day of [6, 2]) act(() => days()[day]?.click());
   const input = time();
   if (input) type(input, "23:59");
-  const kind = document.querySelector("select");
-  act(() => {
-    if (!kind) return;
-    kind.value = "full";
-    kind.dispatchEvent(new Event("change", { bubbles: true }));
-  });
+  // The job keeps its method: the other one is not even offered.
+  expect(shown()).not.toContain(text("kind.differential"));
+  // The first button stands under the full backups.
+  await click(text("schedule.add"));
   expect(shown()).not.toContain(text("schedule.no_full"));
   const [last, age] = document.querySelectorAll<HTMLInputElement>("[type=number]");
   if (last) type(last, "7");
@@ -218,10 +219,26 @@ it("changes when a job runs and what stays", async () => {
     path: "/jobs/3",
     body: {
       enabled: false,
-      schedules: [{ kind: "full", weekdays: [2, 6], minute: 1439 }],
+      schedules: [
+        { kind: "incremental", weekdays: [2, 6], minute: 1439 },
+        { kind: "full", weekdays: [6], minute: 720 },
+      ],
       retention: { keep_last: 7, keep_days: null },
     },
   });
+});
+
+it("makes either incremental or differential backups between the full ones", async () => {
+  serve(({ path }) => {
+    if (path === "/devices") return Response.json([DEVICE]);
+    return path === "/jobs" ? Response.json([]) : undefined;
+  });
+  await show(<NewJob deviceId={1} />);
+  const headings = () => [...document.querySelectorAll(".times h3")].map((h3) => h3.textContent);
+  expect(headings()).toEqual([text("kind.full"), text("kind.incremental")]);
+  await click(text("kind.differential"));
+  expect(headings()).toEqual([text("kind.full"), text("kind.differential")]);
+  expect(document.querySelectorAll(".schedule").length).toBe(2);
 });
 
 it("keeps the time of each row when another one is removed", async () => {
@@ -331,4 +348,69 @@ it("names the files a backup misses, and how many more there are", async () => {
   await show(<RunPage id={7} />);
   expect(shown()).toContain("C:\\Users\\me\\open.pst");
   expect(shown()).toContain(text("warnings.more", { count: "2" }));
+});
+
+it("shows what the last days brought, also as a table", async () => {
+  const today = Math.floor((Date.now() - new Date().getTimezoneOffset() * 60_000) / 86_400_000);
+  const day = { day: today, device_id: 1, succeeded: 2, warnings: 1, failed: 1 };
+  const asked: string[] = [];
+  serve(({ path }) => {
+    if (path === "/devices") return Response.json([DEVICE]);
+    if (path === "/jobs") return Response.json([JOB]);
+    if (path.startsWith("/statistics")) {
+      asked.push(path);
+      return Response.json([{ ...day, bytes_uploaded: 1500 }]);
+    }
+    return path === "/overview"
+      ? Response.json({ ...EMPTY_OVERVIEW, source_bytes: 1000, stored_bytes: 250, free_bytes: 750 })
+      : undefined;
+  });
+  await show(<Overview />);
+  // Three of four, and a quarter of the size.
+  expect(shown()).toContain(text("stat.success.hint", { good: "3", all: "4" }));
+  expect(shown().match(/75\s?%/g)?.length).toBe(2);
+  expect(document.querySelectorAll(".column").length).toBe(60);
+  expect(document.querySelectorAll(".data tbody tr").length).toBe(2);
+  await click(text("chart.days", { count: "7" }));
+  expect(document.querySelectorAll(".column").length).toBe(14);
+  expect(asked.map((path) => /days=(\d+)/.exec(path)?.[1])).toEqual(["30", "7"]);
+});
+
+it("names the jobs to look at first, also while another one runs", async () => {
+  const jobs = [JOB, { ...JOB, id: 4, name: "Photos" }, { ...JOB, id: 5, name: "Music" }];
+  const state = () => document.querySelector<HTMLElement>(".health")?.dataset["state"];
+  const running = { ...RUN, id: 8, job_id: 4, state: "running", finished_at: null };
+  let latest = [RUN, { ...RUN, id: 6, job_id: 5, state: "succeeded" }];
+  serve(({ path }) => {
+    if (path === "/devices") return Response.json([DEVICE]);
+    if (path === "/jobs") return Response.json(jobs);
+    return path === "/overview"
+      ? Response.json({ ...EMPTY_OVERVIEW, latest, running: [running] })
+      : undefined;
+  });
+  await show(<Overview />);
+  expect(state()).toBe("look");
+  const links = [...document.querySelectorAll(".health a")];
+  expect(links.map((link) => link.getAttribute("href"))).toEqual(["/jobs/3"]);
+  clear();
+  latest = latest.map((run) => ({ ...run, state: "succeeded" }));
+  await show(<Overview />);
+  expect(state()).toBe("running");
+});
+
+it("shows nothing of the period before when another one cannot be loaded", async () => {
+  const day = { day: 0, device_id: 1, succeeded: 3, warnings: 0, failed: 1, bytes_uploaded: 9 };
+  serve(({ path }) => {
+    if (path === "/devices") return Response.json([DEVICE]);
+    if (path === "/jobs") return Response.json([JOB]);
+    if (path.startsWith("/statistics?days=30")) return Response.json([{ ...day, bytes_read: 0 }]);
+    if (path.startsWith("/statistics")) return problem(500, "other");
+    return path === "/overview" ? Response.json(EMPTY_OVERVIEW) : undefined;
+  });
+  await show(<Overview />);
+  const hint = text("stat.success.hint", { good: "3", all: "4" });
+  expect(shown()).toContain(hint);
+  await click(text("chart.days", { count: "7" }));
+  expect(shown()).not.toContain(hint);
+  expect(document.querySelectorAll(".column").length).toBe(0);
 });

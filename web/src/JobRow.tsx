@@ -4,7 +4,6 @@ import {
   cancelCommand,
   cancelRun,
   fetchCommand,
-  KINDS,
   runJob,
   type Device,
   type Job,
@@ -121,7 +120,7 @@ const ASK_AGAIN_MS = 1500;
 export function StartButton(props: StartButtonProps) {
   const { job, device, waiting, busy, hasBackup, reload } = props;
   const { sending, error, send } = useSending();
-  const [kind, setKind] = useState<Kind>(hasBackup ? "incremental" : "full");
+  const [kind, setKind] = useState<Kind>(hasBackup ? job.method : "full");
   const [order, setOrder] = useState<number | null>(null);
   const [refused, setRefused] = useState(false);
   // The order somebody took back here: no refusal of the device.
@@ -177,10 +176,10 @@ export function StartButton(props: StartButtonProps) {
             aria-label={text("kind")}
             value={kind}
             onChange={(event) => {
-              setKind(KINDS.find((known) => known === event.target.value) ?? "full");
+              setKind(event.target.value === job.method ? job.method : "full");
             }}
           >
-            {KINDS.map((known) => (
+            {(["full", job.method] as const).map((known) => (
               <option key={known} value={known}>
                 {text(`kind.${known}`)}
               </option>
