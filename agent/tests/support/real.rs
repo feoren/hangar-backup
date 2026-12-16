@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use hangar_backup_protocol::admin::{RestoreRequest, Run};
 use hangar_backup_protocol::agent::CommandResult;
 use hangar_backup_protocol::{
-    BackupKind, EntryKind, Invite, JobSettings, Retention, RunState, Schedule,
+    BackupKind, EntryKind, Invite, JobSettings, Method, Retention, RunState, Schedule,
 };
 use hangar_backup_server::app::App;
 use hangar_backup_server::config::Config;
@@ -103,10 +103,15 @@ impl Server {
     }
 
     pub async fn job(&self, paths: Vec<String>, excludes: Vec<String>) -> i64 {
+        self.job_of(Method::Incremental, paths, excludes).await
+    }
+
+    pub async fn job_of(&self, method: Method, paths: Vec<String>, excludes: Vec<String>) -> i64 {
         let device = self.app.devices.list(0).await.unwrap()[0].id;
         let settings = JobSettings {
             name: "Test".into(),
             enabled: true,
+            method,
             paths,
             excludes,
             schedules: Vec::new(),

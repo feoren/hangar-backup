@@ -337,6 +337,7 @@ mod tests {
             settings: JobSettings {
                 name: "Test".into(),
                 enabled,
+                method: Default::default(),
                 paths: vec!["/a".into()],
                 excludes: Vec::new(),
                 schedules: Vec::new(),

@@ -62,7 +62,7 @@ pub async fn connect(
             name,
             platform: device::platform(),
             os_version: device::os_version().chars().take(100).collect(),
-            agent_version: env!("CARGO_PKG_VERSION").to_owned(),
+            agent_version: hangar_backup_protocol::VERSION.to_owned(),
         })
         .await
         .map_err(|error| match error.status() {

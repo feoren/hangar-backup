@@ -117,6 +117,10 @@ pub async fn install(
         || os::register(&layout),
         || os::start(&layout),
     )?;
+    // The backups need no icon.
+    if let Err(error) = os::show_icon(&layout) {
+        log(format!("the icon beside the clock: {error}"));
+    }
     Ok(layout)
 }
 

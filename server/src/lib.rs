@@ -21,4 +21,4 @@ pub mod store;
 pub mod tls;
 mod web;
 
-pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+pub use hangar_backup_protocol::VERSION;

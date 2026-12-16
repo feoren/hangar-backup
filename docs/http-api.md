@@ -27,7 +27,7 @@ needs no token. Another version gets 426, an unknown token 401. A device reaches
 | ✓ `POST /commands/{id}/result` | `CommandResult`; the first one counts, 422 `answer` when it is not one to this command. `done` to a backup says that it begins now: 409 `over` when the order was withdrawn, and the backup must not begin |
 | ✓ `GET /commands/{id}/entries?page=` | `EntryPageResponse`: what an open restore needs of the file list, from this page on; 410 when the page is damaged |
 | ✓ `GET /commands/{id}/chunks/{chunk}?page=` | plain chunk bytes, only of a file the restore needs on this page; 410 when they are damaged or gone |
-| ✓ `POST /runs` | `StartRun`, `StartedRun` with what the run builds upon: the last snapshot of the job, for a differential one the last full one; without any it is a full run. A run of the job that is still running has died with an earlier agent and fails. 409 `cancelled` when `after` names a run the admin wanted to end |
+| ✓ `POST /runs` | `StartRun`, `StartedRun` with what the run builds upon: the last snapshot of the job, for a differential one the last full one; without any it is a full run. A kind the job's method does not allow becomes the one it does. A run of the job that is still running has died with an earlier agent and fails. 409 `cancelled` when `after` names a run the admin wanted to end |
 | ✓ `POST /chunks/missing` | `ChunkQuery`, `MissingChunks`: what this device never sent or what is gone; a full run also has the known ones read again and asks for damaged ones |
 | ✓ `PUT /chunks/{id}?run_id=` | plain chunk bytes; the server checks the id; 507 when the disk has less than 1 GiB left |
 | ✓ `POST /runs/{id}/entries` | `EntryPage`; 422 when it names a chunk this device has not sent, or with another length, or when the list is out of order: sorted as in `compare_paths`, nothing twice, nothing below a file or link, nothing outside the job's paths, every folder before what is in it except above those paths, pages one after the other |
@@ -66,19 +66,20 @@ after its last use and 30 days after signing in.
 
 | Route | Body, answer |
 | --- | --- |
-| ✓ `GET /health` | version and protocol, no sign-in |
-| ✓ `GET /session` | `SessionInfo`, no sign-in |
+| ✓ `GET /health` | the protocol, no sign-in |
+| ✓ `GET /session` | `SessionInfo`, no sign-in; the server's version only with one |
 | ✓ `POST /setup`, `POST /login`, `POST /logout` | `SetupRequest`, `PasswordRequest`, none |
 | ✓ `POST /password` | `PasswordChange`; ends other sessions and open invites |
 | ✓ `POST /recovery-key`, `POST /recovery-key/saved` | `PasswordRequest`, `RecoveryKey`; none |
 | ✓ `GET /overview` | `Overview`; what the store takes on the disk is measured in the background; `sweep_blocked` is set while the server cannot delete anything, with the damaged snapshot when deleting that one helps; `retention_held` while old backups stay until `POST /retention/resume` |
+| ✓ `GET /statistics?days=&offset_minutes=` | `DayFigures` per day and device, at most 366 days; the days are those of a clock so many minutes ahead of UTC |
 | ✓ `POST /retention/resume` | none; the admin has checked what each job keeps |
 | ✓ `GET /devices`, `PATCH /devices/{id}`, `DELETE /devices/{id}` | `Device`; `DeviceName`; with its backups, 409 `restoring` while another device restores one |
 | ✓ `POST /enrollments` | `Enrollment`, valid for one hour; 409 without an https:// address |
 | ✓ `POST /devices/{id}/browse` | `BrowseRequest`, `BrowseResponse`: at most 5000 entries, folders first, without `path` the drives or `/`; no `GET`, because the device does something; 409 `not_listed` when the device cannot list it, 504 `silent` when it does not answer within 20 seconds |
 | ✓ `GET /jobs`, `POST /devices/{id}/jobs` | `Job`, `JobSettings` |
-| ✓ `PUT /jobs/{id}`, `DELETE /jobs/{id}` | `JobSettings`; with its backups, 409 `restoring` while one is being restored |
-| ✓ `POST /jobs/{id}/run` | `RunJobRequest`, `CommandStatus`; 409 while the job runs; open until the backup begins, withdrawn after a day without the device |
+| ✓ `PUT /jobs/{id}`, `DELETE /jobs/{id}` | `JobSettings`, 409 `method` when that is another one; with its backups, 409 `restoring` while one is being restored |
+| ✓ `POST /jobs/{id}/run` | `RunJobRequest`, `CommandStatus`; 409 while the job runs, 409 `method` for the kind it does not make; open until the backup begins, withdrawn after a day without the device |
 | ✓ `GET /runs?device_id=&job_id=&before=&limit=` | `Run`, newest first |
 | ✓ `GET /runs/{id}`, `POST /runs/{id}/cancel` | `RunDetails`; the device hears of it with its next progress |
 | ✓ `GET /snapshots/{id}/entries?path=&after=` | `SnapshotFolder`, what lies directly in one folder; without `path` what the snapshot starts with; `next` is the `after` of the next question |

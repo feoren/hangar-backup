@@ -9,7 +9,7 @@ use std::time::Duration;
 use hangar_backup_protocol::admin::{RestoreRequest, Run};
 use hangar_backup_protocol::agent::{CommandResult, Existing, RestoreTarget};
 use hangar_backup_protocol::BackupKind::{Differential, Full, Incremental};
-use hangar_backup_protocol::{BackupKind, RunState, Warning};
+use hangar_backup_protocol::{BackupKind, Method, RunState, Warning};
 
 mod support;
 use support::real::*;
@@ -44,6 +44,13 @@ impl Setup {
             agent,
             job,
         }
+    }
+
+    /// Goes on with another job of the same folder, which makes differential backups.
+    async fn differential(&mut self) {
+        let paths = vec![self.dir.protocol("source")];
+        let method = Method::Differential;
+        self.job = self.server.job_of(method, paths, Vec::new()).await;
     }
 
     async fn run(&self, kind: BackupKind) -> Run {
@@ -105,7 +112,7 @@ fn assert_same(things: &Things, expected: &Things) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_kind_brings_back_everything_and_reads_only_what_changed() {
-    let setup = Setup::new("kinds", &["source"], |root| make_tree(&root.join("source"))).await;
+    let mut setup = Setup::new("kinds", &["source"], |root| make_tree(&root.join("source"))).await;
     let source = setup.dir.path().join("source");
     // Nothing to compare with yet.
     let full = setup.run(Incremental).await;
@@ -148,14 +155,23 @@ async fn every_kind_brings_back_everything_and_reads_only_what_changed() {
     tokio::time::sleep(SETTLE).await;
     assert_eq!(setup.run(Incremental).await.stats.files_read, 4, "settled");
     assert_eq!(setup.run(Incremental).await.stats.files_read, 0);
-    // The last full one knows nothing of the four.
-    let since_full = setup.run(Differential).await;
-    assert_eq!(since_full.kind, Differential);
-    assert_eq!(since_full.stats.files_read, 4);
-    assert_same(&setup.restored(&since_full).await, &later);
     let again = setup.run(Full).await;
     assert_eq!(again.stats.files_read + links, again.stats.files);
     assert_same(&setup.restored(&again).await, &later);
+
+    // Everything that changed since the full one, however often it was backed up since.
+    setup.differential().await;
+    setup.run(Full).await;
+    write(&source.join("many/7.txt"), b"and once more");
+    write(&source.join("many/5.txt"), b"this one too");
+    let latest = setup.things(&source);
+    for _ in 0..2 {
+        tokio::time::sleep(SETTLE).await;
+        let since_full = setup.run(Differential).await;
+        assert_eq!(since_full.kind, Differential);
+        assert_eq!(since_full.stats.files_read, 2);
+        assert_same(&setup.restored(&since_full).await, &latest);
+    }
     // None of it touched the first one.
     assert_same(&setup.restored(&full).await, &at_first);
     setup.end().await;

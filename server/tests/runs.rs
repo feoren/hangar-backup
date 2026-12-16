@@ -92,6 +92,16 @@ async fn jobs_reach_the_device_and_broken_ones_are_refused() {
         .web("GET", "/jobs", &device.cookie, Value::Null)
         .await;
     assert_eq!(jobs.body[0]["name"], "Pictures");
+    // A job keeps to its method.
+    let mut other = settings("Pictures");
+    other["method"] = "differential".into();
+    let switch = server.web("PUT", &path, &device.cookie, other);
+    assert_eq!(switch.await.code(), "method");
+    let run = format!("{path}/run");
+    for (kind, status) in [("differential", 409), ("incremental", 200)] {
+        let order = server.web("POST", &run, &device.cookie, json!({ "kind": kind }));
+        assert_eq!(order.await.status, status, "{kind}");
+    }
     let nobody = server.web("POST", "/devices/99/jobs", &device.cookie, settings("x"));
     assert_eq!(nobody.await.status, 404);
 
@@ -293,6 +303,14 @@ async fn an_incremental_run_asks_for_the_files_of_the_last_backup() {
     assert_eq!(sent.status, 204);
     let ended = post(format!("/runs/{first}/finish"), finish("succeeded", 1)).await;
     assert_eq!(ended.status, 204);
+
+    // An agent that still knows the job with both kinds gets the one the job has now.
+    let order = json!({ "job_id": job, "kind": "differential", "trigger": "schedule" });
+    let other = post("/runs".into(), order).await;
+    assert_eq!(
+        (other.status, &other.body["kind"]),
+        (200, &json!("incremental"))
+    );
 
     let second = server.begin(&device, job).await.body;
     assert_eq!(
@@ -734,6 +752,32 @@ async fn the_overview_tells_how_every_job_stands() {
     tokio::time::timeout(Duration::from_secs(20), measured)
         .await
         .expect("the store is measured again after the backups");
+
+    let statistics = |query: &'static str| {
+        let (server, cookie) = (&server, &device.cookie);
+        async move {
+            let path = format!("/statistics?{query}");
+            server.web("GET", &path, cookie, Value::Null).await
+        }
+    };
+    let today = statistics("days=1&offset_minutes=0").await.body;
+    let figures = &today.as_array().unwrap().last().unwrap();
+    assert_eq!(figures["device_id"], device.id);
+    // The one that runs does not count yet.
+    assert_eq!(
+        (
+            &figures["succeeded"],
+            &figures["warnings"],
+            &figures["failed"]
+        ),
+        // It came with a warning.
+        (&json!(0), &json!(1), &json!(1))
+    );
+    assert_eq!(figures["bytes_uploaded"], 10);
+    // A clock 14 hours ahead is in the next day after 10 o'clock, and never in an earlier one.
+    let ahead = statistics("days=366&offset_minutes=99999").await.body;
+    assert!(ahead[0]["day"].as_i64() >= figures["day"].as_i64());
+    assert_eq!(statistics("days=x&offset_minutes=0").await.status, 400);
 
     let path = format!("/snapshots/{}", runs[0]);
     let delete = server.web("DELETE", &path, &device.cookie, Value::Null);

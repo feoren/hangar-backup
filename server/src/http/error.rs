@@ -108,6 +108,7 @@ impl From<JobsError> for ApiError {
         let (status, code) = match &error {
             JobsError::Settings(_) => (StatusCode::UNPROCESSABLE_ENTITY, "job"),
             JobsError::Unknown => (StatusCode::NOT_FOUND, "not_found"),
+            JobsError::Method => (StatusCode::CONFLICT, "method"),
             JobsError::Running => (StatusCode::CONFLICT, "already_running"),
             JobsError::Paths => (StatusCode::UNPROCESSABLE_ENTITY, "paths"),
             JobsError::Target => (StatusCode::UNPROCESSABLE_ENTITY, "target"),

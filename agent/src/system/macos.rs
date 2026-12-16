@@ -96,6 +96,12 @@ pub fn register(layout: &Layout) -> Result<(), SystemError> {
     Ok(())
 }
 
+/// It comes with the next sign-in.
+#[allow(clippy::unnecessary_wraps)]
+pub fn show_icon(_layout: &Layout) -> std::io::Result<()> {
+    Ok(())
+}
+
 pub fn start(layout: &Layout) -> Result<(), SystemError> {
     must(&[LAUNCHCTL, "bootstrap", "system", DAEMON_FILE])?;
     std::thread::sleep(Duration::from_secs(2));

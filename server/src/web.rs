@@ -8,10 +8,6 @@ use rust_embed::RustEmbed;
 #[folder = "../web/dist"]
 struct Files;
 
-/// Only the server's own files run in the page, and no other site may frame it.
-const CONTENT_SECURITY_POLICY: &str =
-    "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
-
 /// A file of the interface; any other page address gets the start page, which reads the address
 /// itself. Unknown API routes and assets stay a 404.
 pub async fn serve(uri: Uri) -> Response {
@@ -33,18 +29,6 @@ pub async fn serve(uri: Uri) -> Response {
         header::CONTENT_TYPE,
         HeaderValue::from_static(content_type(name)),
     );
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(CONTENT_SECURITY_POLICY),
-    );
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    headers.insert(
-        header::REFERRER_POLICY,
-        HeaderValue::from_static("no-referrer"),
-    );
     // Vite names assets by their content, so they never change; the page itself is always asked for.
     let cache = if name.starts_with("assets/") {
         "public, max-age=31536000, immutable"
@@ -63,6 +47,8 @@ fn content_type(name: &str) -> &'static str {
         Some("svg") => "image/svg+xml",
         Some("woff2") => "font/woff2",
         Some("png") => "image/png",
+        Some("txt") => "text/plain; charset=utf-8",
+        Some("webmanifest") => "application/manifest+json",
         _ => "application/octet-stream",
     }
 }

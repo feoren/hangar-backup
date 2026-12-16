@@ -13,7 +13,7 @@ use hangar_backup_protocol::agent::{
     StartRun, StartedRun, MAX_PAGE_BYTES,
 };
 use hangar_backup_protocol::{
-    validate_address, ChunkId, Fingerprint, InviteError, PROTOCOL_HEADER, PROTOCOL_VERSION,
+    validate_address, ChunkId, Fingerprint, InviteError, PROTOCOL_HEADER, PROTOCOL_VERSION, VERSION,
 };
 use http_body_util::{BodyExt as _, Full, LengthLimitError, Limited};
 use hyper::header::{HeaderValue, AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER, USER_AGENT};
@@ -179,7 +179,7 @@ impl Api {
         let working: Vec<String> = working.iter().map(i64::to_string).collect();
         let path = format!(
             "/poll?revision={revision}&agent_version={}&working={}",
-            env!("CARGO_PKG_VERSION"),
+            VERSION,
             working.join(",")
         );
         let tries = Tries::Once(self.timing().poll_timeout);
@@ -399,10 +399,7 @@ impl Api {
             .method(spec.method.clone())
             .uri(format!("{}{BASE}{}", inner.origin, spec.path))
             .header(PROTOCOL_HEADER, PROTOCOL_VERSION)
-            .header(
-                USER_AGENT,
-                concat!("hangar-backup-agent/", env!("CARGO_PKG_VERSION")),
-            )
+            .header(USER_AGENT, format!("hangar-backup-agent/{VERSION}"))
             .header(CONTENT_TYPE, spec.content_type)
             .body(Full::new(spec.body.clone()))
             .map_err(|_| ApiError::Answer)?;

@@ -261,7 +261,7 @@ async fn start_run(
     let new = NewRun {
         device: device.0,
         job: request.job_id,
-        kind: request.kind,
+        kind: app.jobs.kind_of_run(request.job_id, request.kind).await?,
         trigger: request.trigger,
     };
     Ok(Json(app.store.start_run(new, request.after).await?))

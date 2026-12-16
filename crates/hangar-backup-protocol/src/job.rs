@@ -17,6 +17,30 @@ pub enum BackupKind {
     Differential,
 }
 
+/// What a job makes between its full backups. One or the other for as long as the job exists: mixed,
+/// nobody could tell any more what a backup builds upon.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Method {
+    #[default]
+    Incremental,
+    Differential,
+}
+
+impl Method {
+    pub fn kind(self) -> BackupKind {
+        match self {
+            Self::Incremental => BackupKind::Incremental,
+            Self::Differential => BackupKind::Differential,
+        }
+    }
+
+    /// Whether a job with this method makes such backups.
+    pub fn allows(self, kind: BackupKind) -> bool {
+        kind == BackupKind::Full || kind == self.kind()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Schedule {
@@ -38,10 +62,11 @@ pub struct Retention {
 
 /// What the admin sets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(from = "GivenSettings")]
 pub struct JobSettings {
     pub name: String,
     pub enabled: bool,
+    pub method: Method,
     /// Absolute files and folders on the device, in the form of `Entry::path`.
     pub paths: Vec<String>,
     /// Glob patterns (`*`, `**`, `?`) against the path; one without a slash matches a name at any
@@ -49,6 +74,47 @@ pub struct JobSettings {
     pub excludes: Vec<String>,
     pub schedules: Vec<Schedule>,
     pub retention: Retention,
+}
+
+/// [`JobSettings`] as they are read: those from before there was a method have none.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct GivenSettings {
+    name: String,
+    enabled: bool,
+    method: Option<Method>,
+    paths: Vec<String>,
+    excludes: Vec<String>,
+    schedules: Vec<Schedule>,
+    retention: Retention,
+}
+
+impl From<GivenSettings> for JobSettings {
+    fn from(given: GivenSettings) -> Self {
+        let mut schedules = given.schedules;
+        let method = given.method.unwrap_or_else(|| {
+            let has = |kind| schedules.iter().any(|schedule| schedule.kind == kind);
+            let method = match has(BackupKind::Differential) && !has(BackupKind::Incremental) {
+                true => Method::Differential,
+                false => Method::Incremental,
+            };
+            for schedule in &mut schedules {
+                if !method.allows(schedule.kind) {
+                    schedule.kind = method.kind();
+                }
+            }
+            method
+        });
+        Self {
+            name: given.name,
+            enabled: given.enabled,
+            method,
+            paths: given.paths,
+            excludes: given.excludes,
+            schedules,
+            retention: given.retention,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,6 +137,8 @@ pub enum JobError {
     Excludes,
     #[error("at most 50 schedules, each with valid weekdays and a time of day")]
     Schedule,
+    #[error("between its full backups a job makes either incremental or differential ones")]
+    Method,
     #[error("retention values must be 1 to 100000")]
     Retention,
 }
@@ -100,6 +168,9 @@ impl JobSettings {
         };
         if self.schedules.len() > 50 || !self.schedules.iter().all(schedule_ok) {
             return Err(JobError::Schedule);
+        }
+        if !self.schedules.iter().all(|s| self.method.allows(s.kind)) {
+            return Err(JobError::Method);
         }
         let kept = [self.retention.keep_last, self.retention.keep_days];
         if kept
@@ -191,6 +262,7 @@ mod tests {
         JobSettings {
             name: "Documents".into(),
             enabled: true,
+            method: Method::Incremental,
             paths: vec!["/home/me".into()],
             excludes: vec!["node_modules".into()],
             schedules: vec![Schedule {
@@ -233,8 +305,40 @@ mod tests {
         );
         assert_eq!(broken(|s| s.schedules[0].minute = 1440), JobError::Schedule);
         assert_eq!(
+            broken(|s| s.schedules[0].kind = BackupKind::Differential),
+            JobError::Method
+        );
+        assert_eq!(
             broken(|s| s.retention.keep_last = Some(0)),
             JobError::Retention
+        );
+    }
+
+    #[test]
+    fn a_job_from_before_there_was_a_method_gets_the_one_it_used() {
+        let read = |kinds: &[&str]| {
+            let schedules: Vec<_> = kinds
+                .iter()
+                .map(|kind| serde_json::json!({ "kind": kind, "weekdays": [0], "minute": 0 }))
+                .collect();
+            let job: Job = serde_json::from_value(serde_json::json!({
+                "id": 1, "device_id": 1, "name": "x", "enabled": true, "paths": ["/a"],
+                "excludes": [], "schedules": schedules, "retention": {},
+            }))
+            .unwrap();
+            job.settings.validate().unwrap();
+            let kinds: Vec<_> = job.settings.schedules.iter().map(|s| s.kind).collect();
+            (job.settings.method, kinds)
+        };
+        use BackupKind::{Differential, Full, Incremental};
+        assert_eq!(read(&[]), (Method::Incremental, vec![]));
+        assert_eq!(
+            read(&["full", "differential"]),
+            (Method::Differential, vec![Full, Differential])
+        );
+        assert_eq!(
+            read(&["differential", "incremental"]),
+            (Method::Incremental, vec![Incremental, Incremental])
         );
     }
 }

@@ -92,6 +92,12 @@ pub fn register(layout: &Layout) -> Result<(), SystemError> {
     must(&[systemctl()?, "enable", "--quiet", UNIT])
 }
 
+/// There is none.
+#[allow(clippy::unnecessary_wraps)]
+pub fn show_icon(_layout: &Layout) -> std::io::Result<()> {
+    Ok(())
+}
+
 pub fn start(_layout: &Layout) -> Result<(), SystemError> {
     let systemctl = systemctl()?;
     must(&[systemctl, "start", UNIT])?;

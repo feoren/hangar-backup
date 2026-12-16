@@ -5,6 +5,7 @@ use std::ffi::OsString;
 use std::fs::File;
 use std::io;
 use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
+use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -19,12 +20,22 @@ use windows_service::service::{
 use windows_service::service_control_handler::{self, ServiceControlHandlerResult};
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 use windows_service::{define_windows_service, service_dispatcher};
+use windows_sys::core::GUID;
 use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SERVICE_DOES_NOT_EXIST};
+use windows_sys::Win32::Security::{
+    GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
+};
 use windows_sys::Win32::System::Com::CoTaskMemFree;
 use windows_sys::Win32::System::Registry::{
     RegDeleteKeyValueW, RegSetKeyValueW, HKEY_LOCAL_MACHINE, REG_SZ,
 };
-use windows_sys::Win32::UI::Shell::{FOLDERID_ProgramFiles, SHGetKnownFolderPath};
+use windows_sys::Win32::System::Threading::{
+    OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows_sys::Win32::UI::Shell::{
+    FOLDERID_ProgramFiles, FOLDERID_Windows, SHGetKnownFolderPath,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
 
 use super::{failed, Layout, SystemError};
 use crate::{log::log, real, ApiError, ServiceError};
@@ -61,11 +72,10 @@ fn wide(text: impl AsRef<std::ffi::OsStr>) -> Vec<u16> {
 
 /// From the system and not from the environment, which a user can change for programs that an
 /// administrator starts.
-fn program_files() -> io::Result<PathBuf> {
+fn known_folder(id: &GUID) -> io::Result<PathBuf> {
     let mut found = ptr::null_mut();
-    // SAFETY: the id is a constant, and the call writes the address of a string into `found`.
-    let result =
-        unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramFiles, 0, ptr::null_mut(), &raw mut found) };
+    // SAFETY: the id outlives the call, and the call writes the address of a string into `found`.
+    let result = unsafe { SHGetKnownFolderPath(id, 0, ptr::null_mut(), &raw mut found) };
     let path = if result == 0 && !found.is_null() {
         let mut length = 0;
         // SAFETY: the system ends the string with a zero, and nothing is read behind that.
@@ -77,7 +87,7 @@ fn program_files() -> io::Result<PathBuf> {
         Ok(PathBuf::from(OsString::from_wide(text)))
     } else {
         Err(io::Error::other(
-            "the system does not name its program folder",
+            "the system does not name one of its folders",
         ))
     };
     // SAFETY: the system allocated it, or it is null, and nothing uses it any more.
@@ -86,7 +96,7 @@ fn program_files() -> io::Result<PathBuf> {
 }
 
 pub fn layout() -> Result<Layout, SystemError> {
-    let base = program_files()
+    let base = known_folder(&FOLDERID_ProgramFiles)
         .map_err(failed("Program Files"))?
         .join("Hangar Backup");
     Ok(Layout {
@@ -243,6 +253,63 @@ fn start_with_windows(program: &Path) -> io::Result<()> {
     }
 }
 
+/// Shows the icon now; the registry does it only when somebody signs in the next time. Through the
+/// desktop, so that it runs as whoever is signed in and not with the rights of the installation.
+/// Where there is no such desktop, as over SSH, it waits for that next time.
+pub fn show_icon(layout: &Layout) -> io::Result<()> {
+    let Some(tray) = layout.tray.as_ref().filter(|tray| tray.exists()) else {
+        return Ok(());
+    };
+    if !plain_desktop()? {
+        return Ok(());
+    }
+    let desktop = known_folder(&FOLDERID_Windows)?.join("explorer.exe");
+    std::process::Command::new(desktop).arg(tray).spawn()?;
+    Ok(())
+}
+
+/// Whether a desktop runs in this session that has no rights of an administrator. Without one,
+/// `explorer.exe` would start the icon with the rights of this program.
+fn plain_desktop() -> io::Result<bool> {
+    let mut process = 0;
+    // SAFETY: the call has no conditions; without a desktop the window is null.
+    let window = unsafe { GetShellWindow() };
+    // SAFETY: `process` outlives the call. A null or closed window gives 0 and no process.
+    if unsafe { GetWindowThreadProcessId(window, &raw mut process) } == 0 {
+        return Ok(false);
+    }
+    // SAFETY: the call takes no memory, and the handle is checked and owned right away.
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process) };
+    if process.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the handle is valid and nobody else closes it.
+    let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    let mut token = ptr::null_mut();
+    // SAFETY: the process is open, and `token` outlives the call.
+    if unsafe { OpenProcessToken(process.as_raw_handle(), TOKEN_QUERY, &raw mut token) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the handle is valid and nobody else closes it.
+    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    let mut elevation = TOKEN_ELEVATION::default();
+    let (size, mut written) = (size_of::<TOKEN_ELEVATION>() as u32, 0);
+    // SAFETY: the token is open, and `elevation` has the `size` bytes that the call may write.
+    let read = unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenElevation,
+            (&raw mut elevation).cast(),
+            size,
+            &raw mut written,
+        )
+    };
+    match read {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(elevation.TokenIsElevated == 0),
+    }
+}
+
 pub fn start(layout: &Layout) -> Result<(), SystemError> {
     let access = ServiceAccess::START | ServiceAccess::QUERY_STATUS;
     let service = installed(access)?.ok_or(SystemError::NotInstalled)?;
@@ -321,7 +388,10 @@ fn run_service(layout: &Layout) -> Result<(), SystemError> {
             .map_err(refused)
     };
     tell(ServiceState::Running, ServiceExitCode::NO_ERROR)?;
-    log(format!("version {} starts", env!("CARGO_PKG_VERSION")));
+    log(format!(
+        "version {} starts",
+        hangar_backup_protocol::VERSION
+    ));
     let ended = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

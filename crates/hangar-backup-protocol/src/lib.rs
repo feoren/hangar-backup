@@ -18,9 +18,12 @@ pub use entry::{
 };
 pub use invite::{validate_address, Fingerprint, Invite, InviteError};
 pub use job::{
-    BackupKind, Job, JobError, JobSettings, Retention, RunState, RunStats, Schedule, Trigger,
-    Warning, MAX_MESSAGE_CHARS, MAX_WARNINGS,
+    BackupKind, Job, JobError, JobSettings, Method, Retention, RunState, RunStats, Schedule,
+    Trigger, Warning, MAX_MESSAGE_CHARS, MAX_WARNINGS,
 };
+
+/// The version of server, agent and icon as it is shown: `X.Y.Z-Build` (`build.rs`).
+pub const VERSION: &str = env!("HANGAR_BACKUP_VERSION");
 
 /// Raised with every change an older peer cannot read. The agent sends it in the
 /// `hangar-backup-protocol` header; the server answers 426 to another version.

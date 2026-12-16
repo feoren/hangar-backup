@@ -46,7 +46,8 @@ There is no ready-made agent to download yet. This is the goal for version
 
 - **Full, incremental and differential.** Only a full backup reads every file. The others go by size
   and times, which a few programs on Windows do not change when they write, so make a full one from
-  time to time. Start them by hand or on a schedule that the agent keeps in the
+  time to time. Each job makes either incremental or differential ones between the full ones, as
+  chosen when it is made. Start them by hand or on a schedule that the agent keeps in the
   computer's own time zone. A missed time is caught up once.
 - **No chain of archives.** Every backup lists all its files and restores on its own. Deleting an
   old one never breaks a newer one.
@@ -67,6 +68,9 @@ There is no ready-made agent to download yet. This is the goal for version
 ### Server and agents
 
 - **One web page for everything.** Computers, jobs, history, storage and settings, in 12 languages.
+- **At a glance.** What needs a look comes first, then every computer with its last 30 days, and
+  charts of the new data, the results and the space saved. Dark or light, from a phone to a wide
+  screen; on a phone it can be added to the home screen.
 - **Connected with one invite.** The agent calls the server, never the other way round, so no port
   has to be opened on your computers.
 - **No domain needed.** The server makes its own certificate, and the invite tells the agent which
@@ -210,8 +214,8 @@ hangar-backup-agent run
 
 On Windows and macOS `hangar-backup-tray` shows an icon beside the clock, the logo with a dot: green
 when everything is backed up, yellow when a backup is missing or has gaps, red when the last one
-failed, blue while one is running, and gray when the agent is not running or has no job. Windows may
-first hide it behind the arrow beside the clock.
+failed, blue while one is running, and gray when the agent is not running or has no job. The
+installation shows it at once on Windows, which may first hide it behind the arrow beside the clock.
 
 Run by hand it keeps its access in your user folder; `HANGAR_BACKUP_AGENT_DIR` names another one. It
 backs up what your user may read. Pipes, sockets and devices are left out, on Linux also `/proc`,

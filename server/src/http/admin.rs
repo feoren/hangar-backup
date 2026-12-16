@@ -11,9 +11,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use hangar_backup_protocol::admin::{
-    BrowseRequest, BrowseResponse, CommandStatus, Device, DeviceName, Enrollment, Overview,
-    PasswordChange, PasswordRequest, RecoveryKey, Restore, RestoreRequest, Run, RunDetails,
-    RunJobRequest, SessionInfo, SessionState, SetupRequest, SnapshotEntry, SnapshotFolder,
+    BrowseRequest, BrowseResponse, CommandStatus, DayFigures, Device, DeviceName, Enrollment,
+    Overview, PasswordChange, PasswordRequest, RecoveryKey, Restore, RestoreRequest, Run,
+    RunDetails, RunJobRequest, SessionInfo, SessionState, SetupRequest, SnapshotEntry,
+    SnapshotFolder,
 };
 use hangar_backup_protocol::{validate_address, Invite, Job, JobSettings, PROTOCOL_VERSION};
 use serde::{Deserialize, Serialize};
@@ -33,7 +34,6 @@ const COOKIE: &str = "hangar_backup_session";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Health {
-    pub version: String,
     pub protocol_version: u32,
 }
 
@@ -44,6 +44,7 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/recovery-key", post(recovery_key))
         .route("/recovery-key/saved", post(recovery_key_saved))
         .route("/overview", get(overview))
+        .route("/statistics", get(statistics))
         .route("/retention/resume", post(resume_retention))
         .route("/devices", get(devices))
         .route("/devices/{id}", patch(rename_device).delete(remove_device))
@@ -129,7 +130,6 @@ fn signed_in(app: &App, token: &str) -> ApiResult<Response> {
 
 async fn health() -> Json<Health> {
     Json(Health {
-        version: VERSION.to_owned(),
         protocol_version: PROTOCOL_VERSION,
     })
 }
@@ -143,7 +143,7 @@ async fn session(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<J
     };
     Ok(Json(SessionInfo {
         state,
-        server_version: VERSION.to_owned(),
+        server_version: (state == SessionState::SignedIn).then(|| VERSION.to_owned()),
         recovery_key_saved: state == SessionState::SignedIn
             && app.admin.recovery_key_saved().await?,
     }))
@@ -461,6 +461,24 @@ async fn restore(
         .await?;
     app.changes.send_replace(());
     Ok(Json(status))
+}
+
+#[derive(Deserialize)]
+struct StatisticsQuery {
+    days: u32,
+    /// How far the clock of the browser is ahead of UTC.
+    offset_minutes: i32,
+}
+
+async fn statistics(
+    State(app): State<Arc<App>>,
+    query: Result<Query<StatisticsQuery>, QueryRejection>,
+) -> ApiResult<Json<Vec<DayFigures>>> {
+    let Query(query) = query?;
+    let figures = app
+        .jobs
+        .statistics(now_ms(), query.days, query.offset_minutes);
+    Ok(Json(figures.await?))
 }
 
 #[derive(Deserialize)]

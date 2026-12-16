@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Request};
 use axum::http::request::Parts;
-use axum::http::{header, HeaderValue, StatusCode};
-use axum::middleware::{from_fn, Next};
+use axum::http::{header, HeaderName, HeaderValue, StatusCode};
+use axum::middleware::{from_fn, map_response, Next};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
 use serde::de::DeserializeOwned;
@@ -45,7 +45,48 @@ pub fn router(app: Arc<App>) -> Router {
                 })),
         )
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
-    api.fallback(web::serve).with_state(app)
+    api.fallback(web::serve)
+        .layer(map_response(protect))
+        .with_state(app)
+}
+
+/// On every answer. Only the server's own files run in the page, and no other site may frame it.
+/// What an answer sets itself stays.
+const PROTECTION: [(HeaderName, &str); 7] = [
+    (
+        header::CONTENT_SECURITY_POLICY,
+        "default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+    ),
+    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+    (header::REFERRER_POLICY, "no-referrer"),
+    // No search engine and no collector of training data has any business here. Those that do not
+    // keep to it still get no further than the sign-in.
+    (
+        HeaderName::from_static("x-robots-tag"),
+        "noindex, nofollow, noarchive, nosnippet, noimageindex, noai, noimageai",
+    ),
+    (
+        HeaderName::from_static("permissions-policy"),
+        "camera=(), microphone=(), geolocation=(), payment=(), usb=(), browsing-topics=()",
+    ),
+    (
+        HeaderName::from_static("cross-origin-opener-policy"),
+        "same-origin",
+    ),
+    (
+        HeaderName::from_static("cross-origin-resource-policy"),
+        "same-origin",
+    ),
+];
+
+async fn protect(mut response: Response) -> Response {
+    let headers = response.headers_mut();
+    for (name, value) in PROTECTION {
+        headers
+            .entry(name)
+            .or_insert(HeaderValue::from_static(value));
+    }
+    response
 }
 
 /// A client that sends its body drop by drop does not keep a connection for long, and no answer

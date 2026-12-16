@@ -380,6 +380,39 @@ async fn bad_bodies_are_refused_without_repeating_them() {
     }
     let health = server.raw("GET", "/api/v1/health", "", "").await;
     assert_eq!(health.body["protocol_version"], 1);
+    // Nobody learns the version without signing in.
+    assert_eq!(health.body["version"], Value::Null);
+    let session = |cookie: String| async move {
+        let answer = server.web("GET", "/session", &cookie, Value::Null).await;
+        answer.body["server_version"].is_string()
+    };
+    assert!(!session(String::new()).await);
+}
+
+#[tokio::test]
+async fn every_answer_keeps_search_engines_and_other_sites_away() {
+    let server = Server::start("protection").await;
+    for path in [
+        "/",
+        "/robots.txt",
+        "/nope.js",
+        "/api/v1/health",
+        "/api/v1/runs",
+        "/agent/v1/poll",
+    ] {
+        let answer = server.raw("GET", path, "", "").await;
+        let robots = answer.header("x-robots-tag").unwrap_or_default();
+        assert!(robots.starts_with("noindex, nofollow"), "{path}");
+        for (name, value) in [
+            ("x-content-type-options", "nosniff"),
+            ("referrer-policy", "no-referrer"),
+            ("cross-origin-resource-policy", "same-origin"),
+        ] {
+            assert_eq!(answer.header(name), Some(value), "{path}");
+        }
+        let policy = answer.header("content-security-policy").unwrap();
+        assert!(policy.contains("default-src 'self'"), "{path}");
+    }
 }
 
 #[tokio::test]

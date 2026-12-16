@@ -7,7 +7,7 @@ use hangar_backup_agent::{
     connect, default_dir, only_system_libraries, platform, run_in_foreground, system, ServiceError,
     Settings, DIR_VARIABLE,
 };
-use hangar_backup_protocol::PROTOCOL_VERSION;
+use hangar_backup_protocol::{PROTOCOL_VERSION, VERSION};
 
 const USAGE: &str = "usage:
   as a service that starts with the computer and backs up every user's files (administrator):
@@ -37,10 +37,7 @@ fn start() -> Result<()> {
             Ok(())
         }
         Some("--version") => {
-            println!(
-                "hangar-backup-agent {} (protocol {PROTOCOL_VERSION})",
-                env!("CARGO_PKG_VERSION")
-            );
+            println!("hangar-backup-agent {VERSION} (protocol {PROTOCOL_VERSION})");
             Ok(())
         }
         Some("connect") => {

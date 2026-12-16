@@ -495,6 +495,7 @@ pub fn job(id: i64, paths: Vec<String>, excludes: &[&str]) -> Job {
         settings: JobSettings {
             name: "test".into(),
             enabled: true,
+            method: Default::default(),
             paths,
             excludes: excludes.iter().map(|e| (*e).to_owned()).collect(),
             schedules: Vec::new(),

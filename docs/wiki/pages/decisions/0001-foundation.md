@@ -6,7 +6,7 @@ superseded_by:
 tags: [scope, architecture, storage, encryption, agent, web]
 sources: ["[[source-mapped-file-times]]"]
 created: 2026-12-13
-updated: 2026-12-15
+updated: 2026-12-17
 ---
 
 # ADR 0001: Foundation of Hangar Backup
@@ -47,6 +47,8 @@ starts with; change it here when a better reason turns up.
 
   Without a backup to compare with, the run is a full one. Because equal chunks are stored once, a
   full backup costs reading time, hardly any disk space; the web interface says so in plain words.
+  A job has **one method** between its full backups, incremental or differential, chosen when it is
+  made and kept **(owner, 2026-12-16)**. A job from before that had both keeps the incremental ones.
 - **File names are data too.** File lists are stored as encrypted pages, never as plain text in the
   database. Jobs, device names and the chosen paths are settings and stay readable in SQLite.
 - **One agent program, no window.** `hangar-backup-agent` runs as a service (Windows service,
@@ -81,7 +83,10 @@ starts with; change it here when a better reason turns up.
   purpose, and from those key and nonce of each file with its random bytes as salt: the 12 byte nonce of
   AES-GCM is too short to draw at random for every file there will ever be.
 - Version 1 was XChaCha20-Poly1305 with the random bytes as nonce. It still opens, and the next full
-  backup seals the chunks it names anew. File lists and settings of earlier backups stay as they are.
+  backup seals the chunks it names anew, as long as the disk has room and can be written. File lists
+  are sealed anew where a backup has the same list again; the others and the settings stay as they are.
+  There is no way back: a server from before version 2 cannot open what a newer one has sealed, and
+  does not know the method of a job.
 - The name is HMAC-SHA-256 of the chunk's id with a key of its own, not the id itself: the plain
   SHA-256 would tell whoever steals the disk which known files are in the backups. The sizes of the
   chunk files stay visible, and with public cutting rules the sizes of a large known file are

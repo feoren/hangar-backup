@@ -26,7 +26,8 @@ pub enum SessionState {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionInfo {
     pub state: SessionState,
-    pub server_version: String,
+    /// Only for whoever is signed in: nobody else needs to know it.
+    pub server_version: Option<String>,
     /// Whether the admin has saved the recovery key; the interface reminds until then. Always
     /// false while signed out.
     pub recovery_key_saved: bool,
@@ -228,6 +229,24 @@ pub struct Overview {
 }
 
 pub const HISTORY_DAYS: u64 = 30;
+
+/// `GET /api/v1/statistics`: what the runs of the last days did, added up per day and device.
+/// Days without a run are missing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DayFigures {
+    /// Days since 1970, by the clock of whoever asks.
+    pub day: i64,
+    pub device_id: i64,
+    /// Runs by how they ended; what was cancelled or still runs does not count.
+    pub succeeded: u64,
+    pub warnings: u64,
+    pub failed: u64,
+    /// What the server did not have yet, and what was read to find that out.
+    pub bytes_uploaded: u64,
+    pub bytes_read: u64,
+}
+
+pub const MAX_STATISTICS_DAYS: u32 = 366;
 
 /// The server deletes nothing while it does not know what a snapshot needs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -15,7 +15,7 @@ use serde::Serialize;
 use sqlx::{SqliteConnection, SqlitePool};
 use tokio::sync::oneshot;
 
-use crate::jobs::JobsError;
+use crate::jobs::{current, JobsError};
 use crate::names::{parse, to_json};
 use crate::store::{shortened, Report, Seal};
 
@@ -136,11 +136,10 @@ impl Commands {
         now_ms: i64,
     ) -> Result<CommandStatus, JobsError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let device: i64 = sqlx::query_scalar("SELECT device_id FROM jobs WHERE id = ?")
-            .bind(job)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(JobsError::Unknown)?;
+        let (device, settings) = current(&mut tx, job).await?;
+        if !settings.method.allows(kind) {
+            return Err(JobsError::Method);
+        }
         let running: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM runs WHERE job_id = ? AND state = 'running')",
         )

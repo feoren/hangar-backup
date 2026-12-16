@@ -72,3 +72,8 @@ the agent's program, the status as one word, libraries, what the systemd unit mu
 ## [2026-12-16] update | Backups are sealed with AES-256-GCM
 The owner wants AES. [[0001-foundation]], Formats: version 2 of every sealed file, version 1 still opens
 and full backups renew its chunks.
+
+## [2026-12-17] update | One method per job, versions with a build number
+The owner wants either incremental or differential backups between the full ones, never both in a job:
+the method is chosen with the job and stays. New [[0003-version-scheme]]. [[0001-foundation]], Formats:
+after the security review of AES, when old chunks are sealed anew and that there is no way back.

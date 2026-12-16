@@ -27,6 +27,8 @@ COPY agent/Cargo.toml agent/
 COPY tray/Cargo.toml tray/
 RUN for member in agent tray; do mkdir -p $member/src && echo 'fn main() {}' > $member/src/main.rs; done
 COPY --from=web /web/dist web/dist
+# The number of commits, shown behind the version: --build-arg HANGAR_BACKUP_BUILD=$(git rev-list --count HEAD)
+ARG HANGAR_BACKUP_BUILD=
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked --package hangar-backup-server \

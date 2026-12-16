@@ -1,8 +1,10 @@
 //! Jobs and the history of runs.
 
-use hangar_backup_protocol::admin::{Overview, PastRun, Run, HISTORY_DAYS};
+use hangar_backup_protocol::admin::{
+    DayFigures, Overview, PastRun, Run, HISTORY_DAYS, MAX_STATISTICS_DAYS,
+};
 use hangar_backup_protocol::agent::{AgentConfig, Command};
-use hangar_backup_protocol::{Job, JobError, JobSettings};
+use hangar_backup_protocol::{BackupKind, Job, JobError, JobSettings};
 use sqlx::SqlitePool;
 
 use crate::commands::Commands;
@@ -29,6 +31,8 @@ pub enum JobsError {
     Settings(#[from] JobError),
     #[error("there is no such device, job, run or command")]
     Unknown,
+    #[error("a job keeps to the incremental or the differential backups it was made with")]
+    Method,
     #[error("the job is already running")]
     Running,
     #[error("a restore takes at most 1000 valid paths")]
@@ -116,9 +120,24 @@ impl Jobs {
         })
     }
 
+    /// The kind a run gets when the agent asks for `asked`. Another one only where the job's method
+    /// does not allow it: the agent may still know the job from before it had one. Refusing would
+    /// cost a backup.
+    pub async fn kind_of_run(&self, id: i64, asked: BackupKind) -> Result<BackupKind, JobsError> {
+        let mut connection = self.pool.acquire().await?;
+        let method = current(&mut connection, id).await?.1.method;
+        Ok(match method.allows(asked) {
+            true => asked,
+            false => method.kind(),
+        })
+    }
+
     pub async fn change(&self, id: i64, settings: &JobSettings) -> Result<(), JobsError> {
         settings.validate()?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if current(&mut tx, id).await?.1.method != settings.method {
+            return Err(JobsError::Method);
+        }
         let device: i64 =
             sqlx::query_scalar("UPDATE jobs SET settings = ? WHERE id = ? RETURNING device_id")
                 .bind(to_json(settings)?)
@@ -272,6 +291,46 @@ impl Jobs {
         })
     }
 
+    /// The last `days` days of a clock that is `offset_minutes` ahead of UTC, today included.
+    pub async fn statistics(
+        &self,
+        now_ms: i64,
+        days: u32,
+        offset_minutes: i32,
+    ) -> Result<Vec<DayFigures>, JobsError> {
+        const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+        // No clock on earth is further from UTC.
+        let offset_ms = i64::from(offset_minutes.clamp(-14 * 60, 14 * 60)) * 60 * 1000;
+        let today = (now_ms + offset_ms).div_euclid(DAY_MS);
+        let first = today + 1 - i64::from(days.clamp(1, MAX_STATISTICS_DAYS));
+        // TOTAL as in the overview.
+        let rows: Vec<(i64, i64, i64, i64, i64, f64, f64)> = sqlx::query_as(
+            "SELECT (started_ms + ?1) / 86400000 AS day, device_id,
+                    COUNT(*) FILTER (WHERE state = 'succeeded'),
+                    COUNT(*) FILTER (WHERE state = 'warnings'),
+                    COUNT(*) FILTER (WHERE state = 'failed'),
+                    TOTAL(json_extract(stats, '$.bytes_uploaded')),
+                    TOTAL(json_extract(stats, '$.bytes_read'))
+             FROM runs
+             WHERE started_ms >= ?2 AND state IN ('succeeded', 'warnings', 'failed')
+             GROUP BY day, device_id ORDER BY day, device_id",
+        )
+        .bind(offset_ms)
+        .bind(first * DAY_MS - offset_ms)
+        .fetch_all(&self.pool)
+        .await?;
+        let figures = |(day, device_id, succeeded, warnings, failed, uploaded, read)| DayFigures {
+            day,
+            device_id,
+            succeeded: i64::unsigned_abs(succeeded),
+            warnings: i64::unsigned_abs(warnings),
+            failed: i64::unsigned_abs(failed),
+            bytes_uploaded: f64::floor(uploaded) as u64,
+            bytes_read: f64::floor(read) as u64,
+        };
+        Ok(rows.into_iter().map(figures).collect())
+    }
+
     pub async fn run(&self, id: i64) -> Result<Run, JobsError> {
         let filter = RunFilter {
             before: Some(id.saturating_add(1)),
@@ -281,6 +340,20 @@ impl Jobs {
         let newest = self.runs(filter).await?.pop();
         newest.filter(|run| run.id == id).ok_or(JobsError::Unknown)
     }
+}
+
+/// The device of a job and how it is set.
+pub async fn current(
+    tx: &mut sqlx::SqliteConnection,
+    job: i64,
+) -> Result<(i64, JobSettings), JobsError> {
+    let row: Option<(i64, String)> =
+        sqlx::query_as("SELECT device_id, settings FROM jobs WHERE id = ?")
+            .bind(job)
+            .fetch_optional(tx)
+            .await?;
+    let (device, settings) = row.ok_or(JobsError::Unknown)?;
+    Ok((device, from_json(&settings)?))
 }
 
 /// `false` when there is no such device.
