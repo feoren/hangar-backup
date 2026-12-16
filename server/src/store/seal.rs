@@ -149,6 +149,25 @@ mod tests {
         assert_ne!(sealed[0][HEADER_BYTES..], sealed[1][HEADER_BYTES..]);
     }
 
+    /// What version 2 wrote once. It must open for as long as there are backups.
+    #[test]
+    fn a_sealed_text_stays_readable() {
+        let key = MasterKey::from_recovery_key(
+            "HBK1-0707-0707-0707-0707-0707-0707-0707-0707\
+             -0707-0707-0707-0707-0707-0707-0707-0707-9363-CAE7",
+        )
+        .unwrap();
+        let sealed: Vec<u8> = "025d947a78748bcf444ecf60b2bdb3d00db27291c59b0c2b72ad086cc898d67f4e3acd72332e47778d61808894ca4005b11fa961cef44196e214a74f42bd"
+            .as_bytes()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u8::from_str_radix(str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect();
+        let plain = Seal::new(&key, "chunk").open(b"ctx", &sealed, 100);
+        assert_eq!(plain.unwrap(), b"known answer");
+    }
+
     /// The byte that names the version does not turn one way of sealing into the other.
     #[test]
     fn the_version_cannot_be_exchanged() {

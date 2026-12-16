@@ -452,6 +452,35 @@ async fn a_device_learns_nothing_about_the_chunks_of_another_one() {
     ));
 }
 
+/// A chunk of version 1, as the first servers wrote it. The agent is not asked to send it again.
+#[tokio::test]
+async fn a_full_run_seals_old_chunks_anew_without_the_agent() {
+    const PLAIN: &[u8] = b"Hangar Backup, version 1";
+    const SEALED: &str = "0114f5e4873f6363300892d9a9986a4a3a652cd2e2dd1b82e64b1100b77b02873f9a57495e8e4c740d54160b76c594107a5a413827c6d94ab34500d99134ff731f345754cc47b013f94c";
+    let folders = Folders::new("old-seal");
+    fs::create_dir_all(folders.config()).unwrap();
+    let key = "HBK1-0707-0707-0707-0707-0707-0707-0707-0707-0707-0707-0707-0707-0707-0707-0707-0707-9363-CAE7";
+    fs::write(folders.key_file(), key).unwrap();
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let snapshot = back_up(&store, job, &[PLAIN]).await;
+    let chunks = folders.files("chunks");
+    let [path] = chunks.as_slice() else {
+        panic!("one chunk expected, not {chunks:?}");
+    };
+    let sealed: Vec<u8> = (0..SEALED.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&SEALED[at..at + 2], 16).unwrap())
+        .collect();
+    fs::write(path, &sealed).unwrap();
+    assert_eq!(read_back(&store, snapshot).await, [PLAIN]);
+    let run = start(&store, job).await;
+    let missing = store.missing_chunks(run, vec![ChunkId::of(PLAIN)]).await;
+    assert_eq!(missing.unwrap(), []);
+    assert_eq!(fs::read(path).unwrap()[0], 2);
+    assert_eq!(read_back(&store, snapshot).await, [PLAIN]);
+}
+
 /// Otherwise every later backup would pass the damage on and still call itself a success.
 #[tokio::test]
 async fn a_full_run_asks_for_damaged_and_lost_chunks_again() {

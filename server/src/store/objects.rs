@@ -231,11 +231,9 @@ impl Objects {
     pub fn check(&self, name: &ObjectName, reserve: u64) -> Result<usize, ObjectError> {
         let (sealed, plain) = self.read(name)?;
         if !is_current(&sealed) {
-            match self.write(name, &plain, reserve) {
-                // It stays readable as it is; the next full backup tries again.
-                Ok(()) | Err(ObjectError::Full(_)) => {}
-                Err(error) => return Err(error),
-            }
+            // Whatever keeps it from being written: it stays readable as it is, and the next full
+            // backup tries again. An error here would ask the agent for a chunk that is there.
+            let _ = self.write(name, &plain, reserve);
         }
         Ok(plain.len())
     }
@@ -511,6 +509,21 @@ mod tests {
         // A full backup seals it anew, but not on a full disk.
         assert_eq!(objects.check(&name, u64::MAX).unwrap(), plain.len());
         assert_eq!(fs::read(objects.path(&name)).unwrap(), sealed);
+        // Nor where nothing can be written.
+        let temporary = objects.root.join(TEMPORARY);
+        fs::remove_dir_all(&temporary).unwrap();
+        fs::write(&temporary, b"in the way").unwrap();
+        assert_eq!(objects.check(&name, 0).unwrap(), plain.len());
+        assert_eq!(fs::read(objects.path(&name)).unwrap(), sealed);
+        fs::remove_file(&temporary).unwrap();
+        fs::create_dir(&temporary).unwrap();
+        // Damage is noticed and not sealed anew.
+        let mut damaged = sealed.clone();
+        *damaged.last_mut().unwrap() ^= 1;
+        fs::write(objects.path(&name), &damaged).unwrap();
+        assert!(objects.check(&name, 0).is_err());
+        assert_eq!(fs::read(objects.path(&name)).unwrap(), damaged);
+        fs::write(objects.path(&name), &sealed).unwrap();
         assert_eq!(objects.check(&name, 0).unwrap(), plain.len());
         let renewed = fs::read(objects.path(&name)).unwrap();
         assert!(is_current(&renewed));
