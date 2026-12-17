@@ -207,9 +207,9 @@ starts with; change it here when a better reason turns up.
   itself: one the admin deletes on the server does not change the color.
 - A click opens a window with the state, a chart of the new data of the last backups, the jobs and
   the history **(owner, 2026-12-17)**. The agent writes `journal.json` beside `status.json` for it,
-  readable by every user of the computer like the state: the names the admin gave the jobs and, for
-  the last 60 backups, kind, result, times, counts and sizes. Never a path, the name of a file or an
-  error text. It outlives the agent, so the window also shows the history while the agent is stopped.
+  readable by every user of the computer like the state, names included **(owner, 2026-12-17)**: the
+  names the admin gave the jobs and, for the last 60 backups, kind, result, times, counts and sizes.
+  Never a path, the name of a file or an error text. It outlives the agent, so the window also shows the history while the agent is stopped.
 - The window is the web view of the system (WebView2, WKWebView) through `wry`, as in Hangar Drive. It
   loads only the pages built into `hangar-backup-tray` from a scheme of its own, under a policy that
   allows no other source; navigation elsewhere, new windows, downloads, developer tools, its context
