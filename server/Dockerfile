@@ -5,6 +5,11 @@
 # The Rust tag names the toolchain of rust-toolchain.toml; raise both together. The digests pin
 # the base images (Dependabot proposes new ones).
 
+# The agents of the other systems (ADR 0004). Empty here; the release passes the programs it built
+# for Windows and macOS as the build context of this name:
+#   docker build -f server/Dockerfile --build-context release-agents=<folder> .
+FROM scratch AS release-agents
+
 FROM --platform=$BUILDPLATFORM node:24-alpine AS web
 WORKDIR /web
 RUN npm install --global pnpm@12.18.0
@@ -50,6 +55,7 @@ LABEL org.opencontainers.image.title="Hangar Backup server" \
 COPY --from=build /hangar-backup-server /usr/local/bin/hangar-backup-server
 # Owned by root: the server only reads them.
 COPY --from=build /agents /agents
+COPY --from=release-agents --chmod=0755 / /agents/
 COPY LICENSE THIRD_PARTY_LICENSES.md /licenses/
 # Backups and key apart (ADR 0001): a stolen backup disk is useless without the key volume.
 COPY --from=build --chown=65532:65532 /empty /data

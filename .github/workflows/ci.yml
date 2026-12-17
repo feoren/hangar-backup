@@ -11,6 +11,8 @@ on:
   schedule:
     - cron: "41 5 * * 1"
   workflow_dispatch:
+  # The release runs it before it builds anything (release.yml).
+  workflow_call:
 
 permissions:
   contents: read
