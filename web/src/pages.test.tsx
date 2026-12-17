@@ -1,7 +1,7 @@
 import { act } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { AddDevice } from "./AddDevice";
+import { AddDevice, browserSystem, installLine, SETUP_FILE } from "./AddDevice";
 import { EditJob, NewJob } from "./JobForm";
 import { Overview } from "./Overview";
 import { RestorePage } from "./RestorePage";
@@ -20,7 +20,7 @@ import {
   shown,
   type,
 } from "./testing";
-import { text } from "./text";
+import { language, text } from "./text";
 
 const JOB = {
   id: 3,
@@ -134,6 +134,136 @@ it("warns when an invite names only this computer", async () => {
   await show(dialog);
   expect(shown()).toContain(invite);
   expect(shown()).not.toContain(text("invite.local"));
+});
+
+describe("adds a computer in one step", () => {
+  const address = "https://192.168.1.5:8480";
+  const enrollment = `${address}/invite#ab12.cd-34`;
+  let downloads: object | undefined;
+  beforeEach(() => {
+    downloads = { targets: ["windows-x86_64", "linux-x86_64", "linux-aarch64"], pin: null };
+    serve(({ path }) => {
+      if (path === "/enrollments")
+        return Response.json({ invite: enrollment, expires_at: 1_700_000_000 });
+      if (path === "/downloads") return downloads && Response.json(downloads);
+      if (path === "/installers/windows-x86_64") return new Response("MZ");
+      return undefined;
+    });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+  const dialog = <AddDevice known={[]} close={() => undefined} reload={() => Promise.resolve()} />;
+  const systems = () =>
+    [...document.querySelectorAll(".systems button")].map((button) => button.textContent);
+  const line = (check: string) =>
+    `cd "$(mktemp -d)" && curl -fsSL${check} -o hangar-backup-agent "${address}/downloads/hangar-backup-agent-linux-` +
+    `$(uname -m | sed s/arm64/aarch64/)" && chmod +x hangar-backup-agent && echo "${enrollment}" | ` +
+    `sudo ./hangar-backup-agent install -`;
+
+  it("offers only the systems the server has the agent of", async () => {
+    await show(dialog);
+    expect(systems()).toEqual([text("system.windows"), text("system.linux")]);
+    await click(text("system.windows"));
+    expect(shown()).toContain(text("install.download"));
+    // One processor only: no second button.
+    expect(shown()).not.toContain(text("install.arm"));
+  });
+
+  it("gives Linux one line, with the pin when the server has a certificate of its own", async () => {
+    await show(dialog);
+    await click(text("system.linux"));
+    expect(document.querySelector(".setup .command")?.textContent).toBe(line(""));
+    expect(shown()).not.toContain(text("install.only.x86_64"));
+    clear();
+    downloads = { targets: ["linux-x86_64"], pin: "sha256//AbC+/9=" };
+    await show(dialog);
+    expect(document.querySelector(".setup .command")?.textContent).toBe(
+      line(' -k --pinnedpubkey "sha256//AbC+/9="'),
+    );
+    expect(shown()).toContain(text("install.only.x86_64"));
+  });
+
+  it("shows no line for a pin a shell could read as more than text", () => {
+    expect(installLine("linux", enrollment, 'sha256//x"; rm -rf ~; "')).toBeNull();
+    expect(installLine("macos", `${enrollment}$(id)`, null)).toBeNull();
+    expect(installLine("macos", enrollment, null)).toContain("hangar-backup-agent-macos-");
+  });
+
+  it("chooses the browser's system only when it is plain", () => {
+    expect(browserSystem("Mozilla/5.0 (Windows NT 10.0; Win64; x64)", 0)).toBe("windows");
+    expect(browserSystem("Mozilla/5.0 (X11; Linux x86_64)", 0)).toBe("linux");
+    expect(browserSystem("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", 0)).toBe("macos");
+    expect(browserSystem("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)", 5)).toBeNull();
+    expect(browserSystem("Mozilla/5.0 (Linux; Android 14)", 5)).toBeNull();
+  });
+
+  it("asks for the Windows setup with the invite and saves it", async () => {
+    // Saving goes nowhere here: following the link would leave the page of the tests.
+    const saved = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:setup");
+    const freed = vi.spyOn(URL, "revokeObjectURL").mockReturnValue();
+    const names: string[] = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      names.push(this.download);
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout"], shouldAdvanceTime: true });
+    await show(dialog);
+    await click(text("system.windows"));
+    await click(text("install.download"));
+    expect(sent.filter(({ path }) => path.startsWith("/installers"))).toEqual([
+      { path: "/installers/windows-x86_64", header: "1", body: { invite: enrollment } },
+    ]);
+    expect(saved).toHaveBeenCalledOnce();
+    expect(names).toEqual([SETUP_FILE]);
+    expect(shown()).toContain(text("install.saved", { file: SETUP_FILE }));
+    vi.advanceTimersByTime(1000);
+    expect(freed).toHaveBeenCalledWith("blob:setup");
+  });
+
+  it("says what went wrong with the download", async () => {
+    serve(({ path }) => {
+      if (path === "/enrollments")
+        return Response.json({ invite: enrollment, expires_at: 1_700_000_000 });
+      if (path === "/downloads") return Response.json({ targets: ["windows-x86_64"], pin: null });
+      return path.startsWith("/installers") ? problem(422, "invite") : undefined;
+    });
+    await show(dialog);
+    await click(text("install.download"));
+    expect(document.querySelector('[role="alert"]')?.textContent).toBe(text("error.invite"));
+  });
+
+  it("names the only system and says how the others get the agent", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue(
+      "Mozilla/5.0 (Windows NT 10.0; Win64; x64)",
+    );
+    downloads = { targets: ["linux-x86_64"], pin: null };
+    await show(dialog);
+    expect(systems()).toEqual([text("system.linux")]);
+    expect(document.querySelector(".setup .command")?.textContent).toBe(line(""));
+    const others = new Intl.ListFormat(language, { type: "conjunction" }).format([
+      text("system.windows"),
+      text("system.macos"),
+    ]);
+    expect(shown()).toContain(text("install.missing", { systems: others }));
+    expect(document.querySelector(".manual .command")?.textContent).toBe(
+      `hangar-backup-agent install "${enrollment}"`,
+    );
+  });
+
+  it("keeps the command alone when the server has no agents", async () => {
+    downloads = { targets: [], pin: null };
+    await show(dialog);
+    expect(systems()).toEqual([]);
+    expect(shown()).not.toContain(text("install.download"));
+    expect(shown()).toContain(`hangar-backup-agent install "${enrollment}"`);
+    clear();
+    downloads = undefined;
+    await show(dialog);
+    expect(shown()).toContain(`hangar-backup-agent install "${enrollment}"`);
+  });
 });
 
 it("makes a job of folders chosen on the device", async () => {

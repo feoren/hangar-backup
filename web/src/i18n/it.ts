@@ -71,6 +71,25 @@ export const it: Messages = {
     "Questo invito funziona solo sul computer su cui gira il server. Per un altro computer, apri questa pagina con l'indirizzo di rete del server al posto di localhost e aggiungi lì il computer.",
   "invite.expires": "L'invito vale una sola volta, fino a {when}.",
   "invite.waiting": "In attesa del computer …",
+  "system.windows": "Windows",
+  "system.linux": "Linux",
+  "system.macos": "macOS",
+  "install.download": "Scarica il programma di installazione",
+  "install.arm": "Per Windows su ARM",
+  "install.downloading": "Download in corso …",
+  "install.saved": "Salvato come {file}.",
+  "install.open":
+    "Apri il file con un doppio clic sul computer di cui vuoi fare il backup. Windows chiede i diritti di amministratore: concedili.",
+  "install.smartscreen":
+    "Se Windows avvisa «Windows ha protetto il PC», scegli «Ulteriori informazioni» e poi «Esegui comunque».",
+  "install.line":
+    "Esegui questa riga in un terminale sul computer di cui vuoi fare il backup. Chiede la tua password.",
+  "install.only.x86_64": "Solo per computer con processore Intel o AMD.",
+  "install.only.aarch64": "Solo per computer con processore ARM, come un Mac con chip Apple.",
+  "install.manual": "A mano",
+  "install.missing": "Per {systems} scarichi l'agente a mano.",
+  "install.browser":
+    "Se Edge o Chrome dicono che il file non viene scaricato spesso, scegli «Mantieni».",
 
   job: "Attività",
   jobs: "Attività di backup",
@@ -223,6 +242,8 @@ export const it: Messages = {
   "error.not_listed": "Il computer non può aprire questa cartella.",
   "error.silent": "Il computer non risponde.",
   "error.damaged": "Questa parte del backup è danneggiata.",
+  "error.invite":
+    "Questo invito non è più valido. Chiudi questa finestra e aggiungi di nuovo il computer.",
   "error.unreachable": "Il server non risponde.",
   "error.other": "Non ha funzionato. Riprova.",
 

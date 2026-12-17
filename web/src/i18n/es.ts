@@ -71,6 +71,25 @@ export const es: Messages = {
     "Esta invitación solo funciona en el equipo en el que se ejecuta el servidor. Para otro equipo, abre esta página con la dirección de red del servidor en lugar de localhost y añade allí el equipo.",
   "invite.expires": "La invitación sirve una sola vez, hasta {when}.",
   "invite.waiting": "Esperando al equipo …",
+  "system.windows": "Windows",
+  "system.linux": "Linux",
+  "system.macos": "macOS",
+  "install.download": "Descargar el instalador",
+  "install.arm": "Para Windows en ARM",
+  "install.downloading": "Descargando …",
+  "install.saved": "Guardado como {file}.",
+  "install.open":
+    "Abre el archivo con doble clic en el equipo del que quieres hacer copia. Windows pide permisos de administrador: concédelos.",
+  "install.smartscreen":
+    "Si Windows avisa «Windows protegió su PC», elige «Más información» y después «Ejecutar de todas formas».",
+  "install.line":
+    "Ejecuta esta línea en una terminal del equipo del que quieres hacer copia. Te pedirá tu contraseña.",
+  "install.only.x86_64": "Solo para equipos con procesador Intel o AMD.",
+  "install.only.aarch64": "Solo para equipos con procesador ARM, como un Mac con chip de Apple.",
+  "install.manual": "A mano",
+  "install.missing": "Para {systems} descargas el agente a mano.",
+  "install.browser":
+    "Si Edge o Chrome dicen que el archivo no se descarga con frecuencia, elige «Conservar».",
 
   job: "Tarea",
   jobs: "Tareas de copia de seguridad",
@@ -225,6 +244,8 @@ export const es: Messages = {
   "error.not_listed": "El equipo no puede abrir esta carpeta.",
   "error.silent": "El equipo no responde.",
   "error.damaged": "Esta parte de la copia de seguridad está dañada.",
+  "error.invite":
+    "Esta invitación ya no es válida. Cierra esta ventana y añade el equipo de nuevo.",
   "error.unreachable": "El servidor no responde.",
   "error.other": "No ha funcionado. Inténtalo de nuevo.",
 

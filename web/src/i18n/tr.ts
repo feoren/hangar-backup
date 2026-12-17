@@ -70,6 +70,24 @@ export const tr: Messages = {
     "Bu davet yalnızca sunucunun çalıştığı bilgisayarda geçerlidir. Başka bir bilgisayar için bu sayfayı localhost yerine sunucunun ağ adresiyle aç ve bilgisayarı orada ekle.",
   "invite.expires": "Davet bir kez kullanılabilir, son tarih: {when}.",
   "invite.waiting": "Bilgisayar bekleniyor …",
+  "system.windows": "Windows",
+  "system.linux": "Linux",
+  "system.macos": "macOS",
+  "install.download": "Kurulum programını indir",
+  "install.arm": "ARM üzerinde Windows için",
+  "install.downloading": "İndiriliyor …",
+  "install.saved": "{file} olarak kaydedildi.",
+  "install.open":
+    "Dosyayı yedeklemek istediğin bilgisayarda çift tıklayarak aç. Windows yönetici izni ister: izin ver.",
+  "install.smartscreen":
+    "Windows “Windows bilgisayarınızı korudu” uyarısı verirse “Ek bilgi”, ardından “Yine de çalıştır” seç.",
+  "install.line":
+    "Bu satırı yedeklemek istediğin bilgisayarda bir terminalde çalıştır. Parolanı sorar.",
+  "install.only.x86_64": "Yalnızca Intel veya AMD işlemcili bilgisayarlar için.",
+  "install.only.aarch64": "Yalnızca ARM işlemcili bilgisayarlar için, örneğin Apple çipli bir Mac.",
+  "install.manual": "Elle",
+  "install.missing": "{systems} için aracıyı elle indirirsin.",
+  "install.browser": "Edge veya Chrome dosyanın sık indirilmediğini söylerse “Sakla” seç.",
 
   job: "Görev",
   jobs: "Backup görevleri",
@@ -220,6 +238,7 @@ export const tr: Messages = {
   "error.not_listed": "Bilgisayar bu klasörü açamıyor.",
   "error.silent": "Bilgisayar yanıt vermiyor.",
   "error.damaged": "Backup'ın bu kısmı hasarlı.",
+  "error.invite": "Bu davet artık geçerli değil. Bu pencereyi kapat ve bilgisayarı yeniden ekle.",
   "error.unreachable": "Sunucu yanıt vermiyor.",
   "error.other": "Olmadı. Lütfen tekrar dene.",
 

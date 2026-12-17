@@ -71,6 +71,25 @@ export const en = {
     "This invite works only on the computer the server runs on. For another computer, open this page with the server's network address instead of localhost and add the computer there.",
   "invite.expires": "The invite works once, until {when}.",
   "invite.waiting": "Waiting for the computer …",
+  "system.windows": "Windows",
+  "system.linux": "Linux",
+  "system.macos": "macOS",
+  "install.download": "Download the installer",
+  "install.arm": "For Windows on ARM",
+  "install.downloading": "Downloading …",
+  "install.saved": "Saved as {file}.",
+  "install.open":
+    "Open the file on the computer you want to back up with a double click. Windows asks for administrator rights: allow them.",
+  "install.smartscreen":
+    "If Windows warns “Windows protected your PC”, choose “More info” and then “Run anyway”.",
+  "install.line":
+    "Run this line in a terminal on the computer you want to back up. It asks for your password.",
+  "install.only.x86_64": "Only for computers with an Intel or AMD processor.",
+  "install.only.aarch64":
+    "Only for computers with an ARM processor, such as a Mac with Apple silicon.",
+  "install.manual": "By hand",
+  "install.missing": "For {systems} you download the agent by hand.",
+  "install.browser": "If Edge or Chrome says the file is not commonly downloaded, choose “Keep”.",
 
   job: "Job",
   jobs: "Backup jobs",
@@ -222,6 +241,8 @@ export const en = {
   "error.not_listed": "The computer cannot open this folder.",
   "error.silent": "The computer does not answer.",
   "error.damaged": "This part of the backup is damaged.",
+  "error.invite":
+    "This invite is not valid any more. Close this window and add the computer again.",
   "error.unreachable": "The server does not answer.",
   "error.other": "That did not work. Please try again.",
 

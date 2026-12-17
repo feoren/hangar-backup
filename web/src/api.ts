@@ -25,6 +25,7 @@ export const ERROR_CODES = [
   "not_listed",
   "silent",
   "damaged",
+  "invite",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number] | "unreachable" | "other";
 
@@ -42,7 +43,19 @@ export function onSignedOut(then: () => void) {
   signedOut = then;
 }
 
-async function ask<T>(path: string, init: RequestInit, check: Check<T>): Promise<Answer<T>> {
+/** Reads a good answer as JSON of the shape `check` expects. */
+const json =
+  <T>(check: Check<T>) =>
+  async (response: Response): Promise<T> => {
+    const body: unknown = response.status === 204 ? null : await response.json();
+    return check(body);
+  };
+
+async function ask<T>(
+  path: string,
+  init: RequestInit,
+  read: (response: Response) => Promise<T>,
+): Promise<Answer<T>> {
   let response: Response;
   try {
     response = await fetch(`/api/v1${path}`, init);
@@ -50,10 +63,7 @@ async function ask<T>(path: string, init: RequestInit, check: Check<T>): Promise
     return { ok: false, error: "unreachable" };
   }
   try {
-    if (response.ok) {
-      const body: unknown = response.status === 204 ? null : await response.json();
-      return { ok: true, value: check(body) };
-    }
+    if (response.ok) return { ok: true, value: await read(response) };
     const error = parseErrorCode(await response.json());
     if (error === "signed_out") signedOut();
     return { ok: false, error };
@@ -65,26 +75,20 @@ async function ask<T>(path: string, init: RequestInit, check: Check<T>): Promise
 
 const nothing: Check<null> = () => null;
 
-const get = <T>(path: string, check: Check<T>) => ask(path, {}, check);
+const get = <T>(path: string, check: Check<T>) => ask(path, {}, json(check));
+
+type Verb = "POST" | "PUT" | "PATCH" | "DELETE";
+
+const changing = (method: Verb, body: object): RequestInit => ({
+  method,
+  // The server refuses requests without it: another website cannot send it.
+  headers: { "content-type": "application/json", "x-hangar-backup": "1" },
+  body: JSON.stringify(body),
+});
 
 /** A request that changes something. */
-function send<T>(
-  method: "POST" | "PUT" | "PATCH" | "DELETE",
-  path: string,
-  body: object,
-  check: Check<T>,
-) {
-  return ask(
-    path,
-    {
-      method,
-      // The server refuses requests without it: another website cannot send it.
-      headers: { "content-type": "application/json", "x-hangar-backup": "1" },
-      body: JSON.stringify(body),
-    },
-    check,
-  );
-}
+const send = <T>(method: Verb, path: string, body: object, check: Check<T>) =>
+  ask(path, changing(method, body), json(check));
 
 const query = (values: Record<string, string | number | null>) => {
   const search = new URLSearchParams();
@@ -173,6 +177,43 @@ export const invite = () =>
     invite: field(value, "invite", text),
     expiresAt: field(value, "expires_at", number),
   }));
+
+// Adding a computer in one step (ADR 0004)
+
+/** A system and a processor the agent is built for, as the server writes it: `windows-x86_64`. */
+export interface Target {
+  platform: Platform;
+  arch: "x86_64" | "aarch64";
+}
+
+const ARCHES = ["x86_64", "aarch64"] as const;
+
+const target: Check<Target> = (value) => {
+  const [platform, arch, ...rest] = text(value).split("-");
+  if (rest.length > 0) throw new WrongAnswer("not a system");
+  return { platform: oneOf(PLATFORMS)(platform), arch: oneOf(ARCHES)(arch) };
+};
+
+export const targetName = ({ platform, arch }: Target) => `${platform}-${arch}`;
+
+export interface Downloads {
+  /** The systems whose agent the server can hand out. */
+  targets: Target[];
+  /** For `curl --pinnedpubkey`; none behind a proxy with a certificate of its own. */
+  pin: string | null;
+}
+
+export const fetchDownloads = () =>
+  get("/downloads", (value): Downloads => ({
+    targets: field(value, "targets", list(target)),
+    pin: field(value, "pin", optional(text)),
+  }));
+
+/** The Windows agent that installs itself with the invite on a double click. */
+export const installer = (system: Target, invite: string) =>
+  ask(`/installers/${targetName(system)}`, changing("POST", { invite }), (response) =>
+    response.blob(),
+  );
 
 export interface BrowseEntry {
   path: string;

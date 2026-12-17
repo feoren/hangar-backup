@@ -71,6 +71,26 @@ export const ja: Messages = {
     "この招待は、サーバーが動作しているコンピューターでのみ使えます。別のコンピューターを追加するには、localhost ではなくサーバーのネットワークアドレスでこのページを開き、そこで追加してください。",
   "invite.expires": "この招待は 1 回だけ使えます。有効期限: {when}",
   "invite.waiting": "コンピューターを待っています …",
+  "system.windows": "Windows",
+  "system.linux": "Linux",
+  "system.macos": "macOS",
+  "install.download": "インストーラーをダウンロード",
+  "install.arm": "ARM 版 Windows 用",
+  "install.downloading": "ダウンロード中 …",
+  "install.saved": "{file} として保存しました。",
+  "install.open":
+    "バックアップしたいコンピューターでファイルをダブルクリックして開いてください。Windows が管理者権限を求めたら許可してください。",
+  "install.smartscreen":
+    "Windows が「Windows によって PC が保護されました」と表示したら、「詳細情報」を選び、次に「実行」を選んでください。",
+  "install.line":
+    "バックアップしたいコンピューターのターミナルでこの行を実行してください。あなたのパスワードを求められます。",
+  "install.only.x86_64": "Intel または AMD のプロセッサーを搭載したコンピューター専用です。",
+  "install.only.aarch64":
+    "ARM プロセッサーを搭載したコンピューター (Apple シリコン搭載の Mac など) 専用です。",
+  "install.manual": "手動で",
+  "install.missing": "{systems} ではエージェントを手動でダウンロードしてください。",
+  "install.browser":
+    "Edge や Chrome が「このファイルは一般的にダウンロードされていません」と表示したら、「保存」を選んでください。",
 
   job: "ジョブ",
   jobs: "バックアップジョブ",
@@ -223,6 +243,8 @@ export const ja: Messages = {
   "error.not_listed": "コンピューターがこのフォルダーを開けません。",
   "error.silent": "コンピューターが応答しません。",
   "error.damaged": "バックアップのこの部分が破損しています。",
+  "error.invite":
+    "この招待はもう有効ではありません。このウィンドウを閉じて、もう一度コンピューターを追加してください。",
   "error.unreachable": "サーバーが応答しません。",
   "error.other": "うまくいきませんでした。もう一度お試しください。",
 

@@ -677,6 +677,58 @@ section.empty {
   user-select: all;
 }
 
+/* Adding a computer: one download or one line per system. */
+.setup {
+  display: grid;
+  gap: 14px;
+}
+
+.systems button {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0 8px;
+}
+
+.download {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+/* Long names in some languages wrap instead of leaving a small dialog. */
+.download button {
+  min-height: 44px;
+  padding-block: 8px;
+  white-space: normal;
+  text-align: center;
+}
+
+.steps {
+  display: grid;
+  gap: 8px;
+  padding-inline-start: 22px;
+}
+
+.manual summary {
+  width: fit-content;
+  min-height: 44px;
+  padding: 10px 0;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.by-hand {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+}
+
+.by-hand .command {
+  width: 100%;
+}
+
 .facts {
   display: flex;
   flex-wrap: wrap;

@@ -72,6 +72,26 @@ export const fr: Messages = {
     "Cette invitation ne fonctionne que sur l'ordinateur où tourne le serveur. Pour un autre ordinateur, ouvre cette page avec l'adresse réseau du serveur au lieu de localhost et ajoute l'ordinateur à partir de là.",
   "invite.expires": "L'invitation ne fonctionne qu'une fois, jusqu'au {when}.",
   "invite.waiting": "En attente de l'ordinateur …",
+  "system.windows": "Windows",
+  "system.linux": "Linux",
+  "system.macos": "macOS",
+  "install.download": "Télécharger le programme d'installation",
+  "install.arm": "Pour Windows sur ARM",
+  "install.downloading": "Téléchargement …",
+  "install.saved": "Enregistré sous {file}.",
+  "install.open":
+    "Ouvre le fichier d'un double clic sur l'ordinateur que tu veux sauvegarder. Windows demande les droits d'administrateur : accepte.",
+  "install.smartscreen":
+    "Si Windows affiche « Windows a protégé votre ordinateur », choisis « Informations complémentaires » puis « Exécuter quand même ».",
+  "install.line":
+    "Exécute cette ligne dans un terminal sur l'ordinateur que tu veux sauvegarder. Elle demande ton mot de passe.",
+  "install.only.x86_64": "Uniquement pour les ordinateurs avec un processeur Intel ou AMD.",
+  "install.only.aarch64":
+    "Uniquement pour les ordinateurs avec un processeur ARM, comme un Mac avec puce Apple.",
+  "install.manual": "À la main",
+  "install.missing": "Pour {systems}, tu télécharges l'agent à la main.",
+  "install.browser":
+    "Si Edge ou Chrome indique que le fichier est rarement téléchargé, choisis « Conserver ».",
 
   job: "Tâche",
   jobs: "Tâches de sauvegarde",
@@ -226,6 +246,8 @@ export const fr: Messages = {
   "error.not_listed": "L'ordinateur ne peut pas ouvrir ce dossier.",
   "error.silent": "L'ordinateur ne répond pas.",
   "error.damaged": "Cette partie de la sauvegarde est endommagée.",
+  "error.invite":
+    "Cette invitation n'est plus valable. Ferme cette fenêtre et ajoute l'ordinateur à nouveau.",
   "error.unreachable": "Le serveur ne répond pas.",
   "error.other": "Cela n'a pas fonctionné. Réessaie.",
 

@@ -71,6 +71,26 @@ export const pt: Messages = {
     "Este convite só funciona no computador onde o servidor está a correr. Para outro computador, abre esta página com o endereço de rede do servidor em vez de localhost e adiciona lá o computador.",
   "invite.expires": "O convite só funciona uma vez, até {when}.",
   "invite.waiting": "A aguardar o computador …",
+  "system.windows": "Windows",
+  "system.linux": "Linux",
+  "system.macos": "macOS",
+  "install.download": "Transferir o instalador",
+  "install.arm": "Para Windows em ARM",
+  "install.downloading": "A transferir …",
+  "install.saved": "Guardado como {file}.",
+  "install.open":
+    "Abre o ficheiro com um duplo clique no computador de que queres fazer cópia. O Windows pede direitos de administrador: permite.",
+  "install.smartscreen":
+    "Se o Windows avisar «O Windows protegeu o computador», escolhe «Mais informações» e depois «Executar mesmo assim».",
+  "install.line":
+    "Executa esta linha num terminal no computador de que queres fazer cópia. Pede a tua palavra-passe.",
+  "install.only.x86_64": "Só para computadores com processador Intel ou AMD.",
+  "install.only.aarch64":
+    "Só para computadores com processador ARM, como um Mac com chip da Apple.",
+  "install.manual": "À mão",
+  "install.missing": "Para {systems} transferes o agente à mão.",
+  "install.browser":
+    "Se o Edge ou o Chrome disser que o ficheiro raramente é transferido, escolhe «Manter».",
 
   job: "Tarefa",
   jobs: "Tarefas de cópia de segurança",
@@ -225,6 +245,8 @@ export const pt: Messages = {
   "error.not_listed": "O computador não consegue abrir esta pasta.",
   "error.silent": "O computador não responde.",
   "error.damaged": "Esta parte da cópia de segurança está danificada.",
+  "error.invite":
+    "Este convite já não é válido. Fecha esta janela e adiciona o computador de novo.",
   "error.unreachable": "O servidor não responde.",
   "error.other": "Não funcionou. Tenta novamente.",
 

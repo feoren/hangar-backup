@@ -71,6 +71,25 @@ export const pl: Messages = {
     "To zaproszenie działa tylko na komputerze, na którym działa serwer. Dla innego komputera otwórz tę stronę pod adresem sieciowym serwera zamiast localhost i dodaj komputer tam.",
   "invite.expires": "Zaproszenie działa jednorazowo, do {when}.",
   "invite.waiting": "Czekanie na komputer …",
+  "system.windows": "Windows",
+  "system.linux": "Linux",
+  "system.macos": "macOS",
+  "install.download": "Pobierz instalator",
+  "install.arm": "Dla Windows na ARM",
+  "install.downloading": "Pobieranie …",
+  "install.saved": "Zapisano jako {file}.",
+  "install.open":
+    "Otwórz plik dwukrotnym kliknięciem na komputerze, którego kopię chcesz robić. Windows poprosi o uprawnienia administratora: zezwól.",
+  "install.smartscreen":
+    "Jeśli Windows ostrzeże „System Windows ochronił ten komputer”, wybierz „Więcej informacji”, a potem „Uruchom mimo to”.",
+  "install.line":
+    "Uruchom ten wiersz w terminalu na komputerze, którego kopię chcesz robić. Poprosi o twoje hasło.",
+  "install.only.x86_64": "Tylko dla komputerów z procesorem Intel lub AMD.",
+  "install.only.aarch64": "Tylko dla komputerów z procesorem ARM, na przykład Maca z czipem Apple.",
+  "install.manual": "Ręcznie",
+  "install.missing": "Dla {systems} pobierasz agenta ręcznie.",
+  "install.browser":
+    "Jeśli Edge lub Chrome zgłosi, że plik jest rzadko pobierany, wybierz „Zachowaj”.",
 
   job: "Zadanie",
   jobs: "Zadania backupu",
@@ -221,6 +240,7 @@ export const pl: Messages = {
   "error.not_listed": "Komputer nie może otworzyć tego folderu.",
   "error.silent": "Komputer nie odpowiada.",
   "error.damaged": "Ta część backupu jest uszkodzona.",
+  "error.invite": "To zaproszenie jest już nieważne. Zamknij to okno i dodaj komputer ponownie.",
   "error.unreachable": "Serwer nie odpowiada.",
   "error.other": "Nie udało się. Spróbuj ponownie.",
 

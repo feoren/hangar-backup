@@ -71,6 +71,26 @@ export const de: Messages = {
     "Diese Einladung funktioniert nur auf dem Computer, auf dem der Server läuft. Öffne diese Seite für einen anderen Computer mit der Netzwerkadresse des Servers statt mit localhost und füge ihn dort hinzu.",
   "invite.expires": "Die Einladung gilt einmal, bis {when}.",
   "invite.waiting": "Warten auf den Computer …",
+  "system.windows": "Windows",
+  "system.linux": "Linux",
+  "system.macos": "macOS",
+  "install.download": "Installationsprogramm herunterladen",
+  "install.arm": "Für Windows auf ARM",
+  "install.downloading": "Wird heruntergeladen …",
+  "install.saved": "Gespeichert als {file}.",
+  "install.open":
+    "Öffne die Datei mit einem Doppelklick auf dem Computer, den du sichern willst. Windows fragt nach Administratorrechten: Erlaube sie.",
+  "install.smartscreen":
+    "Warnt Windows mit „Der Computer wurde durch Windows geschützt“, wähle „Weitere Informationen“ und dann „Trotzdem ausführen“.",
+  "install.line":
+    "Führe diese Zeile in einem Terminal auf dem Computer aus, den du sichern willst. Sie fragt nach deinem Passwort.",
+  "install.only.x86_64": "Nur für Computer mit einem Prozessor von Intel oder AMD.",
+  "install.only.aarch64":
+    "Nur für Computer mit einem ARM-Prozessor, etwa einem Mac mit Apple-Chip.",
+  "install.manual": "Von Hand",
+  "install.missing": "Für {systems} lädst du den Agenten von Hand.",
+  "install.browser":
+    "Meldet Edge oder Chrome, die Datei werde selten heruntergeladen, wähle „Beibehalten“.",
 
   job: "Auftrag",
   jobs: "Backup-Aufträge",
@@ -222,6 +242,8 @@ export const de: Messages = {
   "error.not_listed": "Der Computer kann diesen Ordner nicht öffnen.",
   "error.silent": "Der Computer antwortet nicht.",
   "error.damaged": "Dieser Teil des Backups ist beschädigt.",
+  "error.invite":
+    "Diese Einladung gilt nicht mehr. Schließe dieses Fenster und füge den Computer noch einmal hinzu.",
   "error.unreachable": "Der Server antwortet nicht.",
   "error.other": "Das hat nicht geklappt. Bitte versuche es noch einmal.",
 
