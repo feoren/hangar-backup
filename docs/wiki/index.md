@@ -9,6 +9,7 @@ Catalog of all wiki pages. Updated on every ingest.
 - [[0001-foundation]]: scope, who can read the backups, chunk store, file lists and manifests, the three kinds, schedule, retention, agent, TLS, admin, formats, non-goals (sources: 1, updated: 2026-12-17)
 - [[0002-roadmap]]: order of work up to 0.1.0 in ten slices (sources: 0, updated: 2026-12-15)
 - [[0003-version-scheme]]: X.Y.Z-Build, changelog as source of "What's new" (sources: 0, updated: 2026-12-17)
+- [[0004-setup-download]]: a download per system, the invite inside the Windows program, one line for Linux (sources: 1, updated: 2026-12-17)
 
 ## Sources
 - [[llm-wiki-pattern]]: Karpathy's LLM Wiki idea file, the pattern this wiki follows (sources: 0, updated: 2026-11-26)

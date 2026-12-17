@@ -9,6 +9,8 @@ One English term per German domain term. Code, comments and documentation use th
 | Agent | agent | the program on a device; not an AI agent |
 | Gerät | device | a computer with a connected agent |
 | Einladung | invite | connects a device, works once |
+| Installationsprogramm | installer | the Windows agent with an invite appended; a double click installs and connects |
+| Anhang der Einladung | tag | the invite behind the last byte of the installer, never copied on installing |
 | Fingerabdruck | fingerprint | SHA-256 of the server's certificate, part of the invite |
 | Einrichtungscode | setup code | from the server's log, sets the first password |
 | Auftrag | job | what is backed up, when and how long it is kept |

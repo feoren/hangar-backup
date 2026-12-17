@@ -81,3 +81,8 @@ after the security review of AES, when old chunks are sealed anew and that there
 ## [2026-12-17] update | Status window of the icon
 The owner wants the history with a chart behind a click on the icon. [[0001-foundation]], Icon beside
 the clock: the journal beside the status, what it holds, and the web view and its limits.
+
+## [2026-12-17] update | Adding a computer in one step
+The owner wants a download per system. New [[0004-setup-download]]: the server hands out the agents,
+the Windows installer carries the invite as a tag, Linux and macOS get one line with `curl`. Source
+`raw/2026-12-17-curl-pinnedpubkey.md`; [[0002-roadmap]], step 8.

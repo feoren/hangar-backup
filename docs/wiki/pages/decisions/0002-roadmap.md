@@ -52,7 +52,8 @@ Thin slices, in this order:
    know. An empty or incomplete snapshot must not push good ones out, and a run that ignores its
    cancel must not block the sweep for good. **Done 2026-12-15**; the rules are in
    [[0001-foundation]].
-8. **Services:** Windows service, systemd, launchd; installation in one step on each platform. With
+8. **Services:** Windows service, systemd, launchd; installation in one step on each platform
+   ([[0004-setup-download]]: an installer for Windows, one line for Linux and macOS). With
    system rights: walk folders by handle (`openat`) when backing up, and on Windows when restoring
    too ([[0001-foundation]]), warn when a target folder on Windows was there already and others may
    change it, protect the access file with an access list on
