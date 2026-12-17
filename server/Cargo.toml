@@ -25,6 +25,13 @@ tower = { version = "0.5", default-features = false, features = ["util"] }
 # Makes the server's own certificate. MIT/Apache-2.0, rustls. Alternative: calling openssl, which
 # the image does not have.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+# The public key inside the server's own certificate, for the pin `curl --pinnedpubkey` compares
+# (ADR 0004). ISC, rustls; already in the tree as the certificate parser of rustls. Alternative:
+# x509-parser, one crate family more.
+rustls-webpki = { version = "0.103", default-features = false, features = ["alloc"] }
+# That pin in base64. MIT/Apache-2.0, marshallpierce; already in the tree through rcgen.
+# Alternative: an encoder of our own.
+base64 = "0.23"
 # Argon2id for the admin's password. MIT/Apache-2.0, RustCrypto.
 argon2 = "0.6"
 serde.workspace = true

@@ -39,14 +39,13 @@ impl Server {
             config: root.join("server/config"),
             tls: true,
             public_url: None,
+            agents: None,
         };
         let store = Store::open(&config.data, &config.config).await.unwrap();
         let identity = Identity::load_or_make(&config.config).unwrap();
         let listener = TcpListener::bind(config.address).await.unwrap();
         let address = listener.local_addr().unwrap();
-        let mut app = App::new(store, &config, Some(identity.fingerprint()))
-            .await
-            .unwrap();
+        let mut app = App::new(store, &config, Some(&identity)).await.unwrap();
         // Shorter than the agent in a test waits for an answer.
         app.poll_hold = Duration::from_secs(2);
         let app = Arc::new(app);

@@ -19,6 +19,7 @@ async fn app(folders: &Folders) -> Arc<App> {
         config: folders.config(),
         tls: false,
         public_url: None,
+        agents: None,
     };
     let store = folders.open().await.unwrap();
     Arc::new(App::new(store, &config, None).await.unwrap())

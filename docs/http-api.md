@@ -58,6 +58,16 @@ way there, for as long as the command is open; afterwards the answer is 409 `ove
 the device answers, the admin withdraws it or the device is silent for a day. An agent that was
 stopped gets it again and goes on.
 
+## Programs, `/downloads`
+
+No sign-in: the programs hold no secret, and the line that installs the Linux agent fetches it
+without a session (ADR 0004). `HANGAR_BACKUP_AGENTS` names the folder they lie in; the image has
+`/agents` with the Linux agent of its own architecture.
+
+| Route | Body, answer |
+| --- | --- |
+| ✓ `GET /downloads/{file}` | the program, `application/octet-stream` as an attachment, asked for again each time (`no-cache`); only the names `hangar-backup-agent-<os>-<arch>` and `hangar-backup-tray-<os>-<arch>` (`.exe` on Windows, no tray on Linux) of a file that lies in the folder itself, never a link, a folder or a path; 404 otherwise; 503 `busy` with `Retry-After` while 16 programs, installers included, are being sent |
+
 ## Web interface, `/api/v1`
 
 Session cookie; every request that changes something also needs the header `x-hangar-backup: 1`,
@@ -76,6 +86,8 @@ after its last use and 30 days after signing in.
 | ✓ `POST /retention/resume` | none; the admin has checked what each job keeps |
 | ✓ `GET /devices`, `PATCH /devices/{id}`, `DELETE /devices/{id}` | `Device`; `DeviceName`; with its backups, 409 `restoring` while another device restores one |
 | ✓ `POST /enrollments` | `Enrollment`, valid for one hour; 409 without an https:// address |
+| ✓ `GET /downloads` | `Downloads`: the systems whose agent the server has, and the pin of its own certificate's public key for `curl --pinnedpubkey`; no pin with `HANGAR_BACKUP_TLS=off` |
+| ✓ `POST /installers/{target}` | `InstallerRequest`, the Windows agent with the invite appended (ADR 0004) as `hangar-backup-setup.exe`; only checks that it is an invite, 422 `invite` otherwise; 404 for another system or one whose agent is missing; 503 `busy` as for `/downloads`. The invite stays out of the URL and every log |
 | ✓ `POST /devices/{id}/browse` | `BrowseRequest`, `BrowseResponse`: at most 5000 entries, folders first, without `path` the drives or `/`; no `GET`, because the device does something; 409 `not_listed` when the device cannot list it, 504 `silent` when it does not answer within 20 seconds |
 | ✓ `GET /jobs`, `POST /devices/{id}/jobs` | `Job`, `JobSettings` |
 | ✓ `PUT /jobs/{id}`, `DELETE /jobs/{id}` | `JobSettings`, 409 `method` when that is another one; with its backups, 409 `restoring` while one is being restored |

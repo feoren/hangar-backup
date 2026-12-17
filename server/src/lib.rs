@@ -4,6 +4,7 @@
 //! `docs/wiki/pages/decisions/0002-roadmap.md`.
 
 pub mod admin;
+pub mod agents;
 pub mod app;
 mod attempts;
 mod clock;

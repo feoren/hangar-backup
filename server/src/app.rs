@@ -10,6 +10,7 @@ use hangar_backup_protocol::{Fingerprint, RunState, MAX_PATH_BYTES};
 use tokio::sync::{watch, Notify, Semaphore};
 
 use crate::admin::{Admin, AdminError};
+use crate::agents::Agents;
 use crate::attempts::Attempts;
 use crate::clock::now_ms;
 use crate::commands::Commands;
@@ -18,10 +19,13 @@ use crate::devices::Devices;
 use crate::jobs::{Jobs, JobsError};
 use crate::restores::Restores;
 use crate::store::{RunOf, Store, StoreError, Sweep};
+use crate::tls::Identity;
 
 /// Bodies of chunks and pages in memory, received or sent, at the same time, altogether and per device.
 const MAX_BODIES: usize = 32;
 const MAX_BODIES_PER_DEVICE: usize = 8;
+/// Programs sent at the same time, the installer included; more get 503 (ADR 0004).
+pub const MAX_PROGRAM_DOWNLOADS: usize = 16;
 /// What a run that broke off has sent is kept this long for the next one to go on with.
 const BROKEN_LIFE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -37,6 +41,12 @@ pub struct App {
     pub public_url: Option<String>,
     /// Of the server's own certificate, when it has one.
     pub fingerprint: Option<Fingerprint>,
+    /// Of the public key of that certificate, for `curl --pinnedpubkey`.
+    pub pin: Option<String>,
+    /// The programs the server hands out.
+    pub agents: Agents,
+    /// One place per program being sent: the route is public, and each holds memory and a file.
+    pub program_downloads: Arc<Semaphore>,
     /// How long a poll is held open without anything to say.
     pub poll_hold: Duration,
     /// Turns true when the server stops; ends the polls.
@@ -166,7 +176,7 @@ impl App {
     pub async fn new(
         store: Store,
         config: &Config,
-        fingerprint: Option<Fingerprint>,
+        identity: Option<&Identity>,
     ) -> Result<Self, AdminError> {
         Ok(Self {
             admin: Admin::open(store.pool()).await?,
@@ -178,7 +188,10 @@ impl App {
             attempts: Attempts::default(),
             tls: config.tls,
             public_url: config.public_url.clone(),
-            fingerprint,
+            fingerprint: identity.map(Identity::fingerprint),
+            pin: identity.map(|own| own.pin().to_owned()),
+            agents: Agents::new(config.agents.clone()),
+            program_downloads: Arc::new(Semaphore::new(MAX_PROGRAM_DOWNLOADS)),
             poll_hold: Duration::from_secs(25),
             stopping: watch::Sender::new(false),
             changes: watch::Sender::new(()),

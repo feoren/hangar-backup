@@ -225,6 +225,9 @@ backs up what your user may read. Pipes, sockets and devices are left out, on Li
 
 Without other settings the server keeps its data in `data/` and its key in `config/` of the current
 folder; `HANGAR_BACKUP_DATA` and `HANGAR_BACKUP_CONFIG` name others.
+`HANGAR_BACKUP_AGENTS` names the folder with the agent programs the web interface offers for
+download when you add a computer; without it there are none. The image sets `/agents`, which holds
+the Linux agent of its own architecture.
 
 Layout, development mode and the check suite are in [CONTRIBUTING.md](CONTRIBUTING.md).
 

@@ -22,18 +22,25 @@ ENV CARGO_PROFILE_RELEASE_LTO=fat \
 COPY Cargo.toml Cargo.lock ./
 COPY crates/ crates/
 COPY server/ server/
-# Cargo reads every workspace member; the agent and its icon are not built here.
+# The Linux agent of this architecture is built too and handed out by the server (ADR 0004).
 COPY agent/Cargo.toml agent/
+COPY agent/src/ agent/src/
+# Cargo reads every workspace member; the icon is not built here (Linux has none).
 COPY tray/Cargo.toml tray/
-RUN for member in agent tray; do mkdir -p $member/src && echo 'fn main() {}' > $member/src/main.rs; done
+RUN mkdir -p tray/src && echo 'fn main() {}' > tray/src/main.rs
 COPY --from=web /web/dist web/dist
 # The number of commits, shown behind the version: --build-arg HANGAR_BACKUP_BUILD=$(git rev-list --count HEAD)
 ARG HANGAR_BACKUP_BUILD=
+# The names of ADR 0004: x86_64 or aarch64, as `uname -m` says on Linux.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
-    cargo build --release --locked --package hangar-backup-server \
+    arch="$(uname -m)" \
+ && case "$arch" in x86_64|aarch64) ;; *) echo "no agent for $arch" >&2; exit 1 ;; esac \
+ && cargo build --release --locked --package hangar-backup-server --package hangar-backup-agent \
  && cp target/release/hangar-backup-server /hangar-backup-server \
- && mkdir /empty
+ && mkdir /empty /agents \
+ && cp target/release/hangar-backup-agent "/agents/hangar-backup-agent-linux-$arch" \
+ && chmod 0755 /agents "/agents/hangar-backup-agent-linux-$arch"
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 LABEL org.opencontainers.image.title="Hangar Backup server" \
@@ -41,6 +48,8 @@ LABEL org.opencontainers.image.title="Hangar Backup server" \
       org.opencontainers.image.source="https://github.com/feoren/hangar-backup" \
       org.opencontainers.image.licenses="MIT"
 COPY --from=build /hangar-backup-server /usr/local/bin/hangar-backup-server
+# Owned by root: the server only reads them.
+COPY --from=build /agents /agents
 COPY LICENSE THIRD_PARTY_LICENSES.md /licenses/
 # Backups and key apart (ADR 0001): a stolen backup disk is useless without the key volume.
 COPY --from=build --chown=65532:65532 /empty /data
@@ -49,7 +58,8 @@ COPY --from=build --chown=65532:65532 /empty /config
 ENV HANGAR_BACKUP_BIND=0.0.0.0 \
     HANGAR_BACKUP_PORT=8080 \
     HANGAR_BACKUP_DATA=/data \
-    HANGAR_BACKUP_CONFIG=/config
+    HANGAR_BACKUP_CONFIG=/config \
+    HANGAR_BACKUP_AGENTS=/agents
 VOLUME ["/data", "/config"]
 EXPOSE 8080
 USER nonroot:nonroot

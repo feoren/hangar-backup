@@ -5,6 +5,7 @@ mod admin;
 mod agent;
 mod download;
 mod error;
+mod setup;
 
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -15,6 +16,7 @@ use axum::http::request::Parts;
 use axum::http::{header, HeaderName, HeaderValue, StatusCode};
 use axum::middleware::{from_fn, map_response, Next};
 use axum::response::{IntoResponse, Response};
+use axum::routing::get;
 use axum::{Json, Router};
 use serde::de::DeserializeOwned;
 
@@ -44,7 +46,8 @@ pub fn router(app: Arc<App>) -> Router {
                     deadline(UPLOAD_TIMEOUT, request, next)
                 })),
         )
-        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES));
+        .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
+        .route("/downloads/{file}", get(setup::program));
     api.fallback(web::serve)
         .layer(map_response(protect))
         .with_state(app)

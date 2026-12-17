@@ -37,8 +37,10 @@ pub struct Answer {
     pub status: u16,
     pub head: String,
     pub body: Value,
-    /// The body as it came.
+    /// The body as text.
     pub text: String,
+    /// The body as it came.
+    pub bytes: Vec<u8>,
 }
 
 impl Answer {
@@ -105,13 +107,15 @@ impl Server {
             config: root.join("config"),
             tls,
             public_url: public_url.map(str::to_owned),
+            // Empty until a test puts programs there.
+            agents: Some(root.join("agents")),
         };
         let store = Store::open(&config.data, &config.config).await.unwrap();
         let identity = Identity::load_or_make(&config.config).unwrap();
         let fingerprint = identity.fingerprint();
         let listener = TcpListener::bind(config.address).await.unwrap();
         let address = listener.local_addr().unwrap();
-        let mut app = App::new(store, &config, tls.then_some(fingerprint))
+        let mut app = App::new(store, &config, tls.then_some(&identity))
             .await
             .unwrap();
         app.poll_hold = poll_hold;
@@ -170,13 +174,17 @@ impl Server {
             stream.write_all(request.as_bytes()).await.unwrap();
             stream.read_to_end(&mut bytes).await.unwrap();
         }
-        let text = String::from_utf8(bytes).unwrap();
-        let (head, body) = text.split_once("\r\n\r\n").unwrap();
+        let end = bytes.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let head = String::from_utf8(bytes[..end].to_vec()).unwrap();
+        let bytes = bytes[end + 4..].to_vec();
+        // Programs are no text.
+        let body = String::from_utf8_lossy(&bytes).into_owned();
         Answer {
             status: head.split(' ').nth(1).unwrap().parse().unwrap(),
-            head: head.to_owned(),
-            body: serde_json::from_str(body).unwrap_or(Value::Null),
-            text: body.to_owned(),
+            body: serde_json::from_str(&body).unwrap_or(Value::Null),
+            head,
+            text: body,
+            bytes,
         }
     }
 

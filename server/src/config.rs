@@ -31,6 +31,8 @@ pub struct Config {
     /// The address devices and browsers reach the server under. Without it an invite names the
     /// address the admin's browser used.
     pub public_url: Option<String>,
+    /// The folder with the agent programs the server hands out (ADR 0004). Without it there are none.
+    pub agents: Option<PathBuf>,
 }
 
 impl Config {
@@ -72,6 +74,7 @@ impl Config {
             config: folder("HANGAR_BACKUP_CONFIG", "config"),
             tls,
             public_url,
+            agents: get("HANGAR_BACKUP_AGENTS").map(PathBuf::from),
         })
     }
 }
@@ -92,6 +95,9 @@ mod tests {
         let config = read(&[]).unwrap();
         assert!(config.tls && config.address.ip().is_loopback());
         assert_eq!(config.public_url, None);
+        assert_eq!(config.agents, None);
+        let config = read(&[("HANGAR_BACKUP_AGENTS", "/agents")]).unwrap();
+        assert_eq!(config.agents, Some(PathBuf::from("/agents")));
     }
 
     #[test]

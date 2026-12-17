@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
 use super::error::{ApiError, ApiResult};
-use super::{download, Body, Client};
+use super::{download, setup, Body, Client};
 use crate::admin::{AdminError, Session, SESSION_LIFE_MS};
 use crate::app::{App, Browsed};
 use crate::clock::now_ms;
@@ -49,6 +49,8 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/devices", get(devices))
         .route("/devices/{id}", patch(rename_device).delete(remove_device))
         .route("/enrollments", post(invite))
+        .route("/downloads", get(setup::list))
+        .route("/installers/{target}", post(setup::installer))
         .route("/devices/{id}/browse", post(browse))
         .route("/jobs", get(jobs))
         .route("/devices/{id}/jobs", post(create_job))

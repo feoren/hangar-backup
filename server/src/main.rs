@@ -45,11 +45,11 @@ async fn run() -> anyhow::Result<()> {
         false => None,
     };
     let fingerprint = identity.as_ref().map(Identity::fingerprint);
-    let tls = identity.map(|own| own.server_config()).transpose()?;
+    let tls = identity.as_ref().map(Identity::server_config).transpose()?;
     let listener = tokio::net::TcpListener::bind(config.address)
         .await
         .with_context(|| format!("cannot listen on {}", config.address))?;
-    let app = Arc::new(App::new(store, &config, fingerprint).await?);
+    let app = Arc::new(App::new(store, &config, identity.as_ref()).await?);
     let scheme = if config.tls { "https" } else { "http" };
     println!(
         "hangar-backup-server {VERSION} listens on {scheme}://{}",

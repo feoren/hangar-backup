@@ -44,6 +44,18 @@ impl ApiError {
         }
     }
 
+    /// Too many at once; the client may ask again after `seconds`.
+    pub fn busy(seconds: u64) -> Self {
+        Self {
+            retry_after: Some(seconds),
+            ..Self::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "busy",
+                "too many downloads at once; try again shortly",
+            )
+        }
+    }
+
     fn internal(cause: &dyn std::fmt::Display) -> Self {
         eprintln!("error: {cause}");
         Self::new(

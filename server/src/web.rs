@@ -12,7 +12,7 @@ struct Files;
 /// itself. Unknown API routes and assets stay a 404.
 pub async fn serve(uri: Uri) -> Response {
     let path = uri.path().trim_start_matches('/');
-    let is_page = !["api/", "agent/", "assets/"]
+    let is_page = !["api/", "agent/", "assets/", "downloads/"]
         .iter()
         .any(|prefix| path.starts_with(prefix));
     let (name, file) = match Files::get(path) {
