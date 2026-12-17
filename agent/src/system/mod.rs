@@ -7,9 +7,14 @@
 
 use std::ffi::OsStr;
 use std::fs::File;
-use std::io;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
+use hangar_backup_protocol::agent::Platform;
+use hangar_backup_protocol::Target;
+
+use crate::api::Api;
+use crate::setup::tag_of;
 use crate::{connect, log, Access, ConnectError, Settings};
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -42,6 +47,39 @@ pub enum SystemError {
     Io { what: String, source: io::Error },
     #[error("{0}")]
     System(String),
+    #[error("Windows did not grant the administrator rights")]
+    ElevationDeclined,
+}
+
+/// Where `install` takes the icon from when it brings one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IconSource {
+    /// A file beside this program, else the server. For somebody who put both there.
+    BesideOrServer,
+    /// Always the server: beside a program from the internet lies whatever somebody put there.
+    Server,
+}
+
+/// The icon is a few MB; more is not it.
+const MAX_DOWNLOAD_BYTES: usize = 64 * 1024 * 1024;
+
+/// The invite the server appended to this program, if it did.
+#[cfg(windows)]
+pub fn own_invite() -> Result<Option<String>, SystemError> {
+    crate::setup::own_invite().map_err(failed("this program"))
+}
+
+/// Whether this program runs elevated (the token says so, not whether a call is allowed).
+#[cfg(windows)]
+pub fn is_admin() -> bool {
+    os::is_elevated()
+}
+
+/// Runs this program again with administrator rights and the argument, waits and returns its
+/// exit code.
+#[cfg(windows)]
+pub fn run_elevated(argument: &str) -> Result<u32, SystemError> {
+    os::run_elevated(argument)
 }
 
 fn hint() -> &'static str {
@@ -96,6 +134,7 @@ pub async fn install(
     invite: Option<&str>,
     name: Option<&str>,
     replace: bool,
+    icon: IconSource,
 ) -> Result<Layout, SystemError> {
     os::check_admin()?;
     let layout = Layout::system()?;
@@ -110,7 +149,12 @@ pub async fn install(
     if let Some(invite) = invite {
         connect::connect(&layout.settings(), invite, name, replace).await?;
     }
-    let mut programs = programs(&layout)?;
+    let own = std::env::current_exe().map_err(failed("this program"))?;
+    let mut programs = programs(&layout, &own, icon == IconSource::BesideOrServer)?;
+    // Only the program itself is there: the icon comes from the server of the connection.
+    if programs.len() == 1 {
+        programs.extend(fetch_icon(&layout).await);
+    }
     exchange(
         &mut programs,
         os::stop,
@@ -179,10 +223,9 @@ pub fn serve() -> Result<(), SystemError> {
 }
 
 /// This program, and the icon when it lies beside it, written beside the places they will have.
-fn programs(layout: &Layout) -> Result<Vec<Program>, SystemError> {
-    let own = std::env::current_exe().map_err(failed("this program"))?;
-    let mut programs = vec![Program::new(&own, &layout.agent, true)?];
-    if let Some(to) = &layout.tray {
+fn programs(layout: &Layout, own: &Path, beside: bool) -> Result<Vec<Program>, SystemError> {
+    let mut programs = vec![Program::new(own, &layout.agent, true)?];
+    if let Some(to) = layout.tray.as_ref().filter(|_| beside) {
         if let Some(tray) = to.file_name().map(|name| own.with_file_name(name)) {
             if tray.exists() {
                 programs.push(Program::new(&tray, to, false)?);
@@ -269,6 +312,20 @@ impl Program {
         Ok(program)
     }
 
+    fn downloaded(content: &[u8], to: &Path) -> io::Result<Self> {
+        let new = to.with_added_extension("new");
+        let saved = save(content, &new);
+        // Also a partial file goes away with this.
+        let program = Self {
+            needed: false,
+            to: to.to_owned(),
+            new: Some(new),
+            old: None,
+            placed: false,
+        };
+        saved.map(|()| program)
+    }
+
     fn place(&mut self) -> io::Result<()> {
         let Some(new) = &self.new else {
             return Ok(());
@@ -310,7 +367,70 @@ impl Drop for Program {
     }
 }
 
-/// Only the content: whose the file was and what others might do with it must not come along.
+/// A program the server handed out, written beside the place it will have. Nothing comes of it
+/// that does not look like one.
+async fn download_program(
+    api: &Api,
+    file: &str,
+    to: &Path,
+    platform: Platform,
+) -> Result<Program, String> {
+    let bytes = api
+        .download(file, MAX_DOWNLOAD_BYTES)
+        .await
+        .map_err(|error| error.to_string())?;
+    if !looks_like_program(platform, &bytes) {
+        return Err("what the server sent is not a program".into());
+    }
+    Program::downloaded(&bytes, to).map_err(|error| error.to_string())
+}
+
+/// Windows programs start with "MZ", macOS programs with a Mach-O or fat header; a page of a proxy
+/// or an error message does not.
+fn looks_like_program(platform: Platform, bytes: &[u8]) -> bool {
+    const MACH_O: [[u8; 4]; 4] = [
+        [0xcf, 0xfa, 0xed, 0xfe],
+        [0xfe, 0xed, 0xfa, 0xcf],
+        [0xca, 0xfe, 0xba, 0xbe],
+        [0xbe, 0xba, 0xfe, 0xca],
+    ];
+    match platform {
+        Platform::Windows => bytes.starts_with(b"MZ"),
+        Platform::Macos => MACH_O.iter().any(|magic| bytes.starts_with(magic)),
+        Platform::Linux => true,
+    }
+}
+
+/// The icon, when none lies beside this program. Without it the backups run all the same, so a
+/// failure is only told.
+async fn fetch_icon(layout: &Layout) -> Option<Program> {
+    let to = layout.tray.as_deref()?;
+    let target = Target::this()?;
+    let file = target.tray_file()?;
+    let fetched = async {
+        let access = Access::load(&layout.data).map_err(|error| error.to_string())?;
+        let api = Api::new(
+            &access.address,
+            access.fingerprint,
+            None,
+            layout.settings().timing,
+        )
+        .map_err(|error| error.to_string())?;
+        download_program(&api, &file, to, target.platform).await
+    };
+    match fetched.await {
+        Ok(program) => Some(program),
+        Err(error) => {
+            log(format!(
+                "the icon beside the clock is missing, the backups run without it: {error}"
+            ));
+            None
+        }
+    }
+}
+
+/// Only the content: whose the file was and what others might do with it must not come along. A
+/// tag with an invite at the end stays behind.
 fn copy(from: &Path, to: &Path) -> io::Result<()> {
     // The program that runs, whatever its path leads to by now.
     let own = Path::new("/proc/self/exe");
@@ -319,13 +439,22 @@ fn copy(from: &Path, to: &Path) -> io::Result<()> {
         true => File::open(own)?,
         false => File::open(from)?,
     };
+    let kept = match tag_of(&mut source)? {
+        Some((_, tag)) => source.metadata()?.len().saturating_sub(tag as u64),
+        None => u64::MAX,
+    };
+    save(source.take(kept), to)
+}
+
+/// Complete or not there: only this user may read it until the system has given it its rules.
+fn save(mut content: impl Read, to: &Path) -> io::Result<()> {
     let _ = std::fs::remove_file(to);
     let mut options = File::options();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut target = options.open(to)?;
-    io::copy(&mut source, &mut target)?;
+    io::copy(&mut content, &mut target)?;
     os::own(&target)?;
     target.sync_all()
 }
@@ -455,6 +584,127 @@ mod tests {
         result.unwrap_err();
         assert_eq!(called, ["stop", "register", "start"]);
         assert_eq!(names(&dir), ["agent", "source"]);
+    }
+
+    #[test]
+    fn a_program_is_known_by_its_first_bytes() {
+        assert!(looks_like_program(Platform::Windows, b"MZ\x90\0"));
+        assert!(!looks_like_program(Platform::Windows, b"<html>"));
+        assert!(looks_like_program(
+            Platform::Macos,
+            &[0xcf, 0xfa, 0xed, 0xfe, 1]
+        ));
+        assert!(looks_like_program(
+            Platform::Macos,
+            &[0xca, 0xfe, 0xba, 0xbe, 0]
+        ));
+        assert!(!looks_like_program(Platform::Macos, b"MZ\x90\0"));
+        assert!(!looks_like_program(Platform::Macos, b""));
+    }
+
+    #[test]
+    fn an_icon_beside_the_program_is_taken_only_when_asked_for() {
+        let dir = TempDir::new("system-beside");
+        let base = dir.path().join("base");
+        fs::create_dir_all(base.join("service")).unwrap();
+        let layout = Layout {
+            agent: base.join("service/agent"),
+            tray: Some(base.join("tray")),
+            data: base.join("data"),
+            status: base.join("status"),
+            base,
+        };
+        let own = dir.path().join("own");
+        fs::write(&own, "MZ program").unwrap();
+        fs::write(
+            dir.path().join("tray"),
+            "MZ dropped into the downloads folder",
+        )
+        .unwrap();
+        assert_eq!(programs(&layout, &own, true).unwrap().len(), 2);
+        assert_eq!(programs(&layout, &own, false).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_invite_behind_a_program_is_not_copied() {
+        let dir = TempDir::new("system-tag");
+        let (from, to) = (dir.path().join("source"), dir.path().join("target"));
+        let mut content = b"MZ program bytes".to_vec();
+        let invite = "https://nas.local:8480/invite#abc.0123";
+        fs::write(&from, &content).unwrap();
+        copy(&from, &to).unwrap();
+        assert_eq!(fs::read(&to).unwrap(), content);
+        content.extend(hangar_backup_protocol::tag(invite).unwrap());
+        fs::write(&from, &content).unwrap();
+        copy(&from, &to).unwrap();
+        let copied = fs::read(&to).unwrap();
+        assert_eq!(copied, b"MZ program bytes");
+        assert!(!String::from_utf8_lossy(&copied).contains("invite"));
+        // Through a program that is placed and replaced, as the installation does.
+        let (result, _) = update(&dir, "");
+        result.unwrap();
+        assert_eq!(fs::read(dir.path().join("agent")).unwrap(), copied);
+    }
+
+    /// Answers every request with this status and body, until the test ends.
+    async fn serve(status: &'static str, body: &'static [u8]) -> String {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    return;
+                };
+                let mut request = [0; 4096];
+                let read = stream.read(&mut request).await.unwrap_or(0);
+                let wanted = String::from_utf8_lossy(&request[..read]).into_owned();
+                let ours = wanted.starts_with("GET /downloads/hangar-backup-tray-");
+                let (status, body) = match ours {
+                    true => (status, body),
+                    false => ("404 Not Found", &b""[..]),
+                };
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(head.as_bytes()).await;
+                let _ = stream.write_all(body).await;
+            }
+        });
+        address
+    }
+
+    #[tokio::test]
+    async fn the_icon_comes_from_the_server_or_not_at_all() {
+        let dir = TempDir::new("system-icon");
+        let to = dir.path().join("tray");
+        let file = "hangar-backup-tray-windows-x86_64.exe";
+        let timing = crate::Timing::default();
+        let program = b"MZ the icon";
+        let address = serve("200 OK", program).await;
+        let api = Api::new(&address, None, None, timing).unwrap();
+        let mut icon = download_program(&api, file, &to, Platform::Windows)
+            .await
+            .unwrap();
+        assert_eq!(names(&dir), ["tray.new"]);
+        icon.place().unwrap();
+        assert_eq!(fs::read(&to).unwrap(), program);
+        assert_eq!(names(&dir), ["tray"]);
+        // What is no program, and what is not there, leaves nothing behind.
+        let page = Api::new(&serve("200 OK", b"<html>").await, None, None, timing).unwrap();
+        let error = download_program(&page, file, &dir.path().join("other"), Platform::Windows)
+            .await
+            .err()
+            .unwrap();
+        assert!(error.contains("not a program"), "{error}");
+        let missing = Api::new(&serve("404 Not Found", b"").await, None, None, timing).unwrap();
+        let error = download_program(&missing, file, &dir.path().join("other"), Platform::Windows)
+            .await
+            .err()
+            .unwrap();
+        assert!(error.contains("404"), "{error}");
+        assert_eq!(names(&dir), ["tray"]);
     }
 
     #[test]

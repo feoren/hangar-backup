@@ -21,7 +21,9 @@ use windows_service::service_control_handler::{self, ServiceControlHandlerResult
 use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 use windows_service::{define_windows_service, service_dispatcher};
 use windows_sys::core::GUID;
-use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SERVICE_DOES_NOT_EXIST};
+use windows_sys::Win32::Foundation::{
+    ERROR_ACCESS_DENIED, ERROR_CANCELLED, ERROR_SERVICE_DOES_NOT_EXIST,
+};
 use windows_sys::Win32::Security::{
     GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
 };
@@ -30,12 +32,16 @@ use windows_sys::Win32::System::Registry::{
     RegDeleteKeyValueW, RegSetKeyValueW, HKEY_LOCAL_MACHINE, REG_SZ,
 };
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcess, GetExitCodeProcess, OpenProcess, OpenProcessToken, WaitForSingleObject,
+    INFINITE, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows_sys::Win32::UI::Shell::{
-    FOLDERID_ProgramFiles, FOLDERID_Windows, SHGetKnownFolderPath,
+    FOLDERID_ProgramFiles, FOLDERID_Windows, SHGetKnownFolderPath, ShellExecuteExW,
+    SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW,
 };
-use windows_sys::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetShellWindow, GetWindowThreadProcessId, SW_SHOWNORMAL,
+};
 
 use super::{failed, Layout, SystemError};
 use crate::{log::log, real, ApiError, ServiceError};
@@ -115,6 +121,46 @@ fn manager(access: ServiceManagerAccess) -> Result<ServiceManager, SystemError> 
 
 pub fn check_admin() -> Result<(), SystemError> {
     manager(ServiceManagerAccess::CREATE_SERVICE).map(drop)
+}
+
+/// Starts this program again with administrator rights and `argument`, waits for it to end and
+/// returns its exit code. Windows asks the user first (UAC).
+pub fn run_elevated(argument: &str) -> Result<u32, SystemError> {
+    let program = std::env::current_exe().map_err(failed("this program"))?;
+    let (verb, file, parameters) = (wide("runas"), wide(program), wide(argument));
+    let mut info = SHELLEXECUTEINFOW {
+        cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+        fMask: SEE_MASK_NOCLOSEPROCESS,
+        lpVerb: verb.as_ptr(),
+        lpFile: file.as_ptr(),
+        lpParameters: parameters.as_ptr(),
+        nShow: SW_SHOWNORMAL,
+        ..Default::default()
+    };
+    // SAFETY: `info` is filled in as the call needs, and all three strings end with a zero and outlive
+    // the call.
+    if unsafe { ShellExecuteExW(&raw mut info) } == 0 {
+        let error = io::Error::last_os_error();
+        return Err(match is(&error, ERROR_CANCELLED) {
+            true => SystemError::ElevationDeclined,
+            false => failed("the administrator rights")(error),
+        });
+    }
+    if info.hProcess.is_null() {
+        return Err(SystemError::System(
+            "Windows did not hand over the installer to wait for".into(),
+        ));
+    }
+    // SAFETY: the call returned the handle of the new process, which nobody else closes.
+    let process = unsafe { OwnedHandle::from_raw_handle(info.hProcess) };
+    // SAFETY: the process handle is valid for the call.
+    unsafe { WaitForSingleObject(process.as_raw_handle(), INFINITE) };
+    let mut code = 0;
+    // SAFETY: the handle is valid, and `code` outlives the call.
+    if unsafe { GetExitCodeProcess(process.as_raw_handle(), &raw mut code) } == 0 {
+        return Err(failed("the installer")(io::Error::last_os_error()));
+    }
+    Ok(code)
 }
 
 fn installed(access: ServiceAccess) -> Result<Option<Service>, SystemError> {
@@ -268,6 +314,37 @@ pub fn show_icon(layout: &Layout) -> io::Result<()> {
     Ok(())
 }
 
+/// Whether this process runs elevated, by its token.
+pub fn is_elevated() -> bool {
+    let mut token = ptr::null_mut();
+    // SAFETY: the pseudo handle of this process needs no closing, and `token` outlives the call.
+    if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) } == 0 {
+        return false;
+    }
+    // SAFETY: the handle is valid and nobody else closes it.
+    let token = unsafe { OwnedHandle::from_raw_handle(token) };
+    elevated(&token).unwrap_or(false)
+}
+
+fn elevated(token: &OwnedHandle) -> io::Result<bool> {
+    let mut elevation = TOKEN_ELEVATION::default();
+    let (size, mut written) = (size_of::<TOKEN_ELEVATION>() as u32, 0);
+    // SAFETY: the token is open, and `elevation` has the `size` bytes that the call may write.
+    let read = unsafe {
+        GetTokenInformation(
+            token.as_raw_handle(),
+            TokenElevation,
+            (&raw mut elevation).cast(),
+            size,
+            &raw mut written,
+        )
+    };
+    match read {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(elevation.TokenIsElevated != 0),
+    }
+}
+
 /// Whether a desktop runs in this session that has no rights of an administrator. Without one,
 /// `explorer.exe` would start the icon with the rights of this program.
 fn plain_desktop() -> io::Result<bool> {
@@ -292,22 +369,7 @@ fn plain_desktop() -> io::Result<bool> {
     }
     // SAFETY: the handle is valid and nobody else closes it.
     let token = unsafe { OwnedHandle::from_raw_handle(token) };
-    let mut elevation = TOKEN_ELEVATION::default();
-    let (size, mut written) = (size_of::<TOKEN_ELEVATION>() as u32, 0);
-    // SAFETY: the token is open, and `elevation` has the `size` bytes that the call may write.
-    let read = unsafe {
-        GetTokenInformation(
-            token.as_raw_handle(),
-            TokenElevation,
-            (&raw mut elevation).cast(),
-            size,
-            &raw mut written,
-        )
-    };
-    match read {
-        0 => Err(io::Error::last_os_error()),
-        _ => Ok(elevation.TokenIsElevated == 0),
-    }
+    elevated(&token).map(|elevated| !elevated)
 }
 
 pub fn start(layout: &Layout) -> Result<(), SystemError> {

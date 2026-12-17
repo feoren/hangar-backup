@@ -23,6 +23,7 @@ mod real;
 mod restore;
 mod schedule;
 mod service;
+pub mod setup;
 mod shared;
 mod status;
 pub mod system;

@@ -1,7 +1,6 @@
 //! The agent's side of `/agent/v1`: one HTTP/1.1 client over TLS 1.3, a frame of retries around
 //! every request, and one method per route.
 
-use std::error::Error as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -33,6 +32,8 @@ use crate::timing::Timing;
 /// with a little around it.
 const MAX_ANSWER_BYTES: usize = MAX_PAGE_BYTES + 1024;
 const BASE: &str = "/agent/v1";
+/// A program of a few MB, also over a slow line.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ApiError {
@@ -312,6 +313,47 @@ impl Api {
         self.post(path, finish, tries, control).await.map(drop)
     }
 
+    /// A program the server hands out (`GET /downloads/<file>`, public, one try). More than
+    /// `limit` bytes is not the program.
+    pub async fn download(&self, file: &str, limit: usize) -> Result<Bytes, ApiError> {
+        let inner = &self.inner;
+        let request = Request::builder()
+            .method(Method::GET)
+            .uri(format!("{}/downloads/{file}", inner.origin))
+            .header(USER_AGENT, format!("hangar-backup-agent/{VERSION}"))
+            .body(Full::new(Bytes::new()))
+            .map_err(|_| ApiError::Answer)?;
+        let exchange = async {
+            let response = inner
+                .client
+                .request(request)
+                .await
+                .map_err(|error| ApiError::Network(describe(&error)))?;
+            let status = response.status();
+            if !status.is_success() {
+                let reply = Reply {
+                    status,
+                    retry_after: None,
+                    body: Bytes::new(),
+                };
+                return Err(match verdict(&reply) {
+                    Verdict::Fail(error) | Verdict::Retry(error) => error,
+                });
+            }
+            let body = Limited::new(response.into_body(), limit)
+                .collect()
+                .await
+                .map_err(|error| match error.is::<LengthLimitError>() {
+                    true => ApiError::Answer,
+                    false => ApiError::Network("the download broke off".into()),
+                })?;
+            Ok(body.to_bytes())
+        };
+        tokio::time::timeout(DOWNLOAD_TIMEOUT, exchange)
+            .await
+            .map_err(|_| ApiError::Timeout)?
+    }
+
     fn retry(&self) -> Tries {
         Tries::Within(self.timing().request_limit)
     }
@@ -410,16 +452,11 @@ impl Api {
             request.headers_mut().insert(AUTHORIZATION, value);
         }
         let exchange = async {
-            let response = inner.client.request(request).await.map_err(|error| {
-                let mut text = error.to_string();
-                let mut source = error.source();
-                while let Some(cause) = source {
-                    text.push_str(": ");
-                    text.push_str(&cause.to_string());
-                    source = cause.source();
-                }
-                ApiError::Network(text)
-            })?;
+            let response = inner
+                .client
+                .request(request)
+                .await
+                .map_err(|error| ApiError::Network(describe(&error)))?;
             let status = response.status();
             let retry_after = response
                 .headers()
@@ -445,6 +482,18 @@ impl Api {
             .await
             .map_err(|_| ApiError::Timeout)?
     }
+}
+
+/// An error with the causes behind it.
+fn describe(error: &dyn std::error::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = error.source();
+    while let Some(cause) = source {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    text
 }
 
 fn empty(method: Method, path: String) -> Spec {

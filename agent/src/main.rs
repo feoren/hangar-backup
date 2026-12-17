@@ -4,9 +4,13 @@ use std::process::ExitCode;
 
 use anyhow::{bail, Context as _, Result};
 use hangar_backup_agent::{
-    connect, default_dir, only_system_libraries, platform, run_in_foreground, system, ServiceError,
-    Settings, DIR_VARIABLE,
+    connect, default_dir, only_system_libraries, platform, run_in_foreground, setup, system,
+    ServiceError, Settings, DIR_VARIABLE,
 };
+#[cfg(windows)]
+use hangar_backup_agent::{Access, AccessError};
+#[cfg(windows)]
+use hangar_backup_protocol::{Invite, InviteError};
 use hangar_backup_protocol::{PROTOCOL_VERSION, VERSION};
 
 const USAGE: &str = "usage:
@@ -60,12 +64,10 @@ fn start() -> Result<()> {
                 wanted.invite.as_deref(),
                 wanted.name.as_deref(),
                 wanted.replace,
+                system::IconSource::BesideOrServer,
             );
             let layout = runtime()?.block_on(installing)?;
-            println!(
-                "Installed as {}. The agent runs now and starts with the computer.",
-                layout.agent.display()
-            );
+            println!("{}", installed(&layout));
             Ok(())
         }
         Some("uninstall") => {
@@ -92,8 +94,168 @@ fn start() -> Result<()> {
             Err(ServiceError::Api(error)) => Err(error.into()),
             other => other.map_err(Into::into),
         },
+        // A double click on the program the server handed out with an invite.
+        None => double_click(false),
+        Some(setup::ELEVATED_ARGUMENT) if args.next().is_none() => double_click(true),
         _ => bail!("{USAGE}"),
     }
+}
+
+fn installed(layout: &system::Layout) -> String {
+    format!(
+        "Installed as {}. The agent runs now and starts with the computer.",
+        layout.agent.display()
+    )
+}
+
+/// Without arguments: the invite behind the program installs it, on Windows. Where there is none,
+/// or on another system, the usage is all there is.
+#[cfg(not(windows))]
+fn double_click(_elevated: bool) -> Result<()> {
+    bail!("{USAGE}")
+}
+
+/// Whatever goes wrong in the window of an installer must stay readable: what happened, what to do
+/// next, and a wait for Enter before the window closes.
+#[cfg(windows)]
+struct Failure {
+    message: String,
+    next: Option<&'static str>,
+}
+
+#[cfg(windows)]
+impl Failure {
+    fn new(message: impl Into<String>, next: Option<&'static str>) -> Self {
+        Self {
+            message: message.into(),
+            next,
+        }
+    }
+}
+
+#[cfg(windows)]
+impl From<system::SystemError> for Failure {
+    fn from(error: system::SystemError) -> Self {
+        Self::new(error.to_string(), setup::next_step(&error))
+    }
+}
+
+#[cfg(windows)]
+fn double_click(elevated: bool) -> Result<()> {
+    let invite = match system::own_invite() {
+        Ok(Some(invite)) => invite,
+        Ok(None) if !elevated => bail!("{USAGE}"),
+        Ok(None) => return finish(Err(Failure::new("this installer holds no invite", None))),
+        Err(error) => {
+            let error = Failure::new(error.to_string(), Some(setup::DOUBLE_CLICK_AGAIN));
+            return finish(Err(error));
+        }
+    };
+    finish(installer(&invite, elevated))
+}
+
+/// `Ok(true)`: this process did the installation and its window is to wait.
+#[cfg(windows)]
+fn finish(result: Result<bool, Failure>) -> Result<()> {
+    match result {
+        Ok(wait) => {
+            if wait {
+                wait_for_enter();
+            }
+            Ok(())
+        }
+        Err(failure) => {
+            eprintln!("hangar-backup-agent: {}", failure.message);
+            if let Some(next) = failure.next {
+                eprintln!("{next}");
+            }
+            wait_for_enter();
+            // Told above already; the exit code tells the window that started this one.
+            std::process::exit(1)
+        }
+    }
+}
+
+#[cfg(windows)]
+fn wait_for_enter() {
+    println!("Press Enter to close");
+    let _ = std::io::stdin().read_line(&mut String::new());
+}
+
+#[cfg(windows)]
+fn ask(question: &str) -> String {
+    use std::io::Write as _;
+    print!("{question}");
+    let _ = std::io::stdout().flush();
+    let mut answer = String::new();
+    let _ = std::io::stdin().read_line(&mut answer);
+    answer
+}
+
+#[cfg(windows)]
+fn installer(invite: &str, marked: bool) -> Result<bool, Failure> {
+    match setup::step(system::is_admin(), marked)? {
+        setup::Step::Elevate => {
+            println!(
+                "Installing in the window Windows opened. Allow the administrator rights if \
+                 Windows asks."
+            );
+            let ended = system::run_elevated(setup::ELEVATED_ARGUMENT).map_err(|error| {
+                Failure::new(error.to_string(), Some(setup::DOUBLE_CLICK_AGAIN))
+            })?;
+            match ended {
+                0 => Ok(false),
+                code => Err(Failure::new(
+                    format!(
+                        "the installation failed (exit code {code}); see the window Windows opened"
+                    ),
+                    None,
+                )),
+            }
+        }
+        setup::Step::Install => install_here(invite).map(|()| true),
+    }
+}
+
+/// The administrator confirms where this computer is going to be connected, as an installer from
+/// somebody else's invite would connect it there as well.
+#[cfg(windows)]
+fn install_here(invite: &str) -> Result<(), Failure> {
+    let parsed: Invite = invite.parse().map_err(|error: InviteError| {
+        Failure::new(error.to_string(), Some(setup::NEW_INSTALLER))
+    })?;
+    println!(
+        "This installer connects this computer to {}",
+        parsed.address
+    );
+    if let Some(fingerprint) = parsed.fingerprint {
+        println!("Certificate fingerprint of the server: {fingerprint}");
+    }
+    if !setup::confirmed(&ask("Continue? [y/N] ")) {
+        return Err(Failure::new("cancelled, nothing was installed", None));
+    }
+    let layout = system::Layout::system()?;
+    let (invite, replace) = match Access::load(&layout.data) {
+        Ok(access) => {
+            let question = format!(
+                "This computer is already connected to {}. Type R and Enter to connect it again \
+                 as a new device, or Enter to keep the connection and only install. ",
+                access.address
+            );
+            match setup::existing(&ask(&question)) {
+                setup::Existing::Replace => (Some(invite), true),
+                setup::Existing::Keep => (None, false),
+            }
+        }
+        Err(AccessError::Missing) => (Some(invite), false),
+        Err(error) => return Err(Failure::new(error.to_string(), None)),
+    };
+    let installing = system::install(invite, None, replace, system::IconSource::Server);
+    let layout = runtime()
+        .map_err(|error| Failure::new(error.to_string(), None))?
+        .block_on(installing)?;
+    println!("{}", installed(&layout));
+    Ok(())
 }
 
 /// What `connect` and `install` take.
