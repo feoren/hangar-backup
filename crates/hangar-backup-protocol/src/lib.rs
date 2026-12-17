@@ -9,6 +9,7 @@ mod entry;
 mod hex;
 mod invite;
 mod job;
+mod setup;
 
 pub use chunk::{
     ChunkId, ChunkIdError, ChunkRef, MAX_CHUNK_BYTES, MIN_CHUNK_BYTES, TARGET_CHUNK_BYTES,
@@ -20,6 +21,10 @@ pub use invite::{validate_address, Fingerprint, Invite, InviteError};
 pub use job::{
     BackupKind, Job, JobError, JobSettings, Method, Retention, RunState, RunStats, Schedule,
     Trigger, Warning, MAX_MESSAGE_CHARS, MAX_WARNINGS,
+};
+
+pub use setup::{
+    max_tag_bytes, read_tag, tag, Arch, Target, TargetError, MAX_TAG_INVITE_BYTES, TAG_MARK,
 };
 
 /// The version of server, agent and icon as it is shown: `X.Y.Z-Build` (`build.rs`).

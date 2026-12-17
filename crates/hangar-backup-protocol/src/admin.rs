@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{BrowseEntry, CommandResult, Existing, Platform, RestoreTarget};
-use crate::{BackupKind, EntryKind, RunState, RunStats, Trigger, Warning};
+use crate::{BackupKind, EntryKind, RunState, RunStats, Target, Trigger, Warning};
 
 /// Every error body. `code` is stable and translated by the web interface.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +79,23 @@ pub struct Device {
 pub struct Enrollment {
     pub invite: String,
     pub expires_at: i64,
+}
+
+/// Answer to `GET /api/v1/downloads`: the systems whose agent the server can hand out (ADR 0004).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Downloads {
+    pub targets: Vec<Target>,
+    /// `sha256//` and the base64 of the SHA-256 of the public key of the server's own certificate,
+    /// for `curl --pinnedpubkey`; none behind a proxy with a certificate of its own.
+    pub pin: Option<String>,
+}
+
+/// `POST /api/v1/installers/{target}`: the invite to append to the agent. No `Debug`, which would show
+/// the code.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InstallerRequest {
+    pub invite: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
