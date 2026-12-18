@@ -278,6 +278,10 @@ export const fr: Messages = {
   "chart.day": "Jour",
   "chart.table": "Sous forme de tableau",
   "chart.empty": "Aucune sauvegarde sur cette période.",
+  "chart.more": "{share} de plus que les {count} jours précédents",
+  "chart.less": "{share} de moins que les {count} jours précédents",
+  "chart.same": "À peu près autant que les {count} jours précédents",
+  "chart.before": "Les {count} jours précédents",
   method: "Entre les sauvegardes complètes",
   "method.incremental":
     "Sauvegarde ce qui a changé depuis la dernière sauvegarde. C'est le plus rapide.",

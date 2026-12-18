@@ -1,8 +1,11 @@
 import { expect, it } from "vitest";
 
 import { NEW_JOB, type Run } from "./api";
-import { roundUp } from "./Charts";
+import { roundUp, smoothPath } from "./Charts";
+import { change, share } from "./format";
 import { needsLook } from "./Health";
+import { trend } from "./Statistics";
+import { text } from "./text";
 
 const JOB = { ...NEW_JOB, id: 3, deviceId: 1 };
 const TEN = { kind: "full", minute: 600 } as const;
@@ -55,4 +58,30 @@ it("notices a job without a good backup or with a missing one", () => {
   const weekly = { ...JOB, schedules: [{ ...TEN, weekdays: [5] }] };
   expect(needsLook(weekly, hoursAgo(50), noon)).toBe(false);
   expect(needsLook(weekly, hoursAgo(51), noon)).toBe(true);
+});
+
+it("draws a line that never swings below zero or above its highest day", () => {
+  const points: [number, number][] = [0, 0, 0, 100, 0, 0, 40, 40].map((y, x) => [x * 10, 100 - y]);
+  const numbers = smoothPath(points)
+    .split(/[MC ,]/)
+    .filter(Boolean)
+    .map(Number);
+  const heights = numbers.filter((_, index) => index % 2 === 1);
+  expect(Math.min(...heights)).toBeGreaterThanOrEqual(0);
+  expect(Math.max(...heights)).toBeLessThanOrEqual(100);
+  expect(smoothPath([])).toBe("");
+});
+
+it("compares with the period before only when it had anything", () => {
+  expect(trend(5, 0, 30)).toBeNull();
+  expect(trend(100, 100.5, 30)).toEqual({
+    sentence: text("chart.same", { count: "30" }),
+    badge: null,
+  });
+  const less = trend(50, 100, 30);
+  expect(less?.sentence).toBe(text("chart.less", { share: share(0.5), count: "30" }));
+  expect(less?.badge).toBe(change(-0.5));
+  const more = trend(150, 100, 30);
+  expect(more?.sentence).toBe(text("chart.more", { share: share(0.5), count: "30" }));
+  expect(more?.badge).toBe(change(0.5));
 });

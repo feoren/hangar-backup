@@ -16,7 +16,7 @@ import { Health } from "./Health";
 import { Icon } from "./Icon";
 import { JobRow } from "./JobRow";
 import { Link } from "./router";
-import { Statistics } from "./Statistics";
+import { PeriodSwitch, Statistics, type Period } from "./Statistics";
 import { text } from "./text";
 import { ErrorText, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
@@ -54,6 +54,7 @@ export const REFRESH_MS = 3000;
 export function Overview() {
   const { value, error, reload } = useLoaded(fetchEverything, REFRESH_MS);
   const [adding, setAdding] = useState(false);
+  const [days, setDays] = useState<Period>(30);
   const close = useCallback(() => {
     setAdding(false);
   }, []);
@@ -62,6 +63,7 @@ export function Overview() {
   return (
     <>
       <PageTitle title={text("nav.overview")}>
+        {devices.length > 0 && <PeriodSwitch days={days} choose={setDays} />}
         {devices.length > 0 && (
           <button
             type="button"
@@ -93,6 +95,7 @@ export function Overview() {
         <>
           <Health {...value} />
           <Notices overview={overview} reload={reload} />
+          <Statistics days={days} devices={devices} overview={overview} />
         </>
       )}
       <div className="devices">
@@ -109,7 +112,6 @@ export function Overview() {
           </section>
         ))}
       </div>
-      {devices.length > 0 && <Statistics devices={devices} overview={overview} />}
       {adding && <AddDevice known={devices} close={close} reload={reload} />}
     </>
   );

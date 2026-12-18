@@ -185,7 +185,8 @@ export function StartButton(props: StartButtonProps) {
               </option>
             ))}
           </select>
-          <button type="button" disabled={sending} onClick={() => void start()}>
+          {/* Calm beside every job; the page keeps one main button. */}
+          <button type="button" className="quiet" disabled={sending} onClick={() => void start()}>
             {text("run.start")}
           </button>
         </>

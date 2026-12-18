@@ -9,7 +9,7 @@ const root = document.documentElement;
 /** The color of the browser's own bar and of the installed app's window. */
 function showColor(theme: string) {
   const meta = document.querySelector('meta[name="theme-color"]');
-  meta?.setAttribute("content", theme === "light" ? "#ffffff" : "#151a21");
+  meta?.setAttribute("content", theme === "light" ? "#f2f0eb" : "#0d1118");
 }
 
 /** Dark or light, as the reader wants it. `public/theme.js` sets it before the page is drawn. */

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AddDevice, browserSystem, installLine, SETUP_FILE } from "./AddDevice";
 import { EditJob, NewJob } from "./JobForm";
 import { Overview } from "./Overview";
+import { bytes, share } from "./format";
 import { RestorePage } from "./RestorePage";
 import { History, RunPage } from "./Runs";
 import { SnapshotPage } from "./SnapshotPage";
@@ -503,7 +504,40 @@ it("shows what the last days brought, also as a table", async () => {
   expect(document.querySelectorAll(".data tbody tr").length).toBe(2);
   await click(text("chart.days", { count: "7" }));
   expect(document.querySelectorAll(".column").length).toBe(14);
-  expect(asked.map((path) => /days=(\d+)/.exec(path)?.[1])).toEqual(["30", "7"]);
+  // Twice the period: the second half is what the charts compare with.
+  expect(asked.map((path) => /days=(\d+)/.exec(path)?.[1])).toEqual(["60", "14"]);
+});
+
+it("compares the period with the one before it", async () => {
+  const today = Math.floor((Date.now() - new Date().getTimezoneOffset() * 60_000) / 86_400_000);
+  const day = { device_id: 1, succeeded: 1, warnings: 0, failed: 0, bytes_read: 0 };
+  serve(({ path }) => {
+    if (path === "/devices") return Response.json([DEVICE]);
+    if (path === "/jobs") return Response.json([JOB]);
+    if (path.startsWith("/statistics")) {
+      return Response.json([
+        { ...day, day: today, bytes_uploaded: 1500 },
+        { ...day, day: today - 30, bytes_uploaded: 1000 },
+      ]);
+    }
+    return path === "/overview" ? Response.json(EMPTY_OVERVIEW) : undefined;
+  });
+  await show(<Overview />);
+  // Half as much again of new data, as many backups, and the day before stays out of the figures.
+  expect(shown()).toContain(text("chart.more", { share: share(0.5), count: "30" }));
+  expect(shown()).toContain(text("chart.same", { count: "30" }));
+  expect(shown()).toContain(text("chart.before", { count: "30" }));
+  expect(shown()).toContain(text("stat.success.hint", { good: "1", all: "1" }));
+  // The table of the line names the day before as well, beside the day itself.
+  const table = document.querySelector(".data table");
+  const heads = [...(table?.querySelectorAll("th") ?? [])].map((cell) => cell.textContent);
+  expect(heads).toEqual([
+    text("chart.day"),
+    text("stats.uploaded"),
+    text("chart.before", { count: "30" }),
+  ]);
+  const cells = [...(table?.querySelectorAll("tbody td") ?? [])].map((cell) => cell.textContent);
+  expect(cells.slice(1)).toEqual([bytes(1500), bytes(1000)]);
 });
 
 it("names the jobs to look at first, also while another one runs", async () => {
@@ -529,11 +563,12 @@ it("names the jobs to look at first, also while another one runs", async () => {
 });
 
 it("shows nothing of the period before when another one cannot be loaded", async () => {
-  const day = { day: 0, device_id: 1, succeeded: 3, warnings: 0, failed: 1, bytes_uploaded: 9 };
+  const today = Math.floor((Date.now() - new Date().getTimezoneOffset() * 60_000) / 86_400_000);
+  const day = { day: today, device_id: 1, succeeded: 3, warnings: 0, failed: 1, bytes_uploaded: 9 };
   serve(({ path }) => {
     if (path === "/devices") return Response.json([DEVICE]);
     if (path === "/jobs") return Response.json([JOB]);
-    if (path.startsWith("/statistics?days=30")) return Response.json([{ ...day, bytes_read: 0 }]);
+    if (path.startsWith("/statistics?days=60")) return Response.json([{ ...day, bytes_read: 0 }]);
     if (path.startsWith("/statistics")) return problem(500, "other");
     return path === "/overview" ? Response.json(EMPTY_OVERVIEW) : undefined;
   });

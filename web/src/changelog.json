@@ -18,6 +18,20 @@
         "zh": "电脑、任务和统计一目了然：全宽显示，支持浅色和深色，也适用于手机。"
       },
       {
+        "de": "Eine ruhigere Übersicht: Kennzahlen oben, der Zeitraum im Kopf der Seite und Diagramme, die mit dem Zeitraum davor vergleichen.",
+        "en": "A calmer overview: key figures at the top, the period in the head of the page, and charts that compare with the period before.",
+        "el": "Πιο ήρεμη επισκόπηση: βασικά στοιχεία στην κορυφή, η περίοδος στην κεφαλή της σελίδας και γραφήματα που συγκρίνουν με την προηγούμενη περίοδο.",
+        "es": "Un resumen más tranquilo: cifras clave arriba, el periodo en la cabecera de la página y gráficos que comparan con el periodo anterior.",
+        "fr": "Une vue d'ensemble plus calme : chiffres clés en haut, la période en tête de page et des graphiques qui comparent avec la période précédente.",
+        "it": "Una panoramica più tranquilla: cifre chiave in alto, il periodo nell'intestazione della pagina e grafici che confrontano con il periodo precedente.",
+        "ja": "より落ち着いた概要: 主要な数値を上部に、期間をページの見出しに表示し、グラフで前の期間と比較します。",
+        "pl": "Spokojniejszy przegląd: kluczowe liczby na górze, okres w nagłówku strony i wykresy porównujące z poprzednim okresem.",
+        "pt": "Uma visão geral mais calma: números principais no topo, o período no cabeçalho da página e gráficos que comparam com o período anterior.",
+        "ru": "Более спокойный обзор: ключевые цифры наверху, период в заголовке страницы и графики со сравнением с предыдущим периодом.",
+        "tr": "Daha sakin bir genel bakış: önemli sayılar üstte, dönem sayfa başlığında ve önceki dönemle karşılaştıran grafikler.",
+        "zh": "更简洁的概览：关键数字位于顶部，时间段位于页面标题处，图表会与上一时间段进行比较。"
+      },
+      {
         "de": "Jeder Auftrag macht volle Backups und dazwischen entweder inkrementelle oder differenzielle.",
         "en": "Every job makes full backups and, in between, either incremental or differential ones.",
         "el": "Κάθε εργασία κάνει πλήρη αντίγραφα και ενδιάμεσα είτε αυξητικά είτε διαφορικά.",

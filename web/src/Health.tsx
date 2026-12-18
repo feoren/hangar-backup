@@ -64,7 +64,7 @@ export function Health({ jobs, overview, nowMs }: Everything) {
   const last = Math.max(0, ...backups.map(({ startedAt }) => startedAt));
   return (
     <section className="health" data-state={state}>
-      <svg viewBox="0 0 32 32" width="56" height="56" aria-hidden="true">
+      <svg viewBox="0 0 32 32" width="44" height="44" aria-hidden="true">
         <path d={MARKS[state]} />
       </svg>
       <div>

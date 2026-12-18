@@ -3,7 +3,7 @@
 try {
   if (localStorage.getItem("hangar-backup-theme") === "light") {
     document.documentElement.dataset.theme = "light";
-    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#ffffff");
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", "#f2f0eb");
   }
 } catch {
   // Without storage it is dark.

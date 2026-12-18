@@ -274,6 +274,10 @@ export const de: Messages = {
   "chart.day": "Tag",
   "chart.table": "Als Tabelle",
   "chart.empty": "In diesem Zeitraum gab es kein Backup.",
+  "chart.more": "{share} mehr als in den {count} Tagen davor",
+  "chart.less": "{share} weniger als in den {count} Tagen davor",
+  "chart.same": "Etwa so viel wie in den {count} Tagen davor",
+  "chart.before": "Die {count} Tage davor",
   method: "Zwischen den vollen Backups",
   "method.incremental":
     "Sichert, was sich seit dem letzten Backup geändert hat. Das geht am schnellsten.",

@@ -1,46 +1,64 @@
-/* The tokens of the Hangar family with this app's own accent. */
+/* The tokens of the Hangar family in the colors of this app's logo: coral, navy and cream. Surfaces stand apart by their
+   brightness, not by lines: a calm page, white or dark cards, one accent used sparingly. */
 :root {
   color-scheme: dark;
-  --bg: #0e1116;
-  --panel: #151a21;
-  --raised: #1c222b;
-  --border: #2b3441;
-  --text: #d6dde6;
-  --muted: #8f9cad;
-  --accent: #b79aff;
-  --on-accent: #17102b;
-  --ok: #57ab5a;
-  --warn: #d29b2f;
+  --bg: #0d1118;
+  --panel: #151b25;
+  --raised: #1e2531;
+  --border: #29313e;
+  --track: #232b37;
+  /* The edge of a field: 3:1 against what lies around it. */
+  --field: #6a7586;
+  --text: #ecebe6;
+  --muted: #9aa3b0;
+  --accent: #ff6b6b;
+  --on-accent: #141a24;
+  --ok: #6dba73;
+  --warn: #d4a548;
   --error: #f47067;
   --danger: #b3392f;
   --shade: rgb(0 0 0 / 60%);
+  --lift: 0 18px 50px rgb(0 0 0 / 45%);
   /* Charts. Told apart also by color blind readers on the panel they lie on. */
-  --mark: #9a7bf0;
+  --mark: #f2e3c6;
   --mark-warn: #c99419;
   --mark-fail: #e04a52;
-  --mono: Consolas, "DejaVu Sans Mono", monospace;
-  font-family: "Segoe UI", system-ui, sans-serif;
+  --mark-before: #6f7889;
+  --radius: 16px;
+  --radius-control: 10px;
+  --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+  font-family:
+    "Segoe UI Variable Text",
+    "Segoe UI",
+    system-ui,
+    -apple-system,
+    sans-serif;
+  font-size: 15px;
   line-height: 1.45;
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #f4f6f9;
+  --bg: #f2f0eb;
   --panel: #ffffff;
-  --raised: #e9edf3;
-  --border: #cdd5df;
-  --text: #1d2530;
-  --muted: #566273;
-  --accent: #6a45c9;
+  --raised: #f6f4f0;
+  --border: #e5e1d8;
+  --track: #ece9e2;
+  --field: #8f8a80;
+  --text: #141a24;
+  --muted: #5b6270;
+  --accent: #b53a39;
   --on-accent: #ffffff;
   --ok: #2c7a32;
   --warn: #8f6200;
   --error: #b3261e;
   --danger: #b3261e;
-  --shade: rgb(20 28 40 / 45%);
-  --mark: #6a45c9;
+  --shade: rgb(20 20 28 / 40%);
+  --lift: 0 18px 50px rgb(20 20 40 / 16%);
+  --mark: #2b3646;
   --mark-warn: #b98000;
   --mark-fail: #a81f18;
+  --mark-before: #948e82;
 }
 
 * {
@@ -51,6 +69,7 @@ body {
   margin: 0;
   color: var(--text);
   background: var(--bg);
+  -webkit-font-smoothing: antialiased;
 }
 
 h1,
@@ -67,8 +86,8 @@ fieldset {
 
 h1 {
   font-size: 28px;
-  font-weight: 650;
-  letter-spacing: -0.01em;
+  font-weight: 500;
+  letter-spacing: -0.02em;
   line-height: 1.2;
   overflow-wrap: anywhere;
 }
@@ -79,12 +98,12 @@ h1:focus {
 }
 
 h2 {
-  font-size: 17px;
+  font-size: 16px;
   font-weight: 600;
 }
 
 h3 {
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
 }
 
@@ -137,7 +156,7 @@ textarea {
   padding: 0 14px;
   font: inherit;
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
 }
 
 button,
@@ -147,32 +166,45 @@ button,
   align-items: center;
   justify-content: center;
   color: var(--on-accent);
+  font-weight: 500;
   background: var(--accent);
   border-color: transparent;
   text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
+  transition:
+    background-color 0.15s,
+    color 0.15s,
+    filter 0.15s;
+}
+
+button:not(:disabled):hover,
+.button:hover {
+  filter: brightness(1.08);
 }
 
 .quiet {
   color: var(--text);
-  background: transparent;
+  background: var(--panel);
   border-color: var(--border);
 }
 
-.quiet:hover {
+.quiet:not(:disabled):hover {
   background: var(--raised);
+  filter: none;
 }
 
 /* In the menu: an icon with its name. */
 .plain {
   color: var(--muted);
+  font-weight: 400;
   background: transparent;
 }
 
-.plain:hover {
+.plain:not(:disabled):hover {
   color: var(--text);
   background: var(--raised);
+  filter: none;
 }
 
 .icon {
@@ -181,15 +213,14 @@ button,
   stroke: currentcolor;
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-width: 1.7;
+  stroke-width: 1.6;
 }
 
 .card {
   min-width: 0;
   padding: 20px 22px;
   background: var(--panel);
-  border: 1px solid var(--border);
-  border-radius: 16px;
+  border-radius: var(--radius);
 }
 
 .danger {
@@ -200,6 +231,7 @@ button,
 .link {
   min-height: 0;
   padding: 0;
+  font-weight: inherit;
   background: none;
   border: 0;
   border-radius: 2px;
@@ -219,7 +251,8 @@ select,
 textarea {
   width: 100%;
   color: var(--text);
-  background: var(--bg);
+  background: var(--panel);
+  border-color: var(--field);
 }
 
 textarea {
@@ -250,6 +283,11 @@ form {
 .field {
   display: grid;
   gap: 6px;
+}
+
+.field > label {
+  color: var(--muted);
+  font-size: 13px;
 }
 
 fieldset {
@@ -287,7 +325,7 @@ legend {
   gap: 10px;
   width: 100%;
   padding: 12px 0;
-  border-top: 1px solid var(--border);
+  border-top: 1px dashed var(--border);
 }
 
 .schedule input[type="time"] {
@@ -337,9 +375,9 @@ legend {
 }
 
 .notice {
-  padding: 10px 14px;
-  background: var(--raised);
-  border-inline-start: 3px solid var(--warn);
+  padding: 12px 16px;
+  background: color-mix(in srgb, var(--warn) 12%, var(--panel));
+  border-radius: 12px;
   overflow-wrap: anywhere;
 }
 
@@ -368,7 +406,6 @@ legend {
   margin-top: 12px;
   padding: 28px 28px 30px;
   background: var(--panel);
-  border: 1px solid var(--border);
   border-radius: 20px;
   text-align: start;
 }
@@ -383,54 +420,69 @@ legend {
   min-height: 1.45em;
 }
 
-/* Signed in */
+/* Signed in: the menu floats as a card of its own beside the page. */
 
 .shell {
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-columns: 236px minmax(0, 1fr);
+  gap: 12px;
   min-height: 100vh;
+  padding: 12px;
 }
 
 .shell[data-folded] {
-  grid-template-columns: 76px minmax(0, 1fr);
+  grid-template-columns: 68px minmax(0, 1fr);
 }
 
 aside {
   position: sticky;
-  top: 0;
+  top: 12px;
   z-index: 2;
   display: flex;
   flex-direction: column;
-  gap: 28px;
-  height: 100vh;
+  gap: 22px;
+  height: calc(100vh - 24px);
   overflow-y: auto;
-  padding: 18px 14px;
+  padding: 16px 12px;
+  font-size: 14px;
   background: var(--panel);
-  border-inline-end: 1px solid var(--border);
+  border-radius: var(--radius);
 }
 
 .aside-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 4px;
 }
 
 .brand {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 0 8px;
+  gap: 10px;
+  min-height: 40px;
+  padding: 0 6px;
   color: var(--text);
-  font-size: 17px;
-  font-weight: 650;
+  font-size: 15px;
+  font-weight: 600;
+  border-radius: var(--radius-control);
   text-decoration: none;
   white-space: nowrap;
 }
 
+.brand img {
+  width: 26px;
+  height: 26px;
+}
+
 aside .plain {
   justify-content: start;
-  padding: 0 13px;
+  padding: 0 12px;
   text-align: start;
+}
+
+aside .fold {
+  padding: 0 10px;
 }
 
 aside .label small {
@@ -444,19 +496,22 @@ aside nav {
   display: grid;
   flex: 1;
   align-content: start;
-  gap: 4px;
+  gap: 2px;
 }
 
 aside nav a {
   display: flex;
   align-items: center;
   gap: 12px;
-  min-height: 44px;
-  padding: 0 13px;
+  min-height: 40px;
+  padding: 0 12px;
   color: var(--muted);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   text-decoration: none;
   white-space: nowrap;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
 }
 
 aside nav a:hover {
@@ -464,21 +519,26 @@ aside nav a:hover {
   background: var(--raised);
 }
 
+/* Where you are: a calm grey pill, the accent stays for what you can do. */
 aside nav a[aria-current] {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 14%, transparent);
-  font-weight: 600;
+  color: var(--text);
+  background: var(--raised);
+  font-weight: 500;
 }
 
 .aside-end {
   display: grid;
-  gap: 4px;
+  gap: 2px;
 }
 
 /* Only the icons. The names stay for screen readers. */
 .shell[data-folded] .aside-top {
   flex-direction: column;
-  gap: 12px;
+  gap: 8px;
+}
+
+.shell[data-folded] .brand {
+  padding: 0 8px;
 }
 
 .shell[data-folded] .label {
@@ -500,24 +560,25 @@ aside nav a[aria-current] {
 .knob {
   display: inline-flex;
   align-items: center;
-  width: 38px;
-  height: 22px;
-  padding: 3px;
-  background: var(--raised);
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  background: var(--track);
   border: 1px solid var(--border);
-  border-radius: 11px;
+  border-radius: 10px;
 }
 
 .shell[data-folded] .theme-switch {
-  padding: 0 5px;
+  padding: 0 7px;
 }
 
 .knob::before {
   width: 14px;
   height: 14px;
-  background: var(--accent);
+  background: var(--text);
   border-radius: 50%;
   content: "";
+  transition: transform 0.18s ease;
 }
 
 [aria-checked="true"] > .knob::before {
@@ -528,16 +589,17 @@ aside nav a[aria-current] {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
-  gap: 24px;
+  gap: 14px;
   width: 100%;
-  padding: 30px clamp(20px, 2.6vw, 48px) 64px;
+  padding: 18px clamp(8px, 1.6vw, 28px) 56px;
 }
 
 .page-title {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+  margin-bottom: 10px;
 }
 
 .page-title h1 {
@@ -591,7 +653,7 @@ section.empty {
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
-  gap: 20px;
+  gap: 14px;
   max-width: 1460px;
 }
 
@@ -614,7 +676,7 @@ section.empty {
 }
 
 .news details {
-  border-top: 1px solid var(--border);
+  border-top: 1px dashed var(--border);
 }
 
 .news summary {
@@ -661,7 +723,7 @@ section.empty {
   color: var(--accent);
   font-size: 13px;
   background: color-mix(in srgb, var(--accent) 14%, transparent);
-  border-radius: 10px;
+  border-radius: 999px;
 }
 
 .command {
@@ -670,8 +732,7 @@ section.empty {
   font-family: var(--mono);
   font-size: 13px;
   background: var(--bg);
-  border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   overflow-wrap: anywhere;
   white-space: pre-wrap;
   user-select: all;
@@ -744,17 +805,16 @@ section.empty {
   font-variant-numeric: tabular-nums;
 }
 
-/* Whether everything is backed up, before anything else */
+/* Whether everything is backed up, before anything else: one calm line with a colored mark. */
 
 .shell main > .health {
   --state: var(--muted);
   display: flex;
   align-items: center;
-  gap: 20px;
-  padding: 24px 26px;
-  background: color-mix(in srgb, var(--state) 12%, var(--panel));
-  border: 1px solid color-mix(in srgb, var(--state) 38%, var(--panel));
-  border-radius: 20px;
+  gap: 16px;
+  padding: 18px 22px;
+  background: var(--panel);
+  border-radius: var(--radius);
 }
 
 .shell main > .health[data-state="good"] {
@@ -773,12 +833,17 @@ section.empty {
   flex: none;
   padding: 10px;
   fill: none;
-  stroke: var(--panel);
+  stroke: var(--state);
   stroke-linecap: round;
   stroke-linejoin: round;
-  stroke-width: 3.2;
-  background: var(--state);
+  stroke-width: 2.8;
+  background: color-mix(in srgb, var(--state) 15%, transparent);
   border-radius: 50%;
+}
+
+.health > div {
+  display: grid;
+  gap: 2px;
 }
 
 .health ul {
@@ -788,95 +853,158 @@ section.empty {
 }
 
 .health-line {
-  font-size: clamp(20px, 2.2vw, 28px);
-  font-weight: 650;
-  letter-spacing: -0.01em;
-  line-height: 1.25;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.health .muted {
+  font-size: 13px;
 }
 
 .statistics {
   display: grid;
-  gap: 16px;
+  gap: 14px;
 }
 
-.statistics > header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-
+/* A filter pill in the head of the page. */
 .segments {
   display: flex;
+  align-items: center;
+  gap: 2px;
   padding: 3px;
-  background: var(--raised);
-  border-radius: 10px;
+  background: var(--panel);
+  border-radius: 999px;
+}
+
+.segments > .icon {
+  margin: 0 4px 0 9px;
+  color: var(--muted);
 }
 
 .segments button {
   min-height: 34px;
+  padding: 0 14px;
   color: var(--muted);
+  font-weight: 400;
   background: transparent;
-  border-radius: 8px;
+  border-radius: 999px;
+}
+
+.segments button:not(:disabled):hover {
+  color: var(--text);
+  filter: none;
 }
 
 .segments button[aria-pressed="true"] {
   color: var(--text);
+  font-weight: 600;
+  background: color-mix(in srgb, var(--text) 10%, var(--panel));
+}
+
+/* In a dialog the pill lies on the panel already. */
+dialog .segments {
+  background: var(--bg);
+}
+
+dialog .segments button[aria-pressed="true"] {
   background: var(--panel);
 }
 
 .tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
-  gap: 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 14px;
 }
 
 .tile {
   display: grid;
-  align-content: start;
-  gap: 4px;
+  grid-template-rows: auto auto 1fr;
+  gap: 6px;
 }
 
 .tile dt {
   color: var(--muted);
+  font-size: 13px;
 }
 
-.tile .muted {
-  font-size: 13px;
+.tile .hint {
+  align-self: end;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 .tile meter {
   display: block;
-  margin: 4px 0 8px;
+  margin: 2px 0 8px;
 }
 
 .figure {
-  font-size: 30px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-  line-height: 1.25;
+  font-family: var(--mono);
+  font-size: 26px;
+  font-weight: 400;
+  letter-spacing: -0.03em;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
 }
 
 .charts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
-  gap: 16px;
+  gap: 14px;
+}
+
+@media (min-width: 1200px) {
+  .charts {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+
+  .charts > :nth-child(3) {
+    grid-column: 1 / -1;
+  }
 }
 
 .chart {
   display: grid;
   align-content: start;
-  gap: 14px;
+  gap: 16px;
+}
+
+.chart > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  justify-content: space-between;
+  gap: 6px 16px;
 }
 
 .chart h3 {
   color: var(--muted);
+  font-size: 13px;
   font-weight: 400;
 }
 
+.chart .summary {
+  margin-top: 4px;
+  font-size: 13px;
+}
+
 .chart .figure {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
   font-size: 24px;
+}
+
+/* The change against the period before: told by its sign, not by a color. */
+.change {
+  padding: 2px 7px;
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 12px;
+  letter-spacing: 0;
+  background: var(--raised);
+  border-radius: 6px;
 }
 
 [data-tone="accent"] {
@@ -891,22 +1019,27 @@ section.empty {
   --tone: var(--mark-fail);
 }
 
+[data-tone="before"] {
+  --tone: var(--mark-before);
+}
+
 .legend {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 18px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 12px;
 }
 
 .legend li::before,
 .tip [data-tone]::before {
   display: inline-block;
-  width: 10px;
-  height: 10px;
+  width: 7px;
+  height: 7px;
   margin-inline-end: 7px;
+  vertical-align: 1px;
   background: var(--tone);
-  border-radius: 3px;
+  border-radius: 50%;
   content: "";
 }
 
@@ -918,34 +1051,102 @@ section.empty {
 
 .axis,
 .days-axis {
-  display: flex;
-  justify-content: space-between;
   color: var(--muted);
-  font-size: 12px;
+  font-size: 11px;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
 /* The middle of each number lies on its line. */
 .axis {
+  display: flex;
   flex-direction: column;
+  justify-content: space-between;
   height: 198px;
   margin-top: -9px;
   text-align: end;
 }
 
 .days-axis {
+  display: grid;
   grid-column: 2;
+}
+
+.days-axis span {
+  justify-self: center;
+}
+
+.days-axis span:first-child {
+  justify-self: start;
+}
+
+.days-axis span:last-child {
+  justify-self: end;
+}
+
+.area {
+  position: relative;
+  height: 180px;
+}
+
+.area svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.area .grid {
+  stroke: var(--border);
+  stroke-dasharray: 4 4;
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.area .line,
+.area .before {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+}
+
+.area .line {
+  stroke: var(--mark);
+  stroke-width: 2;
+}
+
+/* Dashed: told apart from the line of the period also without its color. */
+.area .before {
+  stroke: var(--mark-before);
+  stroke-dasharray: 5 4;
+  stroke-width: 1.5;
+}
+
+.fade-top {
+  stop-color: var(--mark);
+  stop-opacity: 0.22;
+}
+
+.fade-end {
+  stop-color: var(--mark);
+  stop-opacity: 0;
 }
 
 .columns {
   display: flex;
-  gap: 2px;
   height: 180px;
-  background:
-    linear-gradient(var(--border), var(--border)) 0 0 / 100% 1px no-repeat,
-    linear-gradient(var(--border), var(--border)) 0 50% / 100% 1px no-repeat,
-    linear-gradient(var(--border), var(--border)) 0 100% / 100% 1px no-repeat;
+}
+
+.area .columns {
+  position: absolute;
+  inset: 0;
+  height: auto;
+}
+
+.bars {
+  gap: 2px;
 }
 
 .columns[data-many] {
@@ -962,18 +1163,52 @@ section.empty {
   min-width: 0;
 }
 
-.column:hover {
-  background: color-mix(in srgb, var(--text) 8%, transparent);
+/* On the line: a dashed guide and a dot on the day under the pointer. */
+.area .column::before {
+  position: absolute;
+  inset: 0 auto 0 50%;
+  border-inline-start: 1px dashed var(--muted);
+  content: "";
+  opacity: 0;
+}
+
+.dot {
+  position: absolute;
+  left: 50%;
+  width: 9px;
+  height: 9px;
+  margin: 0 0 -4.5px -4.5px;
+  background: var(--mark);
+  border: 2px solid var(--panel);
+  border-radius: 50%;
+  opacity: 0;
+}
+
+.area .column:hover::before,
+.column:hover .dot {
+  opacity: 1;
+}
+
+.track {
+  display: flex;
+  align-items: end;
+  width: 100%;
+  max-width: 10px;
+  height: 100%;
+  overflow: hidden;
+  background: var(--track);
+  border-radius: 3px;
+}
+
+.column:hover .track {
+  background: color-mix(in srgb, var(--text) 14%, var(--track));
 }
 
 .stack {
   display: flex;
   flex-direction: column-reverse;
-  gap: 2px;
+  gap: 1px;
   width: 100%;
-  max-width: 26px;
-  overflow: hidden;
-  border-radius: 4px 4px 0 0;
 }
 
 .stack span {
@@ -987,14 +1222,20 @@ section.empty {
   z-index: 1;
   display: none;
   gap: 2px;
-  padding: 9px 12px;
-  font-size: 13px;
-  background: var(--bg);
+  padding: 8px 12px;
+  font-size: 12px;
+  background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 10px;
+  box-shadow: var(--lift);
   max-width: min(260px, 80vw);
   pointer-events: none;
   white-space: nowrap;
+}
+
+.tip strong {
+  color: var(--muted);
+  font-weight: 400;
 }
 
 .column:hover .tip {
@@ -1002,17 +1243,17 @@ section.empty {
 }
 
 .column[data-side="start"] .tip {
-  left: calc(100% + 6px);
+  left: calc(50% + 10px);
 }
 
 .column[data-side="end"] .tip {
-  right: calc(100% + 6px);
+  right: calc(50% + 10px);
 }
 
 .data summary {
   width: fit-content;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 12px;
   cursor: pointer;
 }
 
@@ -1029,7 +1270,12 @@ section.empty {
 .bar-list li {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 5px 12px;
+  gap: 6px 12px;
+  font-size: 14px;
+}
+
+.bar-list .number {
+  font-family: var(--mono);
 }
 
 .bar-name {
@@ -1038,14 +1284,14 @@ section.empty {
   white-space: nowrap;
 }
 
-.track {
+.bar-track {
   grid-column: 1 / -1;
-  height: 10px;
-  background: var(--raised);
+  height: 8px;
+  background: var(--track);
   border-radius: 4px;
 }
 
-.track span {
+.bar-track span {
   display: block;
   height: 100%;
   background: var(--mark);
@@ -1057,7 +1303,7 @@ section.empty {
 .devices {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
-  gap: 16px;
+  gap: 14px;
 }
 
 .devices:empty {
@@ -1067,15 +1313,19 @@ section.empty {
 .device {
   display: grid;
   align-content: start;
-  gap: 10px;
+  gap: 8px;
 }
 
 .device > header {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 12px;
+  gap: 6px 10px;
   min-height: 32px;
+}
+
+.device > header > .icon {
+  color: var(--muted);
 }
 
 .device .presence {
@@ -1091,6 +1341,11 @@ section.empty {
   text-decoration: none;
 }
 
+.device h2 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
 .device h2 a {
   color: inherit;
   text-decoration: none;
@@ -1104,20 +1359,28 @@ section.empty {
   margin-inline-start: auto;
 }
 
+/* A small pill with a dot. */
 .presence {
   display: inline-flex;
   align-items: center;
   gap: 7px;
+  padding: 3px 10px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: 12px;
+  background: var(--raised);
+  border-radius: 999px;
 }
 
 .presence::before {
-  width: 9px;
-  height: 9px;
-  border: 2px solid var(--muted);
+  width: 7px;
+  height: 7px;
+  border: 1.5px solid var(--muted);
   border-radius: 50%;
   content: "";
+}
+
+.presence[data-online="true"] {
+  color: var(--text);
 }
 
 .presence[data-online="true"]::before {
@@ -1130,15 +1393,17 @@ section.empty {
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
   gap: 10px 24px;
-  padding: 14px 0;
-  border-top: 1px solid var(--border);
+  padding: 14px 0 4px;
+  border-top: 1px dashed var(--border);
 }
 
 .job-name {
   min-width: 0;
 }
 
+/* Names are links by their place; the accent stays for what matters most. */
 .job-name a {
+  color: var(--text);
   font-weight: 600;
   overflow-wrap: anywhere;
 }
@@ -1149,6 +1414,11 @@ section.empty {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.job-name small {
+  font-family: var(--mono);
+  font-size: 12px;
 }
 
 .job-last {
@@ -1168,7 +1438,7 @@ section.empty {
   width: auto;
   flex: 1 1 130px;
   min-width: 0;
-  padding: 0 6px;
+  padding: 0 10px;
 }
 
 .progress {
@@ -1196,6 +1466,33 @@ meter {
   accent-color: var(--accent);
 }
 
+/* A thin bar on a pale track, as in the charts. */
+meter {
+  appearance: none;
+  height: 6px;
+  overflow: hidden;
+  background: var(--track);
+  border: 0;
+  border-radius: 3px;
+}
+
+meter::-webkit-meter-bar {
+  height: 6px;
+  background: var(--track);
+  border: 0;
+  border-radius: 3px;
+}
+
+meter::-webkit-meter-optimum-value {
+  background: var(--mark);
+  border-radius: 3px;
+}
+
+meter::-moz-meter-bar {
+  background: var(--mark);
+  border-radius: 3px;
+}
+
 /* The last days of a job, like the stands of a hangar: one bar a day. */
 .strip {
   display: flex;
@@ -1205,10 +1502,10 @@ meter {
 }
 
 .strip span {
-  width: 6px;
+  width: 5px;
   height: 4px;
-  background: var(--border);
-  border-radius: 1px;
+  background: var(--track);
+  border-radius: 2px;
 }
 
 .strip span[data-state] {
@@ -1279,6 +1576,13 @@ meter {
   }
 }
 
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before {
+    transition: none !important;
+  }
+}
+
 @keyframes turn {
   to {
     transform: rotate(1turn);
@@ -1300,19 +1604,19 @@ table {
 
 th,
 td {
-  padding: 9px 16px 9px 0;
+  padding: 10px 16px 10px 0;
   text-align: start;
   vertical-align: top;
 }
 
 th {
   color: var(--muted);
-  font-size: 13px;
+  font-size: 12px;
   font-weight: 400;
 }
 
 tbody tr {
-  border-top: 1px solid var(--border);
+  border-top: 1px dashed var(--border);
 }
 
 td small {
@@ -1363,7 +1667,7 @@ td.extra {
 .warnings li {
   display: grid;
   padding: 8px 0;
-  border-top: 1px solid var(--border);
+  border-top: 1px dashed var(--border);
 }
 
 .warnings span {
@@ -1376,7 +1680,7 @@ td.extra {
   justify-content: space-between;
   gap: 12px;
   padding: 6px 0;
-  border-top: 1px solid var(--border);
+  border-top: 1px dashed var(--border);
 }
 
 /* Dialogs */
@@ -1388,7 +1692,8 @@ dialog {
   color: var(--text);
   background: var(--panel);
   border: 1px solid var(--border);
-  border-radius: 18px;
+  border-radius: 20px;
+  box-shadow: var(--lift);
 }
 
 dialog.wide {
@@ -1407,7 +1712,7 @@ dialog[open] {
 .listing {
   height: min(360px, 45vh);
   overflow-y: auto;
-  border-block: 1px solid var(--border);
+  border-block: 1px dashed var(--border);
 }
 
 .listing li {
@@ -1445,31 +1750,31 @@ dialog[open] {
   }
 }
 
-/* A phone: the menu lies under the thumb, the rest at the top. */
+/* A phone: the menu floats under the thumb, the rest at the top. */
 @media (max-width: 760px) {
   .shell,
   .shell[data-folded] {
     display: block;
+    padding: 0;
   }
 
   aside {
+    position: sticky;
+    top: 0;
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
+    min-width: 0;
     height: auto;
     padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
-    border-inline-end: 0;
-    border-block-end: 1px solid var(--border);
-  }
-
-  aside {
-    min-width: 0;
+    background: var(--bg);
+    border-radius: 0;
   }
 
   .brand {
     min-width: 0;
-    font-size: 16px;
+    font-size: 15px;
   }
 
   .brand .label {
@@ -1489,17 +1794,21 @@ dialog[open] {
   }
 
   aside .plain {
+    min-width: 44px;
+    min-height: 44px;
     padding: 0 11px;
   }
 
   aside nav {
     position: fixed;
-    inset: auto 0 0;
+    inset: auto 10px calc(10px + env(safe-area-inset-bottom));
     display: flex;
     gap: 4px;
-    padding: 6px 10px calc(6px + env(safe-area-inset-bottom));
+    padding: 6px;
     background: var(--panel);
-    border-block-start: 1px solid var(--border);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    box-shadow: var(--lift);
   }
 
   aside nav a,
@@ -1508,9 +1817,10 @@ dialog[open] {
     flex-direction: column;
     justify-content: center;
     gap: 2px;
-    min-height: 50px;
+    min-height: 52px;
     padding: 0 4px;
     font-size: 12px;
+    border-radius: 14px;
   }
 
   .shell[data-folded] .label {
@@ -1521,8 +1831,27 @@ dialog[open] {
   }
 
   .shell main {
-    gap: 18px;
-    padding: 20px 14px calc(88px + env(safe-area-inset-bottom));
+    gap: 12px;
+    padding: 12px 12px calc(100px + env(safe-area-inset-bottom));
+  }
+
+  .page-title {
+    margin-bottom: 4px;
+  }
+
+  .page-title h1 {
+    font-size: 24px;
+  }
+
+  /* The filter takes its own line and the full width. */
+  .page-title .segments {
+    order: 3;
+    width: 100%;
+  }
+
+  .page-title .segments button {
+    flex: 1;
+    min-height: 40px;
   }
 
   .card {
@@ -1531,7 +1860,16 @@ dialog[open] {
 
   .shell main > .health {
     gap: 14px;
-    padding: 18px 16px;
+    padding: 16px;
+  }
+
+  .tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .tile .figure {
+    font-size: 21px;
   }
 
   .extra {
@@ -1557,5 +1895,9 @@ dialog[open] {
 @media (max-width: 360px) {
   .brand .label {
     display: none;
+  }
+
+  .tiles {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
