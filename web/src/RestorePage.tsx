@@ -1,43 +1,157 @@
-import { useCallback } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 
-import { cancelCommand, fetchCommand, type CommandResult, type Warning } from "./api";
-import { bytes, count } from "./format";
+import {
+  cancelCommand,
+  fetchCommand,
+  fetchRestore,
+  type CommandResult,
+  type Restore,
+  type RestoreProgress,
+  type Warning,
+} from "./api";
+import { FileIcon } from "./FileIcon";
+import { bytes, count, dateTime } from "./format";
 import { REFRESH_MS } from "./Overview";
 import { plain } from "./paths";
-import { Warnings } from "./RunParts";
+import { Link, snapshotAddress } from "./router";
+import { StateIcon, Warnings } from "./RunParts";
 import { text } from "./text";
 import { ErrorText, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
 /** How a restore went. The server keeps the answer for a week. */
 export function RestorePage({ id }: { id: number }) {
-  const load = useCallback(() => fetchCommand(id), [id]);
-  const { value, error, reload } = useLoaded(load, REFRESH_MS);
+  const [over, setOver] = useState(false);
+  // Once there is an answer, it does not change any more: no more asking.
+  const every = over ? null : REFRESH_MS;
+  const load = useCallback(
+    () =>
+      fetchCommand(id).then((answer) => {
+        if (answer.ok && answer.value.result !== null) setOver(true);
+        return answer;
+      }),
+    [id],
+  );
+  const { value, error, reload } = useLoaded(load, every);
+  // What it restores and how far it is; without it the result is just as clear.
+  const loadEntry = useCallback(() => fetchRestore(id), [id]);
+  const { value: entry } = useLoaded(loadEntry, every);
   const cancelling = useSending();
   if (!value) return <Waiting error={error} />;
   const { result } = value;
   return (
     <>
       <PageTitle title={text("restore")} />
+      {entry && <Context entry={entry} />}
       {error && <Waiting error={error} />}
-      {result === null ? (
-        <section className="progress">
-          <progress aria-label={text("restore")} />
-          <p role="status">{text("restore.running")}</p>
-          <button
-            type="button"
-            className="quiet"
-            disabled={cancelling.sending}
-            onClick={() => void cancelling.send(() => cancelCommand(id)).then(reload)}
-          >
-            {text("cancel")}
-          </button>
-          <ErrorText error={cancelling.error} />
-        </section>
-      ) : (
-        <Result result={result} />
+      <section className="card outcome" data-state={result === null ? "running" : shown(result)}>
+        {/* Always there, so the change from running to the result is read out. */}
+        <div role="status">
+          {result === null ? (
+            <Headline state="running" title={text("restore.open")}>
+              <p className="muted">{text("restore.running")}</p>
+            </Headline>
+          ) : (
+            <Result result={result} />
+          )}
+        </div>
+        {result === null && entry?.progress && <Progress progress={entry.progress} />}
+        {result === null && (
+          <div className="actions">
+            <button
+              type="button"
+              className="quiet"
+              disabled={cancelling.sending}
+              onClick={() => void cancelling.send(() => cancelCommand(id)).then(reload)}
+            >
+              {text("cancel")}
+            </button>
+          </div>
+        )}
+        <ErrorText error={cancelling.error} />
+      </section>
+      {(result?.result === "failed" || result?.result === "restored") && (
+        <Problems warnings={result.warnings} />
+      )}
+      {result?.result === "restored" && (
+        <Figures files={result.files} size={result.bytes} kept={result.kept} />
+      )}
+      {entry && (
+        <p>
+          <Link to={snapshotAddress(entry.snapshotId, null)} className="button quiet">
+            <FileIcon name="older" />
+            {text("restore.back")}
+          </Link>
+        </p>
       )}
     </>
+  );
+}
+
+function Context({ entry }: { entry: Restore }) {
+  return (
+    <p className="muted">
+      {text("restore.source", { job: entry.jobName, when: dateTime(entry.snapshotAt * 1000) })},{" "}
+      {text("restore.on", { device: entry.deviceName })}
+    </p>
+  );
+}
+
+/** Done of all there is to do; without a total only the count so far, never a guessed bar. */
+function Progress({ progress }: { progress: RestoreProgress }) {
+  const done = progress.files + progress.kept + progress.failed;
+  const { totalFiles } = progress;
+  const size = bytes(progress.bytes);
+  return (
+    <div className="restore-progress">
+      {totalFiles !== null && totalFiles > 0 && (
+        <progress
+          value={Math.min(done, totalFiles)}
+          max={totalFiles}
+          aria-label={text("restore")}
+        />
+      )}
+      <p className="muted">
+        {totalFiles === null
+          ? text("restore.progress.count", { done: count(done), size })
+          : text("restore.progress.of", { done: count(done), total: count(totalFiles), size })}
+      </p>
+    </div>
+  );
+}
+
+type Outcome = "succeeded" | "warnings" | "failed" | "cancelled";
+
+function shown(result: CommandResult): Outcome {
+  switch (result.result) {
+    case "done":
+      return "succeeded";
+    case "failed":
+      return "failed";
+    case "cancelled":
+      return "cancelled";
+    case "restored":
+      return result.failed > 0 ? "warnings" : "succeeded";
+  }
+}
+
+interface HeadlineProps {
+  state: Outcome | "running";
+  title: string;
+  children?: ReactNode;
+}
+
+function Headline({ state, title, children }: HeadlineProps) {
+  return (
+    <div className="outcome-head">
+      <span className="outcome-mark state" data-state={state}>
+        <StateIcon state={state} size={28} />
+      </span>
+      <div>
+        <h2>{title}</h2>
+        {children}
+      </div>
+    </div>
   );
 }
 
@@ -45,51 +159,63 @@ export function RestorePage({ id }: { id: number }) {
 function Result({ result }: { result: CommandResult }) {
   switch (result.result) {
     case "done":
-      return null;
+      return <Headline state="succeeded" title={text("restore.done")} />;
+    case "cancelled":
+      return (
+        <Headline state="cancelled" title={text("restore.cancelled")}>
+          <p className="muted">{text("restore.cancelled.hint")}</p>
+        </Headline>
+      );
     case "failed":
       return (
-        <section>
-          <p role="status" className="error">
-            {text("restore.failed")}
-          </p>
+        <Headline state="failed" title={text("restore.failed")}>
           <p className="notice">{plain(result.message)}</p>
-          <Problems warnings={result.warnings} />
-        </section>
+        </Headline>
       );
     case "restored":
-      return (
-        <section>
-          <p role="status" className={result.failed > 0 ? "error" : undefined}>
-            {result.failed > 0
-              ? text("restore.some_failed", { count: count(result.failed) })
-              : text(result.kept > 0 ? "restore.done.kept" : "restore.done")}
-          </p>
-          <Problems warnings={result.warnings} />
-          <dl className="facts">
-            <div>
-              <dt>{text("restore.files")}</dt>
-              <dd>{count(result.files)}</dd>
-            </div>
-            <div>
-              <dt>{text("stats.size")}</dt>
-              <dd>{bytes(result.bytes)}</dd>
-            </div>
-            <div>
-              <dt>{text("restore.kept")}</dt>
-              <dd>{count(result.kept)}</dd>
-            </div>
-          </dl>
-        </section>
+      if (result.failed > 0) {
+        return (
+          <Headline
+            state="warnings"
+            title={text("restore.some_failed", { count: count(result.failed) })}
+          />
+        );
+      }
+      return result.kept > 0 ? (
+        <Headline state="succeeded" title={text("restore.done.kept")}>
+          <p className="muted">{text("restore.kept.hint", { count: count(result.kept) })}</p>
+        </Headline>
+      ) : (
+        <Headline state="succeeded" title={text("restore.done")} />
       );
   }
+}
+
+function Figures({ files, size, kept }: { files: number; size: number; kept: number }) {
+  return (
+    <dl className="facts">
+      <div>
+        <dt>{text("restore.files")}</dt>
+        <dd>{count(files)}</dd>
+      </div>
+      <div>
+        <dt>{text("stats.size")}</dt>
+        <dd>{bytes(size)}</dd>
+      </div>
+      <div>
+        <dt>{text("restore.kept")}</dt>
+        <dd>{count(kept)}</dd>
+      </div>
+    </dl>
+  );
 }
 
 function Problems({ warnings }: { warnings: Warning[] }) {
   if (warnings.length === 0) return null;
   return (
-    <>
+    <section>
       <h2>{text("problems")}</h2>
       <Warnings warnings={warnings} shown={plain} />
-    </>
+    </section>
   );
 }

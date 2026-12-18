@@ -27,6 +27,9 @@ export const ERROR_CODES = [
   "silent",
   "damaged",
   "invite",
+  "unsupported",
+  "copy",
+  "query",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number] | "unreachable" | "other";
 
@@ -150,6 +153,8 @@ export interface Device {
   enrolledAt: number;
   lastSeenAt: number | null;
   online: boolean;
+  /** Whether its agent can restore with "keep both"; known after its first contact. */
+  canKeepBoth: boolean;
 }
 
 const device: Check<Device> = (value) => ({
@@ -161,6 +166,7 @@ const device: Check<Device> = (value) => ({
   enrolledAt: field(value, "enrolled_at", number),
   lastSeenAt: field(value, "last_seen_at", optional(number)),
   online: field(value, "online", flag),
+  canKeepBoth: field(value, "can_keep_both", optional(flag)) ?? false,
 });
 
 export const fetchDevices = () => get("/devices", list(device));
@@ -531,6 +537,8 @@ export const fetchStatistics = (days: number, offsetMinutes: number) =>
 /** One of the last restores, for finding it again. */
 export interface Restore {
   id: number;
+  /** The backup it restores from. */
+  snapshotId: number;
   jobName: string;
   snapshotAt: number;
   deviceName: string;
@@ -538,19 +546,49 @@ export interface Restore {
   state: RunState;
   /** Files that were there already and stayed as they were. */
   kept: number;
+  /** How far it is while it runs; `null` while it waits, when it is over, or without a word. */
+  progress: RestoreProgress | null;
 }
+
+/**
+ * What a running restore has done. Done are `files + kept + failed` of `totalFiles`; `bytes` is what
+ * was written, so it is for showing, not for a bar: the total includes what stays.
+ */
+export interface RestoreProgress {
+  files: number;
+  bytes: number;
+  kept: number;
+  failed: number;
+  /** `null` until the server has counted what the order takes. */
+  totalFiles: number | null;
+  totalBytes: number | null;
+}
+
+const restoreProgress: Check<RestoreProgress> = (value) => ({
+  files: field(value, "files", number),
+  bytes: field(value, "bytes", number),
+  kept: field(value, "kept", number),
+  failed: field(value, "failed", number),
+  totalFiles: field(value, "total_files", optional(number)),
+  totalBytes: field(value, "total_bytes", optional(number)),
+});
 
 const restoreEntry: Check<Restore> = (value) => ({
   id: field(value, "id", number),
+  snapshotId: field(value, "snapshot_id", number),
   jobName: field(value, "job_name", text),
   snapshotAt: field(value, "snapshot_at", number),
   deviceName: field(value, "device_name", text),
   orderedAt: field(value, "ordered_at", number),
   state: field(value, "state", oneOf(RUN_STATES)),
   kept: field(value, "kept", number),
+  progress: field(value, "progress", optional(restoreProgress)),
 });
 
 export const fetchRestores = () => get("/restores", list(restoreEntry));
+
+/** One restore by the id of its command, for following it while it runs. */
+export const fetchRestore = (id: number) => get(`/restores/${String(id)}`, restoreEntry);
 
 export type CommandResult =
   | { result: "done" }
@@ -562,7 +600,9 @@ export type CommandResult =
       failed: number;
       warnings: Warning[];
     }
-  | { result: "failed"; message: string; warnings: Warning[] };
+  | { result: "failed"; message: string; warnings: Warning[] }
+  /** The admin withdrew it. */
+  | { result: "cancelled" };
 
 export interface CommandStatus {
   id: number;
@@ -571,9 +611,14 @@ export interface CommandStatus {
 }
 
 const commandResult: Check<CommandResult> = (value) => {
-  const result = field(value, "result", oneOf(["done", "restored", "failed"] as const));
+  const result = field(
+    value,
+    "result",
+    oneOf(["done", "restored", "failed", "cancelled"] as const),
+  );
   switch (result) {
     case "done":
+    case "cancelled":
       return { result };
     case "restored":
       return {
@@ -642,6 +687,36 @@ const snapshotFolder: Check<SnapshotFolder> = (value) => ({
 export const fetchFolder = (snapshot: number, path: string | null, after: string | null) =>
   get(`/snapshots/${String(snapshot)}/entries${query({ path, after })}`, snapshotFolder);
 
+/** Entries of a search through a backup have the shape of a folder's; `next` goes on the search. */
+export interface SnapshotSearchOptions {
+  /** Only below this folder. */
+  path?: string | null;
+  /** The `next` of the answer before. */
+  after?: string | null;
+  /** At most 500; 100 when missing. */
+  limit?: number;
+}
+
+/**
+ * Looks for names that hold `text` (not case sensitive) through a whole backup, in the order of
+ * its file list. An answer reads a limited part of the list: when `next` is set, ask again with it
+ * as `after`, even if `entries` is empty. Error `query` for an empty or too long text.
+ */
+export const searchSnapshot = (
+  snapshot: number,
+  text: string,
+  options: SnapshotSearchOptions = {},
+) =>
+  get(
+    `/snapshots/${String(snapshot)}/search${query({
+      q: text,
+      path: options.path ?? null,
+      after: options.after ?? null,
+      limit: options.limit ?? null,
+    })}`,
+    snapshotFolder,
+  );
+
 export const fileAddress = (snapshot: number, path: string) =>
   `/api/v1/snapshots/${String(snapshot)}/file${query({ path })}`;
 
@@ -655,6 +730,14 @@ export interface RestoreRequest {
   /** `null` is the original place. */
   folder: string | null;
   overwrite: boolean;
+  /**
+   * Keep what is there and put the file from the backup beside it, as `Report (restored
+   * 2026-12-17).docx`. Wins over `overwrite`. Only for a device whose `canKeepBoth` is set: the
+   * server answers 409 `unsupported` otherwise.
+   */
+  keepBoth?: boolean;
+  /** The word in the name of the copy, in the language of the interface; "restored" if missing. */
+  copyLabel?: string;
 }
 
 export const restore = (snapshot: number, request: RestoreRequest) =>
@@ -666,7 +749,14 @@ export const restore = (snapshot: number, request: RestoreRequest) =>
       paths: request.paths,
       target:
         request.folder === null ? { type: "original" } : { type: "folder", path: request.folder },
-      existing: request.overwrite ? "overwrite" : "keep",
+      existing: request.keepBoth ? "keep_both" : request.overwrite ? "overwrite" : "keep",
+      ...(request.keepBoth
+        ? {
+            copy_label: request.copyLabel ?? null,
+            // The day in the name is the one of this computer's clock.
+            offset_minutes: -new Date().getTimezoneOffset(),
+          }
+        : {}),
     },
     commandStatus,
   );

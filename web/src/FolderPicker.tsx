@@ -4,6 +4,7 @@ import { useCallback, useState, type SubmitEvent } from "react";
 
 import { browse, type Device } from "./api";
 import { bytes } from "./format";
+import { Icon } from "./Icon";
 import { isBelow, lastName, shownPath, typedPath, wayTo } from "./paths";
 import { text } from "./text";
 import { Dialog, useLostFocus, Waiting } from "./ui";
@@ -50,6 +51,7 @@ export function FolderPicker({ device, title, several, chosen, done, close }: Fo
 
   return (
     <Dialog title={title} close={close} wide>
+      <p className="muted picker-hint">{text(several ? "picker.hint" : "picker.hint.folder")}</p>
       <nav aria-label={text("picker.way")} className="way">
         <button
           type="button"
@@ -83,24 +85,29 @@ export function FolderPicker({ device, title, several, chosen, done, close }: Fo
         take={take}
         drop={drop}
       />
-      <form className="inline" onSubmit={go}>
-        <input
-          aria-label={text("picker.type")}
-          placeholder={text("picker.type")}
-          value={typed}
-          onChange={(event) => {
-            setTyped(event.target.value);
-          }}
-        />
-        <button type="submit" className="quiet">
-          {text("picker.go")}
-        </button>
-        {several && (
-          <button type="button" className="quiet" disabled={path === ""} onClick={takeTyped}>
-            {text("picker.add")}
+      <details className="by-path">
+        <summary>{text("picker.type.open")}</summary>
+        <form className="inline" onSubmit={go}>
+          <input
+            aria-label={text("picker.type")}
+            placeholder={platform === "windows" ? "C:\\Users" : "/home"}
+            autoComplete="off"
+            spellCheck={false}
+            value={typed}
+            onChange={(event) => {
+              setTyped(event.target.value);
+            }}
+          />
+          <button type="submit" className="quiet">
+            {text("picker.go")}
           </button>
-        )}
-      </form>
+          {several && (
+            <button type="button" className="quiet" disabled={path === ""} onClick={takeTyped}>
+              {text("picker.add")}
+            </button>
+          )}
+        </form>
+      </details>
       {picked.length > 0 && (
         <ul className="paths chosen" aria-label={text("choice")}>
           {picked.map((path) => (
@@ -191,15 +198,19 @@ function Listing({ device, at, open, picked, take, drop }: ListingProps) {
               {entry.isFolder ? (
                 <button
                   type="button"
-                  className="link"
+                  className="entry"
                   onClick={() => {
                     open(entry.path);
                   }}
                 >
-                  {name}
+                  <Icon name="folder" />
+                  <span>{name}</span>
                 </button>
               ) : (
-                <span>{name}</span>
+                <span className="entry">
+                  <Icon name="file" />
+                  <span>{name}</span>
+                </span>
               )}
               {entry.size !== null && <small>{bytes(entry.size)}</small>}
             </li>

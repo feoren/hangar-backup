@@ -11,9 +11,10 @@ import {
   type JobSettings,
 } from "./api";
 import { FolderPicker } from "./FolderPicker";
-import { shownPath } from "./paths";
+import { Icon } from "./Icon";
+import { lastName, shownPath } from "./paths";
 import { navigate } from "./router";
-import { MethodFields, RetentionFields, ScheduleFields } from "./Schedule";
+import { MethodFields, PlanFields, RetentionFields } from "./Schedule";
 import { text } from "./text";
 import { ErrorText, Field, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
@@ -85,6 +86,8 @@ interface JobFormProps {
 
 function JobForm({ title, device, settings, isNew, back, save }: JobFormProps) {
   const [name, setName] = useState(settings.name);
+  // The name follows the first folder until somebody types one of their own.
+  const [suggested, setSuggested] = useState<string | null>(isNew ? "" : null);
   const [paths, setPaths] = useState(settings.paths);
   const [excludes, setExcludes] = useState(settings.excludes.join("\n"));
   const [enabled, setEnabled] = useState(settings.enabled);
@@ -93,6 +96,7 @@ function JobForm({ title, device, settings, isNew, back, save }: JobFormProps) {
   const [retention, setRetention] = useState(settings.retention);
   const [picking, setPicking] = useState(false);
   const { sending, error, send } = useSending();
+  const { platform } = device;
 
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
@@ -112,6 +116,16 @@ function JobForm({ title, device, settings, isNew, back, save }: JobFormProps) {
       }),
     );
   };
+  const choose = (picked: string[]) => {
+    setPaths(picked);
+    setPicking(false);
+    const [first] = picked;
+    if (suggested !== null && name === suggested && first !== undefined) {
+      const next = shownPath(lastName(first), platform);
+      setName(next);
+      setSuggested(next);
+    }
+  };
   const complete =
     paths.length > 0 &&
     name.trim() !== "" &&
@@ -120,27 +134,31 @@ function JobForm({ title, device, settings, isNew, back, save }: JobFormProps) {
   return (
     <>
       <PageTitle title={title} />
-      <p className="muted">{device.name}</p>
+      <p className="muted subtitle">
+        <Icon name="computer" />
+        {device.name}
+      </p>
       <form className="job-form" onSubmit={(event) => void submit(event)}>
-        <div className="card form-part">
-          <Field
-            label={text("name")}
-            hint={text("job.name.hint")}
-            value={name}
-            change={setName}
-            maxLength={100}
-            required
-          />
-          <fieldset>
-            <legend>{text("job.paths")}</legend>
+        <section className="card step" aria-labelledby="step-what">
+          <h2 id="step-what">
+            <span className="step-number" aria-hidden="true">
+              1
+            </span>
+            {text("job.paths")}
+          </h2>
+          {paths.length === 0 ? (
+            <p className="muted">{text("job.paths.none")}</p>
+          ) : (
             <ul className="paths">
               {paths.map((path) => (
                 <li key={path}>
-                  <code>{shownPath(path, device.platform)}</code>
+                  <Icon name="folder" />
+                  <code>{shownPath(path, platform)}</code>
                   <button
                     type="button"
-                    className="quiet"
-                    aria-label={text("job.paths.drop", { path: shownPath(path, device.platform) })}
+                    className="plain"
+                    aria-label={text("job.paths.drop", { path: shownPath(path, platform) })}
+                    title={text("remove")}
                     onClick={() => {
                       setPaths(paths.filter((other) => other !== path));
                     }}
@@ -150,55 +168,97 @@ function JobForm({ title, device, settings, isNew, back, save }: JobFormProps) {
                 </li>
               ))}
             </ul>
-            <button
-              type="button"
-              className="quiet"
-              onClick={() => {
-                setPicking(true);
-              }}
-            >
-              {text("job.paths.choose")}
-            </button>
-          </fieldset>
-          <div className="field">
-            <label htmlFor="excludes">{text("job.excludes")}</label>
-            <textarea
-              id="excludes"
-              rows={4}
-              spellCheck={false}
-              aria-describedby="excludes-hint"
-              value={excludes}
-              onChange={(event) => {
-                setExcludes(event.target.value);
+          )}
+          <button
+            type="button"
+            className={paths.length === 0 ? undefined : "quiet"}
+            onClick={() => {
+              setPicking(true);
+            }}
+          >
+            <Icon name="folder" />
+            {text(paths.length === 0 ? "job.paths.choose" : "job.paths.change")}
+          </button>
+        </section>
+        <section className="card step" aria-labelledby="step-when">
+          <h2 id="step-when">
+            <span className="step-number" aria-hidden="true">
+              2
+            </span>
+            {text("schedule")}
+          </h2>
+          <PlanFields method={method} schedules={schedules} change={setSchedules} />
+          {!isNew && schedules.length > 0 && (
+            <label className="choice">
+              <input
+                type="checkbox"
+                checked={enabled}
+                onChange={(event) => {
+                  setEnabled(event.target.checked);
+                }}
+              />
+              {text("schedule.active")}
+            </label>
+          )}
+        </section>
+        <section className="card step" aria-labelledby="step-name">
+          <h2 id="step-name">
+            <span className="step-number" aria-hidden="true">
+              3
+            </span>
+            {text("job.name.title")}
+          </h2>
+          <Field
+            label={text("name")}
+            hint={text("job.name.hint")}
+            value={name}
+            change={(typed) => {
+              setName(typed);
+              setSuggested(null);
+            }}
+            maxLength={100}
+            autoComplete="off"
+            required
+          />
+        </section>
+        <details className="card advanced">
+          <summary>
+            <span>{text("job.more")}</span>
+            <small>{text("job.more.hint")}</small>
+          </summary>
+          <div className="advanced-parts">
+            <MethodFields
+              method={method}
+              fixed={!isNew}
+              change={(next) => {
+                setMethod(next);
+                setSchedules(
+                  schedules.map((old) => (old.kind === "full" ? old : { ...old, kind: next })),
+                );
               }}
             />
-            <small id="excludes-hint">{text("job.excludes.hint")}</small>
+            <RetentionFields retention={retention} change={setRetention} />
+            <div className="field">
+              <label htmlFor="excludes">{text("job.excludes")}</label>
+              <textarea
+                id="excludes"
+                rows={4}
+                spellCheck={false}
+                aria-describedby="excludes-hint"
+                value={excludes}
+                onChange={(event) => {
+                  setExcludes(event.target.value);
+                }}
+              />
+              <small id="excludes-hint">{text("job.excludes.hint")}</small>
+            </div>
           </div>
-          <RetentionFields retention={retention} change={setRetention} />
-        </div>
-        <div className="card form-part">
-          <MethodFields
-            method={method}
-            fixed={!isNew}
-            change={(next) => {
-              setMethod(next);
-              setSchedules(
-                schedules.map((old) => (old.kind === "full" ? old : { ...old, kind: next })),
-              );
-            }}
-          />
-          <ScheduleFields
-            method={method}
-            schedules={schedules}
-            enabled={enabled}
-            change={setSchedules}
-            enable={setEnabled}
-          />
-        </div>
+        </details>
         <div role="alert">
           <ErrorText error={error} />
         </div>
-        <div className="actions">
+        <div className="actions form-end">
+          {!complete && <small className="missing">{text(missing(paths, name))}</small>}
           <button
             type="button"
             className="quiet"
@@ -209,7 +269,7 @@ function JobForm({ title, device, settings, isNew, back, save }: JobFormProps) {
             {text("cancel")}
           </button>
           <button type="submit" disabled={sending || !complete}>
-            {text("save")}
+            {text(isNew ? "job.create" : "save")}
           </button>
         </div>
       </form>
@@ -219,10 +279,7 @@ function JobForm({ title, device, settings, isNew, back, save }: JobFormProps) {
           title={text("job.paths.choose")}
           several
           chosen={paths}
-          done={(picked) => {
-            setPaths(picked);
-            setPicking(false);
-          }}
+          done={choose}
           close={() => {
             setPicking(false);
           }}
@@ -230,4 +287,10 @@ function JobForm({ title, device, settings, isNew, back, save }: JobFormProps) {
       )}
     </>
   );
+}
+
+/** What still keeps the job from being saved, next to the button that waits for it. */
+function missing(paths: string[], name: string) {
+  if (paths.length === 0) return "job.missing.paths" as const;
+  return name.trim() === "" ? ("job.missing.name" as const) : ("schedule.no_day" as const);
 }

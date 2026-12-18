@@ -23,13 +23,21 @@ const MARKS: Record<ShownState, string> = {
   removed: "M3 8h10",
 };
 
-export function StateMark({ state }: { state: ShownState }) {
+/** The sign alone; whatever stands beside it has to name the state. */
+export function StateIcon({ state, size = 16 }: { state: ShownState; size?: number }) {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true">
+      <path d={MARKS[state]} />
+    </svg>
+  );
+}
+
+/** `label` says it in other words where the usual one does not fit. */
+export function StateMark({ state, label }: { state: ShownState; label?: string }) {
   return (
     <span className="state" data-state={state}>
-      <svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true">
-        <path d={MARKS[state]} />
-      </svg>
-      {text(`state.${state}`)}
+      <StateIcon state={state} />
+      {label ?? text(`state.${state}`)}
     </span>
   );
 }

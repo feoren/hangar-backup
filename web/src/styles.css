@@ -26,6 +26,8 @@
   --mark-before: #6f7889;
   --radius: 16px;
   --radius-control: 10px;
+  /* Starts at once and settles softly: what answers a click. */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
   --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
   font-family:
     "Segoe UI Variable Text",
@@ -175,7 +177,14 @@ button,
   transition:
     background-color 0.15s,
     color 0.15s,
-    filter 0.15s;
+    filter 0.15s,
+    transform 0.16s var(--ease-out);
+}
+
+/* Pressed: it gives a little, so the click is felt. */
+button:not(:disabled, .link, .entry):active,
+.button:active {
+  transform: scale(0.97);
 }
 
 button:not(:disabled):hover,
@@ -638,29 +647,6 @@ section.empty {
   gap: 18px;
   width: 100%;
   max-width: 720px;
-}
-
-/* What is backed up on the left, when on the right. */
-.job-form {
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
-  max-width: 1460px;
-}
-
-.job-form > :not(.form-part) {
-  grid-column: 1 / -1;
-}
-
-.form-part {
-  display: grid;
-  align-content: start;
-  gap: 22px;
-}
-
-.cards {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 400px), 1fr));
-  gap: 14px;
-  max-width: 1460px;
 }
 
 .times {
@@ -1347,17 +1333,20 @@ dialog .segments button[aria-pressed="true"] {
   text-decoration: none;
 }
 
-.device h2 {
+.device h2,
+.device h3 {
   font-size: 15px;
   font-weight: 600;
 }
 
-.device h2 a {
+.device h2 a,
+.device h3 a {
   color: inherit;
   text-decoration: none;
 }
 
-.device h2 a:hover {
+.device h2 a:hover,
+.device h3 a:hover {
   text-decoration: underline;
 }
 
@@ -1503,8 +1492,12 @@ meter::-moz-meter-bar {
 .strip {
   display: flex;
   align-items: end;
+  justify-content: end;
   gap: 3px;
   height: 30px;
+  /* Short of room, the oldest days give way first. */
+  min-width: 0;
+  overflow: hidden;
 }
 
 .strip span {
@@ -1708,6 +1701,25 @@ dialog.wide {
 
 dialog::backdrop {
   background: var(--shade);
+  transition: opacity 0.2s ease;
+}
+
+/* A dialog comes up from where it stays, quickly; the page behind it fades. */
+dialog[open] {
+  transition:
+    opacity 0.2s var(--ease-out),
+    transform 0.2s var(--ease-out);
+}
+
+@starting-style {
+  dialog[open] {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+
+  dialog[open]::backdrop {
+    opacity: 0;
+  }
 }
 
 dialog[open] {
@@ -1741,17 +1753,17 @@ dialog[open] {
 
 @container (min-width: 440px) {
   .job {
-    grid-template-columns: minmax(0, 1fr) 265px;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
 }
 
 @container (min-width: 860px) {
   .job {
-    grid-template-columns: minmax(140px, 1fr) auto 130px 265px;
+    grid-template-columns: minmax(140px, 1fr) minmax(0, auto) 130px auto;
   }
 
   .job.alone {
-    grid-template-columns: auto 130px 265px;
+    grid-template-columns: minmax(0, auto) 130px auto;
     justify-content: start;
   }
 }
@@ -1850,12 +1862,12 @@ dialog[open] {
   }
 
   /* The filter takes its own line and the full width. */
-  .page-title .segments {
+  .section-head .segments {
     order: 3;
     width: 100%;
   }
 
-  .page-title .segments button {
+  .section-head .segments button {
     flex: 1;
     min-height: 40px;
   }
@@ -1916,7 +1928,7 @@ dialog[open] {
   input,
   select,
   .brand,
-  .page-title .segments button,
+  .section-head .segments button,
   aside .plain {
     min-height: 44px;
   }
@@ -1968,6 +1980,1193 @@ dialog[open] {
 /* The menu beside the page; on a phone it floats with taller entries already. */
 @media (pointer: coarse) and (min-width: 761px) {
   aside nav a {
+    min-height: 44px;
+  }
+}
+
+/* Pages: the overview, computers, jobs and settings */
+
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  margin-top: 14px;
+}
+
+.section-head h2 {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+/* What still needs somebody, one line for each job: its name and what is wrong. */
+.health-text {
+  min-width: 0;
+}
+
+.health h2.health-line {
+  font-size: 19px;
+}
+
+.health .look {
+  display: grid;
+  gap: 0;
+  margin-top: 10px;
+}
+
+.health .look li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  padding: 8px 0;
+  border-top: 1px dashed var(--border);
+}
+
+.health .look a {
+  color: var(--text);
+}
+
+.health .look a small {
+  margin-inline-start: 6px;
+}
+
+.health .look span {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+/* The first visit. */
+.welcome {
+  display: grid;
+  justify-items: start;
+  gap: 14px;
+  max-width: 640px;
+  padding: 32px;
+}
+
+.welcome h2 {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.welcome > p {
+  color: var(--muted);
+}
+
+.welcome-steps {
+  display: grid;
+  gap: 12px;
+  margin: 4px 0 8px;
+  padding: 0;
+  list-style: none;
+  counter-reset: step;
+}
+
+.welcome-steps li {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  counter-increment: step;
+}
+
+.welcome-steps li::before,
+.step-number {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  border-radius: 50%;
+}
+
+.welcome-steps li::before {
+  content: counter(step);
+}
+
+/* A computer without a job: the next step, right where it is missing. */
+.job-none {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border);
+}
+
+/* The run button and, beside it, the few other things to start. */
+.more-menu {
+  position: relative;
+}
+
+.more-menu > summary {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  color: var(--muted);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  list-style: none;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    color 0.15s;
+}
+
+.more-menu > summary::-webkit-details-marker {
+  display: none;
+}
+
+.more-menu > summary:hover,
+.more-menu[open] > summary {
+  color: var(--text);
+  background: var(--raised);
+}
+
+.more-menu .icon {
+  fill: currentcolor;
+  stroke-width: 0.6;
+}
+
+.more-items {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  z-index: 3;
+  display: grid;
+  width: max-content;
+  max-width: min(300px, 80vw);
+  padding: 6px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  box-shadow: var(--lift);
+  transform-origin: top right;
+  transition:
+    opacity 0.16s var(--ease-out),
+    transform 0.16s var(--ease-out);
+}
+
+@starting-style {
+  .more-menu[open] .more-items {
+    opacity: 0;
+    transform: scale(0.97) translateY(-4px);
+  }
+}
+
+.more-items button {
+  display: grid;
+  justify-items: start;
+  gap: 0;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 12px;
+  color: var(--text);
+  text-align: start;
+  white-space: normal;
+}
+
+/* Taking files back sits beside backing up: who misses a file looks here first. */
+.job-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  gap: 8px;
+}
+
+.job-actions .start-run {
+  flex-wrap: nowrap;
+}
+
+.job-actions .progress {
+  flex: 1 1 260px;
+}
+
+.job-actions .files .icon {
+  color: var(--accent);
+}
+
+/* One computer: its jobs first, what it is and what can be done with it below. */
+.about {
+  display: grid;
+  gap: 18px;
+}
+
+.about .facts {
+  gap: 14px 40px;
+}
+
+.actions.at-start {
+  justify-content: start;
+}
+
+.quiet.danger-text {
+  color: var(--error);
+}
+
+/* A job, step by step and in one column: what, when, its name, then what rarely changes. */
+.subtitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: -14px;
+}
+
+.job-form {
+  max-width: 760px;
+  gap: 14px;
+}
+
+.step {
+  display: grid;
+  justify-items: start;
+  gap: 16px;
+}
+
+.step > h2 {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 17px;
+}
+
+.step > .field {
+  width: 100%;
+}
+
+.step .paths li {
+  justify-content: start;
+}
+
+.step .paths code {
+  flex: 1;
+  font-size: 14px;
+}
+
+.step .paths .icon {
+  color: var(--muted);
+}
+
+.step .paths .plain {
+  min-height: 36px;
+  padding: 0 10px;
+}
+
+.plan {
+  display: grid;
+  gap: 16px;
+  width: 100%;
+}
+
+.plan-choices {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.plan-choices .choice {
+  align-items: start;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
+}
+
+.plan-choices .choice:hover {
+  background: var(--raised);
+}
+
+.plan-choices .choice:has(input:checked) {
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+  border-color: var(--accent);
+}
+
+.plan-choices .choice:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.plan-choices .choice input:focus-visible {
+  outline: none;
+}
+
+.plan-time {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.plan-time .field {
+  flex: 0 1 220px;
+}
+
+.custom-plan {
+  display: grid;
+  gap: 18px;
+}
+
+.advanced {
+  padding: 0;
+}
+
+.advanced > summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 12px;
+  align-items: center;
+  min-height: 44px;
+  padding: 18px 22px;
+  border-radius: var(--radius);
+  list-style: none;
+  cursor: pointer;
+}
+
+.advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.advanced > summary::before {
+  grid-row: 1 / 3;
+  width: 8px;
+  height: 8px;
+  margin: 0 4px;
+  border: solid var(--muted);
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+  transition: transform 0.2s var(--ease-out);
+  content: "";
+}
+
+.advanced[open] > summary::before {
+  transform: rotate(45deg);
+}
+
+.advanced > summary span {
+  font-weight: 600;
+}
+
+.advanced > summary:focus-visible {
+  outline-offset: -2px;
+}
+
+.advanced-parts {
+  display: grid;
+  gap: 26px;
+  padding: 4px 22px 24px;
+}
+
+.form-end {
+  align-items: center;
+}
+
+.form-end .missing {
+  margin-inline-end: auto;
+}
+
+/* Folders on the device: a line opens one, the box chooses it. */
+.picker-hint {
+  margin-top: -6px;
+  font-size: 14px;
+}
+
+.listing .entry {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: start;
+  gap: 10px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 8px;
+  color: var(--text);
+  font-weight: 400;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  text-align: start;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+button.entry:not(:disabled):hover {
+  background: var(--raised);
+  filter: none;
+}
+
+.listing .entry .icon {
+  color: var(--muted);
+}
+
+.listing button.entry .icon {
+  color: var(--accent);
+}
+
+.listing li {
+  padding: 2px 4px;
+}
+
+.by-path > summary {
+  width: fit-content;
+  padding: 4px 0;
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.by-path[open] > summary {
+  margin-bottom: 10px;
+}
+
+/* Adding a computer: waiting for it, then the step after. */
+.waiting {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.pulse {
+  width: 8px;
+  height: 8px;
+  background: var(--accent);
+  border-radius: 50%;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .pulse {
+    animation: pulse 1.6s ease-in-out infinite;
+  }
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.25;
+  }
+}
+
+.added {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.added svg {
+  flex: none;
+  padding: 10px;
+  fill: none;
+  stroke: var(--ok);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2.8;
+  background: color-mix(in srgb, var(--ok) 15%, transparent);
+  border-radius: 50%;
+}
+
+.added p {
+  display: grid;
+  gap: 2px;
+}
+
+/* The reminder of the recovery key, with the way to it. */
+.notice.banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+}
+
+.notice.banner > .icon {
+  color: var(--warn);
+}
+
+.notice.banner > p {
+  flex: 1 1 260px;
+}
+
+.notice.banner .button {
+  margin: 0;
+}
+
+/* Settings, one under the other. */
+.settings-list {
+  display: grid;
+  gap: 14px;
+  max-width: 720px;
+}
+
+.settings h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 17px;
+}
+
+.ok-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ok);
+}
+
+.ok-line::before {
+  width: 10px;
+  height: 5px;
+  margin: 0 3px 4px;
+  border: solid currentcolor;
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+  content: "";
+}
+
+.key-value {
+  font-size: 15px;
+  letter-spacing: 0.02em;
+}
+
+@media (max-width: 760px) {
+  .welcome {
+    padding: 22px 18px;
+  }
+
+  .subtitle {
+    margin-top: -8px;
+  }
+
+  .advanced > summary {
+    padding: 16px;
+  }
+
+  .advanced-parts {
+    padding: 4px 16px 20px;
+  }
+
+  .form-end .missing {
+    flex-basis: 100%;
+  }
+
+  /* Under the thumb: taking files back on a line of its own, backing up below. */
+  .job-actions {
+    justify-content: stretch;
+  }
+
+  .job-actions .files {
+    flex: 1 1 100%;
+  }
+
+  .job-actions .start-run {
+    flex: 1 1 auto;
+  }
+
+  .start-run > button:first-child {
+    flex: 1;
+  }
+}
+
+@media (max-width: 520px) {
+  .plan-choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@container (min-width: 860px) {
+  .job-actions {
+    flex-wrap: nowrap;
+  }
+}
+
+/* Restore and browsing */
+
+/* The history, one group for each day. */
+.day {
+  display: grid;
+  gap: 8px;
+}
+
+.day + .day,
+.day + .runs-title {
+  margin-top: 6px;
+}
+
+.runs-title,
+.day > h2,
+.day > h3 {
+  padding-inline: 4px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.rows {
+  display: grid;
+  padding-block: 4px;
+}
+
+.row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 150px auto;
+  grid-template-areas: "time what state action";
+  align-items: center;
+  gap: 4px 16px;
+  min-height: 56px;
+  padding-block: 8px;
+}
+
+.row + .row {
+  border-top: 1px dashed var(--border);
+}
+
+.restores .row {
+  grid-template-columns: 150px minmax(0, 1fr) 170px;
+  grid-template-areas: "time what state";
+}
+
+.row-time {
+  grid-area: time;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.row-time a {
+  color: var(--text);
+  text-decoration-color: var(--field);
+  text-underline-offset: 3px;
+}
+
+.row-what {
+  grid-area: what;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.row-what small,
+.row-state small {
+  display: block;
+}
+
+.row-state {
+  grid-area: state;
+}
+
+.row-action {
+  grid-area: action;
+  justify-self: end;
+}
+
+.row-action .button,
+.download {
+  min-height: 36px;
+}
+
+/* The page of one backup. */
+.moment {
+  display: grid;
+  gap: 6px;
+}
+
+.moment > label {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.moment-pick {
+  display: flex;
+  gap: 6px;
+  max-width: 460px;
+}
+
+.moment-pick select {
+  flex: 1;
+  min-width: 0;
+}
+
+.moment-pick button {
+  flex: none;
+  width: 40px;
+  padding: 0;
+}
+
+.backup-state {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+}
+
+.browse {
+  display: grid;
+  gap: 12px;
+  padding-bottom: 12px;
+}
+
+.crumbs {
+  font-size: 15px;
+  overflow-wrap: anywhere;
+}
+
+.crumbs a:not([aria-current]) {
+  color: var(--muted);
+}
+
+.crumbs [aria-current] {
+  font-weight: 600;
+}
+
+.folder {
+  display: grid;
+  gap: 8px;
+}
+
+.folder:focus {
+  outline: none;
+}
+
+.folder-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding-bottom: 8px;
+  border-bottom: 1px dashed var(--border);
+}
+
+.pick-all {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+/* The search goes through the whole backup, so it sits above the folder, not in it. */
+.browse-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+
+.search {
+  position: relative;
+  flex: 1 1 260px;
+}
+
+.search-here {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  color: var(--muted);
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.search .icon {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 12px;
+  margin-block: auto;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.search input {
+  padding-inline-start: 38px;
+}
+
+.entries {
+  display: grid;
+}
+
+.entry {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  padding: 6px 8px;
+  margin-inline: -8px;
+  border-radius: var(--radius-control);
+}
+
+.entry + .entry {
+  border-top: 1px dashed var(--border);
+}
+
+.entry[data-chosen] {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .entry:hover {
+    background: var(--raised);
+  }
+
+  .entry[data-chosen]:hover {
+    background: color-mix(in srgb, var(--accent) 12%, transparent);
+  }
+}
+
+.entry-icon {
+  display: inline-grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+.entry-icon[data-type="directory"] {
+  color: var(--accent);
+}
+
+.entry-name {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.entry-name small {
+  font-variant-numeric: tabular-nums;
+}
+
+.entry-name > a {
+  color: var(--text);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.entry-name > label {
+  cursor: pointer;
+}
+
+/* The whole line opens a folder or chooses a file; the box and the download stay their own
+   targets above it. */
+.entry-name > a::after,
+.entry-name > label::after {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  content: "";
+}
+
+.entry-name > a:focus-visible {
+  outline: none;
+}
+
+.entry-name > a:focus-visible::after {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.entry .pick,
+.entry .download,
+.entry-place {
+  position: relative;
+  z-index: 1;
+}
+
+.download {
+  width: 40px;
+  padding: 0;
+  background: transparent;
+  border-color: transparent;
+}
+
+.browse-empty {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding-block: 12px;
+}
+
+.folder > .more {
+  justify-self: start;
+}
+
+/* What is chosen stays in reach at the bottom, above the menu of a phone. */
+.chosen-bar {
+  position: sticky;
+  bottom: 16px;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 12px 12px 20px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  box-shadow: var(--lift);
+}
+
+.chosen-bar p {
+  display: grid;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .chosen-bar {
+    transition:
+      opacity 0.2s cubic-bezier(0.23, 1, 0.32, 1),
+      transform 0.2s cubic-bezier(0.23, 1, 0.32, 1);
+
+    @starting-style {
+      opacity: 0;
+      transform: translateY(8px);
+    }
+  }
+}
+
+/* The dialog. */
+.restore-form {
+  gap: 20px;
+}
+
+/* Where a found entry lies: a way into its folder, quieter than the name above it. */
+.entry-place {
+  color: var(--muted);
+}
+
+.entry-place:hover {
+  color: var(--text);
+}
+
+.restore-progress {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.restore-progress p {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.restore-what {
+  display: flex;
+  gap: 14px;
+  padding: 14px 16px;
+  background: var(--raised);
+  border-radius: 12px;
+}
+
+.restore-what > .entry-icon {
+  align-self: start;
+  padding-top: 2px;
+}
+
+.restore-what > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.restore-what details {
+  margin-top: 6px;
+}
+
+.restore-what summary {
+  color: var(--accent);
+  cursor: pointer;
+}
+
+.restore-what p {
+  margin-top: 6px;
+}
+
+.options {
+  justify-items: stretch;
+  gap: 8px;
+}
+
+.option {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.option[data-checked] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 6%, var(--panel));
+}
+
+.option[data-disabled="true"] {
+  opacity: 0.6;
+}
+
+.option > label {
+  display: flex;
+  gap: 12px;
+  width: 100%;
+  cursor: pointer;
+}
+
+.option input {
+  flex: none;
+  margin-top: 2px;
+}
+
+.option strong {
+  display: block;
+  font-weight: 500;
+}
+
+.option small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.option > button {
+  margin-inline-start: 30px;
+}
+
+.restore-plan {
+  display: grid;
+  gap: 10px;
+}
+
+.restore-plan > p:first-child {
+  font-weight: 500;
+}
+
+/* How a restore went. */
+.outcome {
+  display: grid;
+  gap: 16px;
+}
+
+.outcome-head {
+  display: flex;
+  gap: 16px;
+}
+
+.outcome-head > div {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.outcome-head h2 {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.outcome-mark {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  background: var(--raised);
+  border-radius: 50%;
+}
+
+.outcome .actions {
+  justify-content: start;
+}
+
+@media (min-width: 761px) {
+  .outcome > .actions {
+    padding-inline-start: 64px;
+  }
+}
+
+@media (max-width: 760px) {
+  .row {
+    grid-template-columns: 52px minmax(0, 1fr);
+    grid-template-areas:
+      "time what"
+      ". state"
+      ". action";
+    gap: 6px 12px;
+  }
+
+  .row-action {
+    justify-self: start;
+  }
+
+  .restores .row {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "time"
+      "what"
+      "state";
+  }
+
+  .row-action:empty {
+    display: none;
+  }
+
+  .row-time {
+    align-self: start;
+  }
+
+  .moment-pick {
+    max-width: none;
+  }
+
+  .search {
+    flex: 1 1 100%;
+  }
+
+  .chosen-bar {
+    bottom: calc(96px + env(safe-area-inset-bottom));
+    padding: 12px;
+  }
+
+  .chosen-bar .actions {
+    flex: 1;
+    flex-wrap: nowrap;
+  }
+
+  .chosen-bar .actions button {
+    flex: 1;
+  }
+
+  .option > button {
+    margin-inline-start: 0;
+  }
+}
+
+@media (pointer: coarse) {
+  .row-action .button,
+  .download,
+  .moment-pick button {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .pick-all,
+  .search-here {
+    min-height: 44px;
+  }
+
+  .more-menu > summary {
+    width: 44px;
+    height: 44px;
+    min-height: 44px;
+  }
+
+  .step .paths .plain,
+  .listing .entry {
     min-height: 44px;
   }
 }

@@ -4,6 +4,7 @@ import type { Job, PastRun, Run, Schedule } from "./api";
 import { ago, count } from "./format";
 import type { Everything } from "./Overview";
 import { Link } from "./router";
+import { shownState } from "./RunParts";
 import { text } from "./text";
 
 const DAY_MS = 86_400_000;
@@ -25,14 +26,24 @@ function lastDue(schedules: Schedule[], beforeMs: number): number | null {
   return null;
 }
 
-/** Whether somebody should look at a job: it has no backup, the last one went wrong or has gaps, or
- * one is missing for more than a day. */
-export function needsLook(job: Job, latest: Run | undefined, nowMs: number): boolean {
-  if (latest?.state !== "succeeded" || !latest.restorable) return true;
-  if (!job.enabled) return false;
+/** Why somebody should look at a job. */
+export type Reason = "never" | "failed" | "unfinished" | "gaps" | "removed" | "late";
+
+/** What is wrong with a job: it has no backup, the last one went wrong or has gaps, or one is
+ * missing for more than a day. `null` when nothing is. */
+export function lookReason(job: Job, latest: Run | undefined, nowMs: number): Reason | null {
+  if (latest === undefined) return "never";
+  const shown = shownState(latest);
+  if (shown === "warnings") return "gaps";
+  if (shown === "failed" || shown === "removed") return shown;
+  if (shown !== "succeeded") return "unfinished";
+  if (!job.enabled) return null;
   const due = lastDue(job.schedules, nowMs - DAY_MS);
-  return due !== null && latest.startedAt * 1000 < due;
+  return due !== null && latest.startedAt * 1000 < due ? "late" : null;
 }
+
+export const needsLook = (job: Job, latest: Run | undefined, nowMs: number) =>
+  lookReason(job, latest, nowMs) !== null;
 
 type State = "good" | "running" | "look" | "none";
 
@@ -45,12 +56,13 @@ const MARKS: Record<State, string> = {
 
 const restorable = (run: Run | PastRun) => run.restorable;
 
-export function Health({ jobs, overview, nowMs }: Everything) {
+export function Health({ jobs, devices, overview, nowMs }: Everything) {
   // A job that runs right now is already being taken care of.
-  const look = jobs.filter((job) => {
-    if (overview.running.some((run) => run.jobId === job.id)) return false;
+  const look = jobs.flatMap((job) => {
+    if (overview.running.some((run) => run.jobId === job.id)) return [];
     const latest = overview.latest.find((run) => run.jobId === job.id);
-    return needsLook(job, latest, nowMs);
+    const reason = lookReason(job, latest, nowMs);
+    return reason === null ? [] : [{ job, reason }];
   });
   const state: State =
     jobs.length === 0
@@ -62,27 +74,38 @@ export function Health({ jobs, overview, nowMs }: Everything) {
           : "good";
   const backups = [...overview.latest, ...overview.history].filter(restorable);
   const last = Math.max(0, ...backups.map(({ startedAt }) => startedAt));
+  // The name of the computer only helps when there is more than one.
+  const several = devices.length > 1;
   return (
-    <section className="health" data-state={state}>
+    <section className="health" data-state={state} aria-labelledby="health-line">
       <svg viewBox="0 0 32 32" width="44" height="44" aria-hidden="true">
         <path d={MARKS[state]} />
       </svg>
-      <div>
-        <p className="health-line">
+      <div className="health-text">
+        <h2 id="health-line" className="health-line">
           {state === "look"
             ? text("health.look", { count: count(look.length) })
             : text(`health.${state}`)}
-        </p>
+        </h2>
+        {last > 0 && <p className="muted">{text("health.last", { when: ago(last, nowMs) })}</p>}
+        {state === "none" && devices.length > 0 && (
+          <p className="muted">{text("health.none.next")}</p>
+        )}
         {look.length > 0 && (
-          <ul>
-            {look.map(({ id, name }) => (
-              <li key={id}>
-                <Link to={`/jobs/${String(id)}`}>{name}</Link>
+          <ul className="look">
+            {look.map(({ job, reason }) => (
+              <li key={job.id}>
+                <Link to={`/jobs/${String(job.id)}`}>
+                  <strong>{job.name}</strong>
+                  {several && (
+                    <small> {devices.find(({ id }) => id === job.deviceId)?.name ?? ""}</small>
+                  )}
+                </Link>
+                <span>{text(`health.why.${reason}`)}</span>
               </li>
             ))}
           </ul>
         )}
-        {last > 0 && <p className="muted">{text("health.last", { when: ago(last, nowMs) })}</p>}
       </div>
     </section>
   );

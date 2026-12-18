@@ -1,44 +1,76 @@
-import { useState, type SubmitEvent } from "react";
+import { useState, type ReactNode, type SubmitEvent } from "react";
 
-import { restore, type Device } from "./api";
+import { fileAddress, restore, type Device, type Run } from "./api";
+import { FileIcon } from "./FileIcon";
 import { FolderPicker } from "./FolderPicker";
 import { count, dateTime } from "./format";
-import { shownPath } from "./paths";
+import { lastName, shownPath } from "./paths";
 import { navigate } from "./router";
+import { summary, type Picked } from "./selection";
 import { text } from "./text";
-import { Choice, Dialog, ErrorText, useSending } from "./ui";
+import { Dialog, ErrorText, useSending } from "./ui";
+
+/** What happens to a file that is there already. */
+type Existing = "keep" | "overwrite" | "keep_both";
+
+/** Today on this computer's clock, as the copy's name will carry it. */
+function today(): string {
+  const now = new Date();
+  const two = (value: number) => String(value).padStart(2, "0");
+  return `${String(now.getFullYear())}-${two(now.getMonth() + 1)}-${two(now.getDate())}`;
+}
 
 interface RestoreDialogProps {
-  snapshot: number;
+  /** The backup. */
+  run: Run;
   /** The device the backup is from. */
   source: Device;
   devices: Device[];
   /** Empty means everything. */
-  paths: string[];
+  chosen: Picked[];
   close: () => void;
 }
 
-export function RestoreDialog({ snapshot, source, devices, paths, close }: RestoreDialogProps) {
+/** Where to and what happens to files that are there already, said in plain words before anything
+ * is sent. The safe way is chosen at the start: nothing that exists is replaced. */
+export function RestoreDialog({ run, source, devices, chosen, close }: RestoreDialogProps) {
   const [device, setDevice] = useState(source);
-  const [original, setOriginal] = useState(false);
+  const [original, setOriginal] = useState(true);
   const [folder, setFolder] = useState<string | null>(null);
-  const [overwrite, setOverwrite] = useState(false);
+  const [existing, setExisting] = useState<Existing>("keep");
+  const [day] = useState(today);
   const [picking, setPicking] = useState(false);
   const { sending, error, send } = useSending();
   const samePlatform = device.platform === source.platform;
   const toOriginal = original && samePlatform;
+  const ready = toOriginal || folder !== null;
+  const when = dateTime(run.startedAt * 1000);
+  // Only an agent that knows it can keep both; another device may not.
+  const chosenWay = existing === "keep_both" && !device.canKeepBoth ? "keep" : existing;
+  const overwrite = chosenWay === "overwrite";
+  const copyLabel = text("restore.copy_label");
+  const example = `${text("restore.example_name")} (${copyLabel} ${day}).docx`;
 
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
+    if (!ready) return;
     const answer = await send(() =>
-      restore(snapshot, {
+      restore(run.id, {
         deviceId: device.id,
-        paths,
+        paths: chosen.map(({ path }) => path),
         folder: toOriginal ? null : folder,
         overwrite,
+        keepBoth: chosenWay === "keep_both",
+        copyLabel,
       }),
     );
     if (answer?.ok) navigate(`/restores/${String(answer.value.id)}`);
+  };
+
+  const toFolder = () => {
+    setOriginal(false);
+    // Nothing else to do there: the picker opens at once.
+    if (folder === null) setPicking(true);
   };
 
   // Devices name themselves, so two can have the same name.
@@ -48,24 +80,20 @@ export function RestoreDialog({ snapshot, source, devices, paths, close }: Resto
     return `${name} (${osVersion}, ${since}, ${text(online ? "device.online" : "device.offline")})`;
   };
 
+  const plan = !ready
+    ? text("restore.plan.pick")
+    : text(`restore.plan.${toOriginal ? "original" : "folder"}.${chosenWay}`, {
+        device: device.name,
+        folder: folder === null ? "" : shownPath(folder, device.platform),
+        when,
+        example,
+      });
+
   return (
     <>
       <Dialog title={text("restore")} close={close} wide>
-        <form onSubmit={(event) => void submit(event)}>
-          <p>
-            {paths.length === 0
-              ? text("restore.what.all")
-              : text("restore.what.chosen", { count: count(paths.length) })}
-          </p>
-          {paths.length > 0 && (
-            <ul className="paths chosen">
-              {paths.map((path) => (
-                <li key={path}>
-                  <code>{shownPath(path, source.platform)}</code>
-                </li>
-              ))}
-            </ul>
-          )}
+        <form className="restore-form" onSubmit={(event) => void submit(event)}>
+          <What run={run} source={source} chosen={chosen} when={when} />
           {devices.length > 1 && (
             <div className="field">
               <label htmlFor="restore-device">{text("restore.device")}</label>
@@ -87,31 +115,9 @@ export function RestoreDialog({ snapshot, source, devices, paths, close }: Resto
               </select>
             </div>
           )}
-          <fieldset>
+          <fieldset className="options">
             <legend>{text("restore.where")}</legend>
-            <Choice
-              name="where"
-              checked={!toOriginal}
-              choose={() => {
-                setOriginal(false);
-              }}
-              label={text("restore.folder")}
-              hint={
-                folder === null ? text("restore.folder.hint") : shownPath(folder, device.platform)
-              }
-            />
-            {!toOriginal && (
-              <button
-                type="button"
-                className="quiet"
-                onClick={() => {
-                  setPicking(true);
-                }}
-              >
-                {text("restore.folder.choose")}
-              </button>
-            )}
-            <Choice
+            <Option
               name="where"
               checked={toOriginal}
               choose={() => {
@@ -121,31 +127,67 @@ export function RestoreDialog({ snapshot, source, devices, paths, close }: Resto
               hint={text(samePlatform ? "restore.original.hint" : "error.platform")}
               disabled={!samePlatform}
             />
+            <Option
+              name="where"
+              checked={!toOriginal}
+              choose={toFolder}
+              label={text("restore.other_folder")}
+              hint={
+                folder === null
+                  ? text("restore.other_folder.hint")
+                  : shownPath(folder, device.platform)
+              }
+            >
+              {!toOriginal && (
+                <button
+                  type="button"
+                  className="quiet"
+                  onClick={() => {
+                    setPicking(true);
+                  }}
+                >
+                  {text(folder === null ? "restore.folder.choose" : "restore.folder.change")}
+                </button>
+              )}
+            </Option>
           </fieldset>
-          <fieldset>
+          <fieldset className="options">
             <legend>{text("restore.existing")}</legend>
-            <Choice
+            <Option
               name="existing"
-              checked={!overwrite}
+              checked={chosenWay === "keep"}
               choose={() => {
-                setOverwrite(false);
+                setExisting("keep");
               }}
               label={text("restore.keep")}
               hint={text("restore.keep.hint")}
             />
-            <Choice
+            {device.canKeepBoth && (
+              <Option
+                name="existing"
+                checked={chosenWay === "keep_both"}
+                choose={() => {
+                  setExisting("keep_both");
+                }}
+                label={text("restore.keep_both")}
+                hint={text("restore.keep_both.hint", { example })}
+              />
+            )}
+            <Option
               name="existing"
               checked={overwrite}
               choose={() => {
-                setOverwrite(true);
+                setExisting("overwrite");
               }}
               label={text("restore.overwrite")}
+              hint={text("restore.overwrite.hint")}
             />
-            <div role="alert">
-              {overwrite && <p className="notice">{text("restore.overwrite.lost")}</p>}
-            </div>
           </fieldset>
-          {!device.online && <p className="notice">{text("run.waits")}</p>}
+          <div className="restore-plan" aria-live="polite">
+            <p>{plan}</p>
+            {overwrite && <p className="notice">{text("restore.overwrite.lost")}</p>}
+            {!device.online && <p className="notice">{text("run.waits")}</p>}
+          </div>
           <div role="alert">
             <ErrorText error={error} />
           </div>
@@ -156,7 +198,7 @@ export function RestoreDialog({ snapshot, source, devices, paths, close }: Resto
             <button
               type="submit"
               className={overwrite ? "danger" : undefined}
-              disabled={sending || (!toOriginal && folder === null)}
+              disabled={sending || !ready}
             >
               {text(overwrite ? "restore.submit.overwrite" : "restore")}
             </button>
@@ -179,5 +221,92 @@ export function RestoreDialog({ snapshot, source, devices, paths, close }: Resto
         />
       )}
     </>
+  );
+}
+
+interface WhatProps {
+  run: Run;
+  source: Device;
+  chosen: Picked[];
+  when: string;
+}
+
+/** What comes back, from which backup; a single file can simply be downloaded instead. */
+function What({ run, source, chosen, when }: WhatProps) {
+  const [first] = chosen;
+  const one = chosen.length === 1 && first ? first : null;
+  const { files, folders } = summary(chosen);
+  const name =
+    chosen.length === 0
+      ? text("restore.everything")
+      : one
+        ? shownPath(lastName(one.path), source.platform)
+        : text("browse.chosen", { count: count(chosen.length) });
+  // One sentence with the link inside it, wherever the language puts the word.
+  const [before = "", after = ""] = text("restore.just_download").split("{link}");
+  const parts = [
+    files > 0 && text("browse.files.some", { count: count(files) }),
+    folders > 0 && text("browse.folders.count", { count: count(folders) }),
+  ].filter((part) => part !== false);
+  return (
+    <div className="restore-what">
+      <span className="entry-icon" data-type={one?.type ?? "directory"}>
+        <FileIcon name={one?.type ?? "directory"} size={24} />
+      </span>
+      <div>
+        <strong>{name}</strong>
+        <small>{text("restore.source", { job: run.jobName, when })}</small>
+        {one && <small>{shownPath(one.path, source.platform)}</small>}
+        {chosen.length > 1 && (
+          <details>
+            <summary>
+              {text("restore.list")} ({parts.join(", ")})
+            </summary>
+            <ul className="paths chosen">
+              {chosen.map(({ path }) => (
+                <li key={path}>
+                  <code>{shownPath(path, source.platform)}</code>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {one?.type === "file" && (
+          <p className="muted">
+            {before}
+            <a href={fileAddress(run.id, one.path)} download={lastName(one.path)}>
+              {text("restore.just_download.link")}
+            </a>
+            {after}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+interface OptionProps {
+  name: string;
+  checked: boolean;
+  choose: () => void;
+  label: string;
+  hint: string;
+  disabled?: boolean;
+  children?: ReactNode;
+}
+
+/** A choice as a whole area to tap, with what it means below it. */
+function Option({ name, checked, choose, label, hint, disabled, children }: OptionProps) {
+  return (
+    <div className="option" data-checked={checked || undefined} data-disabled={disabled}>
+      <label>
+        <input type="radio" name={name} checked={checked} onChange={choose} disabled={disabled} />
+        <span>
+          <strong>{label}</strong>
+          <small>{hint}</small>
+        </span>
+      </label>
+      {children}
+    </div>
   );
 }

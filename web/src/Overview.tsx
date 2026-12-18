@@ -17,7 +17,7 @@ import { Health } from "./Health";
 import { Icon } from "./Icon";
 import { JobRow } from "./JobRow";
 import { Link } from "./router";
-import { PeriodSwitch, Statistics, type Period } from "./Statistics";
+import { Statistics } from "./Statistics";
 import { text } from "./text";
 import { ErrorText, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
@@ -56,7 +56,9 @@ export const REFRESH_MS = 3000;
 export function Overview() {
   const { value, error, reload } = useLoaded(fetchEverything, REFRESH_MS);
   const [adding, setAdding] = useState(false);
-  const [days, setDays] = useState<Period>(30);
+  const add = useCallback(() => {
+    setAdding(true);
+  }, []);
   const close = useCallback(() => {
     setAdding(false);
   }, []);
@@ -65,57 +67,62 @@ export function Overview() {
   return (
     <>
       <PageTitle title={text("nav.overview")}>
-        {devices.length > 0 && <PeriodSwitch days={days} choose={setDays} />}
         {devices.length > 0 && (
-          <button
-            type="button"
-            onClick={() => {
-              setAdding(true);
-            }}
-          >
+          <button type="button" onClick={add}>
             <Icon name="plus" />
             {text("device.add")}
           </button>
         )}
       </PageTitle>
       {error && <Waiting error={error} />}
-      {devices.length === 0 && (
-        <section className="empty">
-          <p>{text("overview.empty")}</p>
-          <button
-            type="button"
-            onClick={() => {
-              setAdding(true);
-            }}
-          >
-            <Icon name="plus" />
-            {text("device.add")}
-          </button>
-        </section>
-      )}
-      {devices.length > 0 && (
+      {devices.length === 0 ? (
+        <Welcome add={add} />
+      ) : (
         <>
           <Health {...value} />
           <Notices overview={overview} reload={reload} />
-          <Statistics days={days} devices={devices} overview={overview} />
+          <section className="devices" aria-labelledby="devices">
+            <h2 id="devices" className="unseen">
+              {text("devices")}
+            </h2>
+            {devices.map((device) => (
+              <section key={device.id} className="device card" aria-label={device.name}>
+                <header>
+                  <Icon name="computer" />
+                  <h3>
+                    <Link to={`/devices/${String(device.id)}`}>{device.name}</Link>
+                  </h3>
+                  <Presence device={device} nowMs={value.nowMs} />
+                </header>
+                <JobList device={device} all={value} reload={reload} />
+              </section>
+            ))}
+          </section>
+          <Statistics devices={devices} overview={overview} />
         </>
       )}
-      <div className="devices">
-        {devices.map((device) => (
-          <section key={device.id} className="device card">
-            <header>
-              <Icon name="computer" />
-              <h2>
-                <Link to={`/devices/${String(device.id)}`}>{device.name}</Link>
-              </h2>
-              <Presence device={device} nowMs={value.nowMs} />
-            </header>
-            <JobList device={device} all={value} reload={reload} />
-          </section>
-        ))}
-      </div>
       {adding && <AddDevice known={devices} close={close} reload={reload} />}
     </>
+  );
+}
+
+/** The first visit: what happens, in three steps, and the one button that begins it. */
+function Welcome({ add }: { add: () => void }) {
+  return (
+    <section className="welcome card" aria-labelledby="welcome">
+      <img src="/logo.svg" alt="" width={56} height={56} />
+      <h2 id="welcome">{text("welcome.title")}</h2>
+      <p>{text("overview.empty")}</p>
+      <ol className="welcome-steps">
+        <li>{text("welcome.install")}</li>
+        <li>{text("welcome.choose")}</li>
+        <li>{text("welcome.done")}</li>
+      </ol>
+      <button type="button" onClick={add}>
+        <Icon name="plus" />
+        {text("device.add")}
+      </button>
+    </section>
   );
 }
 
@@ -141,10 +148,13 @@ export function JobList({ device, all, reload }: JobListProps) {
   const own = all.jobs.filter((job) => job.deviceId === device.id);
   if (own.length === 0) {
     return (
-      <p className="empty">
-        {text("job.none")}{" "}
-        <Link to={`/devices/${String(device.id)}/new-job`}>{text("job.new")}</Link>
-      </p>
+      <div className="empty job-none">
+        <p>{text("job.none")}</p>
+        <Link to={`/devices/${String(device.id)}/new-job`} className="button">
+          <Icon name="plus" />
+          {text("job.first")}
+        </Link>
+      </div>
     );
   }
   return (

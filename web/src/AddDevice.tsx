@@ -112,7 +112,15 @@ export function AddDevice({ known, close, reload }: AddDeviceProps) {
     <Dialog title={text("device.add")} close={close} wide>
       {added ? (
         <>
-          <p role="status">{text("device.added", { name: added.name })}</p>
+          <div className="added" role="status">
+            <svg viewBox="0 0 32 32" width="44" height="44" aria-hidden="true">
+              <path d="M7 16.5 13 22.5 25 9.5" />
+            </svg>
+            <p>
+              <strong>{text("device.added", { name: added.name })}</strong>
+              <span className="muted">{text("device.added.next")}</span>
+            </p>
+          </div>
           <div className="actions">
             <button type="button" className="quiet" onClick={close}>
               {text("close")}
@@ -143,7 +151,8 @@ export function AddDevice({ known, close, reload }: AddDeviceProps) {
               <p className="muted">
                 {text("invite.expires", { when: dateTime(value.expiresAt * 1000) })}
               </p>
-              <p role="status" className="muted">
+              <p role="status" className="muted waiting">
+                <span className="pulse" aria-hidden="true" />
                 {text("invite.waiting")}
               </p>
             </>
@@ -185,6 +194,7 @@ function Setup({ invite, downloads, command }: SetupProps) {
   const line = system === "windows" ? null : installLine(system, invite, downloads.pin);
   return (
     <div className="setup">
+      <p>{text("install.intro")}</p>
       {/* Named also when it is the only one, so nobody takes it for the system they have. */}
       <div className="segments systems" role="group" aria-label={text("device.system")}>
         {systems.map((one) => (

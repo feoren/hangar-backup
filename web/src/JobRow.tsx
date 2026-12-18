@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
   cancelCommand,
@@ -13,9 +13,10 @@ import {
   type WaitingRun,
 } from "./api";
 import { ago, bytes, count } from "./format";
+import { Icon } from "./Icon";
 import type { Everything } from "./Overview";
 import { shownPath } from "./paths";
-import { Link } from "./router";
+import { Link, snapshotAddress } from "./router";
 import { DayStrip, shownState, StateMark } from "./RunParts";
 import { text } from "./text";
 import { ErrorText, useSending } from "./ui";
@@ -37,6 +38,7 @@ export function JobRow({ job, device, all, reload, alone }: JobRowProps) {
   const busy = overview.running.some((run) => run.deviceId === device.id);
   const latest = overview.latest.find((run) => run.jobId === job.id);
   const history = overview.history.filter((run) => run.jobId === job.id);
+  const newest = newestRestorable([...(latest ? [latest] : []), ...history]);
   return (
     <li className={alone ? "job alone" : "job"}>
       {!alone && (
@@ -56,20 +58,36 @@ export function JobRow({ job, device, all, reload, alone }: JobRowProps) {
           !running && <small>{text("job.never")}</small>
         )}
       </div>
-      {running ? (
-        <Progress run={running} platform={device.platform} reload={reload} />
-      ) : (
-        <StartButton
-          job={job}
-          device={device}
-          waiting={waiting ?? null}
-          busy={busy}
-          hasBackup={latest !== undefined}
-          reload={reload}
-        />
-      )}
+      <div className="job-actions">
+        {/* Who looks for yesterday's file looks here first. */}
+        {newest !== null && (
+          <Link to={snapshotAddress(newest, null)} className="button quiet files">
+            <Icon name="restore" />
+            {text("job.files")}
+          </Link>
+        )}
+        {running ? (
+          <Progress run={running} platform={device.platform} reload={reload} />
+        ) : (
+          <StartButton
+            job={job}
+            device={device}
+            waiting={waiting ?? null}
+            busy={busy}
+            hasBackup={latest !== undefined}
+            reload={reload}
+          />
+        )}
+      </div>
     </li>
   );
+}
+
+/** The newest backup files can be taken back from, or `null` when there is none. */
+export function newestRestorable(runs: { id: number; startedAt: number; restorable: boolean }[]) {
+  const usable = runs.filter(({ restorable }) => restorable);
+  if (usable.length === 0) return null;
+  return usable.reduce((newest, run) => (run.startedAt > newest.startedAt ? run : newest)).id;
 }
 
 interface ProgressProps {
@@ -120,7 +138,6 @@ const ASK_AGAIN_MS = 1500;
 export function StartButton(props: StartButtonProps) {
   const { job, device, waiting, busy, hasBackup, reload } = props;
   const { sending, error, send } = useSending();
-  const [kind, setKind] = useState<Kind>(hasBackup ? job.method : "full");
   const [order, setOrder] = useState<number | null>(null);
   const [refused, setRefused] = useState(false);
   // The order somebody took back here: no refusal of the device.
@@ -151,7 +168,7 @@ export function StartButton(props: StartButtonProps) {
     };
   }, [order, reload]);
 
-  const start = async () => {
+  const start = async (kind: Kind) => {
     setRefused(false);
     const answer = await send(() => runJob(job.id, kind));
     if (answer?.ok) setOrder(answer.value.id);
@@ -172,23 +189,29 @@ export function StartButton(props: StartButtonProps) {
     <div className="start-run">
       {open === null ? (
         <>
-          <select
-            aria-label={text("kind")}
-            value={kind}
-            onChange={(event) => {
-              setKind(event.target.value === job.method ? job.method : "full");
-            }}
+          {/* Calm beside every job; the page keeps one main button. The job's own kind, or a full
+              one before there is any backup to build on. */}
+          <button
+            type="button"
+            className="quiet"
+            disabled={sending}
+            onClick={() => void start(hasBackup ? job.method : "full")}
           >
-            {(["full", job.method] as const).map((known) => (
-              <option key={known} value={known}>
-                {text(`kind.${known}`)}
-              </option>
-            ))}
-          </select>
-          {/* Calm beside every job; the page keeps one main button. */}
-          <button type="button" className="quiet" disabled={sending} onClick={() => void start()}>
             {text("run.start")}
           </button>
+          {hasBackup && (
+            <MoreMenu label={text("run.more", { job: job.name })}>
+              <button
+                type="button"
+                className="plain"
+                disabled={sending}
+                onClick={() => void start("full")}
+              >
+                {text("run.full")}
+                <small>{text("run.full.hint")}</small>
+              </button>
+            </MoreMenu>
+          )}
         </>
       ) : (
         <>
@@ -206,5 +229,54 @@ export function StartButton(props: StartButtonProps) {
       {refused && <p className="error">{text("run.refused")}</p>}
       <ErrorText error={error} />
     </div>
+  );
+}
+
+interface MoreMenuProps {
+  label: string;
+  children: ReactNode;
+}
+
+/** A few more things to do, folded behind a button with three dots. Choosing one folds it. */
+function MoreMenu({ label, children }: MoreMenuProps) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState(false);
+  // A click anywhere else folds it again, as any menu does.
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !menu.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+    };
+  }, [open]);
+  const fold = () => {
+    setOpen(false);
+    menu.current?.querySelector("summary")?.focus();
+  };
+  return (
+    <details
+      ref={menu}
+      className="more-menu"
+      open={open}
+      onToggle={(event) => {
+        setOpen(event.currentTarget.open);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && open) {
+          event.preventDefault();
+          fold();
+        }
+      }}
+    >
+      <summary aria-label={label} title={label}>
+        <Icon name="more" />
+      </summary>
+      <div className="more-items" onClick={fold}>
+        {children}
+      </div>
+    </details>
   );
 }

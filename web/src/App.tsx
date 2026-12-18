@@ -137,9 +137,13 @@ function SignedIn({ session, refresh }: SignedInProps) {
       </aside>
       <main>
         {!session.recoveryKeySaved && route.page !== "settings" && (
-          <p className="notice">
-            {text("key.unsaved")} <Link to="/settings">{text("key.show")}</Link>
-          </p>
+          <div className="notice banner">
+            <Icon name="key" />
+            <p>{text("key.unsaved")}</p>
+            <Link to="/settings" className="button quiet">
+              {text("key.show")}
+            </Link>
+          </div>
         )}
         <Page route={route} session={session} refresh={refresh} />
       </main>

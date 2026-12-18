@@ -1,4 +1,4 @@
-import { useCallback, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 
 import { fetchStatistics, type Answer, type DayFigures, type Device, type Overview } from "./api";
 import { askings, dayMs, localFigures, midnights, serverNow, type Stop } from "./calendar";
@@ -19,8 +19,8 @@ interface PeriodSwitchProps {
   choose: (days: Period) => void;
 }
 
-/** The period of the figures and charts, at the top of the page like a filter. */
-export function PeriodSwitch({ days, choose }: PeriodSwitchProps) {
+/** The period of the figures and charts, in the head of their section like a filter. */
+function PeriodSwitch({ days, choose }: PeriodSwitchProps) {
   return (
     <div className="segments" role="group" aria-label={text("chart.range")}>
       <Icon name="calendar" />
@@ -41,18 +41,21 @@ export function PeriodSwitch({ days, choose }: PeriodSwitchProps) {
 }
 
 interface StatisticsProps {
-  days: Period;
   devices: Device[];
   overview: Overview;
 }
 
-/** The figures and charts of the overview for the chosen period. */
+/** The figures and charts of the overview, for a period that can be chosen in its head. */
 export function Statistics(props: StatisticsProps) {
+  const [days, setDays] = useState<Period>(30);
   return (
-    <section className="statistics">
-      <h2 className="unseen">{text("statistics")}</h2>
+    <section className="statistics" aria-labelledby="statistics">
+      <header className="section-head">
+        <h2 id="statistics">{text("statistics")}</h2>
+        <PeriodSwitch days={days} choose={setDays} />
+      </header>
       {/* Anew for every period: nothing of another one may stand under its name. */}
-      <PeriodFigures key={props.days} {...props} />
+      <PeriodFigures key={days} days={days} {...props} />
     </section>
   );
 }
@@ -89,7 +92,7 @@ async function loadSplit(days: number): Promise<Answer<Split>> {
   };
 }
 
-function PeriodFigures({ days, devices, overview }: StatisticsProps) {
+function PeriodFigures({ days, devices, overview }: StatisticsProps & { days: Period }) {
   // Each time anew from the server's clock: a page open over midnight moves on to the new day.
   const load = useCallback(() => loadSplit(days), [days]);
   const { value: split, error } = useLoaded(load, REFRESH_MS);

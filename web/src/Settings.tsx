@@ -1,6 +1,7 @@
 import { useState, type SubmitEvent } from "react";
 
 import { changePassword, fetchRecoveryKey, setRecoveryKeySaved, type SessionInfo } from "./api";
+import { Icon } from "./Icon";
 import { MIN_PASSWORD_CHARS } from "./SignIn";
 import { text } from "./text";
 import { CopyButton, ErrorText, Field, PageTitle, useSending } from "./ui";
@@ -14,7 +15,7 @@ export function Settings({ session, refresh }: SettingsProps) {
   return (
     <>
       <PageTitle title={text("nav.settings")} />
-      <div className="cards">
+      <div className="settings-list">
         <RecoveryKey saved={session.recoveryKeySaved} refresh={refresh} />
         <Password />
       </div>
@@ -48,9 +49,16 @@ function RecoveryKey({ saved, refresh }: RecoveryKeyProps) {
   };
   return (
     <section className="settings card">
-      <h2>{text("key")}</h2>
+      <h2>
+        <Icon name="key" />
+        {text("key")}
+      </h2>
       <p>{text("key.text")}</p>
-      {!saved && <p className="notice">{text("key.unsaved")}</p>}
+      {saved ? (
+        <p className="ok-line">{text("key.done")}</p>
+      ) : (
+        <p className="notice">{text("key.unsaved")}</p>
+      )}
       {key === null ? (
         <form onSubmit={(event) => void submit(event)}>
           <Field
@@ -62,14 +70,14 @@ function RecoveryKey({ saved, refresh }: RecoveryKeyProps) {
             required
           />
           <div className="actions">
-            <button type="submit" disabled={sending}>
+            <button type="submit" className={saved ? "quiet" : undefined} disabled={sending}>
               {text("key.show")}
             </button>
           </div>
         </form>
       ) : (
         <>
-          <pre className="command">{key}</pre>
+          <pre className="command key-value">{key}</pre>
           <div className="actions">
             <CopyButton value={key} />
             <button type="button" disabled={sending} onClick={() => void confirm()}>
@@ -146,7 +154,7 @@ function Password() {
         </div>
         <p role="status">{changed && text("password.changed")}</p>
         <div className="actions">
-          <button type="submit" disabled={sending}>
+          <button type="submit" className="quiet" disabled={sending}>
             {text("password.change")}
           </button>
         </div>

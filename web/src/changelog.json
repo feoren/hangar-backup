@@ -4,6 +4,20 @@
     "date": null,
     "items": [
       {
+        "de": "Die Suche findet Dateien im ganzen Backup. Beim Wiederherstellen kannst du beide Fassungen behalten, siehst den Fortschritt, und ein abgebrochener Lauf heißt auch so.",
+        "en": "Search finds files in the whole backup. When restoring you can keep both versions, see the progress, and a withdrawn restore is called cancelled.",
+        "el": "Η αναζήτηση βρίσκει αρχεία σε ολόκληρο το αντίγραφο ασφαλείας. Στην επαναφορά μπορείτε να κρατήσετε και τις δύο εκδόσεις, βλέπετε την πρόοδο, και μια επαναφορά που ανακλήθηκε εμφανίζεται ως ακυρωμένη.",
+        "es": "La búsqueda encuentra archivos en toda la copia de seguridad. Al restaurar puedes conservar ambas versiones, ves el progreso y una restauración retirada aparece como cancelada.",
+        "fr": "La recherche trouve les fichiers dans toute la sauvegarde. Lors d'une restauration, tu peux garder les deux versions, tu vois la progression, et une restauration retirée s'affiche comme annulée.",
+        "it": "La ricerca trova i file in tutto il backup. Durante il ripristino puoi tenere entrambe le versioni, vedi l'avanzamento e un ripristino ritirato appare come annullato.",
+        "ja": "検索でバックアップ全体からファイルを見つけられます。復元では両方の版を残すことができ、進行状況が表示され、取り下げた復元はキャンセルと表示されます。",
+        "pl": "Wyszukiwanie znajduje pliki w całej kopii zapasowej. Przy przywracaniu możesz zachować obie wersje, widzisz postęp, a wycofane przywracanie jest oznaczone jako anulowane.",
+        "pt": "A pesquisa encontra ficheiros em toda a cópia de segurança. Ao restaurar podes manter as duas versões, vês o progresso e um restauro retirado aparece como cancelado.",
+        "ru": "Поиск находит файлы во всей резервной копии. При восстановлении можно сохранить обе версии, виден ход работы, а отозванное восстановление отмечается как отменённое.",
+        "tr": "Arama, dosyaları yedeğin tamamında bulur. Geri yüklerken iki sürümü de tutabilir, ilerlemeyi görebilirsin; geri çekilen bir geri yükleme iptal edildi olarak görünür.",
+        "zh": "搜索可在整个备份中查找文件。恢复时可以保留两个版本，能看到进度，撤回的恢复会显示为已取消。"
+      },
+      {
         "de": "Computer, Aufträge und Statistiken auf einen Blick, über die volle Breite, hell oder dunkel und auch auf dem Handy.",
         "en": "Computers, jobs and statistics at a glance, across the full width, light or dark, and on the phone too.",
         "el": "Υπολογιστές, εργασίες και στατιστικά με μια ματιά, σε όλο το πλάτος, φωτεινά ή σκούρα, και στο κινητό.",
@@ -100,6 +114,34 @@
         "ru": "На телефоне и планшете всё удобно нажимать пальцем, а статистика относит каждую резервную копию к правильному дню, даже при переводе часов.",
         "tr": "Telefonda ve tablette her şeye parmakla kolayca dokunulur, istatistikler de her yedeği saat değişiminde bile doğru güne sayar.",
         "zh": "在手机和平板上，所有按钮都便于用手指点按；统计数据在时间调整前后也会把每次备份算在正确的日期。"
+      },
+      {
+        "de": "Dateien zurückholen ist einfacher: Backups nach Tag finden, zwischen älteren und neueren Ständen blättern, im Ordner suchen, ankreuzen und in einem ruhigen Dialog wiederherstellen, der vorher in Klartext sagt, was passiert.",
+        "en": "Getting files back is easier: find backups by day, step between older and newer versions, search the folder, tick what you need and restore it in a calm dialog that says in plain words what will happen.",
+        "el": "Η ανάκτηση αρχείων είναι πιο εύκολη: βρείτε αντίγραφα ανά ημέρα, μετακινηθείτε μεταξύ παλαιότερων και νεότερων εκδόσεων, αναζητήστε στον φάκελο, τσεκάρετε ό,τι χρειάζεστε και επαναφέρετέ το σε ένα ήρεμο παράθυρο που λέει απλά τι θα γίνει.",
+        "es": "Recuperar archivos es más fácil: encuentra las copias por día, pasa entre versiones anteriores y más recientes, busca en la carpeta, marca lo que necesitas y restáuralo en un diálogo tranquilo que explica con claridad lo que pasará.",
+        "fr": "Récupérer des fichiers est plus simple : trouve les sauvegardes par jour, passe d'une version plus ancienne à une plus récente, cherche dans le dossier, coche ce qu'il te faut et restaure-le dans une fenêtre calme qui dit clairement ce qui va se passer.",
+        "it": "Recuperare i file è più semplice: trova i backup per giorno, passa tra versioni più vecchie e più recenti, cerca nella cartella, spunta ciò che ti serve e ripristinalo in una finestra tranquilla che dice chiaramente cosa succederà.",
+        "ja": "ファイルを取り戻すのが簡単になりました。日付でバックアップを探し、古い版と新しい版を切り替え、フォルダー内を検索し、必要なものにチェックを入れて、何が起きるかをわかりやすく示す落ち着いたダイアログで復元できます。",
+        "pl": "Odzyskiwanie plików jest prostsze: znajdź kopie według dnia, przechodź między starszymi i nowszymi wersjami, szukaj w folderze, zaznacz, czego potrzebujesz, i przywróć to w spokojnym oknie, które jasno mówi, co się stanie.",
+        "pt": "Recuperar ficheiros é mais fácil: encontra as cópias por dia, passa entre versões mais antigas e mais recentes, procura na pasta, marca o que precisas e restaura-o numa janela tranquila que diz claramente o que vai acontecer.",
+        "ru": "Вернуть файлы стало проще: копии можно найти по дню, переключаться между более старыми и новыми версиями, искать в папке, отмечать нужное и восстанавливать в спокойном окне, которое заранее понятно объясняет, что произойдёт.",
+        "tr": "Dosyaları geri almak daha kolay: yedekleri güne göre bul, eski ve yeni sürümler arasında geçiş yap, klasörde ara, gerekenleri işaretle ve ne olacağını açıkça söyleyen sakin bir pencerede geri yükle.",
+        "zh": "找回文件更简单了：按日期查找备份，在较早和较新的版本之间切换，在文件夹中搜索，勾选需要的内容，并在一个清楚说明将会发生什么的简洁对话框中还原。"
+      },
+      {
+        "de": "Die Übersicht sagt zuerst, ob alles gesichert ist und was bei welchem Auftrag fehlt. Jeder Auftrag führt mit „Dateien zurückholen“ direkt zum letzten Backup, und ein neuer Auftrag entsteht in drei Schritten mit einfachen Zeitplänen wie „Jeden Tag“.",
+        "en": "The overview first says whether everything is backed up and what is wrong with which job. Every job leads straight to its latest backup with “Get files back”, and a new job takes three steps with simple plans such as “Every day”.",
+        "el": "Η επισκόπηση λέει πρώτα αν όλα έχουν αντίγραφο και τι λείπει σε ποια εργασία. Κάθε εργασία οδηγεί με την «Ανάκτηση αρχείων» κατευθείαν στο τελευταίο αντίγραφο, και μια νέα εργασία δημιουργείται σε τρία βήματα με απλά προγράμματα όπως «Κάθε ημέρα».",
+        "es": "El resumen dice primero si todo está copiado y qué le falta a cada tarea. Cada tarea lleva con «Recuperar archivos» directamente a su última copia, y una tarea nueva se crea en tres pasos con horarios sencillos como «Cada día».",
+        "fr": "La vue d'ensemble dit d'abord si tout est sauvegardé et ce qui ne va pas pour chaque tâche. Chaque tâche mène directement à sa dernière sauvegarde avec « Récupérer des fichiers », et une nouvelle tâche se crée en trois étapes avec des plannings simples comme « Chaque jour ».",
+        "it": "La panoramica dice prima se tutto è salvato e cosa manca a ciascuna attività. Ogni attività porta con «Recupera file» direttamente al suo ultimo backup, e una nuova attività si crea in tre passi con piani semplici come «Ogni giorno».",
+        "ja": "概要では、まずすべてバックアップ済みかどうかと、どのジョブに何が問題かを表示します。各ジョブの「ファイルを取り戻す」から最新のバックアップへ直接移動でき、新しいジョブは「毎日」などのかんたんな計画を使って 3 つの手順で作成できます。",
+        "pl": "Przegląd najpierw mówi, czy wszystko ma kopię i czego brakuje w którym zadaniu. Każde zadanie prowadzi przyciskiem „Odzyskaj pliki” prosto do ostatniej kopii, a nowe zadanie powstaje w trzech krokach z prostymi planami, takimi jak „Codziennie”.",
+        "pt": "A vista geral diz primeiro se está tudo copiado e o que falta em cada tarefa. Cada tarefa leva com «Recuperar ficheiros» diretamente à última cópia, e uma tarefa nova cria-se em três passos com horários simples como «Todos os dias».",
+        "ru": "Обзор сначала показывает, всё ли скопировано и что не так с каким заданием. Кнопка «Вернуть файлы» ведёт от каждого задания прямо к последней копии, а новое задание создаётся в три шага с простыми расписаниями вроде «Каждый день».",
+        "tr": "Genel bakış önce her şeyin yedeklenip yedeklenmediğini ve hangi görevde neyin eksik olduğunu söyler. Her görev “Dosyaları geri al” ile doğrudan son yedeğine götürür, yeni bir görev ise “Her gün” gibi basit planlarla üç adımda oluşur.",
+        "zh": "概览会先告诉你是否全部已备份，以及哪个任务出了什么问题。每个任务都能通过“找回文件”直接打开最新的备份，新建任务只需三步，并可选择“每天”等简单计划。"
       }
     ]
   }

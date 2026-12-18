@@ -1,21 +1,28 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 
 import {
   fetchDevices,
   fetchFolder,
   fetchRun,
+  fetchRuns,
   fileAddress,
+  searchSnapshot,
   type Answer,
   type Device,
   type ErrorCode,
+  type Run,
   type RunDetails,
   type SnapshotEntry,
 } from "./api";
+import { serverNow } from "./calendar";
+import { moment } from "./days";
+import { FileIcon } from "./FileIcon";
 import { bytes, count, dateTime } from "./format";
-import { isBelow, lastName, shownPath, wayTo } from "./paths";
+import { isBelow, lastName, parentOf, shownPath, wayTo } from "./paths";
 import { RestoreDialog } from "./RestoreDialog";
-import { Link, snapshotAddress } from "./router";
+import { Link, navigate, snapshotAddress } from "./router";
 import { StateMark } from "./RunParts";
+import { chooseAll, dropAll, isChosen, isCovered, summary, toggle, type Picked } from "./selection";
 import { text } from "./text";
 import { ErrorText, PageTitle, useLostFocus, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
@@ -26,6 +33,9 @@ interface Backup {
   source: Device;
   /** What the backup starts with. Nothing above is in it. */
   tops: string[];
+  /** The backups of the same job that can be opened, newest first, this one among them. */
+  moments: Run[];
+  nowMs: number;
 }
 
 async function fetchBackup(id: number): Promise<Answer<Backup>> {
@@ -40,72 +50,102 @@ async function fetchBackup(id: number): Promise<Answer<Backup>> {
   const source = devices.value.find((known) => known.id === run.value.deviceId);
   if (!source) return { ok: false, error: "not_found" };
   const tops = top.value.entries.map((entry) => entry.path);
-  return { ok: true, value: { run: run.value, devices: devices.value, source, tops } };
+  // Without the others this one can still be browsed.
+  const others = await fetchRuns({ job: run.value.jobId, before: null });
+  const known = others.ok ? others.value.filter((other) => other.restorable) : [];
+  const moments = known.some((other) => other.id === id) ? known : [...known, run.value];
+  moments.sort((one, other) => other.startedAt - one.startedAt);
+  return {
+    ok: true,
+    value: {
+      run: run.value,
+      devices: devices.value,
+      source,
+      tops,
+      moments,
+      nowMs: serverNow(),
+    },
+  };
 }
 
 export function SnapshotPage({ id, path }: { id: number; path: string | null }) {
   const load = useCallback(() => fetchBackup(id), [id]);
   const { value, error, reload } = useLoaded(load, null);
-  const [chosen, setChosen] = useState<string[]>([]);
-  const [restoring, setRestoring] = useState(false);
+  const [chosen, setChosen] = useState<Picked[]>([]);
+  const [restoring, setRestoring] = useState<Picked[] | null>(null);
   if (!value) return <Waiting error={error} retry={reload} />;
-  const { run, source, devices, tops } = value;
+  const { run, source, devices, tops, moments, nowMs } = value;
   const steps = path === null ? [] : wayTo(path);
-  const toggle = (entry: string) => {
-    setChosen((before) =>
-      before.includes(entry)
-        ? before.filter((other) => other !== entry)
-        : [...before.filter((other) => !isBelow(other, entry)), entry],
-    );
-  };
+  const shown = steps.filter((step) => tops.some((top) => step === top || isBelow(step, top)));
   return (
     <>
-      <PageTitle title={text("backup.title", { job: run.jobName })}>
+      <PageTitle title={run.jobName}>
         <button
           type="button"
+          className="quiet"
           onClick={() => {
-            setRestoring(true);
+            setRestoring([]);
           }}
         >
-          {chosen.length === 0
-            ? text("restore.all")
-            : text("restore.chosen", { count: count(chosen.length) })}
+          <FileIcon name="restore" />
+          {text("restore.all")}
         </button>
       </PageTitle>
       <p className="muted">
-        {source.name}, {dateTime(run.startedAt * 1000)}
+        <Link to={`/devices/${String(source.id)}`}>{source.name}</Link>
       </p>
-      <p>
-        <StateMark state={run.state} />
-      </p>
-      <nav aria-label={text("picker.way")} className="way">
-        <Link to={snapshotAddress(id, null)} current={path === null}>
-          {text("backup.top")}
-        </Link>
-        {steps
-          .filter((step) => tops.some((top) => step === top || isBelow(step, top)))
-          .map((step) => (
-            <Link key={step} to={snapshotAddress(id, step)} current={step === path}>
-              {shownPath(tops.includes(step) ? step : lastName(step), source.platform)}
+      <Moments run={run} moments={moments} path={path} nowMs={nowMs} />
+      {run.state !== "succeeded" && (
+        <p className="backup-state">
+          <StateMark state={run.state} />
+          <Link to={`/runs/${String(id)}`}>{text("run.details")}</Link>
+        </p>
+      )}
+      <p className="muted">{text("browse.hint")}</p>
+      <section className="card browse" aria-label={text("browse.files")}>
+        <nav aria-label={text("picker.way")} className="way crumbs">
+          <Link to={snapshotAddress(id, null)} current={path === null}>
+            {run.jobName}
+          </Link>
+          {shown.map((step) => (
+            <Link
+              key={step}
+              to={snapshotAddress(id, step)}
+              current={step === path}
+              title={shownPath(step, source.platform)}
+            >
+              {shownPath(lastName(step), source.platform)}
             </Link>
           ))}
-      </nav>
-      <Folder
-        key={path ?? ""}
-        snapshot={id}
-        path={path}
-        source={source}
+        </nav>
+        <Browse
+          key={path ?? ""}
+          snapshot={id}
+          path={path}
+          source={source}
+          rootName={run.jobName}
+          tops={tops}
+          chosen={chosen}
+          choose={setChosen}
+        />
+      </section>
+      <Chosen
         chosen={chosen}
-        toggle={toggle}
+        clear={() => {
+          setChosen([]);
+        }}
+        restore={() => {
+          setRestoring(chosen);
+        }}
       />
       {restoring && (
         <RestoreDialog
-          snapshot={id}
+          run={run}
           source={source}
           devices={devices}
-          paths={chosen}
+          chosen={restoring}
           close={() => {
-            setRestoring(false);
+            setRestoring(null);
           }}
         />
       )}
@@ -113,110 +153,474 @@ export function SnapshotPage({ id, path }: { id: number; path: string | null }) 
   );
 }
 
+/** The other backups of the job, to look for an older or a newer version in the same folder. */
+interface MomentsProps {
+  run: Run;
+  moments: Run[];
+  path: string | null;
+  nowMs: number;
+}
+
+function Moments({ run, moments, path, nowMs: now }: MomentsProps) {
+  const id = useId();
+  const at = moments.findIndex((other) => other.id === run.id);
+  const [newer, older] = [moments[at - 1], moments[at + 1]];
+  const go = (other: Run | undefined) => {
+    if (other) navigate(snapshotAddress(other.id, path));
+  };
+  if (moments.length < 2) {
+    return (
+      <p className="moment">
+        {text("browse.moment")} {moment(run.startedAt * 1000, now)}
+      </p>
+    );
+  }
+  return (
+    <div className="moment">
+      <label htmlFor={id}>{text("browse.moment")}</label>
+      <div className="moment-pick">
+        <button
+          type="button"
+          className="quiet"
+          aria-label={text("browse.older")}
+          title={text("browse.older")}
+          disabled={!older}
+          onClick={() => {
+            go(older);
+          }}
+        >
+          <FileIcon name="older" />
+        </button>
+        <select
+          id={id}
+          value={run.id}
+          onChange={(event) => {
+            go(moments.find((other) => String(other.id) === event.target.value));
+          }}
+        >
+          {moments.map((other) => (
+            <option key={other.id} value={other.id}>
+              {moment(other.startedAt * 1000, now)}
+              {other.state === "succeeded" ? "" : ` (${text(`state.${other.state}`)})`}
+            </option>
+          ))}
+        </select>
+        <button
+          type="button"
+          className="quiet"
+          aria-label={text("browse.newer")}
+          title={text("browse.newer")}
+          disabled={!newer}
+          onClick={() => {
+            go(newer);
+          }}
+        >
+          <FileIcon name="newer" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+interface ChosenProps {
+  chosen: Picked[];
+  clear: () => void;
+  restore: () => void;
+}
+
+/** What is chosen, always in reach at the bottom, with the one thing to do with it. */
+function Chosen({ chosen, clear, restore }: ChosenProps) {
+  const { files, folders, bytes: size } = summary(chosen);
+  const parts = [
+    files > 0 && text("browse.files.count", { count: count(files), size: bytes(size) }),
+    folders > 0 && text("browse.folders.count", { count: count(folders) }),
+  ].filter((part) => part !== false);
+  const said = chosen.length === 0 ? "" : text("browse.chosen", { count: count(chosen.length) });
+  return (
+    <>
+      <p role="status" className="unseen">
+        {said}
+      </p>
+      {chosen.length > 0 && (
+        <div className="chosen-bar">
+          <p>
+            <strong>{said}</strong>
+            <small>{parts.join(", ")}</small>
+          </p>
+          <div className="actions">
+            <button type="button" className="quiet" onClick={clear}>
+              {text("browse.clear")}
+            </button>
+            <button type="button" onClick={restore}>
+              <FileIcon name="restore" />
+              {text("restore")}
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** How long typing rests before the search goes out. */
+const SEARCH_DELAY_MS = 300;
+
+interface BrowseProps {
+  snapshot: number;
+  path: string | null;
+  source: Device;
+  rootName: string;
+  tops: string[];
+  chosen: Picked[];
+  choose: (chosen: Picked[]) => void;
+}
+
+/** A folder, or what a search through the whole backup finds; a new folder starts without one. */
+function Browse({ snapshot, path, source, rootName, tops, chosen, choose }: BrowseProps) {
+  const [typed, setTyped] = useState("");
+  const [query, setQuery] = useState("");
+  const [here, setHere] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setQuery(typed.trim());
+    }, SEARCH_DELAY_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [typed]);
+  const within = here && path !== null ? path : null;
+  return (
+    <>
+      <div className="browse-search">
+        <div className="search">
+          <FileIcon name="search" size={18} />
+          <input
+            type="search"
+            aria-label={text("browse.search")}
+            placeholder={text("browse.search")}
+            value={typed}
+            maxLength={255}
+            onChange={(event) => {
+              setTyped(event.target.value);
+            }}
+          />
+        </div>
+        {path !== null && (
+          <label className="search-here">
+            <input
+              type="checkbox"
+              checked={here}
+              onChange={(event) => {
+                setHere(event.target.checked);
+              }}
+            />
+            {text("browse.search.here")}
+          </label>
+        )}
+      </div>
+      {query === "" ? (
+        <Folder
+          snapshot={snapshot}
+          path={path}
+          source={source}
+          rootName={rootName}
+          chosen={chosen}
+          choose={choose}
+        />
+      ) : (
+        <Found
+          key={`${within ?? ""}\n${query}`}
+          snapshot={snapshot}
+          query={query}
+          within={within}
+          source={source}
+          tops={tops}
+          chosen={chosen}
+          choose={choose}
+        />
+      )}
+    </>
+  );
+}
+
+interface FoundProps {
+  snapshot: number;
+  query: string;
+  /** Only below this folder; `null` is the whole backup. */
+  within: string | null;
+  source: Device;
+  tops: string[];
+  chosen: Picked[];
+  choose: (chosen: Picked[]) => void;
+}
+
+/** What a search finds, in pieces: a part of a big backup can hold nothing and still go on. */
+function Found({ snapshot, query, within, source, tops, chosen, choose }: FoundProps) {
+  const load = useCallback(
+    () => searchSnapshot(snapshot, query, { path: within }),
+    [snapshot, query, within],
+  );
+  const { value, error, reload } = useLoaded(load, null);
+  const [later, setLater] = useState<{ entries: SnapshotEntry[]; next: string | null }>();
+  const [moreError, setMoreError] = useState<ErrorCode | null>(null);
+  const [loading, setLoading] = useState(false);
+  const entries = [...(value?.entries ?? []), ...(later?.entries ?? [])];
+  const next = later ? later.next : (value?.next ?? null);
+  const goOn = useCallback(async () => {
+    if (next === null) return;
+    setLoading(true);
+    const answer = await searchSnapshot(snapshot, query, { path: within, after: next });
+    setLoading(false);
+    setMoreError(answer.ok ? null : answer.error);
+    if (!answer.ok) return;
+    setLater((before) => ({
+      entries: [...(before?.entries ?? []), ...answer.value.entries],
+      next: answer.value.next,
+    }));
+  }, [snapshot, query, within, next]);
+  // Until something turns up, the search goes on by itself through the rest of the backup.
+  const looking = value !== undefined && entries.length === 0 && next !== null && !moreError;
+  useEffect(() => {
+    if (!looking || loading) return;
+    const timer = setTimeout(() => void goOn(), 0);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [looking, loading, goOn]);
+
+  if (!value) {
+    return error === "query" ? (
+      <ErrorText error={error} />
+    ) : (
+      <Waiting error={error} retry={reload} />
+    );
+  }
+  const said =
+    looking || loading
+      ? text("loading")
+      : entries.length === 0
+        ? text("browse.search.none", { query })
+        : text("browse.search.found", { count: count(entries.length) });
+  // A search that broke off has not looked everywhere, so it does not say that nothing is there.
+  const broken = moreError !== null && !loading;
+  return (
+    <div className="folder">
+      <p
+        role="status"
+        className={entries.length === 0 && !broken ? "empty browse-empty" : "unseen"}
+      >
+        {broken ? "" : said}
+      </p>
+      {entries.length > 0 && (
+        <ul className="entries">
+          {entries.map((entry) => (
+            <Entry
+              key={entry.path}
+              entry={entry}
+              snapshot={snapshot}
+              source={source}
+              place={placeOf(entry.path, tops)}
+              chosen={chosen}
+              choose={choose}
+            />
+          ))}
+        </ul>
+      )}
+      <ErrorText error={moreError} />
+      {broken && (
+        <button type="button" className="quiet more" onClick={() => void goOn()}>
+          {text("retry")}
+        </button>
+      )}
+      {next !== null && entries.length > 0 && !broken && (
+        <button type="button" className="quiet more" disabled={loading} onClick={() => void goOn()}>
+          {text("browse.search.more")}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The folder a found entry lies in, to go there; above what the backup starts with, its start. */
+function placeOf(path: string, tops: string[]): { folder: string | null; shown: string } {
+  const parent = parentOf(path);
+  const inside =
+    parent !== null && tops.some((top) => parent === top || isBelow(parent, top)) ? parent : null;
+  return { folder: inside, shown: parent ?? path };
+}
+
 interface FolderProps {
   snapshot: number;
   path: string | null;
   source: Device;
-  chosen: string[];
-  toggle: (path: string) => void;
+  rootName: string;
+  chosen: Picked[];
+  choose: (chosen: Picked[]) => void;
 }
 
-function Folder({ snapshot, path, source, chosen, toggle }: FolderProps) {
+function Folder({ snapshot, path, source, rootName, chosen, choose }: FolderProps) {
   const load = useCallback(() => fetchFolder(snapshot, path, null), [snapshot, path]);
   const { value, error, reload } = useLoaded(load, null);
   const part = useLostFocus<HTMLDivElement>(value !== undefined);
   const [later, setLater] = useState<{ entries: SnapshotEntry[]; next: string | null }>();
   const [moreError, setMoreError] = useState<ErrorCode | null>(null);
-  if (!value) return <Waiting error={error} retry={reload} />;
-  const entries = [...value.entries, ...(later?.entries ?? [])];
-  const next = later ? later.next : value.next;
+  const [loading, setLoading] = useState(false);
+  const all = useRef<HTMLInputElement>(null);
+  const entries = [...(value?.entries ?? []), ...(later?.entries ?? [])];
+  const next = later ? later.next : (value?.next ?? null);
   const loadMore = async () => {
+    if (next === null) return;
+    setLoading(true);
     const answer = await fetchFolder(snapshot, path, next);
+    setLoading(false);
     setMoreError(answer.ok ? null : answer.error);
     if (!answer.ok) return;
-    setLater({
-      entries: [...(later?.entries ?? []), ...answer.value.entries],
+    setLater((before) => ({
+      entries: [...(before?.entries ?? []), ...answer.value.entries],
       next: answer.value.next,
-    });
+    }));
   };
-  const label = path === null ? text("backup.top") : shownPath(path, source.platform);
+  const open = entries.filter((entry) => !isCovered(chosen, entry.path));
+  const every = open.length > 0 && open.every((entry) => isChosen(chosen, entry.path));
+  const some = open.some((entry) => isChosen(chosen, entry.path));
+  useEffect(() => {
+    if (all.current) all.current.indeterminate = some && !every;
+  });
+
+  if (!value) {
+    if (error === "not_found" && path !== null) {
+      return (
+        <div role="alert" className="empty browse-empty">
+          <p>{text("browse.missing")}</p>
+          <Link to={snapshotAddress(snapshot, null)}>{text("browse.start")}</Link>
+        </div>
+      );
+    }
+    return <Waiting error={error} retry={reload} />;
+  }
+  const label = path === null ? rootName : shownPath(path, source.platform);
   if (entries.length === 0) {
     return (
       <div ref={part} tabIndex={-1} role="group" aria-label={label}>
-        <p className="empty">{text("folder.empty")}</p>
+        <p className="empty browse-empty">{text("folder.empty")}</p>
       </div>
     );
   }
   return (
-    <>
-      <div ref={part} tabIndex={-1} role="group" aria-label={label} className="scroll">
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">
-                <span className="unseen">{text("choice")}</span>
-              </th>
-              <th scope="col">{text("name")}</th>
-              <th scope="col" className="number">
-                {text("stats.size")}
-              </th>
-              <th scope="col" className="extra">
-                {text("file.changed")}
-              </th>
-              <th scope="col">
-                <span className="unseen">{text("download")}</span>
-              </th>
-            </tr>
-          </thead>
-          <tbody>
-            {entries.map((entry) => {
-              // What the backup starts with is named in full.
-              const name = shownPath(path === null ? entry.path : entry.name, source.platform);
-              const covered = chosen.some((other) => isBelow(entry.path, other));
-              return (
-                <tr key={entry.path}>
-                  <td>
-                    <label className="pick">
-                      <input
-                        type="checkbox"
-                        aria-label={text("choose", { name })}
-                        checked={covered || chosen.includes(entry.path)}
-                        disabled={covered}
-                        onChange={() => {
-                          toggle(entry.path);
-                        }}
-                      />
-                    </label>
-                  </td>
-                  <td className="path">
-                    {entry.type === "directory" ? (
-                      <Link to={snapshotAddress(snapshot, entry.path)}>{name}</Link>
-                    ) : (
-                      name
-                    )}
-                    {entry.type === "symlink" && <small>{text("file.link")}</small>}
-                  </td>
-                  <td className="number">{entry.size !== null && bytes(entry.size)}</td>
-                  <td className="extra">{dateTime(entry.modifiedMs)}</td>
-                  <td>
-                    {entry.type === "file" && (
-                      <a href={fileAddress(snapshot, entry.path)} download={entry.name}>
-                        {text("download")}
-                      </a>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+    <div ref={part} tabIndex={-1} role="group" aria-label={label} className="folder">
+      <div className="folder-tools">
+        <label className="pick-all">
+          <input
+            ref={all}
+            type="checkbox"
+            checked={every}
+            disabled={open.length === 0}
+            onChange={() => {
+              choose(every ? dropAll(chosen, open) : chooseAll(chosen, open));
+            }}
+          />
+          {text("browse.all")}
+        </label>
       </div>
+      <ul className="entries">
+        {entries.map((entry) => (
+          <Entry
+            key={entry.path}
+            entry={entry}
+            snapshot={snapshot}
+            source={source}
+            place={path === null ? { folder: null, shown: entry.path } : null}
+            chosen={chosen}
+            choose={choose}
+          />
+        ))}
+      </ul>
       <ErrorText error={moreError} />
       {next !== null && (
-        <button type="button" className="quiet" onClick={() => void loadMore()}>
+        <button
+          type="button"
+          className="quiet more"
+          disabled={loading}
+          onClick={() => void loadMore()}
+        >
           {text("more")}
         </button>
       )}
-    </>
+    </div>
+  );
+}
+
+interface EntryProps {
+  entry: SnapshotEntry;
+  snapshot: number;
+  source: Device;
+  /**
+   * Where it lies, shown below its name: for what the backup starts with its whole path, for a
+   * found entry its folder as a way there. `null` in a folder, where that is plain.
+   */
+  place: { folder: string | null; shown: string } | null;
+  chosen: Picked[];
+  choose: (chosen: Picked[]) => void;
+}
+
+function Entry({ entry, snapshot, source, place, chosen, choose }: EntryProps) {
+  const id = useId();
+  const name = shownPath(place ? lastName(entry.path) : entry.name, source.platform);
+  const found = place !== null && place.shown !== entry.path;
+  const covered = isCovered(chosen, entry.path);
+  const checked = covered || isChosen(chosen, entry.path);
+  const facts = [entry.size !== null && bytes(entry.size), dateTime(entry.modifiedMs)].filter(
+    (fact) => fact !== false,
+  );
+  return (
+    <li className="entry" data-chosen={checked || undefined}>
+      <label className="pick">
+        <input
+          id={id}
+          type="checkbox"
+          aria-label={text("choose", { name })}
+          checked={checked}
+          disabled={covered}
+          onChange={() => {
+            choose(toggle(chosen, entry));
+          }}
+        />
+      </label>
+      <span className="entry-icon" data-type={entry.type}>
+        <FileIcon name={entry.type} />
+      </span>
+      <span className="entry-name">
+        {entry.type === "directory" ? (
+          <Link to={snapshotAddress(snapshot, entry.path)}>{name}</Link>
+        ) : (
+          // The whole line chooses a file, as in a file manager.
+          <label htmlFor={id}>{name}</label>
+        )}
+        <small>
+          {place && !found && `${shownPath(place.shown, source.platform)}, `}
+          {place && found && (
+            <>
+              <Link to={snapshotAddress(snapshot, place.folder)} className="entry-place">
+                {shownPath(place.shown, source.platform)}
+              </Link>
+              {", "}
+            </>
+          )}
+          {entry.type === "symlink" && `${text("file.link")}, `}
+          {facts.join(", ")}
+        </small>
+      </span>
+      {entry.type === "file" && (
+        <a
+          className="button quiet download"
+          href={fileAddress(snapshot, entry.path)}
+          download={entry.name}
+          aria-label={text("browse.download", { name })}
+          title={text("browse.download", { name })}
+        >
+          <FileIcon name="download" />
+        </a>
+      )}
+    </li>
   );
 }

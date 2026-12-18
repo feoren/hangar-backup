@@ -90,35 +90,18 @@ export function MethodFields({ method, fixed, change }: MethodFieldsProps) {
 interface ScheduleFieldsProps {
   method: Method;
   schedules: Schedule[];
-  enabled: boolean;
   change: (schedules: Schedule[]) => void;
-  enable: (enabled: boolean) => void;
 }
 
-export function ScheduleFields(props: ScheduleFieldsProps) {
-  const { method, schedules, enabled, change, enable } = props;
+/** Every time of its own, for a plan that none of the simple ones is. */
+function ScheduleFields({ method, schedules, change }: ScheduleFieldsProps) {
   // The time fields keep what is typed, so each row needs a name of its own when another one goes.
   const [rows, setRows] = useState(() => schedules.map((_, index) => index));
   const replace = (index: number, next: Partial<Schedule>) => {
     change(schedules.map((old, other) => (other === index ? { ...old, ...next } : old)));
   };
   return (
-    <fieldset>
-      <legend>{text("schedule")}</legend>
-      {schedules.length === 0 ? (
-        <p className="muted">{text("schedule.none")}</p>
-      ) : (
-        <label className="choice">
-          <input
-            type="checkbox"
-            checked={enabled}
-            onChange={(event) => {
-              enable(event.target.checked);
-            }}
-          />
-          {text("schedule.active")}
-        </label>
-      )}
+    <div className="custom-plan">
       {(["full", method] as const).map((kind) => (
         <div key={kind === "full" ? "full" : "between"} className="times">
           <h3>{text(`kind.${kind}`)}</h3>
@@ -150,15 +133,133 @@ export function ScheduleFields(props: ScheduleFieldsProps) {
           </button>
         </div>
       ))}
-      {schedules.length > 0 && (
-        <>
-          {!schedules.some(({ kind }) => kind === "full") && (
-            <p className="notice">{text("schedule.no_full")}</p>
-          )}
-          <small>{text("schedule.hint")}</small>
-        </>
+      {schedules.length > 0 && !schedules.some(({ kind }) => kind === "full") && (
+        <p className="notice">{text("schedule.no_full")}</p>
       )}
-    </fieldset>
+    </div>
+  );
+}
+
+/** The simple plans, and one of its own for everything else. */
+export type Plan = "daily" | "weekly" | "manual" | "custom";
+const PLANS: readonly Plan[] = ["daily", "weekly", "manual", "custom"];
+
+const EVERY_DAY_BUT_SUNDAY = [0, 1, 2, 3, 4, 5];
+const SUNDAY = 6;
+const NOON = 720;
+
+const longDay = new Intl.DateTimeFormat(language, { weekday: "long", timeZone: "UTC" });
+const LONG_DAYS = [0, 1, 2, 3, 4, 5, 6].map((day) => longDay.format(Date.UTC(2024, 0, 1 + day)));
+
+/** Every day but Sunday only what changed, on Sunday everything: as a new job starts. */
+export const daily = (method: Method, minute: number): Schedule[] => [
+  { kind: method, weekdays: EVERY_DAY_BUT_SUNDAY, minute },
+  { kind: "full", weekdays: [SUNDAY], minute },
+];
+
+const weekly = (day: number, minute: number): Schedule[] => [
+  { kind: "full", weekdays: [day], minute },
+];
+
+const same = (one: number[], other: number[]) =>
+  one.length === other.length && one.every((day, index) => day === other[index]);
+
+/** Which simple plan the times are, or `custom` when they are none of them. */
+export function planOf(schedules: Schedule[], method: Method): Plan {
+  const [first, second, ...rest] = schedules;
+  if (first === undefined) return "manual";
+  if (second === undefined) {
+    return first.kind === "full" && first.weekdays.length === 1 ? "weekly" : "custom";
+  }
+  const isDaily =
+    rest.length === 0 &&
+    first.kind === method &&
+    second.kind === "full" &&
+    first.minute === second.minute &&
+    same(first.weekdays, EVERY_DAY_BUT_SUNDAY) &&
+    same(second.weekdays, [SUNDAY]);
+  return isDaily ? "daily" : "custom";
+}
+
+interface PlanFieldsProps {
+  method: Method;
+  schedules: Schedule[];
+  change: (schedules: Schedule[]) => void;
+}
+
+/** When a job runs, as one of a few plain choices; the times of its own only when asked for. */
+export function PlanFields({ method, schedules, change }: PlanFieldsProps) {
+  const [plan, setPlan] = useState(() => planOf(schedules, method));
+  const minute = schedules[0]?.minute ?? NOON;
+  const day = schedules[0]?.weekdays[0] ?? SUNDAY;
+  const choose = (next: Plan) => {
+    setPlan(next);
+    if (next === "daily") change(daily(method, minute));
+    if (next === "weekly") change(weekly(SUNDAY, minute));
+    if (next === "manual") change([]);
+    // The times so far are where a plan of its own starts.
+    if (next === "custom" && schedules.length === 0) change(daily(method, minute));
+  };
+  const at = (typed: number) => {
+    change(plan === "daily" ? daily(method, typed) : weekly(day, typed));
+  };
+  return (
+    <div className="plan">
+      <div className="plan-choices" role="radiogroup" aria-label={text("schedule")}>
+        {PLANS.map((known) => (
+          <Choice
+            key={known}
+            name="plan"
+            checked={known === plan}
+            choose={() => {
+              choose(known);
+            }}
+            label={text(`plan.${known}`)}
+            hint={text(`plan.${known}.hint`)}
+          />
+        ))}
+      </div>
+      {(plan === "daily" || plan === "weekly") && (
+        <div className="plan-time">
+          {plan === "weekly" && (
+            <div className="field">
+              <label htmlFor="plan-day">{text("schedule.day")}</label>
+              <select
+                id="plan-day"
+                value={day}
+                onChange={(event) => {
+                  change(weekly(Number(event.target.value), minute));
+                }}
+              >
+                {LONG_DAYS.map((name, index) => (
+                  <option key={name} value={index}>
+                    {name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <div className="field">
+            <label htmlFor="plan-time">{text("schedule.time")}</label>
+            <input
+              key={plan}
+              id="plan-time"
+              type="time"
+              required
+              defaultValue={toTime(minute)}
+              onChange={(event) => {
+                const typed = toMinute(event.target.value);
+                if (typed !== null) at(typed);
+              }}
+            />
+          </div>
+        </div>
+      )}
+      {plan === "custom" && (
+        <ScheduleFields method={method} schedules={schedules} change={change} />
+      )}
+      {plan !== "manual" && <small>{text("schedule.hint")}</small>}
+    </div>
   );
 }
 

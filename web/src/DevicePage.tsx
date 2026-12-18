@@ -2,6 +2,7 @@ import { useState, type SubmitEvent } from "react";
 
 import { removeDevice, renameDevice, type Device } from "./api";
 import { date } from "./format";
+import { Icon } from "./Icon";
 import { fetchEverything, JobList, Presence, REFRESH_MS } from "./Overview";
 import { Link, navigate } from "./router";
 import { text } from "./text";
@@ -17,56 +18,63 @@ export function DevicePage({ id }: { id: number }) {
   const close = () => {
     setOpen(null);
   };
+  const hasJobs = value.jobs.some((job) => job.deviceId === id);
   return (
     <>
       <PageTitle title={device.name}>
-        <button
-          type="button"
-          className="quiet"
-          onClick={() => {
-            setOpen("rename");
-          }}
-        >
-          {text("rename")}
-        </button>
-        <button
-          type="button"
-          className="quiet"
-          onClick={() => {
-            setOpen("remove");
-          }}
-        >
-          {text("remove")}
-        </button>
+        {hasJobs && (
+          <Link to={`/devices/${String(id)}/new-job`} className="button">
+            <Icon name="plus" />
+            {text("job.new")}
+          </Link>
+        )}
       </PageTitle>
-      {error && <Waiting error={error} />}
-      <p>
+      <p className="subtitle">
         <Presence device={device} nowMs={value.nowMs} />
       </p>
-      <dl className="facts card">
-        <div>
-          <dt>{text("device.system")}</dt>
-          <dd>{device.osVersion}</dd>
-        </div>
-        <div>
-          <dt>{text("device.agent")}</dt>
-          <dd>{device.agentVersion}</dd>
-        </div>
-        <div>
-          <dt>{text("device.since")}</dt>
-          <dd>{date(device.enrolledAt * 1000)}</dd>
-        </div>
-      </dl>
-      <section className="device card">
+      {error && <Waiting error={error} />}
+      <section className="device card" aria-labelledby="jobs">
         <header>
-          <h2>{text("jobs")}</h2>
-          {value.jobs.some((job) => job.deviceId === id) && (
-            <Link to={`/devices/${String(id)}/new-job`} className="button">
-              {text("job.new")}
-            </Link>
-          )}
+          <h2 id="jobs">{text("jobs")}</h2>
         </header>
         <JobList device={device} all={value} reload={reload} />
+      </section>
+      <section className="card about" aria-labelledby="about">
+        <h2 id="about">{text("device.about")}</h2>
+        <dl className="facts">
+          <div>
+            <dt>{text("device.system")}</dt>
+            <dd>{device.osVersion}</dd>
+          </div>
+          <div>
+            <dt>{text("device.agent")}</dt>
+            <dd>{device.agentVersion}</dd>
+          </div>
+          <div>
+            <dt>{text("device.since")}</dt>
+            <dd>{date(device.enrolledAt * 1000)}</dd>
+          </div>
+        </dl>
+        <div className="actions at-start">
+          <button
+            type="button"
+            className="quiet"
+            onClick={() => {
+              setOpen("rename");
+            }}
+          >
+            {text("rename")}
+          </button>
+          <button
+            type="button"
+            className="quiet danger-text"
+            onClick={() => {
+              setOpen("remove");
+            }}
+          >
+            {text("device.remove.short")}
+          </button>
+        </div>
       </section>
       {open === "rename" && (
         <Rename

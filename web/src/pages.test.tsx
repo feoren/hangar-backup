@@ -1,10 +1,12 @@
 import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AddDevice, browserSystem, installLine, SETUP_FILE } from "./AddDevice";
 import { EditJob, NewJob } from "./JobForm";
 import { Overview } from "./Overview";
 import { bytes, share } from "./format";
+import { dayName } from "./days";
 import { RestorePage } from "./RestorePage";
 import { History, RunPage } from "./Runs";
 import { SnapshotPage } from "./SnapshotPage";
@@ -17,6 +19,7 @@ import {
   RUN,
   sent,
   serve,
+  settle,
   show,
   shown,
   type,
@@ -280,8 +283,8 @@ it("makes a job of folders chosen on the device", async () => {
     });
   });
   await show(<NewJob deviceId={1} />);
-  const name = document.querySelector("input");
-  if (name) type(name, " Documents ");
+  const name = () =>
+    document.querySelector<HTMLInputElement>('.step input:not([type="radio"], [type="time"])');
   await click(text("job.paths.choose"));
   await click("C:\\");
   document.querySelector<HTMLInputElement>(".listing input")?.click();
@@ -297,7 +300,11 @@ it("makes a job of folders chosen on the device", async () => {
   }
   await click(text("picker.take", { count: "2" }));
   expect(shown()).toContain("C:\\Users");
-  await click(text("save"));
+  // The name follows the first folder until one of its own is typed.
+  expect(name()?.value).toBe("Users");
+  const field = name();
+  if (field) type(field, " Documents ");
+  await click(text("job.create"));
   expect(sent.at(-1)).toMatchObject({
     path: "/devices/1/jobs",
     body: {
@@ -366,6 +373,9 @@ it("makes either incremental or differential backups between the full ones", asy
   });
   await show(<NewJob deviceId={1} />);
   const headings = () => [...document.querySelectorAll(".times h3")].map((h3) => h3.textContent);
+  // Every day is the plan of a new job; its own times show the kinds by name.
+  expect(headings()).toEqual([]);
+  await click(text("plan.custom"));
   expect(headings()).toEqual([text("kind.full"), text("kind.incremental")]);
   await click(text("kind.differential"));
   expect(headings()).toEqual([text("kind.full"), text("kind.differential")]);
@@ -422,24 +432,35 @@ it("deletes no old backups after a repair until somebody has looked", async () =
   expect(shown()).not.toContain(text("retention.held"));
 });
 
-it("says what overwriting means before it restores", async () => {
-  serve(({ path }) => {
+const BACKUP =
+  (entries: object[]) =>
+  ({ path }: { path: string }) => {
     if (path === "/runs/7") return Response.json(RUN);
+    if (path.startsWith("/runs?")) return Response.json([RUN]);
     if (path === "/devices") {
       return Response.json([DEVICE, { ...DEVICE, id: 2, name: "Server", platform: "linux" }]);
     }
-    if (path.startsWith("/snapshots/7/entries")) {
-      const entry = { path: "C:/Users/me", name: "me", type: "directory", size: null };
-      return Response.json({ entries: [{ ...entry, modified_ns: 0 }], next: null });
-    }
+    if (path.startsWith("/snapshots/7/entries")) return Response.json({ entries, next: null });
     return path === "/snapshots/7/restore" ? Response.json({ id: 11, result: null }) : undefined;
-  });
+  };
+
+const entry = (name: string, type: string, size: number | null) => ({
+  path: `C:/Users/me/${name}`,
+  name,
+  type,
+  size,
+  modified_ns: 0,
+});
+
+const submit = () => document.querySelector<HTMLButtonElement>("dialog [type=submit]");
+
+it("restores safely by default and says what overwriting means first", async () => {
+  serve(BACKUP([entry("me", "directory", null)]));
   await show(<SnapshotPage id={7} path={null} />);
   await click(text("restore.all"));
-  const submit = () => document.querySelector<HTMLButtonElement>("dialog [type=submit]");
-  // Nowhere to put them yet.
-  expect(submit()?.disabled).toBe(true);
-  await click(text("restore.original"));
+  // Back to where it was, and nothing that is there is touched.
+  expect(submit()?.disabled).toBe(false);
+  expect(shown()).toContain(text("restore.plan.original.keep", { device: "Laptop" }));
   expect(shown()).not.toContain(text("restore.overwrite.lost"));
   await click(text("restore.overwrite"));
   expect(shown()).toContain(text("restore.overwrite.lost"));
@@ -451,6 +472,181 @@ it("says what overwriting means before it restores", async () => {
     existing: "overwrite",
   });
   expect(location.pathname).toBe("/restores/11");
+});
+
+it("restores to another folder only once there is one", async () => {
+  serve(BACKUP([entry("me", "directory", null)]));
+  await show(<SnapshotPage id={7} path={null} />);
+  await click(text("restore.all"));
+  await click(text("restore.other_folder"));
+  expect(submit()?.disabled).toBe(true);
+  expect(shown()).toContain(text("restore.plan.pick"));
+});
+
+it("sums up what is chosen and restores just that", async () => {
+  const entries = [
+    entry("a.txt", "file", 1000),
+    entry("b.txt", "file", 2000),
+    entry("x", "directory", null),
+  ];
+  serve(BACKUP(entries));
+  await show(<SnapshotPage id={7} path="C:/Users/me" />);
+  expect(document.querySelector(".chosen-bar")).toBeNull();
+  await click("a.txt");
+  expect(shown()).toContain(text("browse.chosen", { count: "1" }));
+  expect(shown()).toContain(text("browse.files.count", { count: "1", size: bytes(1000) }));
+  await click(text("browse.all"));
+  expect(shown()).toContain(text("browse.chosen", { count: "3" }));
+  expect(shown()).toContain(text("browse.folders.count", { count: "1" }));
+  await click(text("browse.all"));
+  expect(document.querySelector(".chosen-bar")).toBeNull();
+  await click("b.txt");
+  // One file: it can simply be downloaded as well.
+  const bar = [...document.querySelectorAll<HTMLButtonElement>(".chosen-bar button")];
+  act(() => {
+    bar.at(-1)?.click();
+  });
+  await settle();
+  const download = document.querySelector(".restore-what a[download]");
+  expect(download?.textContent).toBe(text("restore.just_download.link"));
+  // One sentence, the word to tap inside it.
+  expect(download?.parentElement?.textContent).toBe(
+    text("restore.just_download").replace("{link}", text("restore.just_download.link")),
+  );
+  act(() => {
+    submit()?.click();
+  });
+  await settle();
+  expect(sent[0]?.body).toMatchObject({ paths: ["C:/Users/me/b.txt"], existing: "keep" });
+});
+
+/** Typing rests a moment before the search goes out. */
+const afterTyping = () =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 350));
+  });
+
+const searched: string[] = [];
+
+/** A search that finds nothing in the first part of the backup and a report in the second. */
+const SEARCH = ({ path }: { path: string }) => {
+  if (!path.startsWith("/snapshots/7/search"))
+    return BACKUP([{ ...entry("me", "directory", null), path: "C:/Users/me" }])({ path });
+  searched.push(path);
+  const query = new URLSearchParams(path.split("?")[1]);
+  if (query.get("q") === "x") return problem(422, "query");
+  const report = { ...entry("report.pdf", "file", 5), path: "C:/Users/me/work/report.pdf" };
+  if (query.get("after") === null) return Response.json({ entries: [], next: "C:/Users/me/a" });
+  if (query.get("after") === "C:/Users/me/a") {
+    return Response.json({ entries: [report], next: "C:/Users/me/b" });
+  }
+  const notes = { ...entry("report notes.txt", "file", 7), path: "C:/Users/me/z/report notes.txt" };
+  return Response.json({ entries: [notes], next: null });
+};
+
+it("searches the whole backup and leads to what it finds", async () => {
+  searched.length = 0;
+  serve(SEARCH);
+  await show(<SnapshotPage id={7} path={null} />);
+  const search = document.querySelector<HTMLInputElement>("input[type=search]");
+  if (!search) throw new Error("no search");
+  type(search, "rep");
+  type(search, "report ");
+  await afterTyping();
+  await settle();
+  // Only what rested goes out, and a part without a match is no end.
+  expect(searched.map((path) => new URLSearchParams(path.split("?")[1]).get("q"))).toEqual([
+    "report",
+    "report",
+  ]);
+  expect(document.querySelectorAll(".entry").length).toBe(1);
+  expect(shown()).toContain(text("browse.search.found", { count: "1" }));
+  expect(shown()).toContain(bytes(5));
+  const place = document.querySelector<HTMLAnchorElement>(".entry-place");
+  expect(place?.getAttribute("href")).toBe(
+    `/backups/7?path=${encodeURIComponent("C:/Users/me/work")}`,
+  );
+  expect(place?.textContent).toBe("C:\\Users\\me\\work");
+  // Tapping the line chooses the file.
+  await click("report.pdf");
+  expect(shown()).toContain(text("browse.chosen", { count: "1" }));
+  await click(text("browse.search.more"));
+  expect(document.querySelectorAll(".entry").length).toBe(2);
+  expect(document.querySelector(".more")).toBeNull();
+});
+
+it("searches only the open folder when asked, and says what a search needs", async () => {
+  searched.length = 0;
+  serve(SEARCH);
+  await show(<SnapshotPage id={7} path="C:/Users/me" />);
+  await click(text("browse.search.here"));
+  const search = document.querySelector<HTMLInputElement>("input[type=search]");
+  if (!search) throw new Error("no search");
+  type(search, "report");
+  await afterTyping();
+  await settle();
+  expect(new URLSearchParams(searched[0]?.split("?")[1]).get("path")).toBe("C:/Users/me");
+  type(search, "x");
+  await afterTyping();
+  await settle();
+  expect(shown()).toContain(text("error.query"));
+  type(search, "");
+  await afterTyping();
+  await settle();
+  // Without a search, the folder again.
+  expect(document.querySelectorAll(".entry").length).toBe(1);
+  expect(document.querySelector(".entry-place")).toBeNull();
+});
+
+it("keeps both only where the computer can", async () => {
+  serve(BACKUP([entry("me", "directory", null)]));
+  await show(<SnapshotPage id={7} path={null} />);
+  await click(text("restore.all"));
+  expect(shown()).not.toContain(text("restore.keep_both"));
+  clear();
+  serve(({ path }) =>
+    path === "/devices"
+      ? Response.json([{ ...DEVICE, can_keep_both: true }])
+      : BACKUP([entry("me", "directory", null)])({ path }),
+  );
+  await show(<SnapshotPage id={7} path={null} />);
+  await click(text("restore.all"));
+  // Keeping is still where it starts.
+  expect(
+    document.querySelector<HTMLInputElement>("input[name=existing]:checked")?.parentElement
+      ?.textContent,
+  ).toContain(text("restore.keep"));
+  await click(text("restore.keep_both"));
+  expect(shown()).toContain(`(${text("restore.copy_label")} `);
+  expect(shown()).not.toContain(text("restore.overwrite.lost"));
+  act(() => {
+    submit()?.click();
+  });
+  await settle();
+  expect(sent[0]?.body).toMatchObject({
+    existing: "keep_both",
+    copy_label: text("restore.copy_label"),
+    offset_minutes: -new Date().getTimezoneOffset(),
+  });
+});
+
+it("names every copy in a way the server takes", async () => {
+  const { LANGUAGES, MESSAGES } = await import("./i18n");
+  for (const language of LANGUAGES) {
+    expect(MESSAGES[language]["restore.copy_label"], language).toMatch(
+      /^[\p{L}\p{N}](?:[\p{L}\p{N} -]{0,22}[\p{L}\p{N}])?$/u,
+    );
+  }
+});
+
+it("says when a folder is not in another backup", async () => {
+  serve(({ path }) => {
+    if (path.includes("path=")) return problem(404, "not_found");
+    return BACKUP([entry("me", "directory", null)])({ path });
+  });
+  await show(<SnapshotPage id={7} path="C:/Users/me/gone" />);
+  expect(shown()).toContain(text("browse.missing"));
+  expect(document.querySelector('a[href="/backups/7"]')).not.toBeNull();
 });
 
 it("shows failed files before restored ones", async () => {
@@ -608,4 +804,181 @@ it("shows nothing of the period before when another one cannot be loaded", async
   await click(text("chart.days", { count: "7" }));
   expect(shown()).not.toContain(hint);
   expect(document.querySelectorAll(".column").length).toBe(0);
+});
+
+it("groups the history by day and opens a backup from there", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const today = { ...RUN, id: 8, started_at: now };
+  const yesterday = { ...RUN, id: 7, started_at: now - 86_400, restorable: false };
+  serve(({ path }) => (path.startsWith("/runs") ? Response.json([today, yesterday]) : undefined));
+  await show(<History />);
+  const days = [...document.querySelectorAll(".day h3")].map((day) => day.textContent);
+  expect(days).toEqual([
+    dayName(now * 1000, Date.now()),
+    dayName((now - 86_400) * 1000, Date.now()),
+  ]);
+  expect(document.querySelector('a[href="/backups/8"]')?.textContent).toBe(text("browse.open"));
+  expect(document.querySelector('a[href="/backups/7"]')).toBeNull();
+});
+
+it("leads from a restore back to its backup", async () => {
+  const entry = {
+    id: 11,
+    snapshot_id: 7,
+    job_name: "Documents",
+    snapshot_at: 1_700_000_000,
+    device_name: "Laptop",
+    ordered_at: 1_700_000_100,
+    state: "running",
+    kept: 0,
+  };
+  serve(({ path }) => Response.json(path === "/restores/11" ? entry : { id: 11, result: null }));
+  await show(<RestorePage id={11} />);
+  expect(shown()).toContain(text("restore.running"));
+  expect(shown()).toContain(text("restore.on", { device: "Laptop" }));
+  expect(document.querySelector('a[href="/backups/7"]')?.textContent).toBe(text("restore.back"));
+});
+
+it("keeps the headings of the history in order", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const restore = {
+    id: 11,
+    snapshot_id: 7,
+    job_name: "Documents",
+    snapshot_at: now,
+    device_name: "Laptop",
+    ordered_at: now,
+    state: "succeeded",
+    kept: 0,
+  };
+  serve(({ path }) => {
+    if (path === "/restores") return Response.json([restore]);
+    return path.startsWith("/runs") ? Response.json([{ ...RUN, started_at: now }]) : undefined;
+  });
+  await show(<History />);
+  const levels = [...document.querySelectorAll("h1, h2, h3")].map((heading) => heading.tagName);
+  expect(levels).toEqual(["H1", "H2", "H2", "H3"]);
+  expect(shown()).toContain(text("backups"));
+});
+
+it("shows how far a restore is, with a bar only once the total is known", async () => {
+  const progress = {
+    files: 3,
+    bytes: 2048,
+    kept: 1,
+    failed: 0,
+    total_files: 10,
+    total_bytes: 9000,
+  };
+  let known: object = progress;
+  serve(({ path }) =>
+    Response.json(
+      path === "/restores/11"
+        ? {
+            id: 11,
+            snapshot_id: 7,
+            job_name: "Documents",
+            snapshot_at: 1_700_000_000,
+            device_name: "Laptop",
+            ordered_at: 1_700_000_100,
+            state: "running",
+            kept: 0,
+            progress: known,
+          }
+        : { id: 11, result: null },
+    ),
+  );
+  await show(<RestorePage id={11} />);
+  const bar = document.querySelector("progress");
+  expect(bar?.getAttribute("value")).toBe("4");
+  expect(bar?.getAttribute("max")).toBe("10");
+  expect(shown()).toContain(
+    text("restore.progress.of", { done: "4", total: "10", size: bytes(2048) }),
+  );
+  clear();
+  known = { ...progress, total_files: null, total_bytes: null };
+  await show(<RestorePage id={11} />);
+  expect(document.querySelector("progress")).toBeNull();
+  expect(shown()).toContain(text("restore.progress.count", { done: "4", size: bytes(2048) }));
+});
+
+it("says calmly that a restore was cancelled", async () => {
+  serve(() => Response.json({ id: 11, result: { result: "cancelled" } }));
+  await show(<RestorePage id={11} />);
+  expect(shown()).toContain(text("restore.cancelled"));
+  expect(shown()).not.toContain(text("restore.failed"));
+  expect(document.querySelector(".outcome")?.getAttribute("data-state")).toBe("cancelled");
+  expect(document.querySelector("progress")).toBeNull();
+});
+
+it("lists a cancelled restore as cancelled", async () => {
+  const restore = {
+    id: 11,
+    snapshot_id: 7,
+    job_name: "Documents",
+    snapshot_at: 1_700_000_000,
+    device_name: "Laptop",
+    ordered_at: 1_700_000_100,
+    state: "cancelled",
+    kept: 0,
+  };
+  serve(({ path }) => Response.json(path === "/restores" ? [restore] : []));
+  await show(<History />);
+  expect(shown()).toContain(text("state.cancelled"));
+  expect(shown()).not.toContain(text("state.failed"));
+});
+
+it("offers to search on when a part of the search fails, without saying nothing is there", async () => {
+  let failing = true;
+  serve(({ path }) => {
+    if (!path.startsWith("/snapshots/7/search")) {
+      return BACKUP([{ ...entry("me", "directory", null), path: "C:/Users/me" }])({ path });
+    }
+    if (path.includes("after=")) {
+      if (failing) return problem(500, "other");
+      return Response.json({ entries: [entry("report.pdf", "file", 5)], next: null });
+    }
+    return Response.json({ entries: [], next: "C:/Users/me/a" });
+  });
+  await show(<SnapshotPage id={7} path={null} />);
+  const search = document.querySelector<HTMLInputElement>("input[type=search]");
+  if (!search) throw new Error("no search");
+  type(search, "report");
+  await afterTyping();
+  await settle();
+  expect(shown()).not.toContain(text("browse.search.none", { query: "report" }));
+  failing = false;
+  await click(text("retry"));
+  expect(document.querySelectorAll(".entry").length).toBe(1);
+  expect(shown()).not.toContain(text("retry"));
+});
+
+it("stops asking about a restore once it is answered", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  try {
+    const asked: string[] = [];
+    serve(({ path }) => {
+      asked.push(path);
+      return Response.json(
+        path === "/commands/11" ? { id: 11, result: { result: "cancelled" } } : undefined,
+      );
+    });
+    const container = document.body.appendChild(document.createElement("div"));
+    const root = createRoot(container);
+    await act(async () => {
+      root.render(<RestorePage id={11} />);
+      await vi.advanceTimersByTimeAsync(50);
+    });
+    expect(shown()).toContain(text("restore.cancelled"));
+    const before = asked.length;
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(30_000);
+    });
+    expect(asked.length).toBe(before);
+    act(() => {
+      root.unmount();
+    });
+  } finally {
+    vi.useRealTimers();
+  }
 });
