@@ -34,7 +34,7 @@
       {
         "de": "Jeder Auftrag macht volle Backups und dazwischen entweder inkrementelle oder differenzielle.",
         "en": "Every job makes full backups and, in between, either incremental or differential ones.",
-        "el": "Κάθε εργασία κάνει πλήρη αντίγραφα και ενδιάμεσα είτε αυξητικά είτε διαφορικά.",
+        "el": "Κάθε εργασία κάνει πλήρη αντίγραφα και ενδιάμεσα είτε επαυξητικά είτε διαφορικά.",
         "es": "Cada tarea hace copias completas y, entre ellas, incrementales o diferenciales.",
         "fr": "Chaque tâche fait des sauvegardes complètes et, entre elles, soit incrémentielles, soit différentielles.",
         "it": "Ogni attività fa backup completi e, nel mezzo, incrementali oppure differenziali.",
@@ -42,7 +42,7 @@
         "pl": "Każde zadanie tworzy pełne kopie, a między nimi przyrostowe albo różnicowe.",
         "pt": "Cada tarefa faz cópias completas e, entre elas, incrementais ou diferenciais.",
         "ru": "Каждое задание делает полные копии, а между ними либо инкрементные, либо дифференциальные.",
-        "tr": "Her görev tam yedek alır, aralarda ise artımlı ya da fark yedeği alır.",
+        "tr": "Her görev tam yedek alır, aralarda ise artımlı ya da diferansiyel yedek alır.",
         "zh": "每个任务进行完整备份，其间只做增量或差异备份中的一种。"
       },
       {
@@ -55,22 +55,22 @@
         "ja": "バックアップは AES-256-GCM で暗号化されます。",
         "pl": "Kopie są szyfrowane za pomocą AES-256-GCM.",
         "pt": "As cópias são cifradas com AES-256-GCM.",
-        "ru": "Копии шифруются с помощью AES-256-GCM.",
+        "ru": "Резервные копии шифруются с помощью AES-256-GCM.",
         "tr": "Yedekler AES-256-GCM ile şifrelenir.",
         "zh": "备份使用 AES-256-GCM 加密。"
       },
       {
         "de": "Der Agent läuft als Dienst, und ein Symbol neben der Uhr zeigt, ob alles gesichert ist.",
         "en": "The agent runs as a service, and an icon beside the clock shows whether everything is backed up.",
-        "el": "Ο agent τρέχει ως υπηρεσία και ένα εικονίδιο δίπλα στο ρολόι δείχνει αν όλα έχουν αντίγραφο.",
+        "el": "Ο παράγοντας τρέχει ως υπηρεσία και ένα εικονίδιο δίπλα στο ρολόι δείχνει αν όλα έχουν αντίγραφο ασφαλείας.",
         "es": "El agente funciona como servicio y un icono junto al reloj muestra si todo está respaldado.",
         "fr": "L'agent tourne comme service et une icône près de l'horloge indique si tout est sauvegardé.",
         "it": "L'agente funziona come servizio e un'icona accanto all'orologio mostra se tutto è al sicuro.",
         "ja": "エージェントはサービスとして動作し、時計の横のアイコンでバックアップの状態がわかります。",
-        "pl": "Agent działa jako usługa, a ikona obok zegara pokazuje, czy wszystko ma kopię.",
+        "pl": "Agent działa jako usługa, a ikona obok zegara pokazuje, czy wszystko ma kopię zapasową.",
         "pt": "O agente corre como serviço e um ícone junto ao relógio mostra se está tudo salvaguardado.",
         "ru": "Агент работает как служба, а значок у часов показывает, всё ли сохранено.",
-        "tr": "Ajan bir hizmet olarak çalışır; saatin yanındaki simge her şeyin yedeklenip yedeklenmediğini gösterir.",
+        "tr": "Aracı bir hizmet olarak çalışır; saatin yanındaki simge her şeyin yedeklenip yedeklenmediğini gösterir.",
         "zh": "代理作为服务运行，时钟旁的图标显示是否已全部备份。"
       },
       {
@@ -86,6 +86,20 @@
         "ru": "Поисковые системы и сборщики данных для ИИ не допускаются.",
         "tr": "Arama motorları ve yapay zekâ toplayıcıları geri çevrilir.",
         "zh": "拒绝搜索引擎和 AI 采集。"
+      },
+      {
+        "de": "Auf dem Handy und Tablet ist alles mit dem Finger gut zu treffen, und die Statistik zählt jedes Backup auch über die Zeitumstellung am richtigen Tag.",
+        "en": "On phones and tablets everything is easy to hit with a finger, and the statistics count every backup on the right day, also across a change of clocks.",
+        "el": "Σε κινητά και tablet όλα πατιούνται εύκολα με το δάχτυλο, και τα στατιστικά μετρούν κάθε αντίγραφο ασφαλείας στη σωστή ημέρα, και όταν αλλάζει η ώρα.",
+        "es": "En el móvil y la tableta todo se toca fácilmente con el dedo, y las estadísticas cuentan cada copia de seguridad en su día, también con el cambio de hora.",
+        "fr": "Sur téléphone et tablette, tout se touche facilement du doigt, et les statistiques comptent chaque sauvegarde le bon jour, même au changement d'heure.",
+        "it": "Su telefono e tablet tutto si tocca facilmente con il dito, e le statistiche contano ogni backup nel giorno giusto, anche al cambio dell'ora.",
+        "ja": "スマートフォンとタブレットでは、どこも指で押しやすくなりました。統計は時刻の切り替えをまたいでも、各バックアップを正しい日に数えます。",
+        "pl": "Na telefonie i tablecie wszystko łatwo trafić palcem, a statystyki liczą każdą kopię zapasową we właściwym dniu, także przy zmianie czasu.",
+        "pt": "No telemóvel e no tablet tudo se toca facilmente com o dedo, e as estatísticas contam cada cópia de segurança no dia certo, também na mudança de hora.",
+        "ru": "На телефоне и планшете всё удобно нажимать пальцем, а статистика относит каждую резервную копию к правильному дню, даже при переводе часов.",
+        "tr": "Telefonda ve tablette her şeye parmakla kolayca dokunulur, istatistikler de her yedeği saat değişiminde bile doğru güne sayar.",
+        "zh": "在手机和平板上，所有按钮都便于用手指点按；统计数据在时间调整前后也会把每次备份算在正确的日期。"
       }
     ]
   }
