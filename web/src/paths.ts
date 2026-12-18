@@ -39,3 +39,16 @@ export const lastName = (path: string) =>
 
 export const isBelow = (path: string, folder: string) =>
   path !== folder && path.startsWith(folder === "/" ? "/" : `${folder}/`);
+
+/** The folder a found entry lies in, to go there; above what the backup starts with, its start. */
+export function placeOf(path: string, tops: string[]): { folder: string | null; shown: string } {
+  const parent = parentOf(path);
+  const top = parent === null ? undefined : tops.find((t) => parent === t || isBelow(parent, t));
+  if (parent === null || top === undefined) return { folder: null, shown: parent ?? path };
+  // From the folder the backup starts with: what is above it only makes the line long. Two of the
+  // same name are told apart by their whole path.
+  const above = parentOf(top);
+  const alone = tops.filter((other) => lastName(other) === lastName(top)).length === 1;
+  const shown = above !== null && alone ? parent.slice(top.length - lastName(top).length) : parent;
+  return { folder: parent, shown };
+}

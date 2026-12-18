@@ -3084,7 +3084,8 @@ button.entry:not(:disabled):hover {
 }
 
 @media (min-width: 761px) {
-  .outcome > .actions {
+  .outcome > .actions,
+  .outcome > .restore-progress {
     padding-inline-start: 64px;
   }
 }

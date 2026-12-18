@@ -18,7 +18,7 @@ import { serverNow } from "./calendar";
 import { moment } from "./days";
 import { FileIcon } from "./FileIcon";
 import { bytes, count, dateTime } from "./format";
-import { isBelow, lastName, parentOf, shownPath, wayTo } from "./paths";
+import { isBelow, lastName, parentOf, placeOf, shownPath, wayTo } from "./paths";
 import { RestoreDialog } from "./RestoreDialog";
 import { Link, navigate, snapshotAddress } from "./router";
 import { StateMark } from "./RunParts";
@@ -441,14 +441,6 @@ function Found({ snapshot, query, within, source, tops, chosen, choose }: FoundP
   );
 }
 
-/** The folder a found entry lies in, to go there; above what the backup starts with, its start. */
-function placeOf(path: string, tops: string[]): { folder: string | null; shown: string } {
-  const parent = parentOf(path);
-  const inside =
-    parent !== null && tops.some((top) => parent === top || isBelow(parent, top)) ? parent : null;
-  return { folder: inside, shown: parent ?? path };
-}
-
 interface FolderProps {
   snapshot: number;
   path: string | null;
@@ -600,7 +592,11 @@ function Entry({ entry, snapshot, source, place, chosen, choose }: EntryProps) {
           {place && !found && `${shownPath(place.shown, source.platform)}, `}
           {place && found && (
             <>
-              <Link to={snapshotAddress(snapshot, place.folder)} className="entry-place">
+              <Link
+                to={snapshotAddress(snapshot, place.folder)}
+                className="entry-place"
+                title={shownPath(parentOf(entry.path) ?? entry.path, source.platform)}
+              >
                 {shownPath(place.shown, source.platform)}
               </Link>
               {", "}

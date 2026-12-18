@@ -48,7 +48,10 @@ export function RestorePage({ id }: { id: number }) {
         {/* Always there, so the change from running to the result is read out. */}
         <div role="status">
           {result === null ? (
-            <Headline state="running" title={text("restore.open")}>
+            <Headline
+              state="running"
+              title={text(entry?.progress ? "state.running" : "restore.open")}
+            >
               <p className="muted">{text("restore.running")}</p>
             </Headline>
           ) : (

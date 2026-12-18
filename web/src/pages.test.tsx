@@ -474,6 +474,27 @@ it("restores safely by default and says what overwriting means first", async () 
   expect(location.pathname).toBe("/restores/11");
 });
 
+it("starts the restore dialog at its first question, not at the download", async () => {
+  const backup = BACKUP([entry("report.pdf", "file", 10)]);
+  const open = async () => {
+    await show(<SnapshotPage id={7} path={null} />);
+    await click("report.pdf");
+    act(() => {
+      document.querySelector<HTMLButtonElement>(".chosen-bar button:last-child")?.click();
+    });
+    await settle();
+    expect(document.querySelector("dialog a[download]")).not.toBeNull();
+  };
+  // With several computers the first question is which one.
+  serve(backup);
+  await open();
+  expect(document.activeElement?.id).toBe("restore-device");
+  clear();
+  serve(({ path }) => (path === "/devices" ? Response.json([DEVICE]) : backup({ path })));
+  await open();
+  expect(document.activeElement?.getAttribute("name")).toBe("where");
+});
+
 it("restores to another folder only once there is one", async () => {
   serve(BACKUP([entry("me", "directory", null)]));
   await show(<SnapshotPage id={7} path={null} />);
@@ -566,7 +587,9 @@ it("searches the whole backup and leads to what it finds", async () => {
   expect(place?.getAttribute("href")).toBe(
     `/backups/7?path=${encodeURIComponent("C:/Users/me/work")}`,
   );
-  expect(place?.textContent).toBe("C:\\Users\\me\\work");
+  // Short, from the folder the backup starts with; the whole path on demand.
+  expect(place?.textContent).toBe("me\\work");
+  expect(place?.getAttribute("title")).toBe("C:\\Users\\me\\work");
   // Tapping the line chooses the file.
   await click("report.pdf");
   expect(shown()).toContain(text("browse.chosen", { count: "1" }));
@@ -870,7 +893,8 @@ it("shows how far a restore is, with a bar only once the total is known", async 
     total_files: 10,
     total_bytes: 9000,
   };
-  let known: object = progress;
+  let known: object | null = progress;
+  const title = () => document.querySelector(".outcome h2")?.textContent;
   serve(({ path }) =>
     Response.json(
       path === "/restores/11"
@@ -889,6 +913,7 @@ it("shows how far a restore is, with a bar only once the total is known", async 
     ),
   );
   await show(<RestorePage id={11} />);
+  expect(title()).toBe(text("state.running"));
   const bar = document.querySelector("progress");
   expect(bar?.getAttribute("value")).toBe("4");
   expect(bar?.getAttribute("max")).toBe("10");
@@ -900,6 +925,11 @@ it("shows how far a restore is, with a bar only once the total is known", async 
   await show(<RestorePage id={11} />);
   expect(document.querySelector("progress")).toBeNull();
   expect(shown()).toContain(text("restore.progress.count", { done: "4", size: bytes(2048) }));
+  // Without a word from the computer it may as well be waiting.
+  clear();
+  known = null;
+  await show(<RestorePage id={11} />);
+  expect(title()).toBe(text("restore.open"));
 });
 
 it("says calmly that a restore was cancelled", async () => {

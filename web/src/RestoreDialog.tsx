@@ -1,4 +1,4 @@
-import { useState, type ReactNode, type SubmitEvent } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode, type SubmitEvent } from "react";
 
 import { fileAddress, restore, type Device, type Run } from "./api";
 import { FileIcon } from "./FileIcon";
@@ -40,6 +40,11 @@ export function RestoreDialog({ run, source, devices, chosen, close }: RestoreDi
   const [existing, setExisting] = useState<Existing>("keep");
   const [day] = useState(today);
   const [picking, setPicking] = useState(false);
+  const form = useRef<HTMLFormElement>(null);
+  // The browser would start at the first link, the download; the first question comes first.
+  useLayoutEffect(() => {
+    form.current?.querySelector<HTMLElement>("#restore-device, input[name=where]:checked")?.focus();
+  }, []);
   const { sending, error, send } = useSending();
   const samePlatform = device.platform === source.platform;
   const toOriginal = original && samePlatform;
@@ -92,7 +97,7 @@ export function RestoreDialog({ run, source, devices, chosen, close }: RestoreDi
   return (
     <>
       <Dialog title={text("restore")} close={close} wide>
-        <form className="restore-form" onSubmit={(event) => void submit(event)}>
+        <form ref={form} className="restore-form" onSubmit={(event) => void submit(event)}>
           <What run={run} source={source} chosen={chosen} when={when} />
           {devices.length > 1 && (
             <div className="field">
