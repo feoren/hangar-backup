@@ -247,6 +247,16 @@ async fn a_changed_file_nobody_can_read_is_missing_and_said_so() {
         return setup.end().await;
     };
     let run = setup.run(Incremental).await;
+    // On Windows the lock keeps out only those who cannot make a shadow copy: an administrator,
+    // as on the CI runner, reads the new content from one (`tests/shadow.rs`).
+    #[cfg(windows)]
+    if run.state == RunState::Succeeded {
+        let back = setup.restored(&run).await;
+        let busy = back.get("/busy").expect("the locked file is in the backup");
+        assert_eq!(busy.content.as_deref(), Some(&b"second"[..]));
+        drop(locked);
+        return setup.end().await;
+    }
     assert_eq!(run.state, RunState::Warnings);
     assert_eq!(run.stats.files_skipped, 1);
     let warnings = setup.warnings(&run).await;
