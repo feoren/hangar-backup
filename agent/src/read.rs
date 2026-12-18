@@ -1,6 +1,7 @@
 //! Reading one file into chunks.
 
-use std::fs::Metadata;
+use std::cell::Cell;
+use std::fs::{File, Metadata};
 use std::io::{self, Read as _};
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -101,8 +102,26 @@ pub struct FileRead {
     pub changed: bool,
 }
 
+/// Where a file is opened from: the disk itself, or a shadow copy of it.
+pub trait Open {
+    fn open(&self, path: &Path) -> Result<File, Failure>;
+}
+
+impl Open for Within {
+    fn open(&self, path: &Path) -> Result<File, Failure> {
+        Within::open(self, path)
+    }
+}
+
 pub enum Outcome {
     Read(FileRead),
+    /// Another program holds the file, or a range of it, and does not share it: the open failed, or
+    /// a read met the lock after some chunks were read. Only Windows has files like that, and a
+    /// shadow copy may still have them. `counted` is what `on_read` was told, which a second read
+    /// would tell again; the caller takes it back.
+    Locked {
+        counted: u64,
+    },
     /// Not there when it was opened; whether that is a deletion or a lost drive is for the
     /// caller to tell.
     Gone,
@@ -115,7 +134,7 @@ pub enum Outcome {
 /// `on_read` every chunk's length as soon as it is read. `expected` is what the walk saw at the
 /// path: another file there now was swapped in, as was one that `within` does not lead to.
 pub fn read_file(
-    within: &Within,
+    within: &dyn Open,
     path: &Path,
     expected: Option<FileId>,
     seed: u64,
@@ -124,8 +143,13 @@ pub fn read_file(
     halted: &dyn Fn() -> bool,
 ) -> Result<Outcome, Stopped> {
     let mut attempt = 1;
+    let counted = Cell::new(0_u64);
+    let count = |bytes| {
+        counted.set(counted.get() + bytes);
+        on_read(bytes);
+    };
     loop {
-        let read = match attempt_once(within, path, expected, seed, emit, on_read, halted) {
+        let read = match attempt_once(within, path, expected, seed, emit, &count, halted) {
             Ok(read) => read,
             Err(Failure::Stopped) => return Err(Stopped),
             Err(Failure::Gone) if attempt == 1 => return Ok(Outcome::Gone),
@@ -133,6 +157,11 @@ pub fn read_file(
                 return Ok(Outcome::Failed("Disappeared while being read.".into()))
             }
             Err(Failure::TooMany) => return Ok(Outcome::TooManyChunks),
+            Err(Failure::Io(error)) if is_locked(&error) => {
+                return Ok(Outcome::Locked {
+                    counted: counted.get(),
+                })
+            }
             Err(failure) => return Ok(Outcome::Failed(failure.reason())),
         };
         if !read.changed || attempt == ATTEMPTS {
@@ -149,6 +178,12 @@ pub enum Failure {
     TooMany,
     NotRegular,
     Swapped,
+    /// Locked, and not in the shadow copy either, which is older than the file.
+    #[cfg(windows)]
+    NotInShadow,
+    /// Locked, and the shadow copy has another file under that name.
+    #[cfg(windows)]
+    NotTheSame,
     /// On the way to the path of the job, see [`crate::within`].
     StrangeLink,
     Io(io::Error),
@@ -164,6 +199,12 @@ impl Failure {
             Self::TooMany => "The file is too large for one backup.",
             Self::NotRegular => "Is no regular file any more.",
             Self::Swapped => "Replaced by something else while it was opened.",
+            #[cfg(windows)]
+            Self::NotInShadow => "In use by another program, and newer than the shadow copy.",
+            #[cfg(windows)]
+            Self::NotTheSame => {
+                "In use by another program, and not the same file in the shadow copy."
+            }
             Self::StrangeLink => {
                 "A link on the way there can be changed by others; name the folder it leads to."
             }
@@ -188,7 +229,7 @@ impl From<Stopped> for Failure {
 }
 
 fn attempt_once(
-    within: &Within,
+    within: &dyn Open,
     path: &Path,
     expected: Option<FileId>,
     seed: u64,
@@ -260,15 +301,18 @@ pub fn modified_ns(meta: &Metadata) -> i64 {
     }
 }
 
+/// Windows: the file is in use by another program (sharing or lock violation).
+fn is_locked(error: &io::Error) -> bool {
+    cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))
+}
+
 /// A short English reason for a warning. Never the operating system's own text, which is in the
 /// system's language and may carry the path.
 pub fn describe(what: &str, error: &io::Error) -> String {
     let reason = match error.kind() {
         io::ErrorKind::PermissionDenied => "access denied",
         io::ErrorKind::NotFound => "not found",
-        _ if cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33)) => {
-            "in use by another program"
-        }
+        _ if is_locked(error) => "in use by another program",
         _ => "read error",
     };
     format!("{what}: {reason}.")

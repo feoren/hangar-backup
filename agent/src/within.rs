@@ -48,6 +48,15 @@ impl Within {
         self.place.target(path, &self.below(path)?)
     }
 
+    /// The file or folder itself, opened for its attributes only, and where the system says it lies,
+    /// which is where the path of the job leads and nowhere else. Whoever needs the real name of
+    /// something (a shadow copy is looked up by it) must get it here and not from a path that
+    /// anybody may have turned into a link by now.
+    #[cfg(windows)]
+    pub fn real(&self, path: &Path) -> Result<(File, PathBuf), Failure> {
+        self.place.real(path, &self.below(path)?)
+    }
+
     /// Never follows a link and never waits for a pipe.
     pub fn open(&self, path: &Path) -> Result<File, Failure> {
         self.place.open(path, &self.below(path)?)
@@ -363,6 +372,13 @@ mod system {
             let link = itself().open(path)?;
             self.check(&link, below)?;
             Ok(link_target(&link)?)
+        }
+
+        pub fn real(&self, path: &Path, below: &[&OsStr]) -> Result<(File, PathBuf), Failure> {
+            let file = itself().open(path)?;
+            self.check(&file, below)?;
+            let real = real_path(&file)?;
+            Ok((file, real))
         }
 
         pub fn open(&self, path: &Path, below: &[&OsStr]) -> Result<File, Failure> {

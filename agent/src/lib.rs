@@ -24,6 +24,7 @@ mod restore;
 mod schedule;
 mod service;
 pub mod setup;
+mod shadow;
 mod shared;
 mod status;
 pub mod system;

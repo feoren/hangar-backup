@@ -22,6 +22,7 @@ use crate::exclude::Excludes;
 use crate::paths;
 use crate::read::{self, describe, Attrs, Failure, FileId, Outcome};
 use crate::restore::is_own_name;
+use crate::shadow::Shadow;
 use crate::shared::Shared;
 use crate::within::Within;
 
@@ -116,6 +117,8 @@ pub struct Walker<'a, S: Sink> {
     within: Option<Within>,
     /// Something of the current path of the job went missing in a way no deletion explains.
     lost: bool,
+    /// Where files that other programs hold open are read from.
+    shadow: Shadow,
 }
 
 impl<'a, S: Sink> Walker<'a, S> {
@@ -141,12 +144,14 @@ impl<'a, S: Sink> Walker<'a, S> {
             stack: Vec::new(),
             within: None,
             lost: false,
+            shadow: Shadow::new(&[]),
         }
     }
 
     pub fn run(mut self, job_paths: &[String]) -> Result<Summary, Stopped> {
         self.named = job_paths.iter().cloned().collect();
         let roots = plan_roots(job_paths);
+        self.shadow = Shadow::new(&roots);
         let mut readable = 0;
         for root in &roots {
             if self.root(root)? {
@@ -255,6 +260,10 @@ impl<'a, S: Sink> Walker<'a, S> {
             return Ok(());
         }
         match self.within().and_then(|within| within.look(system)) {
+            // The files of Windows' memory can never be backed up, which is no loss, so they are
+            // passed over like an excluded path: a run over a whole drive must not end with warnings
+            // for them. Only files: a folder of such a name could hide anything.
+            Ok(meta) if meta.is_file() && keeps_to_itself(path) => Ok(()),
             Ok(meta) if is_own_name(name) => {
                 // What an unfinished restore left behind is nobody's file. It never makes folders
                 // of this name, and whoever does must not hide anything in one.
@@ -432,16 +441,40 @@ impl<'a, S: Sink> Walker<'a, S> {
         let Some(within) = &self.within else {
             return Ok(Seen::Failed);
         };
-        let outcome = read::read_file(
+        let expected = read::file_id(meta);
+        let mut outcome = read::read_file(
             within,
             system,
-            read::file_id(meta),
+            expected,
             self.seed,
             &mut emit,
             &on_read,
             self.halted,
         )?;
+        if let Outcome::Locked { counted } = outcome {
+            // A lock on a range can be met after chunks were read and counted; the read from the
+            // shadow copy counts them again. The shadow copy shows the file as it was at one moment,
+            // so nothing can change under that read.
+            Shared::take_back(&shared.bytes_read, counted);
+            outcome = match self.shadow.opener(within, system, self.halted) {
+                Ok(opener) => read::read_file(
+                    &*opener,
+                    system,
+                    expected,
+                    self.seed,
+                    &mut emit,
+                    &on_read,
+                    self.halted,
+                )?,
+                Err(reason) => Outcome::Failed(no_shadow(&reason)),
+            };
+        }
         match outcome {
+            Outcome::Locked { counted } => {
+                Shared::take_back(&shared.bytes_read, counted);
+                self.warn(path, &read::describe("Cannot be read", &in_use()));
+                Ok(Seen::Failed)
+            }
             Outcome::Gone => {
                 self.gone(path);
                 Ok(if self.lost { Seen::Failed } else { Seen::Read })
@@ -478,6 +511,29 @@ impl<'a, S: Sink> Walker<'a, S> {
             }
         }
     }
+}
+
+/// The text of the warning for a file that is locked and has no shadow copy to be read from.
+/// `reason` comes without a prefix and a full stop.
+fn no_shadow(reason: &str) -> String {
+    let reason = reason.trim_end_matches('.');
+    format!("Cannot be read: in use by another program, and no shadow copy: {reason}.")
+}
+
+/// Windows' own files of memory that are always open, and of no use in a backup: the swap files and
+/// the hibernation file in the root of a drive.
+fn keeps_to_itself(path: &str) -> bool {
+    let bytes = path.as_bytes();
+    let rooted = bytes.len() > 3 && bytes[1] == b':' && bytes[2] == b'/';
+    rooted
+        && ["pagefile.sys", "swapfile.sys", "hiberfil.sys"]
+            .iter()
+            .any(|name| path[3..].eq_ignore_ascii_case(name))
+}
+
+/// The error a locked file gives, for the text of its warning.
+fn in_use() -> std::io::Error {
+    std::io::Error::from_raw_os_error(32)
 }
 
 /// Whether the file at `system` is still as `entry` says, as far as size and times tell.
@@ -1230,6 +1286,132 @@ mod tests {
         assert_eq!((entry.uid, entry.gid), (Some(meta.uid()), Some(meta.gid())));
         assert_eq!(entry.mode, Some(meta.mode() & 0o7777));
         assert!(!entry.hidden && !entry.system);
+    }
+
+    #[test]
+    fn the_files_of_windows_memory_are_never_asked_of_a_shadow_copy() {
+        for path in ["C:/pagefile.sys", "d:/HIBERFIL.SYS", "E:/swapfile.sys"] {
+            assert!(keeps_to_itself(path), "{path}");
+        }
+        for path in [
+            "C:/data/pagefile.sys",
+            "C:/pagefile.sys.txt",
+            "/pagefile.sys",
+            "C:",
+        ] {
+            assert!(!keeps_to_itself(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn the_warning_for_a_locked_file_is_one_sentence() {
+        for reason in [
+            "the agent needs administrator or system rights to make shadow copies",
+            "access denied",
+            "access denied.",
+        ] {
+            let text = no_shadow(reason);
+            assert_eq!(text.matches("Cannot be read").count(), 1, "{text}");
+            assert!(text.ends_with('.') && !text.ends_with(".."), "{text}");
+            assert_eq!(text.matches('.').count(), 1, "{text}");
+        }
+    }
+
+    /// A range of the file is locked, which shows only after the chunks in front of it were read. What
+    /// was counted for them is not counted a second time, and there is one warning.
+    #[cfg(windows)]
+    #[test]
+    fn a_range_that_is_locked_mid_file_is_counted_once() {
+        use std::os::windows::io::AsRawHandle as _;
+        use windows_sys::Win32::Storage::FileSystem::{LockFileEx, LOCKFILE_EXCLUSIVE_LOCK};
+        use windows_sys::Win32::System::IO::OVERLAPPED;
+        let _turn = crate::testutil::vss_lock();
+        let dir = TempDir::new("walk-range");
+        let size = 12 * 1024 * 1024;
+        let data: Vec<u8> = (0..size as u64)
+            .map(|n| (n.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect();
+        let file = dir.path().join("big.bin");
+        fs::write(&file, &data).unwrap();
+        let holder = fs::OpenOptions::new().write(true).open(&file).unwrap();
+        // SAFETY: the zeroed structure is a value of every field; the offset is set below.
+        let mut at: OVERLAPPED = unsafe { std::mem::zeroed() };
+        at.Anonymous.Anonymous.Offset = (size - 4096) as u32;
+        // SAFETY: the handle is open for as long as `holder`, and `at` lives through the call, which
+        // waits for no other program: the range is free.
+        let locked = unsafe {
+            LockFileEx(
+                holder.as_raw_handle(),
+                LOCKFILE_EXCLUSIVE_LOCK,
+                0,
+                4096,
+                0,
+                &raw mut at,
+            )
+        };
+        assert_ne!(locked, 0, "the range is locked");
+        let root = protocol(dir.path());
+        let walked = walk(std::slice::from_ref(&root), &[]);
+        drop(holder);
+        let stats = walked.shared.stats();
+        assert!(stats.bytes_read <= size as u64, "{stats:?}");
+        let path = format!("{root}/big.bin");
+        let warnings = walked.shared.warnings();
+        if walked.sink.entries.iter().any(|e| e.path == path) {
+            // A shadow copy read it whole.
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(stats.bytes_read, size as u64);
+        } else {
+            assert!(
+                !crate::testutil::vss_required(),
+                "a shadow copy is required here: {warnings:?}"
+            );
+            assert_eq!(warnings.len(), 1, "{warnings:?}");
+            assert_eq!(warnings[0].path, path);
+            assert!(
+                warnings[0].message.contains("no shadow copy"),
+                "{warnings:?}"
+            );
+            assert_eq!(stats.bytes_read, 0, "what was read is taken back");
+        }
+    }
+
+    /// A file another program holds open. With the right to make a shadow copy (the CI runner has it)
+    /// it is backed up as it was; without, it is skipped and the warning says why.
+    #[cfg(windows)]
+    #[test]
+    fn a_locked_file_is_read_from_a_shadow_copy_or_reported() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let _turn = crate::testutil::vss_lock();
+        let dir = TempDir::new("walk-locked");
+        fs::write(dir.path().join("free.txt"), "free").unwrap();
+        fs::write(dir.path().join("locked.txt"), "locked content").unwrap();
+        let holder = fs::OpenOptions::new()
+            .write(true)
+            .share_mode(0)
+            .open(dir.path().join("locked.txt"))
+            .unwrap();
+        let root = protocol(dir.path());
+        let walked = walk(std::slice::from_ref(&root), &[]);
+        drop(holder);
+        let paths: Vec<_> = walked.sink.entries.iter().map(|e| e.path.clone()).collect();
+        assert!(paths.contains(&format!("{root}/free.txt")));
+        let locked = format!("{root}/locked.txt");
+        let warnings = walked.shared.warnings();
+        if paths.contains(&locked) {
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(walked.sink.chunks.len(), 2, "both files have a chunk");
+            assert_eq!(walked.shared.stats().files_skipped, 0);
+        } else {
+            assert!(
+                !crate::testutil::vss_required(),
+                "a shadow copy is required here: {warnings:?}"
+            );
+            let [warning] = warnings.try_into().unwrap();
+            assert_eq!(warning.path, locked);
+            assert!(warning.message.contains("no shadow copy"), "{warning:?}");
+            assert_eq!(walked.shared.stats().files_skipped, 1);
+        }
     }
 
     #[test]

@@ -72,6 +72,16 @@ impl Shared {
     pub fn add(counter: &AtomicU64, amount: u64) {
         counter.fetch_add(amount, Relaxed);
     }
+
+    /// Takes back what was counted for a read that is made again.
+    pub fn take_back(counter: &AtomicU64, amount: u64) {
+        let mut now = counter.load(Relaxed);
+        while let Err(seen) =
+            counter.compare_exchange_weak(now, now.saturating_sub(amount), Relaxed, Relaxed)
+        {
+            now = seen;
+        }
+    }
 }
 
 #[cfg(test)]

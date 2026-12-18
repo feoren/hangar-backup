@@ -69,6 +69,12 @@ pub fn real_path(file: &File) -> io::Result<PathBuf> {
         .or_else(|_| path_as(file, FILE_NAME_OPENED | VOLUME_NAME_DOS))
 }
 
+/// Where an open file lies in the system's own names (`\Device\HarddiskVolumeShadowCopy3\...`),
+/// the only form a shadow copy has.
+pub fn real_path_nt(file: &File) -> io::Result<PathBuf> {
+    path_as(file, FILE_NAME_NORMALIZED | VOLUME_NAME_NT)
+}
+
 fn path_as(file: &File, form: u32) -> io::Result<PathBuf> {
     let mut path = vec![0_u16; 512];
     loop {
