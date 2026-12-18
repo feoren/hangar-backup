@@ -10,7 +10,7 @@
 #   docker build -f server/Dockerfile --build-context release-agents=<folder> .
 FROM scratch AS release-agents
 
-FROM --platform=$BUILDPLATFORM node:24-alpine AS web
+FROM --platform=$BUILDPLATFORM node:25-alpine AS web
 WORKDIR /web
 RUN npm install --global pnpm@12.18.0
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
