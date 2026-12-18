@@ -34,6 +34,7 @@ The whole check suite must pass before a pull request is merged:
 
 ```sh
 cd web && pnpm format:check && pnpm lint && pnpm test && pnpm build && cd ..
+(cd web && pnpm exec prettier --check ../tray/src/window ../tray/tests) && node --test 'tray/tests/*.test.mjs'
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace

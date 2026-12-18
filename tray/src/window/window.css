@@ -11,6 +11,7 @@
   --mark: #9a7bf0;
   --mark-warn: #c99419;
   --mark-fail: #e04a52;
+  --mark-cancel: #8592a3;
   --ok: #57ab5a;
   --warn: #d29b2f;
   --error: #f47067;
@@ -33,6 +34,7 @@
     --mark: #6a45c9;
     --mark-warn: #b98000;
     --mark-fail: #a81f18;
+    --mark-cancel: #7d8999;
     --ok: #2c7a32;
     --warn: #8f6200;
     --error: #b3261e;
@@ -185,9 +187,12 @@ h2 {
   background: var(--mark-warn);
 }
 
-.column.failed span,
-.column.cancelled span {
+.column.failed span {
   background: var(--mark-fail);
+}
+
+.column.cancelled span {
+  background: var(--mark-cancel);
 }
 
 .column:hover span {
@@ -222,6 +227,10 @@ h2 {
 
 .legend .failed::before {
   background: var(--mark-fail);
+}
+
+.legend .cancelled::before {
+  background: var(--mark-cancel);
 }
 
 .jobs,
@@ -277,9 +286,12 @@ h2 {
   color: var(--warn);
 }
 
-.badge.failed,
-.badge.cancelled {
+.badge.failed {
   color: var(--error);
+}
+
+.badge.cancelled {
+  color: var(--idle);
 }
 
 .badge.running {

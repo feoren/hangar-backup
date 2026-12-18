@@ -10,9 +10,7 @@ const $ = (id) => document.getElementById(id);
 const number = (value) => new Intl.NumberFormat(language).format(value);
 const say = (key, values = {}) =>
   (texts[key] ?? key).replace(/\{(\w+)\}/g, (_, name) =>
-    typeof values[name] === "number"
-      ? number(values[name])
-      : String(values[name] ?? ""),
+    typeof values[name] === "number" ? number(values[name]) : String(values[name] ?? ""),
   );
 
 function element(tag, className, text) {
@@ -55,15 +53,9 @@ const when = (seconds) =>
 
 function duration(seconds) {
   const whole = Math.max(0, Math.round(seconds));
-  const parts = [
-    Math.floor(whole / 3600),
-    Math.floor(whole / 60) % 60,
-    whole % 60,
-  ];
+  const parts = [Math.floor(whole / 3600), Math.floor(whole / 60) % 60, whole % 60];
   const shown = parts[0] === 0 ? parts.slice(1) : parts;
-  return shown
-    .map((part, index) => (index === 0 ? part : String(part).padStart(2, "0")))
-    .join(":");
+  return shown.map((part, index) => (index === 0 ? part : String(part).padStart(2, "0"))).join(":");
 }
 
 const fill = (list, items) => list.replaceChildren(...items);
@@ -86,8 +78,7 @@ function show(data) {
   language = usable(data.language);
   document.documentElement.lang = language;
   document.body.dataset.status = data.status;
-  if ($("state").textContent !== data.statusText)
-    $("state").textContent = data.statusText;
+  if ($("state").textContent !== data.statusText) $("state").textContent = data.statusText;
   for (const [id, key] of [
     ["t-last", "last"],
     ["t-success", "success"],
@@ -103,18 +94,13 @@ function show(data) {
   const journal = data.journal ?? { jobs: [], runs: [] };
   const names = new Map(journal.jobs.map((job) => [job.id, job.name]));
   const runs = [...journal.runs].reverse();
-  const good = runs.filter(
-    (run) => run.state === "succeeded" || run.state === "warnings",
-  );
-  $("last").textContent =
-    runs.length === 0 ? say("never") : ago(runs[0].ended, data.now);
+  // A run that somebody cancelled is neither a success nor a failure, so it is not counted at all.
+  const counted = runs.filter((run) => run.state !== "cancelled");
+  const good = counted.filter((run) => run.state === "succeeded" || run.state === "warnings");
+  $("last").textContent = runs.length === 0 ? say("never") : ago(runs[0].ended, data.now);
   $("success").textContent =
-    runs.length === 0
-      ? "0"
-      : say("of", { good: good.length, all: runs.length });
-  $("new").textContent = bytes(
-    runs.reduce((sum, run) => sum + run.bytes_uploaded, 0),
-  );
+    counted.length === 0 ? "0" : say("of", { good: good.length, all: counted.length });
+  $("new").textContent = bytes(runs.reduce((sum, run) => sum + run.bytes_uploaded, 0));
 
   $("chart-card").hidden = runs.length === 0;
   const shown = journal.runs.slice(-30);
@@ -135,7 +121,7 @@ function show(data) {
   );
   fill(
     $("legend"),
-    ["succeeded", "warnings", "failed"].map((state) =>
+    ["succeeded", "warnings", "failed", "cancelled"].map((state) =>
       element("li", state, say(state)),
     ),
   );
@@ -154,16 +140,9 @@ function show(data) {
       // A journal left behind by an agent that stopped mid-run must not claim a running backup.
       const running = job.running && data.status === "running";
       const state = running ? "running" : (job.last ?? "none");
-      const text = running
-        ? say("running")
-        : job.last
-          ? say(job.last)
-          : say("never");
+      const text = running ? say("running") : job.last ? say(job.last) : say("never");
       const known = STATES.includes(state) || state === "running";
-      line.append(
-        left,
-        element("span", `badge ${known ? state : "none"}`, text),
-      );
+      line.append(left, element("span", `badge ${known ? state : "none"}`, text));
       return line;
     }),
   );
@@ -184,8 +163,7 @@ function show(data) {
         duration(run.ended - run.started),
         say("files", { n: run.files }),
       ];
-      if (run.files_skipped > 0)
-        details.push(say("skipped", { n: run.files_skipped }));
+      if (run.files_skipped > 0) details.push(say("skipped", { n: run.files_skipped }));
       left.append(element("div", "sub", details.join(", ")));
       const end = element("div", "end");
       end.append(element("span", `badge ${run.state}`, say(run.state)));
@@ -197,6 +175,7 @@ function show(data) {
 }
 
 window.show = show;
-window.addEventListener("DOMContentLoaded", () =>
-  window.ipc.postMessage("ready"),
-);
+window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !event.defaultPrevented) window.ipc.postMessage("close");
+});
+window.addEventListener("DOMContentLoaded", () => window.ipc.postMessage("ready"));

@@ -23,7 +23,8 @@ tray-icon = { version = "0.25", default-features = false }
 # tao and the icon and as in Hangar Drive through Tauri. MIT/Apache-2.0, tauri-apps. Alternative: a
 # toolkit such as egui that draws everything itself, with its own look and no screen reader support
 # on every system.
-wry = { version = "0.57", default-features = false }
+# `os-webview`: the question whether the system has a web view at all (WebView2 may be missing).
+wry = { version = "0.57", default-features = false, features = ["os-webview"] }
 # What the window is shown, as JSON for its script.
 serde.workspace = true
 serde_json.workspace = true

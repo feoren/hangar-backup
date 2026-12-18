@@ -93,10 +93,13 @@ impl Window {
             .with_download_started_handler(|_, _| false)
             .with_devtools(false)
             .with_ipc_handler(move |request| {
-                if request.body() == "ready" {
-                    // Fails only when the loop has ended.
-                    let _ = proxy.send_event(Signal::Ready);
-                }
+                let signal = match request.body().as_str() {
+                    "ready" => Signal::Ready,
+                    "close" => Signal::Close,
+                    _ => return,
+                };
+                // Fails only when the loop has ended.
+                let _ = proxy.send_event(signal);
             });
         #[cfg(windows)]
         let builder = {
@@ -112,6 +115,19 @@ impl Window {
             view,
             ready: false,
         })
+    }
+
+    /// Whether a window can be built at all. Windows without WebView2 cannot, and the menu then
+    /// does not offer it; the other systems bring their web view along.
+    pub fn available() -> bool {
+        #[cfg(windows)]
+        {
+            wry::webview_version().is_ok()
+        }
+        #[cfg(not(windows))]
+        {
+            true
+        }
     }
 
     pub fn id(&self) -> WindowId {

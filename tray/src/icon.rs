@@ -28,6 +28,8 @@ pub enum Signal {
     Tray(TrayIconEvent),
     /// The page of the window can be shown something.
     Ready,
+    /// The page asks to be closed, as with the Escape key.
+    Close,
 }
 
 /// Shows the icon until somebody closes it. Returns at once when there is one already.
@@ -73,6 +75,11 @@ pub fn show() -> anyhow::Result<()> {
         let _ = tray_proxy.send_event(Signal::Tray(event));
     }));
     let size = size(&events);
+    // Looked up once: nobody installs WebView2 while the icon runs and gets the menu back.
+    let windowed = Window::available();
+    if !windowed {
+        eprintln!("hangar-backup-tray: no web view on this system, the window is not offered");
+    }
     let mut shown: Option<Shown> = None;
     let mut window: Option<Window> = None;
     events.run(move |event, target, flow| {
@@ -93,14 +100,15 @@ pub fn show() -> anyhow::Result<()> {
                     *flow = ControlFlow::Exit;
                     return;
                 }
-                Some(icon) if chosen.id == icon.open => open = true,
+                Some(icon) if icon.open.as_ref() == Some(&chosen.id) => open = true,
                 _ => {}
             },
             Event::UserEvent(Signal::Tray(TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
-            })) => open = true,
+            })) => open = windowed,
+            Event::UserEvent(Signal::Close) => window = None,
             Event::UserEvent(Signal::Ready) => {
                 if let Some(window) = &mut window {
                     window.ready();
@@ -134,7 +142,7 @@ pub fn show() -> anyhow::Result<()> {
             let (status, journal) = state();
             let drawn = match &mut shown {
                 Some(shown) => shown.change(status, texts, size),
-                None => Shown::new(status, texts, size).map(|new| shown = Some(new)),
+                None => Shown::new(status, texts, size, windowed).map(|new| shown = Some(new)),
             };
             // Windows without its taskbar, for one: tried again with the next look.
             if let Err(error) = drawn {
@@ -167,18 +175,24 @@ struct Shown {
     status: Status,
     tray: TrayIcon,
     line: MenuItem,
-    open: MenuId,
+    /// `None` where there is no window to open.
+    open: Option<MenuId>,
     quit: MenuId,
 }
 
 impl Shown {
-    fn new(status: Status, texts: &Texts, size: u32) -> anyhow::Result<Self> {
+    fn new(status: Status, texts: &Texts, size: u32, windowed: bool) -> anyhow::Result<Self> {
         let line = MenuItem::new(texts.of(status), false, None);
-        let open = MenuItem::new(texts.open, true, None);
+        // Only what works is offered: without a web view there is no window to show.
+        let open = windowed.then(|| MenuItem::new(texts.open, true, None));
         let quit = MenuItem::new(texts.quit, true, None);
         let menu = Menu::new();
         let separator = PredefinedMenuItem::separator();
-        menu.append_items(&[&line, &open, &separator, &quit])?;
+        menu.append(&line)?;
+        if let Some(open) = &open {
+            menu.append(open)?;
+        }
+        menu.append_items(&[&separator, &quit])?;
         let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             // The left button opens the window, the right one the menu.
@@ -190,7 +204,7 @@ impl Shown {
             status,
             tray,
             line,
-            open: open.id().clone(),
+            open: open.map(|open| open.id().clone()),
             quit: quit.id().clone(),
         })
     }

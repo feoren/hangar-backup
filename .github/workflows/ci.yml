@@ -70,6 +70,9 @@ jobs:
           pnpm lint
           pnpm test
           pnpm build
+          # The script of the icon's window: format and tests, with the tools installed above.
+          pnpm exec prettier --check ../tray/src/window ../tray/tests
+          node --test '../tray/tests/*.test.mjs'
       - name: Server, agent and protocol
         run: |
           cargo fmt --all --check
