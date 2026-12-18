@@ -83,6 +83,8 @@ impl Setup {
                 path: self.dir.protocol(&target),
             },
             existing: Existing::Keep,
+            copy_label: None,
+            offset_minutes: 0,
         };
         let command = self.server.order_restore(run.id, request).await;
         match self.server.answer(command).await {

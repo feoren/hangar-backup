@@ -77,6 +77,8 @@ async fn a_locked_file_is_backed_up_from_a_shadow_copy_and_restored() {
             path: dir.protocol("new"),
         },
         existing: Existing::Keep,
+        copy_label: None,
+        offset_minutes: 0,
     };
     let command = server.order_restore(run.id, request).await;
     match server.answer(command).await {

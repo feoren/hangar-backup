@@ -97,7 +97,19 @@ pub struct RestoreOrder {
     /// Whether this device made the snapshot itself. The numbers of owners mean the same people
     /// only then.
     pub same_device: bool,
+    /// The text in the brackets of a copy that [`Existing::KeepBoth`] makes, such as `restored
+    /// 2026-12-17`; it passes [`crate::copy::is_copy_suffix`]. The server sets it when it gives
+    /// the order, so an order that comes again gives the same names. Only agents that report
+    /// [`FEATURE_KEEP_BOTH`] are given an order with it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_suffix: Option<String>,
 }
+
+/// What an agent can do that older ones cannot, named in the poll's `features`, separated by
+/// commas. The server offers nothing to an agent that does not name it.
+pub const FEATURE_KEEP_BOTH: &str = "keep_both";
+/// Everything this version of the agent knows, as the poll names it.
+pub const AGENT_FEATURES: &str = FEATURE_KEEP_BOTH;
 
 pub const MAX_RESTORE_PATHS: usize = 1000;
 
@@ -134,8 +146,13 @@ pub enum RestoreTarget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Existing {
+    /// What is there stays; the file from the backup is not restored.
     Keep,
     Overwrite,
+    /// What is there stays and the file from the backup comes beside it under a name with
+    /// [`RestoreOrder::copy_suffix`]. A file that is there and has the size and time of the one in
+    /// the backup is the same one: it needs no copy, and counts as `kept`.
+    KeepBoth,
 }
 
 /// `POST /agent/v1/commands/{id}/result`.
@@ -153,7 +170,8 @@ pub enum CommandResult {
         /// Files and links written, and the size of the files.
         files: u64,
         bytes: u64,
-        /// Already there and left alone, as [`Existing::Keep`] asks.
+        /// Already there and left alone, as [`Existing::Keep`] asks, or the same as the one in the
+        /// backup, which [`Existing::KeepBoth`] does not copy.
         kept: u64,
         /// Not restored. The warnings name them, as far as there is room.
         failed: u64,
@@ -165,6 +183,20 @@ pub enum CommandResult {
         #[serde(default)]
         warnings: Vec<Warning>,
     },
+    /// The admin withdrew the command. Only the server writes this; an agent that is told so
+    /// by the answer 409 says nothing.
+    Cancelled,
+}
+
+/// `POST /agent/v1/commands/{id}/progress` while a restore runs, every few seconds. Counts what
+/// the agent has done until now, in the sense of [`CommandResult::Restored`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RestoreCount {
+    pub files: u64,
+    pub bytes: u64,
+    pub kept: u64,
+    pub failed: u64,
 }
 
 pub const MAX_BROWSE_ENTRIES: usize = 5000;
@@ -309,6 +341,31 @@ mod tests {
         });
         let parsed: Command = serde_json::from_value(restore.clone()).unwrap();
         assert_eq!(serde_json::to_value(parsed).unwrap(), restore);
+    }
+
+    #[test]
+    fn an_older_agent_reads_every_order_that_does_not_ask_for_both() {
+        let order = |existing, copy_suffix| {
+            serde_json::to_value(RestoreOrder {
+                snapshot_id: 1,
+                paths: Vec::new(),
+                target: RestoreTarget::Original,
+                existing,
+                platform: Platform::Linux,
+                same_device: true,
+                copy_suffix,
+            })
+            .unwrap()
+        };
+        // Not a field more than there was: an agent that denies unknown fields would refuse it.
+        assert!(order(Existing::Keep, None).get("copy_suffix").is_none());
+        let both = order(Existing::KeepBoth, Some("restored 2026-12-17".into()));
+        assert_eq!(both["existing"], "keep_both");
+        assert_eq!(both["copy_suffix"], "restored 2026-12-17");
+        let parsed: RestoreOrder = serde_json::from_value(both).unwrap();
+        assert_eq!(parsed.existing, Existing::KeepBoth);
+        let result = serde_json::to_value(CommandResult::Cancelled).unwrap();
+        assert_eq!(result, serde_json::json!({ "result": "cancelled" }));
     }
 
     #[test]

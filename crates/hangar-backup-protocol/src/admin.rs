@@ -71,6 +71,9 @@ pub struct Device {
     pub enrolled_at: i64,
     pub last_seen_at: Option<i64>,
     pub online: bool,
+    /// Whether the agent can restore with [`Existing::KeepBoth`]. Known after its first poll;
+    /// the server refuses that choice for a device that cannot.
+    pub can_keep_both: bool,
 }
 
 /// Answer to `POST /api/v1/enrollments`: the text the admin hands to the agent. See
@@ -163,6 +166,24 @@ impl From<&EntryKind> for SnapshotEntryKind {
     }
 }
 
+/// Answer to `GET /api/v1/snapshots/{id}/search?q=<text>&path=<folder>&after=<path>&limit=<n>`:
+/// the files, folders and links whose name holds `q`, in the order of the file list.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SnapshotSearch {
+    pub entries: Vec<SnapshotEntry>,
+    /// Set when the search is not at its end: the next question names it as `after`. It is the
+    /// last entry looked at, not the last found, so an answer may hold few entries or none and
+    /// still have one.
+    pub next: Option<String>,
+}
+
+/// Most entries in one answer of the search; asking for more gets this many.
+pub const MAX_SEARCH_ENTRIES: usize = 500;
+/// Entries in one answer when `limit` is missing.
+pub const DEFAULT_SEARCH_ENTRIES: usize = 100;
+/// Longest text to search for, in characters.
+pub const MAX_SEARCH_CHARS: usize = 255;
+
 /// `POST /api/v1/snapshots/{id}/restore`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -172,6 +193,15 @@ pub struct RestoreRequest {
     pub paths: Vec<String>,
     pub target: RestoreTarget,
     pub existing: Existing,
+    /// For [`Existing::KeepBoth`]: the word in the brackets of a copy's name, in the language of
+    /// the interface, such as `restored`; it passes [`crate::copy::is_copy_label`]. `restored`
+    /// when it is missing. The date after it is the day the order is given.
+    #[serde(default)]
+    pub copy_label: Option<String>,
+    /// How far the clock of the browser is ahead of UTC, in minutes, which decides the day in the
+    /// copy's name. At most 14 hours either way.
+    #[serde(default)]
+    pub offset_minutes: i32,
 }
 
 /// `POST /api/v1/jobs/{id}/run`.
@@ -205,6 +235,23 @@ pub struct Restore {
     pub state: RunState,
     /// Files that were there already and stayed as they were.
     pub kept: u64,
+    /// How far a restore that runs has come; `None` while it waits, once it is over, and for an
+    /// agent that does not tell.
+    pub progress: Option<RestoreProgress>,
+}
+
+/// What a running restore has done so far. The files that count are those written, left alone
+/// and failed together; `files` and `bytes` alone are what was written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RestoreProgress {
+    pub files: u64,
+    pub bytes: u64,
+    pub kept: u64,
+    pub failed: u64,
+    /// Files and links the order takes, and the size of the files, once the server has counted
+    /// them in the file list. `None` until then or when it cannot.
+    pub total_files: Option<u64>,
+    pub total_bytes: Option<u64>,
 }
 
 /// `POST /api/v1/devices/{id}/browse`. No `GET`: it makes the device do something.

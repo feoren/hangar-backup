@@ -5,6 +5,7 @@
 pub mod admin;
 pub mod agent;
 mod chunk;
+pub mod copy;
 mod entry;
 mod hex;
 mod invite;

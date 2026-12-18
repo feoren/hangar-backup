@@ -186,6 +186,7 @@ impl Dir {
             key: real,
             linked: false,
             modified_ns: modified_ns(&meta),
+            size: meta.len(),
             // Who owns it says little here: what counts are access lists.
             stranger: None,
         }))
@@ -259,6 +260,14 @@ impl Dir {
             0 => Err(io::Error::last_os_error()),
             _ => Ok(()),
         }
+    }
+
+    /// Where the link under `name` leads, as Windows tells it; the form may differ from the one
+    /// the link was made with, which only ever makes a copy more likely.
+    pub fn link_target(&self, name: &str) -> io::Result<Option<String>> {
+        self.guard()?;
+        let target = fs::read_link(self.path.join(name))?;
+        Ok(target.to_str().map(str::to_owned))
     }
 
     pub fn link(&self, name: &str, target: &str, folder: bool) -> io::Result<()> {

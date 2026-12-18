@@ -15,10 +15,12 @@ use std::fs::File;
 use std::io::{self, Write as _};
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use hangar_backup_protocol::agent::{
-    select, CommandResult, Existing, Platform, RestoreOrder, RestoreTarget, Selection,
+    select, CommandResult, Existing, Platform, RestoreCount, RestoreOrder, RestoreTarget, Selection,
 };
+use hangar_backup_protocol::copy::{copy_name, is_copy_suffix, MAX_COPIES};
 use hangar_backup_protocol::{
     compare_paths, is_below, ChunkRef, Entry, EntryKind, Warning, MAX_WARNINGS,
 };
@@ -99,7 +101,7 @@ pub async fn execute(
         command,
     };
     let writer = tokio::task::spawn_blocking(move || {
-        let mut restorer = Restorer::new(order, fetcher);
+        let mut restorer = Restorer::new(order, fetcher, source.clone());
         let end = restorer.run(&source);
         (end, restorer.tally)
     });
@@ -125,6 +127,7 @@ pub async fn execute(
 }
 
 /// The file list on the server.
+#[derive(Clone)]
 struct Source {
     api: Api,
     control: Arc<Control>,
@@ -210,6 +213,15 @@ impl Tally {
         std::mem::take(&mut self.warnings)
     }
 
+    fn count(&self) -> RestoreCount {
+        RestoreCount {
+            files: self.files,
+            bytes: self.bytes,
+            kept: self.kept,
+            failed: self.failed,
+        }
+    }
+
     fn result(mut self) -> CommandResult {
         CommandResult::Restored {
             warnings: self.all_warnings(),
@@ -272,6 +284,25 @@ impl Frame {
     }
 }
 
+/// A name that something from the backup is written under.
+struct Slot {
+    name: String,
+    /// The name of a copy beside what is there, not the name from the backup.
+    copy: bool,
+}
+
+/// Whether what lies there is the file or link that the backup has: the same size, for a file,
+/// and the same time. The content is not read: a file that was changed and given its old size and
+/// time again counts as the same. Nothing needs to be written for it.
+fn is_same(entry: &Entry, found: &Found) -> bool {
+    let kind = match &entry.kind {
+        EntryKind::File { size, .. } => found.kind == Kind::File && found.size == *size,
+        EntryKind::Symlink { .. } => found.kind == Kind::Link,
+        EntryKind::Directory => false,
+    };
+    kind && found.modified_ns == entry.modified_ns
+}
+
 enum Place {
     /// The entry is where its path starts, such as a drive or the chosen folder; whether it is
     /// new.
@@ -280,8 +311,18 @@ enum Place {
     In(String),
 }
 
+/// Tells the server how far the restore is, now and then.
+struct Reporter {
+    source: Source,
+    every: Duration,
+    last: Instant,
+    /// Not any more once the server has no route for it: an older one.
+    active: bool,
+}
+
 struct Restorer {
     order: RestoreOrder,
+    reporter: Reporter,
     fetcher: Fetcher,
     tally: Tally,
     stack: Vec<Frame>,
@@ -296,10 +337,16 @@ struct Restorer {
 }
 
 impl Restorer {
-    fn new(order: RestoreOrder, fetcher: Fetcher) -> Self {
+    fn new(order: RestoreOrder, fetcher: Fetcher, source: Source) -> Self {
         Self {
             missing: order.paths.iter().cloned().collect(),
             order,
+            reporter: Reporter {
+                every: source.api.timing().progress_interval,
+                source,
+                last: Instant::now(),
+                active: true,
+            },
             fetcher,
             tally: Tally::default(),
             stack: Vec::new(),
@@ -330,6 +377,33 @@ impl Restorer {
             self.tally.fail(&path, text);
         }
         Ok(())
+    }
+
+    /// Says how far the restore is when it is time to. The server answers 409 when the order is
+    /// withdrawn, which ends the restore here and now instead of with the next chunk.
+    fn report(&mut self) -> Result<(), End> {
+        if !self.reporter.active || self.reporter.last.elapsed() < self.reporter.every {
+            return Ok(());
+        }
+        self.reporter.last = Instant::now();
+        let Source {
+            api,
+            control,
+            handle,
+            command,
+        } = &self.reporter.source;
+        let sent = handle.block_on(api.restore_progress(*command, &self.tally.count(), control));
+        match sent {
+            Ok(()) => Ok(()),
+            Err(error @ ApiError::Halted(_)) => Err(error.into()),
+            Err(error) if error.status() == Some(409) => Err(error.into()),
+            // A server without the route; the progress is a courtesy.
+            Err(error) if matches!(error.status(), Some(404 | 405)) => {
+                self.reporter.active = false;
+                Ok(())
+            }
+            Err(_) => Ok(()),
+        }
     }
 
     fn pages(&mut self, source: &Source) -> Result<(), End> {
@@ -438,7 +512,7 @@ impl Restorer {
         chunks: Range<usize>,
     ) -> Result<(), End> {
         let Err(trouble) = self.write(entry, selection, chunks) else {
-            return Ok(());
+            return self.report();
         };
         let message = match trouble {
             Trouble::End(end) => return Err(end),
@@ -450,7 +524,7 @@ impl Restorer {
         if entry.kind == EntryKind::Directory {
             self.blocked = Some(entry.path.clone());
         }
-        Ok(())
+        self.report()
     }
 
     fn write(
@@ -640,25 +714,91 @@ impl Restorer {
         self.push(entry, dir, new, finish)
     }
 
-    /// Whether the name is free or may be taken. `false` when what is there stays.
-    fn may_write(&mut self, name: &str) -> Result<bool, Trouble> {
-        match self.top()?.look(name)?.map(|found| found.kind) {
-            None => Ok(true),
-            Some(Kind::Folder) => Err(Trouble::Text(
+    /// The name the entry is written under: its own when it is free or may be taken, the name of
+    /// a copy when both are to be kept. `None` when what is there stays and nothing is written.
+    fn may_write(&mut self, entry: &Entry, name: &str) -> Result<Option<Slot>, Trouble> {
+        let own = || Slot {
+            name: name.to_owned(),
+            copy: false,
+        };
+        let Some(found) = self.top()?.look(name)? else {
+            return Ok(Some(own()));
+        };
+        match found.kind {
+            Kind::Folder => Err(Trouble::Text(
                 "Not restored: there is a folder of this name.",
             )),
-            Some(Kind::Other) => Err(Trouble::Text(
+            Kind::Other => Err(Trouble::Text(
                 "Not restored: there is something else of this name.",
             )),
-            Some(Kind::File | Kind::Link) => match self.order.existing {
-                Existing::Overwrite => Ok(true),
+            Kind::File | Kind::Link => match self.order.existing {
+                Existing::Overwrite => Ok(Some(own())),
                 Existing::Keep => {
                     self.top()?.remember(name)?;
                     self.tally.kept += 1;
-                    Ok(false)
+                    Ok(None)
                 }
+                Existing::KeepBoth => self.beside(entry, name, &found),
             },
         }
+    }
+
+    /// A name for the file from the backup beside the one that is there, `None` when that one is
+    /// the same already.
+    fn beside(
+        &mut self,
+        entry: &Entry,
+        name: &str,
+        found: &Found,
+    ) -> Result<Option<Slot>, Trouble> {
+        if is_same(entry, found) && self.leads_to_same(entry, name) {
+            return Ok(self.same(name));
+        }
+        let suffix = self.order.copy_suffix.clone();
+        let Some(suffix) = suffix.filter(|suffix| is_copy_suffix(suffix)) else {
+            return Err(Trouble::Text(
+                "Not restored: the order has no name for a copy.",
+            ));
+        };
+        for number in 1..=MAX_COPIES {
+            let candidate = copy_name(name, &suffix, number);
+            match place::find(&self.top()?.dir, &candidate) {
+                Ok(None) => {
+                    return Ok(Some(Slot {
+                        name: candidate,
+                        copy: true,
+                    }))
+                }
+                // Taken, whatever it is: a copy of an earlier restore is no proof of anything now.
+                Ok(Some(_)) | Err(PlaceError::Short) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Err(Trouble::Text(
+            "Not restored: there are too many copies of this name already.",
+        ))
+    }
+
+    /// For a link of the same time: whether it leads where the one in the backup leads.
+    fn leads_to_same(&mut self, entry: &Entry, name: &str) -> bool {
+        let EntryKind::Symlink { target, .. } = &entry.kind else {
+            return true;
+        };
+        let there = self
+            .top()
+            .ok()
+            .and_then(|top| top.dir.link_target(name).ok());
+        there.flatten().is_some_and(|there| there == *target)
+    }
+
+    /// What is there is what the backup has: it stays, and counts as left alone.
+    fn same(&mut self, name: &str) -> Option<Slot> {
+        // A name that cannot be remembered will meet its entry again anyway.
+        if let Ok(top) = self.top() {
+            let _ = top.remember(name);
+        }
+        self.tally.kept += 1;
+        None
     }
 
     /// The first `own` of `chunks` are those of the file.
@@ -669,11 +809,11 @@ impl Restorer {
         own: usize,
         chunks: Range<usize>,
     ) -> Result<(), Trouble> {
-        if !self.may_write(name)? {
+        let Some(slot) = self.may_write(entry, name)? else {
             return Ok(());
-        }
+        };
         let mut file = self.top()?.dir.create(TEMPORARY)?;
-        let filled = self.fill(&mut file, entry, name, own, chunks);
+        let filled = self.fill(&mut file, entry, &slot, own, chunks);
         if filled.is_err() {
             drop(file);
             let _ = self.top()?.dir.remove(TEMPORARY);
@@ -685,7 +825,7 @@ impl Restorer {
         &mut self,
         file: &mut File,
         entry: &Entry,
-        name: &str,
+        slot: &Slot,
         own: usize,
         chunks: Range<usize>,
     ) -> Result<(), Trouble> {
@@ -701,11 +841,12 @@ impl Restorer {
             };
             file.write_all(&bytes)?;
             size += bytes.len() as u64;
+            self.report().map_err(Trouble::End)?;
         }
         let handover = self.handover();
         let lacking = self.top()?.dir.finish_file(file, entry, handover)?;
         file.sync_all()?;
-        self.put(name)?;
+        self.put(slot)?;
         self.tally.files += 1;
         self.tally.bytes += size;
         self.tally.note(&entry.path, lacking);
@@ -729,14 +870,14 @@ impl Restorer {
             let text = "Not restored: a link from another platform leads nowhere here.";
             return Err(Trouble::Text(text));
         }
-        if !self.may_write(name)? {
+        let Some(slot) = self.may_write(entry, name)? else {
             return Ok(());
-        }
+        };
         let handover = self.handover();
         let top = self.top()?;
         top.dir.link(TEMPORARY, target, folder)?;
         let finished = top.dir.finish_link(TEMPORARY, entry, handover);
-        if let Err(trouble) = self.put(name) {
+        if let Err(trouble) = self.put(&slot) {
             let _ = self.top()?.dir.remove(TEMPORARY);
             return Err(trouble);
         }
@@ -752,15 +893,19 @@ impl Restorer {
     }
 
     /// Moves what was written to its name.
-    fn put(&mut self, name: &str) -> Result<(), Trouble> {
+    fn put(&mut self, slot: &Slot) -> Result<(), Trouble> {
         let existing = self.order.existing;
         let top = self.top()?;
         match existing {
-            Existing::Overwrite => top.dir.replace(TEMPORARY, name)?,
-            Existing::Keep => top.dir.place(TEMPORARY, name)?,
+            Existing::Overwrite => top.dir.replace(TEMPORARY, &slot.name)?,
+            // Fails when something has come to the name since it was looked at.
+            Existing::Keep | Existing::KeepBoth => top.dir.place(TEMPORARY, &slot.name)?,
         }
-        // Only for the next name; this one is in its place, so it must not count as failed.
-        let _ = top.remember(name);
+        // Only for the next name; this one is in its place, so it must not count as failed. A
+        // copy is not what any entry of the list means, so no entry may take it for one.
+        if !slot.copy {
+            let _ = top.remember(&slot.name);
+        }
         Ok(())
     }
 

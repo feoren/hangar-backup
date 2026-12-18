@@ -12,7 +12,7 @@ use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use hangar_backup_protocol::agent::{
     ChunkQuery, EnrollRequest, EnrollResponse, EntryPage, EntryPageResponse, MissingChunks,
-    PollResponse, Progress, ProgressResponse, StartRun, StartedRun, MAX_CHUNK_QUERY,
+    PollResponse, Progress, ProgressResponse, RestoreCount, StartRun, StartedRun, MAX_CHUNK_QUERY,
     MAX_PAGE_BYTES,
 };
 use hangar_backup_protocol::{ChunkId, MAX_CHUNK_BYTES, PROTOCOL_HEADER, PROTOCOL_VERSION};
@@ -35,6 +35,7 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/poll", get(poll))
         .route("/runs", post(start_run))
         .route("/runs/{id}/progress", post(progress))
+        .route("/commands/{id}/progress", post(restore_progress))
         .route_layer(from_fn_with_state(app.clone(), require_token));
     Router::new()
         .route("/enroll", post(enroll))
@@ -115,6 +116,9 @@ struct PollQuery {
     /// The commands the agent works on, separated by commas.
     #[serde(default)]
     working: String,
+    /// What the agent can do that older ones cannot, separated by commas.
+    #[serde(default)]
+    features: String,
 }
 
 /// Held open until there is something to say.
@@ -132,7 +136,7 @@ async fn poll(
         );
     }
     app.devices
-        .seen(device.0, &query.agent_version, now_ms())
+        .seen(device.0, &query.agent_version, &query.features, now_ms())
         .await?;
     app.commands.sign(device.0, &working, now_ms()).await?;
     let newer = app.take_poll(device.0);
@@ -285,6 +289,28 @@ async fn progress(
     let cancel = app.store.progress(of, &progress.stats).await?;
     app.set_path(of, progress.current_path);
     Ok(Json(ProgressResponse { cancel }))
+}
+
+/// How far a restore is. The answer is 409 `over` once the command is answered or withdrawn, which
+/// is also how the agent learns that the admin withdrew it.
+async fn restore_progress(
+    State(app): State<Arc<App>>,
+    Extension(device): Extension<DeviceId>,
+    path: Result<Path<i64>, PathRejection>,
+    Body(count): Body<RestoreCount>,
+) -> ApiResult<StatusCode> {
+    let id = path?.0;
+    let order = app.commands.restore(device.0, id).await?;
+    let counting = app.restores.note(device.0, id, count, now_ms());
+    // Withdrawn or answered while this was noted: nothing of it may stay in memory.
+    if let Err(error) = app.commands.restore(device.0, id).await {
+        app.restores.forget_command(id);
+        return Err(error.into());
+    }
+    if counting {
+        tokio::spawn(async move { app.restores.count(&app.store, id, &order).await });
+    }
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn missing_chunks(

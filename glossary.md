@@ -32,6 +32,9 @@ One English term per German domain term. Code, comments and documentation use th
 | Aufbewahrung | retention | which snapshots stay |
 | Aufräumen | sweep | deletes chunks and pages no snapshot uses |
 | Wiederherstellen | restore | |
+| Beide behalten | keep both | `Existing::KeepBoth`: what is there stays, the file from the backup comes beside it as a copy |
+| Kopie (beim Wiederherstellen) | copy | the file from the backup under a new name such as `Report (restored 2026-12-17).docx`, made by keep both; the word is the interface's language, the day is that of the order |
+| Suche | search | looks through the names of a whole snapshot |
 | Verzeichnis einer Sicherung | manifest | encrypted file with all the database knows about a snapshot |
 | Dienst | service | the agent started by the system, with system rights, for the files of every user |
 | Symbol | icon | beside the clock, `tray/`; shows the status |

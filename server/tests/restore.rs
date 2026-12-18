@@ -337,9 +337,15 @@ async fn a_withdrawn_order_ends_at_once_and_damage_is_named() {
         "over"
     );
     let status = setup.get(&format!("/commands/{order}")).await;
-    assert_eq!(status.body["result"]["result"], "failed");
+    // Its own result, not a failure with a text of the device's.
+    assert_eq!(status.body["result"], json!({ "result": "cancelled" }));
     let listed = setup.get("/restores").await.body;
-    assert_eq!(listed[0]["state"], "failed");
+    assert_eq!(listed[0]["state"], "cancelled");
+    let one = setup.get(&format!("/restores/{order}")).await.body;
+    assert_eq!(
+        (&one["state"], &one["progress"]),
+        (&json!("cancelled"), &Value::Null)
+    );
 }
 
 #[tokio::test]
@@ -462,4 +468,247 @@ async fn the_admin_deletes_a_snapshot_unless_it_is_being_restored() {
     assert_eq!(setup.get(&format!("{path}/entries")).await.status, 404);
     let run = setup.get(&format!("/runs/{}", setup.snapshot)).await;
     assert_eq!(run.body["restorable"], false, "the history stays");
+}
+
+#[tokio::test]
+async fn a_snapshot_is_searched_by_name_in_pieces() {
+    let setup = Setup::new("search").await;
+    let base = format!("/snapshots/{}/search", setup.snapshot);
+    let found = setup.get(&format!("{base}?q=TXT")).await;
+    assert_eq!(found.status, 200);
+    assert_eq!(
+        paths(&found.body["entries"]),
+        ["/home/me/a.txt", "/home/me/sub/b.txt"]
+    );
+    assert_eq!(
+        found.body["entries"][1],
+        json!({ "path": "/home/me/sub/b.txt", "name": "b.txt", "type": "file", "size": 6, "modified_ns": 1 })
+    );
+    assert_eq!(found.body["next"], Value::Null);
+    // Only the name counts, and folders are found too.
+    let found = setup.get(&format!("{base}?q=SUB")).await.body;
+    assert_eq!(paths(&found["entries"]), ["/home/me/sub"]);
+    assert_eq!(found["entries"][0]["type"], "directory");
+    let found = setup.get(&format!("{base}?q=me/")).await.body;
+    assert_eq!(found["entries"], json!([]));
+    // Pieces: the answer names where to go on, and the last piece names nothing.
+    let first = setup.get(&format!("{base}?q=txt&limit=1")).await.body;
+    assert_eq!(paths(&first["entries"]), ["/home/me/a.txt"]);
+    assert_eq!(first["next"], "/home/me/a.txt");
+    let second = setup
+        .get(&format!("{base}?q=txt&limit=1&after=/home/me/a.txt"))
+        .await
+        .body;
+    assert_eq!(paths(&second["entries"]), ["/home/me/sub/b.txt"]);
+    let last = setup
+        .get(&format!("{base}?q=txt&after=/home/me/sub/b.txt"))
+        .await
+        .body;
+    assert_eq!(
+        (&last["entries"], &last["next"]),
+        (&json!([]), &Value::Null)
+    );
+    // Within a folder.
+    let inside = setup
+        .get(&format!("{base}?q=.&path=/home/me/sub"))
+        .await
+        .body;
+    assert_eq!(paths(&inside["entries"]), ["/home/me/sub/b.txt"]);
+    // More than the largest answer is the largest answer, and nothing to search for is none.
+    let many = setup.get(&format!("{base}?q=t&limit=100000")).await;
+    assert_eq!(many.status, 200);
+    for bad in ["", "q=", "q=%20", &format!("q={}", "x".repeat(256))] {
+        let path = if bad.starts_with("q=") {
+            format!("{base}?{bad}")
+        } else {
+            base.clone()
+        };
+        let answer = setup.get(&path).await;
+        assert!(
+            answer.status == 422 || answer.status == 400,
+            "{bad}: {}",
+            answer.status
+        );
+    }
+    for missing in [
+        "/snapshots/99/search?q=a",
+        &format!("{base}?q=a&path=/nowhere"),
+    ] {
+        assert_eq!(setup.get(missing).await.status, 404, "{missing}");
+    }
+    let stranger = setup
+        .server
+        .web("GET", &format!("{base}?q=a"), "", Value::Null)
+        .await;
+    assert_eq!(stranger.status, 401);
+}
+
+/// A poll that names what the agent can do, as the agent's own does.
+async fn poll_with(setup: &Setup, features: &str) {
+    let path = format!("/poll?revision=1&agent_version=1&features={features}");
+    setup.ask(&setup.device, &path).await;
+}
+
+#[tokio::test]
+async fn both_versions_are_offered_only_to_an_agent_that_can() {
+    let setup = Setup::new("keep-both").await;
+    let both = |label: Value, offset: i64| {
+        json!({
+            "device_id": null, "paths": [], "target": original(), "existing": "keep_both",
+            "copy_label": label, "offset_minutes": offset
+        })
+    };
+    let devices = || async { setup.get("/devices").await.body };
+    assert_eq!(devices().await[0]["can_keep_both"], false);
+    let refused = setup.order(both(json!("restored"), 0)).await;
+    assert_eq!((refused.status, refused.code()), (409, "unsupported"));
+    // Said by a poll, also an unknown word is not kept.
+    poll_with(&setup, "keep_both,telepathy").await;
+    assert_eq!(devices().await[0]["can_keep_both"], true);
+
+    for (label, offset) in [
+        (json!("a/b"), 0),
+        (json!("..\\x"), 0),
+        (json!("x(y)"), 0),
+        (json!(""), 0),
+        (json!("x".repeat(25)), 0),
+        (json!("ok"), 14 * 60 + 1),
+    ] {
+        let refused = setup.order(both(label.clone(), offset)).await;
+        assert_eq!(
+            (refused.status, refused.code()),
+            (422, "copy"),
+            "{label} {offset}"
+        );
+    }
+    let order = setup.order(both(json!("wiederhergestellt"), 0)).await;
+    assert_eq!(order.status, 200, "{}", order.text);
+    let poll = poll_with_commands(&setup).await;
+    let suffix = poll["commands"][0]["copy_suffix"].as_str().unwrap();
+    let date = suffix.strip_prefix("wiederhergestellt ").unwrap();
+    assert_eq!(date.len(), 10);
+    assert_eq!(poll["commands"][0]["existing"], "keep_both");
+    // The day of the browser's clock, up to a day away from the one of UTC.
+    let other = setup.order(both(json!("wiederhergestellt"), 14 * 60)).await;
+    assert_eq!(other.status, 200);
+    // No word of copies for the choices that make none, so an older agent could read them.
+    let keep = setup
+        .order(restore(json!(["/home/me/a.txt"]), original()))
+        .await;
+    assert_eq!(keep.status, 200);
+    let poll = poll_with_commands(&setup).await;
+    for command in poll["commands"].as_array().unwrap() {
+        if command["existing"] == "keep" {
+            assert!(command.get("copy_suffix").is_none(), "{command}");
+        }
+    }
+    // Without a word of the interface the order says `restored`.
+    let plain = setup.order(both(Value::Null, 0)).await;
+    assert_eq!(plain.status, 200);
+}
+
+async fn poll_with_commands(setup: &Setup) -> Value {
+    let path = "/poll?revision=1&agent_version=1&features=keep_both";
+    setup.ask(&setup.device, path).await.body
+}
+
+#[tokio::test]
+async fn a_restore_tells_how_far_it_is_while_it_runs() {
+    let setup = Setup::new("restore-progress").await;
+    let (server, device) = (&setup.server, &setup.device);
+    let id = setup.order(restore(json!([]), original())).await.body["id"].clone();
+    let address = format!("/restores/{id}");
+    let status = || setup.get(&address);
+    let waiting = status().await;
+    assert_eq!(
+        (waiting.status, &waiting.body["state"]),
+        (200, &json!("running"))
+    );
+    assert_eq!(waiting.body["progress"], Value::Null);
+
+    let path = format!("/commands/{id}/progress");
+    let count = |files: u64| json!({ "files": files, "bytes": files * 5, "kept": 0, "failed": 0 });
+    let said = server.agent("POST", &path, &device.token, count(1)).await;
+    assert_eq!(said.status, 204);
+    // The server counts what the order takes in the file list: three files of 5, 6 and 5 bytes.
+    let mut progress = Value::Null;
+    for _ in 0..100 {
+        progress = status().await.body["progress"].clone();
+        if progress["total_files"] != Value::Null {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(
+        progress,
+        json!({ "files": 1, "bytes": 5, "kept": 0, "failed": 0, "total_files": 3, "total_bytes": 16 })
+    );
+    let said = server.agent("POST", &path, &device.token, count(2)).await;
+    assert_eq!(said.status, 204);
+    assert_eq!(status().await.body["progress"]["files"], 2);
+    assert_eq!(setup.get("/restores").await.body[0]["progress"]["files"], 2);
+
+    // Not for another device, an unknown command or one with more in it than it may have.
+    let other = enroll(server, &setup.cookie, "linux").await;
+    let refused = server.agent("POST", &path, &other.token, count(1)).await;
+    assert_eq!((refused.status, refused.code()), (409, "over"));
+    let unknown = "/commands/99/progress";
+    assert_eq!(
+        server
+            .agent("POST", unknown, &device.token, count(1))
+            .await
+            .status,
+        409
+    );
+    let wrong = json!({ "files": 1, "bytes": 5, "kept": 0, "failed": 0, "path": "/x" });
+    assert_eq!(
+        server
+            .agent("POST", &path, &device.token, wrong)
+            .await
+            .status,
+        422
+    );
+    let stranger = server.web("POST", &path, &setup.cookie, count(1)).await;
+    assert_ne!(stranger.status, 204);
+
+    // Once answered, nothing of it is left, and a late word gets the answer `over`.
+    let result = json!({
+        "result": "restored", "files": 3, "bytes": 16, "kept": 0, "failed": 0, "warnings": []
+    });
+    let answered = server
+        .agent(
+            "POST",
+            &format!("/commands/{id}/result"),
+            &device.token,
+            result,
+        )
+        .await;
+    assert_eq!(answered.status, 204);
+    let late = server.agent("POST", &path, &device.token, count(3)).await;
+    assert_eq!((late.status, late.code()), (409, "over"));
+    let done = status().await.body;
+    assert_eq!(
+        (&done["state"], &done["progress"]),
+        (&json!("succeeded"), &Value::Null)
+    );
+    assert_eq!(setup.get("/restores/99").await.status, 404);
+}
+
+#[tokio::test]
+async fn an_agent_that_went_back_is_not_handed_an_order_it_cannot_read() {
+    let setup = Setup::new("keep-both-back").await;
+    poll_with(&setup, "keep_both").await;
+    let request = json!({
+        "device_id": null, "paths": [], "target": original(), "existing": "keep_both",
+        "copy_label": null, "offset_minutes": 0
+    });
+    let id = setup.order(request).await.body["id"].clone();
+    // The same agent, older now: it names nothing, and the order is not given to it.
+    let poll = setup
+        .ask(&setup.device, "/poll?revision=1&agent_version=1")
+        .await;
+    assert_eq!(poll.body["commands"], json!([]));
+    let status = setup.get(&format!("/commands/{id}")).await.body;
+    assert_eq!(status["result"]["result"], "failed");
+    assert_eq!(setup.get("/restores").await.body[0]["state"], "failed");
 }

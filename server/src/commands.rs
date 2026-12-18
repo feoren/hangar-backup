@@ -6,15 +6,18 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use hangar_backup_protocol::admin::{CommandStatus, Restore, RestoreRequest, WaitingRun};
 use hangar_backup_protocol::agent::{
-    Action, BrowseEntry, Command, CommandResult, Platform, RestoreOrder, RestoreTarget,
-    MAX_BROWSE_ENTRIES, MAX_RESTORE_PATHS,
+    Action, BrowseEntry, Command, CommandResult, Existing, Platform, RestoreOrder, RestoreTarget,
+    FEATURE_KEEP_BOTH, MAX_BROWSE_ENTRIES, MAX_RESTORE_PATHS,
 };
+use hangar_backup_protocol::copy::{copy_suffix, is_copy_label, is_copy_suffix};
 use hangar_backup_protocol::{validate_path, BackupKind, RunState};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use sqlx::{SqliteConnection, SqlitePool};
 use tokio::sync::oneshot;
 
+use crate::clock::now_ms;
+use crate::devices::has_feature;
 use crate::jobs::{current, JobsError};
 use crate::names::{parse, to_json};
 use crate::store::{shortened, Report, Seal};
@@ -33,6 +36,10 @@ const MAX_SEALED_BYTES: usize = 128 * 1024 * 1024;
 
 /// Of the list of restores.
 const MAX_LISTED_RESTORES: u32 = 20;
+/// The word in the name of a copy when the request has none.
+const DEFAULT_COPY_LABEL: &str = "restored";
+/// How far a clock may be from UTC.
+const MAX_OFFSET_MINUTES: i32 = 14 * 60;
 
 pub struct Commands {
     pool: SqlitePool,
@@ -179,12 +186,23 @@ impl Commands {
         let (source, platform) = source.ok_or(JobsError::Unknown)?;
         let platform: Platform = parse(&platform)?;
         let device = request.device_id.unwrap_or(source);
-        let target: Option<String> =
-            sqlx::query_scalar("SELECT platform FROM devices WHERE id = ?")
+        let target: Option<(String, String)> =
+            sqlx::query_as("SELECT platform, features FROM devices WHERE id = ?")
                 .bind(device)
                 .fetch_optional(&mut *tx)
                 .await?;
-        let target: Platform = parse(&target.ok_or(JobsError::Unknown)?)?;
+        let (target, features) = target.ok_or(JobsError::Unknown)?;
+        let target: Platform = parse(&target)?;
+        let copy_suffix = match request.existing {
+            Existing::KeepBoth => {
+                // An older agent could not read the order, and so no other one in the same poll.
+                if !has_feature(&features, FEATURE_KEEP_BOTH) {
+                    return Err(JobsError::Unsupported);
+                }
+                Some(suffix_for(&request, now_ms)?)
+            }
+            Existing::Keep | Existing::Overwrite => None,
+        };
         match &request.target {
             // `/home/me` is no place on Windows.
             RestoreTarget::Original if target != platform => return Err(JobsError::Platform),
@@ -202,6 +220,7 @@ impl Commands {
             existing: request.existing,
             platform,
             same_device: device == source,
+            copy_suffix,
         });
         let status = self.order(&mut tx, device, &action, now_ms).await?;
         tx.commit().await?;
@@ -293,13 +312,25 @@ impl Commands {
 
     /// The newest restores, open or answered.
     pub async fn restores(&self) -> Result<Vec<Restore>, JobsError> {
+        self.listed_restores(None).await
+    }
+
+    /// One restore by the id of its command.
+    pub async fn restore_of(&self, id: i64) -> Result<Restore, JobsError> {
+        let mut restores = self.listed_restores(Some(id)).await?;
+        restores.pop().ok_or(JobsError::Unknown)
+    }
+
+    async fn listed_restores(&self, only: Option<i64>) -> Result<Vec<Restore>, JobsError> {
         let rows: Vec<RestoreRow> = sqlx::query_as(
             "SELECT commands.id, snapshot_id, json_extract(settings, '$.name') AS job_name,
                     started_ms, devices.name AS device_name, created_ms, result
              FROM commands JOIN runs ON runs.id = snapshot_id JOIN jobs ON jobs.id = job_id
                JOIN devices ON devices.id = commands.device_id
-             ORDER BY commands.id DESC LIMIT ?",
+             WHERE ?1 IS NULL OR commands.id = ?1
+             ORDER BY commands.id DESC LIMIT ?2",
         )
+        .bind(only)
         .bind(MAX_LISTED_RESTORES)
         .fetch_all(&self.pool)
         .await?;
@@ -313,6 +344,7 @@ impl Commands {
                             failed: 0, kept, ..
                         }) => (RunState::Succeeded, kept),
                         Ok(CommandResult::Restored { kept, .. }) => (RunState::Warnings, kept),
+                        Ok(CommandResult::Cancelled) => (RunState::Cancelled, 0),
                         _ => (RunState::Failed, 0),
                     },
                 };
@@ -325,6 +357,8 @@ impl Commands {
                     ordered_at: row.created_ms / 1000,
                     state,
                     kept,
+                    // The caller adds what a restore that runs has said.
+                    progress: None,
                 }
             })
             .collect())
@@ -410,6 +444,22 @@ impl Commands {
         let mut commands = self
             .open(connection, device, working, MAX_HANDED_OUT)
             .await?;
+        // An agent that went back to an older version cannot read an order for "keep both", and
+        // then no poll at all. Such an order ends here instead of being handed out.
+        let features: Option<String> =
+            sqlx::query_scalar("SELECT features FROM devices WHERE id = ?")
+                .bind(device)
+                .fetch_optional(&mut *connection)
+                .await?;
+        if !features.is_some_and(|features| has_feature(&features, FEATURE_KEEP_BOTH)) {
+            let (refused, rest): (Vec<_>, Vec<_>) = commands.into_iter().partition(wants_both);
+            commands = rest;
+            let text =
+                failed("the agent cannot keep both versions; update it and give the order again");
+            for command in refused {
+                self.close(command.id, &text, now_ms()).await?;
+            }
+        }
         let browses = self.browses();
         let asked = browses
             .open
@@ -471,8 +521,7 @@ impl Commands {
 
     /// Takes a command back. A device in the middle of a restore notices with its next request.
     pub async fn cancel(&self, id: i64, now_ms: i64) -> Result<(), JobsError> {
-        let withdrawn = failed("withdrawn by the admin");
-        match self.close(id, &withdrawn, now_ms).await? {
+        match self.close(id, &CommandResult::Cancelled, now_ms).await? {
             true => Ok(()),
             // Says that it is unknown when it is.
             false => self.status(id).await.and(Err(JobsError::Over)),
@@ -563,6 +612,11 @@ impl Commands {
     }
 }
 
+/// Whether a command is a restore that keeps both versions, which only newer agents can read.
+fn wants_both(command: &Command) -> bool {
+    matches!(&command.action, Action::Restore(order) if order.existing == Existing::KeepBoth)
+}
+
 fn failed(message: &str) -> CommandResult {
     CommandResult::Failed {
         message: message.into(),
@@ -578,7 +632,22 @@ fn answers(result: &CommandResult, action: &Action) -> bool {
         // Never in the database.
         CommandResult::Browsed { .. } => false,
         CommandResult::Failed { .. } => true,
+        // Only the server withdraws a command.
+        CommandResult::Cancelled => false,
     }
+}
+
+/// The text in the brackets of a copy's name: the word of the request and the day of the order.
+fn suffix_for(request: &RestoreRequest, now_ms: i64) -> Result<String, JobsError> {
+    let label = request.copy_label.as_deref().unwrap_or(DEFAULT_COPY_LABEL);
+    if !is_copy_label(label) || request.offset_minutes.abs() > MAX_OFFSET_MINUTES {
+        return Err(JobsError::Copy);
+    }
+    let seconds = now_ms.div_euclid(1000) + i64::from(request.offset_minutes) * 60;
+    let suffix = copy_suffix(label, seconds.div_euclid(24 * 60 * 60));
+    is_copy_suffix(&suffix)
+        .then_some(suffix)
+        .ok_or(JobsError::Copy)
 }
 
 /// The lengths are the device's, so they are cut here.
@@ -601,7 +670,7 @@ fn cut(result: CommandResult) -> CommandResult {
             message: shortened(&message),
             warnings: Report::new(warnings, None).warnings,
         },
-        CommandResult::Browsed { .. } | CommandResult::Done => result,
+        CommandResult::Browsed { .. } | CommandResult::Done | CommandResult::Cancelled => result,
     }
 }
 

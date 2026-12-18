@@ -23,8 +23,9 @@ needs no token. Another version gets 426, an unknown token 401. A device reaches
 | Route | Body, answer |
 | --- | --- |
 | ✓ `POST /enroll` | `EnrollRequest`, `EnrollResponse`; 403 when the invite is wrong, used or older than an hour |
-| ✓ `GET /poll?revision=&agent_version=&working=` | `PollResponse`, held open for up to 25 s; a new poll ends the device's earlier one. `working` lists the commands the agent is busy with, separated by commas: they are not handed out again and stay open |
+| ✓ `GET /poll?revision=&agent_version=&working=&features=` | `PollResponse`, held open for up to 25 s; a new poll ends the device's earlier one. `working` lists the commands the agent is busy with, separated by commas: they are not handed out again and stay open. `features` names what this agent can do that older ones cannot, separated by commas (`AGENT_FEATURES`; now `keep_both`); the server keeps the ones it knows and offers nothing the agent did not name: an order for "keep both" to an agent that does not name `keep_both` (one that went back to an older version) is not handed out but ended as failed |
 | ✓ `POST /commands/{id}/result` | `CommandResult`; the first one counts, 422 `answer` when it is not one to this command. `done` to a backup says that it begins now: 409 `over` when the order was withdrawn, and the backup must not begin |
+| ✓ `POST /commands/{id}/progress` | `RestoreCount`: what the open restore has written, left alone and failed until now, every few seconds. 204; 409 `over` once the command is answered or withdrawn, which ends the restore at once. Not kept on disk, and an agent whose server has no such route goes on without |
 | ✓ `GET /commands/{id}/entries?page=` | `EntryPageResponse`: what an open restore needs of the file list, from this page on; 410 when the page is damaged |
 | ✓ `GET /commands/{id}/chunks/{chunk}?page=` | plain chunk bytes, only of a file the restore needs on this page; 410 when they are damaged or gone |
 | ✓ `POST /runs` | `StartRun`, `StartedRun` with what the run builds upon: the last snapshot of the job, for a differential one the last full one; without any it is a full run. A kind the job's method does not allow becomes the one it does. A run of the job that is still running has died with an earlier agent and fails. 409 `cancelled` when `after` names a run the admin wanted to end |
@@ -52,6 +53,18 @@ it, so a lower number takes effect right after it was saved. The space comes bac
 while a backup runs. With `keep_last` and `keep_days` a snapshot stays when one of them keeps it; the days count back
 from the newest snapshot. After the server found its database older than the backups, or made anew,
 `retention_held` is set and nothing is deleted this way until the admin has looked at the rules.
+
+A restore with `existing: keep_both` carries `copy_suffix` (`restored 2026-12-17`), fixed by the server when it
+gives the order. For a file or link that is there already, the agent first looks whether it is the one of the backup
+(a file of the same size and modification time; a link of the same time that leads to the same target): then
+nothing is written and it counts as `kept`. The content of a file is not read, so one that was changed and given
+its old size and time again counts as the same. Otherwise the file from the backup is written under `<name> (<suffix>)<extension>`, then `<name> (<suffix>) (2)<extension>`
+up to 1000, taking the first name that is free (`copy_name` of the protocol crate). A name is cut in front of
+its extension where it would pass 255 bytes, so it fits on every system, and holds only letters, digits, spaces and hyphens
+besides its own: it never leaves the folder. A name that is taken stays taken, also by a copy of an earlier
+restore: it proves nothing about what the backup has now, so the next number is used (a restore that goes on after a cut may
+therefore make a second copy of a file). What was there is never changed. The agent checks
+`copy_suffix` again and refuses with a warning, without writing, what it cannot make sense of.
 
 A restore gives its device access to what was chosen from the one snapshot, and the folders on the
 way there, for as long as the command is open; afterwards the answer is 409 `over`. It is open until
@@ -84,7 +97,7 @@ after its last use and 30 days after signing in.
 | ✓ `GET /overview` | `Overview`; what the store takes on the disk is measured in the background; `sweep_blocked` is set while the server cannot delete anything, with the damaged snapshot when deleting that one helps; `retention_held` while old backups stay until `POST /retention/resume` |
 | ✓ `GET /statistics?days=&offset_minutes=` | `DayFigures` per day and device, at most 366 days; the days are those of a clock so many minutes ahead of UTC |
 | ✓ `POST /retention/resume` | none; the admin has checked what each job keeps |
-| ✓ `GET /devices`, `PATCH /devices/{id}`, `DELETE /devices/{id}` | `Device`; `DeviceName`; with its backups, 409 `restoring` while another device restores one |
+| ✓ `GET /devices`, `PATCH /devices/{id}`, `DELETE /devices/{id}` | `Device` (`can_keep_both`: the agent can restore with "keep both", known after its first poll); `DeviceName`; with its backups, 409 `restoring` while another device restores one |
 | ✓ `POST /enrollments` | `Enrollment`, valid for one hour; 409 without an https:// address |
 | ✓ `GET /downloads` | `Downloads`: the systems whose agent the server has, and the pin of its own certificate's public key for `curl --pinnedpubkey`; no pin with `HANGAR_BACKUP_TLS=off` |
 | ✓ `POST /installers/{target}` | `InstallerRequest`, the Windows agent with the invite appended (ADR 0004) as `hangar-backup-setup.exe`; only checks that it is an invite, 422 `invite` otherwise; 404 for another system or one whose agent is missing; 503 `busy` as for `/downloads`. The invite stays out of the URL and every log |
@@ -95,8 +108,16 @@ after its last use and 30 days after signing in.
 | ✓ `GET /runs?device_id=&job_id=&before=&limit=` | `Run`, newest first |
 | ✓ `GET /runs/{id}`, `POST /runs/{id}/cancel` | `RunDetails`; the device hears of it with its next progress |
 | ✓ `GET /snapshots/{id}/entries?path=&after=` | `SnapshotFolder`, what lies directly in one folder; without `path` what the snapshot starts with; `next` is the `after` of the next question |
+| ✓ `GET /snapshots/{id}/search?q=&path=&after=&limit=` | `SnapshotSearch`: the entries (files, folders, links) of the whole snapshot, or below the folder `path`, whose name holds `q` in any case (Unicode lower case), as a part of the name, never of the path, in the order of the file list, with the fields of `/entries` so the interface can jump to the folder. `q` has 1 to 255 characters after trimming, else 422 `query`; `limit` is 100 by default and at most 500. An answer reads at most 50 pages of the list (up to 100,000 entries): when it stops there or at `limit`, `next` is the last entry looked at and the next question names it as `after`, also when `entries` is empty. 404 for an unknown snapshot or a `path` that is no folder of it. Measured: see below |
 | ✓ `GET /snapshots/{id}/file?path=` | the file as a download; 410 when its backup is damaged. Damage found further on cuts the download off, so it is shorter than its `Content-Length` |
-| ✓ `POST /snapshots/{id}/restore` | `RestoreRequest`, `CommandStatus`; 422 `paths` for more than 1000 or invalid ones, 422 `target` for a folder that is no path of the device; 409 `platform` for the original place on another platform, 409 `too_many_restores` with 50 open ones for the device |
+| ✓ `POST /snapshots/{id}/restore` | `RestoreRequest`, `CommandStatus`; `existing` is `keep`, `overwrite` or `keep_both` (the file from the backup comes beside the one that is there, see above), then `copy_label` (the word in the name, in the language of the interface, 1 to 24 Unicode letters or digits, spaces or hyphens, no invisible filler letters, `restored` when missing) and `offset_minutes` (how far the browser's clock is ahead of UTC) fix the day in the name. 422 `paths` for more than 1000 or invalid ones, 422 `target` for a folder that is no path of the device, 422 `copy` for a label or offset that is not valid; 409 `unsupported` for `keep_both` when the agent of the device that writes the files did not name `keep_both` (an older agent would not read the order), 409 `platform` for the original place on another platform, 409 `too_many_restores` with 50 open ones for the device |
 | ✓ `DELETE /snapshots/{id}` | 409 `restoring` while it is being restored; the run stays in the history, the space comes back with the next sweep |
-| ✓ `GET /restores` | `Restore`, the newest 20 that are open or were answered in the last 7 days, newest first |
-| ✓ `GET /commands/{id}`, `POST /commands/{id}/cancel` | `CommandStatus`, kept for 7 days after the answer; withdraws the command, the device hears of it with its next request |
+| ✓ `GET /restores`, `GET /restores/{id}` | `Restore`, the newest 20 that are open or were answered in the last 7 days, newest first; one by the id of its command, 404 when it is gone. While a restore runs, `progress` says how far: `files`, `bytes`, `kept` and `failed` from its agent, and `total_files` and `total_bytes` (files and links the order takes, size of the files) once the server has counted them in the file list, which it does once after the first word. Done are `files + kept + failed` of `total_files`. `progress` is `null` while it waits, once it is over (`GET /commands/{id}` has the figures) and for an agent that says nothing. Only in memory: a restart of the server drops it until the agent's next word. `state` is `cancelled` when the admin withdrew it |
+| ✓ `GET /commands/{id}`, `POST /commands/{id}/cancel` | `CommandStatus`, kept for 7 days after the answer; withdraws the command, the device hears of it with its next request, and its result is `cancelled` |
+
+Search measured on the server's code in a release build (`server/tests/search.rs`, `cargo test -p hangar-backup-server --release --test search -- --ignored --nocapture`,
+entries of about 100 characters of path and 3 chunks each, 2000 to a page, Windows, one answer reads pages one after the other):
+200,000 entries on 105 pages: 100 hits at the start of the list 20 ms, a whole list without a hit 370 ms in 3 answers;
+1,000,000 entries on 522 pages: 19 ms and 1.7 s in 11 answers of about 160 ms each. A debug build is several times slower. The cost grows with the
+number of pages read, which is why an answer stops after 50, and at most 3 searches read the list at the same time, the others wait: the time of one answer stays below a fifth of a second, and the
+interface can show hits while it reads on. Nothing is held in memory between two answers.

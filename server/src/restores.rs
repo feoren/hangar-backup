@@ -4,10 +4,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use hangar_backup_protocol::agent::{select, EntryPageResponse, RestoreOrder};
+use hangar_backup_protocol::admin::RestoreProgress;
+use hangar_backup_protocol::agent::{select, EntryPageResponse, RestoreCount, RestoreOrder};
 use hangar_backup_protocol::{ChunkId, Entry, EntryKind};
 
-use crate::commands::Commands;
+use crate::commands::{Commands, COMMAND_LIFE_MS};
 use crate::jobs::JobsError;
 use crate::store::{Store, StoreError};
 
@@ -33,9 +34,33 @@ struct Allowed {
     chunks: Arc<HashSet<ChunkId>>,
 }
 
+/// How many restores' progress is held at once; a device does one restore at a time.
+const MAX_LIVE: usize = 1000;
+
+/// How much a restore takes, as far as the server has counted it.
+#[derive(Clone, Copy)]
+enum Totals {
+    Counting,
+    Known {
+        files: u64,
+        bytes: u64,
+    },
+    /// The file list could not be read through.
+    Unknown,
+}
+
+/// What a restore that runs has told. Only in memory: it is gone with the restore.
+struct Live {
+    device: i64,
+    count: RestoreCount,
+    totals: Totals,
+    updated_ms: i64,
+}
+
 #[derive(Default)]
 pub struct Restores {
     allowed: Mutex<HashMap<i64, Allowed>>,
+    live: Mutex<HashMap<i64, Live>>,
 }
 
 impl Restores {
@@ -139,6 +164,99 @@ impl Restores {
     /// Called when a device has answered or is gone: nothing more to remember.
     pub fn forget(&self, device: i64) {
         self.allowed().remove(&device);
+        self.live().retain(|_, live| live.device != device);
+    }
+
+    /// Called when the admin withdraws a command.
+    pub fn forget_command(&self, command: i64) {
+        self.live().remove(&command);
+    }
+
+    fn live(&self) -> MutexGuard<'_, HashMap<i64, Live>> {
+        self.live.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Notes how far a device is. `true` when the file list is to be counted now, which the
+    /// caller does with [`Restores::count`]; that happens once per restore.
+    pub fn note(&self, device: i64, command: i64, count: RestoreCount, now_ms: i64) -> bool {
+        let mut live = self.live();
+        // What a device that never answered left behind.
+        live.retain(|_, held| now_ms - held.updated_ms < COMMAND_LIFE_MS);
+        if let Some(held) = live.get_mut(&command) {
+            if held.device == device {
+                held.count = count;
+                held.updated_ms = now_ms;
+            }
+            return false;
+        }
+        if live.len() >= MAX_LIVE {
+            return false;
+        }
+        let totals = Totals::Counting;
+        let held = Live {
+            device,
+            count,
+            totals,
+            updated_ms: now_ms,
+        };
+        live.insert(command, held);
+        true
+    }
+
+    /// How far an open restore is, when its agent has said.
+    pub fn progress(&self, command: i64) -> Option<RestoreProgress> {
+        let live = self.live();
+        let held = live.get(&command)?;
+        let (total_files, total_bytes) = match held.totals {
+            Totals::Known { files, bytes } => (Some(files), Some(bytes)),
+            Totals::Counting | Totals::Unknown => (None, None),
+        };
+        Some(RestoreProgress {
+            files: held.count.files,
+            bytes: held.count.bytes,
+            kept: held.count.kept,
+            failed: held.count.failed,
+            total_files,
+            total_bytes,
+        })
+    }
+
+    /// Reads the file list through once for what the order takes: files and links, and the size
+    /// of the files. Stops when the restore is over.
+    pub async fn count(&self, store: &Store, command: i64, order: &RestoreOrder) {
+        let (mut files, mut bytes) = (0u64, 0u64);
+        let mut page = 0;
+        let totals = loop {
+            if !self.live().contains_key(&command) {
+                return;
+            }
+            match store.page(order.snapshot_id, page).await {
+                Ok(Some(entries)) => {
+                    for entry in entries
+                        .iter()
+                        .filter(|entry| select(&order.paths, entry).is_some())
+                    {
+                        match &entry.kind {
+                            EntryKind::File { size, .. } => {
+                                files += 1;
+                                bytes = bytes.saturating_add(*size);
+                            }
+                            EntryKind::Symlink { .. } => files += 1,
+                            EntryKind::Directory => {}
+                        }
+                    }
+                    page += 1;
+                }
+                Ok(None) => break Totals::Known { files, bytes },
+                Err(error) => {
+                    eprintln!("error: counting a restore: {error}");
+                    break Totals::Unknown;
+                }
+            }
+        };
+        if let Some(held) = self.live().get_mut(&command) {
+            held.totals = totals;
+        }
     }
 }
 

@@ -14,9 +14,11 @@ use hangar_backup_protocol::admin::{
     BrowseRequest, BrowseResponse, CommandStatus, DayFigures, Device, DeviceName, Enrollment,
     Overview, PasswordChange, PasswordRequest, RecoveryKey, Restore, RestoreRequest, Run,
     RunDetails, RunJobRequest, SessionInfo, SessionState, SetupRequest, SnapshotEntry,
-    SnapshotFolder,
+    SnapshotFolder, SnapshotSearch, DEFAULT_SEARCH_ENTRIES, MAX_SEARCH_CHARS, MAX_SEARCH_ENTRIES,
 };
-use hangar_backup_protocol::{validate_address, Invite, Job, JobSettings, PROTOCOL_VERSION};
+use hangar_backup_protocol::{
+    validate_address, Invite, Job, JobSettings, RunState, PROTOCOL_VERSION,
+};
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -26,6 +28,7 @@ use crate::admin::{AdminError, Session, SESSION_LIFE_MS};
 use crate::app::{App, Browsed};
 use crate::clock::now_ms;
 use crate::jobs::RunFilter;
+use crate::store::Search;
 use crate::VERSION;
 
 /// Another website cannot send this header without the server's consent, which it never gives.
@@ -61,9 +64,11 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/runs/{id}/cancel", post(cancel_run))
         .route("/snapshots/{id}", delete(remove_snapshot))
         .route("/snapshots/{id}/entries", get(folder))
+        .route("/snapshots/{id}/search", get(search))
         .route("/snapshots/{id}/file", get(file))
         .route("/snapshots/{id}/restore", post(restore))
         .route("/restores", get(restores))
+        .route("/restores/{id}", get(restore_status))
         .route("/commands/{id}", get(command))
         .route("/commands/{id}/cancel", post(cancel_command))
         .route_layer(from_fn_with_state(app.clone(), require_session));
@@ -374,8 +379,28 @@ async fn run_job(
     Ok(Json(status))
 }
 
+/// How far a restore that runs has come, from what its agent told.
+fn with_progress(app: &App, mut restore: Restore) -> Restore {
+    if restore.state == RunState::Running {
+        restore.progress = app.restores.progress(restore.id);
+    }
+    restore
+}
+
 async fn restores(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<Restore>>> {
-    Ok(Json(app.commands.restores().await?))
+    let restores = app.commands.restores().await?;
+    let restores = restores
+        .into_iter()
+        .map(|restore| with_progress(&app, restore));
+    Ok(Json(restores.collect()))
+}
+
+async fn restore_status(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+) -> ApiResult<Json<Restore>> {
+    let restore = app.commands.restore_of(path?.0).await?;
+    Ok(Json(with_progress(&app, restore)))
 }
 
 async fn command(
@@ -389,7 +414,9 @@ async fn cancel_command(
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<StatusCode> {
-    app.commands.cancel(path?.0, now_ms()).await?;
+    let id = path?.0;
+    app.commands.cancel(id, now_ms()).await?;
+    app.restores.forget_command(id);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -415,6 +442,15 @@ struct FolderQuery {
     after: Option<String>,
 }
 
+fn snapshot_entry(entry: hangar_backup_protocol::Entry) -> SnapshotEntry {
+    SnapshotEntry {
+        name: entry.path.rsplit('/').next().unwrap_or_default().to_owned(),
+        kind: (&entry.kind).into(),
+        modified_ns: entry.modified_ns,
+        path: entry.path,
+    }
+}
+
 async fn folder(
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
@@ -426,15 +462,55 @@ async fn folder(
         .store
         .folder(snapshot, path, after, FOLDER_ENTRIES)
         .await?;
-    let entry = |entry: hangar_backup_protocol::Entry| SnapshotEntry {
-        name: entry.path.rsplit('/').next().unwrap_or_default().to_owned(),
-        kind: (&entry.kind).into(),
-        modified_ns: entry.modified_ns,
-        path: entry.path,
-    };
     Ok(Json(SnapshotFolder {
-        entries: folder.entries.into_iter().map(entry).collect(),
+        entries: folder.entries.into_iter().map(snapshot_entry).collect(),
         next: folder.next,
+    }))
+}
+
+#[derive(Deserialize)]
+struct SearchQuery {
+    q: String,
+    path: Option<String>,
+    after: Option<String>,
+    limit: Option<usize>,
+}
+
+/// Looks through a whole snapshot for names that hold a text.
+async fn search(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    query: Result<Query<SearchQuery>, QueryRejection>,
+) -> ApiResult<Json<SnapshotSearch>> {
+    let (snapshot, Query(query)) = (path?.0, query?);
+    let text = query.q.trim();
+    if text.is_empty() || text.chars().count() > MAX_SEARCH_CHARS {
+        let message = "the text to search for has 1 to 255 characters";
+        return Err(ApiError::new(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "query",
+            message,
+        ));
+    }
+    let limit = query
+        .limit
+        .unwrap_or(DEFAULT_SEARCH_ENTRIES)
+        .clamp(1, MAX_SEARCH_ENTRIES);
+    let found = app
+        .store
+        .search(
+            snapshot,
+            Search {
+                text,
+                folder: query.path.as_deref(),
+                after: query.after.as_deref(),
+                limit,
+            },
+        )
+        .await?;
+    Ok(Json(SnapshotSearch {
+        entries: found.entries.into_iter().map(snapshot_entry).collect(),
+        next: found.next,
     }))
 }
 

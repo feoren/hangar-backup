@@ -86,6 +86,44 @@ impl Reader<'_> {
     }
 }
 
+/// What to look for in a snapshot's names.
+#[derive(Debug, Clone, Copy)]
+pub struct Search<'a> {
+    /// Part of a name, in any case.
+    pub text: &'a str,
+    /// Only what lies below this folder.
+    pub folder: Option<&'a str>,
+    /// Go on behind this path, which an earlier answer named as `next`.
+    pub after: Option<&'a str>,
+    /// At most so many entries in the answer.
+    pub limit: usize,
+}
+
+/// What a search found, as far as one answer goes.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Found {
+    pub entries: Vec<Entry>,
+    /// The last entry looked at when the search is not at its end.
+    pub next: Option<String>,
+}
+
+/// Pages one answer reads at most, so no request holds the server for long: with the largest
+/// pages this is about 100,000 entries, and the answer says where to go on.
+pub const SEARCH_PAGES: u32 = 50;
+
+/// Whether the name of `path`, its last part, holds `needle`; `needle` is in lower case.
+fn name_holds(path: &str, needle: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if name.is_ascii() && needle.is_ascii() {
+        let (name, needle) = (name.as_bytes(), needle.as_bytes());
+        return needle.is_empty()
+            || name
+                .windows(needle.len())
+                .any(|part| part.eq_ignore_ascii_case(needle));
+    }
+    name.to_lowercase().contains(needle)
+}
+
 /// Whether `other` comes before whatever follows `path` and everything in it.
 fn up_to(path: &str) -> impl Fn(&str) -> bool + '_ {
     move |other| compare_paths(other, path).is_le() || is_below(other, path)
@@ -105,6 +143,67 @@ impl Store {
     pub async fn entry(&self, snapshot: i64, path: &str) -> Result<Entry, StoreError> {
         let mut reader = self.reader(snapshot).await?;
         Ok(reader.find(path).await?.1)
+    }
+
+    /// The entries of a snapshot, or of a folder in it, whose name holds a text, in the order of
+    /// the file list. Reads page after page, at most [`SEARCH_PAGES`] of them.
+    pub async fn search(&self, snapshot: i64, search: Search<'_>) -> Result<Found, StoreError> {
+        let _turn = self
+            .searches
+            .acquire()
+            .await
+            .map_err(|_| StoreError::Stopping)?;
+        let mut reader = self.reader(snapshot).await?;
+        let needle = search.text.to_lowercase();
+        let mut start = 0;
+        if let Some(folder) = search.folder {
+            let (page, entry) = reader.find(folder).await?;
+            if entry.kind != EntryKind::Directory {
+                return Err(StoreError::NotListed);
+            }
+            start = page;
+        }
+        // What is passed already: the folder itself, or what an earlier answer ended with.
+        let passed = search.after.or(search.folder);
+        let before =
+            |other: &str| passed.is_some_and(|passed| compare_paths(other, passed).is_le());
+        let mut found = Found {
+            entries: Vec::new(),
+            next: None,
+        };
+        let Some((mut page, _)) = reader.seek(start, before).await? else {
+            return Ok(found);
+        };
+        let mut read = 0;
+        loop {
+            let entries = reader.page(page).await?;
+            let from = entries.partition_point(|entry| before(&entry.path));
+            for entry in &entries[from..] {
+                if search
+                    .folder
+                    .is_some_and(|folder| !is_below(&entry.path, folder))
+                {
+                    return Ok(found);
+                }
+                if name_holds(&entry.path, &needle) {
+                    found.entries.push(entry.clone());
+                    if found.entries.len() >= search.limit {
+                        found.next = Some(entry.path.clone());
+                        return Ok(found);
+                    }
+                }
+            }
+            let last = entries.last().map(|entry| entry.path.clone());
+            page += 1;
+            read += 1;
+            if page >= reader.pages {
+                return Ok(found);
+            }
+            if read >= SEARCH_PAGES {
+                found.next = last;
+                return Ok(found);
+            }
+        }
     }
 
     /// What lies directly in `path`, or what the snapshot starts with, from behind `after` on.

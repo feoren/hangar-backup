@@ -1,7 +1,9 @@
 //! Devices and the invites that connect them.
 
 use hangar_backup_protocol::admin::Device;
-use hangar_backup_protocol::agent::{DeviceToken, EnrollRequest, EnrollResponse};
+use hangar_backup_protocol::agent::{
+    DeviceToken, EnrollRequest, EnrollResponse, FEATURE_KEEP_BOTH,
+};
 use sqlx::SqlitePool;
 use zeroize::Zeroizing;
 
@@ -46,6 +48,7 @@ struct Row {
     agent_version: String,
     enrolled_ms: i64,
     last_seen_ms: Option<i64>,
+    features: String,
 }
 
 impl Devices {
@@ -119,20 +122,36 @@ impl Devices {
             .ok_or(DeviceError::Token)
     }
 
-    pub async fn seen(&self, id: i64, agent_version: &str, now_ms: i64) -> Result<(), DeviceError> {
+    /// Notes a sign of life. `features` is what the agent says it can do; only the ones this
+    /// server knows are kept.
+    pub async fn seen(
+        &self,
+        id: i64,
+        agent_version: &str,
+        features: &str,
+        now_ms: i64,
+    ) -> Result<(), DeviceError> {
         check_version(agent_version)?;
-        sqlx::query("UPDATE devices SET last_seen_ms = ?, agent_version = ? WHERE id = ?")
-            .bind(now_ms)
-            .bind(agent_version)
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
+        let known: Vec<&str> = features
+            .split(',')
+            .filter(|feature| KNOWN_FEATURES.contains(feature))
+            .collect();
+        sqlx::query(
+            "UPDATE devices SET last_seen_ms = ?, agent_version = ?, features = ? WHERE id = ?",
+        )
+        .bind(now_ms)
+        .bind(agent_version)
+        .bind(known.join(","))
+        .bind(id)
+        .execute(&self.pool)
+        .await?;
         Ok(())
     }
 
     pub async fn list(&self, now_ms: i64) -> Result<Vec<Device>, DeviceError> {
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT id, name, platform, os_version, agent_version, enrolled_ms, last_seen_ms
+            "SELECT id, name, platform, os_version, agent_version, enrolled_ms, last_seen_ms,
+                    features
              FROM devices ORDER BY name COLLATE NOCASE, id",
         )
         .fetch_all(&self.pool)
@@ -186,8 +205,17 @@ impl Row {
             enrolled_at: self.enrolled_ms / 1000,
             last_seen_at: self.last_seen_ms.map(|ms| ms / 1000),
             online: self.last_seen_ms.is_some_and(|ms| now_ms - ms < ONLINE_MS),
+            can_keep_both: has_feature(&self.features, FEATURE_KEEP_BOTH),
         })
     }
+}
+
+/// What a poll may name; the rest is not kept.
+const KNOWN_FEATURES: [&str; 1] = [FEATURE_KEEP_BOTH];
+
+/// Whether `features`, as stored, names `feature`.
+pub fn has_feature(features: &str, feature: &str) -> bool {
+    features.split(',').any(|named| named == feature)
 }
 
 fn checked_name(name: &str) -> Result<&str, DeviceError> {

@@ -125,6 +125,8 @@ impl From<JobsError> for ApiError {
             JobsError::Paths => (StatusCode::UNPROCESSABLE_ENTITY, "paths"),
             JobsError::Target => (StatusCode::UNPROCESSABLE_ENTITY, "target"),
             JobsError::Platform => (StatusCode::CONFLICT, "platform"),
+            JobsError::Unsupported => (StatusCode::CONFLICT, "unsupported"),
+            JobsError::Copy => (StatusCode::UNPROCESSABLE_ENTITY, "copy"),
             JobsError::TooMany => (StatusCode::CONFLICT, "too_many_restores"),
             JobsError::Over => (StatusCode::CONFLICT, "over"),
             JobsError::Restoring => (StatusCode::CONFLICT, "restoring"),

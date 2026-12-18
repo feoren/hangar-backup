@@ -41,6 +41,10 @@ pub enum JobsError {
     Target,
     #[error("files go back to their original place only on the same platform")]
     Platform,
+    #[error("the agent of that device cannot restore this way yet")]
+    Unsupported,
+    #[error("the word or the clock for the name of a copy is not valid")]
+    Copy,
     #[error("too many restores already wait for this device")]
     TooMany,
     #[error("the command is answered or withdrawn")]

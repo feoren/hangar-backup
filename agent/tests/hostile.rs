@@ -79,6 +79,7 @@ fn command(id: i64, dir: &TempDir, paths: &[&str]) -> Command {
             existing: Existing::Keep,
             platform: Platform::Linux,
             same_device: false,
+            copy_suffix: None,
         }),
     }
 }
@@ -331,6 +332,34 @@ async fn what_is_missing_stays_missing_the_second_time() {
     assert_eq!(kept(&again), files);
     assert_eq!(restored(again).1, failed, "it is still not there");
     setup.agent.stop().await.unwrap();
+}
+
+/// The order comes from the server, but its text for the copies is checked once more here.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_copy_never_gets_a_name_that_leaves_its_folder() {
+    for suffix in [
+        None,
+        Some("../x"),
+        Some("a/b"),
+        Some("a\\b"),
+        Some(""),
+        Some("x)"),
+    ] {
+        let list = vec![folder("/h"), file("/h/x")];
+        let setup = setup_with("hostile-copy", &[], vec![list], |state| {
+            order(state).existing = Existing::KeepBoth;
+            order(state).copy_suffix = suffix.map(str::to_owned);
+            fs::write(in_target(state, "h/x"), b"precious").unwrap();
+        })
+        .await;
+        let (files, failed, warnings) = restored(setup.result().await);
+        assert_eq!((files, failed), (0, 1), "{suffix:?} {warnings:?}");
+        assert_eq!(fs::read(setup.target("h/x")).unwrap(), b"precious");
+        let names = fs::read_dir(setup.target("h")).unwrap();
+        assert_eq!(names.count(), 1, "{suffix:?}: nothing new anywhere");
+        assert!(!setup.dir.path().join("x").exists());
+        setup.agent.stop().await.unwrap();
+    }
 }
 
 /// Windows finds a file by its short name as well, on drives that have them.

@@ -83,6 +83,7 @@ impl Dir {
             modified_ns: (stat.st_mtime as i64)
                 .saturating_mul(1_000_000_000)
                 .saturating_add(stat.st_mtime_nsec as i64),
+            size: u64::try_from(stat.st_size).unwrap_or_default(),
             stranger: (!is_own(stat.st_uid)).then_some(stat.st_uid),
         }))
     }
@@ -96,6 +97,12 @@ impl Dir {
         if shared || !is_own(folder.st_uid) || !is_own(stat.st_uid) {
             return Ok(None);
         }
+        let target = fs::readlinkat(&self.0, name, Vec::new())?;
+        Ok(CStr::to_str(&target).ok().map(str::to_owned))
+    }
+
+    /// Where the link under `name` leads, as it is written in it.
+    pub fn link_target(&self, name: &str) -> io::Result<Option<String>> {
         let target = fs::readlinkat(&self.0, name, Vec::new())?;
         Ok(CStr::to_str(&target).ok().map(str::to_owned))
     }
@@ -121,13 +128,18 @@ impl Dir {
     pub fn place(&self, from: &str, to: &str) -> io::Result<()> {
         let flags = RenameFlags::NOREPLACE;
         match fs::renameat_with(&self.0, from, &self.0, to, flags) {
-            // Not every file system can do it in one step.
-            Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => match self.look(to)? {
-                Some(_) => Err(io::ErrorKind::AlreadyExists.into()),
-                None => self.replace(from, to),
-            },
+            // Not every file system can do it in one step. A new hard link fails with `EEXIST`
+            // in one step as well, however many other writers there are, and then the old name
+            // goes. Where even that is not possible the file is not placed: replacing would
+            // destroy what somebody put there in the meantime.
+            Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => self.place_by_link(from, to),
             placed => Ok(placed?),
         }
+    }
+
+    fn place_by_link(&self, from: &str, to: &str) -> io::Result<()> {
+        fs::linkat(&self.0, from, &self.0, to, AtFlags::empty())?;
+        Ok(fs::unlinkat(&self.0, from, AtFlags::empty())?)
     }
 
     pub fn link(&self, name: &str, target: &str, _folder: bool) -> io::Result<()> {
@@ -290,6 +302,27 @@ mod tests {
             let target = trusted.then(|| "/elsewhere".to_owned());
             assert_eq!(dir.trusted_link("link").unwrap(), target, "{mode:o}");
         }
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Where a file system cannot refuse to replace in one step, a name that is taken still
+    /// stays what it is.
+    #[test]
+    fn placing_by_link_never_replaces() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/.tmp");
+        let root = root.join(format!("agent-place-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let dir = Dir::start(root.to_str().unwrap()).unwrap();
+        std::fs::write(root.join("new"), b"new").unwrap();
+        std::fs::write(root.join("taken"), b"precious").unwrap();
+        let error = dir.place_by_link("new", "taken").unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(root.join("taken")).unwrap(), b"precious");
+        assert_eq!(std::fs::read(root.join("new")).unwrap(), b"new");
+        dir.place_by_link("new", "free").unwrap();
+        assert_eq!(std::fs::read(root.join("free")).unwrap(), b"new");
+        assert!(!root.join("new").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

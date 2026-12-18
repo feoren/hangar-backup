@@ -37,6 +37,8 @@ pub struct Found {
     pub short: bool,
     /// As in `Entry::modified_ns`.
     pub modified_ns: i64,
+    /// The size of a file, in bytes; not meant for anything else.
+    pub size: u64,
     /// On Unix the owner, when it is neither root nor the agent's user.
     pub stranger: Option<u32>,
 }

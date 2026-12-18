@@ -296,6 +296,36 @@ starts with; change it here when a better reason turns up.
   the same folder. When neither comes, it stays closed to others and keeps the marker. A crash in
   the moment between making the folder and the marker, or taking the marker away and setting them,
   is not noticed. On Unix the marker counts only in a folder that is still as the agent made it.
+- **"Keep both" (2026-12-18)** is the third choice beside keep and overwrite, for "the version from
+  yesterday back": a file or link that is there already stays, and the one from the backup comes
+  beside it as `Report (restored 2026-12-17).docx`, counting up (`... (2)`) when the name is taken.
+  - *Same means no copy:* a file of the same size and modification time, or a link of the same
+    time, is the file the backup has. Restoring a whole folder would otherwise copy every unchanged
+    file. These count as `kept`. The content is not read (only size and time, and the target of a
+    link), so a changed file with its old size and time passes as the same. A name that is taken
+    by a copy of an earlier restore counts for nothing: the next number is used, so a restore that
+    goes on after a cut may copy a file twice. File systems that round times (FAT, HFS+) or a restore from Linux to Windows lose
+    nanoseconds and then get copies; that errs on the safe side.
+  - *The word and the date:* the web interface sends the word (`copy_label`) in its own language,
+    because it is the admin who reads the names and the agent has no language; the server fixes the
+    date when it gives the order, by the clock of the browser (`offset_minutes`), so an order that
+    comes again after a stop gives the same names and finds its earlier copies instead of making
+    `(2)` of them. Word and date are untrusted on both sides: letters, digits, spaces and hyphens
+    only, at most 24 and 48 characters (`hangar_backup_protocol::copy`), checked by the server and
+    again by the agent. The name is cut in front of its extension so it never passes 255 bytes
+    (Windows counts UTF-16 units, Unix bytes; bytes are never fewer), a copy is placed without
+    replacing (`RENAME_NOREPLACE` or the Windows move without replace) and never remembered as a
+    name of the list, so a later entry cannot be mistaken for it.
+  - *Older agents:* the order has a field they do not know, and an order they cannot read would
+    block their other commands in the same poll. So agents name what they can in the poll
+    (`features=keep_both`, kept in `devices.features`), and the server refuses `keep_both` with 409
+    `unsupported` for a device that did not name it; the interface asks `can_keep_both` of the device.
+- **Search and progress (2026-12-18).** The search reads the file list page by page (at most 50 pages,
+  about 160 ms in a release build, an answer) and holds nothing between answers; measurements are in
+  `docs/http-api.md`. A restore tells its progress now and then (`POST /agent/v1/commands/{id}/progress`);
+  the server holds it in memory only and counts what the order takes in a task of its own after the
+  first word. The server's answer 409 to such a word is also how a withdrawn restore stops at once.
+  A withdrawn command has its own result `cancelled`; the texts of the device no longer stand for it.
 
 ## Non-goals of version 1
 Databases and mail servers, several admins or roles,

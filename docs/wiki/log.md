@@ -102,3 +102,8 @@ with `HANGAR_REQUIRE_VSS=1`.
 [[0002-roadmap]] step 9 is done: on `windows-latest` (administrator) every test with a real shadow
 copy passed, including backup and restore of a locked file. A test that expected a locked file to
 stay unreadable now accepts it from a shadow copy where one can be made.
+
+## [2026-12-18] update | Keep both, search, restore progress, cancelled
+[[0001-foundation]] Restoring: the third choice "keep both" with its copy names and the older
+agents, the search through a snapshot with its measurements (`docs/http-api.md`), restore progress
+and the result `cancelled`. Glossary: keep both, copy, search.

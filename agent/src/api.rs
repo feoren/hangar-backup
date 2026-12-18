@@ -9,7 +9,7 @@ use hangar_backup_protocol::admin::ErrorBody;
 use hangar_backup_protocol::agent::{
     ChunkQuery, CommandResult, DeviceToken, EnrollRequest, EnrollResponse, EntryPage,
     EntryPageResponse, FinishRun, MissingChunks, PollResponse, Progress, ProgressResponse,
-    StartRun, StartedRun, MAX_PAGE_BYTES,
+    RestoreCount, StartRun, StartedRun, AGENT_FEATURES, MAX_PAGE_BYTES,
 };
 use hangar_backup_protocol::{
     validate_address, ChunkId, Fingerprint, InviteError, PROTOCOL_HEADER, PROTOCOL_VERSION, VERSION,
@@ -179,7 +179,7 @@ impl Api {
     pub async fn poll(&self, revision: i64, working: &[i64]) -> Result<PollResponse, ApiError> {
         let working: Vec<String> = working.iter().map(i64::to_string).collect();
         let path = format!(
-            "/poll?revision={revision}&agent_version={}&working={}",
+            "/poll?revision={revision}&agent_version={}&working={}&features={AGENT_FEATURES}",
             VERSION,
             working.join(",")
         );
@@ -214,6 +214,24 @@ impl Api {
             format!("/commands/{command}/entries?page={page}"),
         );
         decode(&self.exchange(&spec, self.retry(), control).await?)
+    }
+
+    /// Tells the server how far a restore is. 409 when the order is answered or withdrawn.
+    pub async fn restore_progress(
+        &self,
+        command: i64,
+        count: &RestoreCount,
+        control: &Control,
+    ) -> Result<(), ApiError> {
+        let path = format!("/commands/{command}/progress");
+        self.post(
+            path,
+            count,
+            Tries::Once(self.timing().attempt_timeout),
+            control,
+        )
+        .await
+        .map(drop)
     }
 
     /// A chunk of a file on this page of the list.

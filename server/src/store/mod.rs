@@ -43,6 +43,7 @@ use tokio::sync::{Mutex, OwnedSemaphorePermit, Semaphore};
 use zeroize::Zeroizing;
 
 pub use adopt::Rebuilt;
+pub use browse::{Found, Search, SEARCH_PAGES};
 pub use key::{KeyError, KEY_FILE};
 pub use objects::{ObjectError, ObjectName, Removed, Stored};
 pub use runs::{NewRun, RunOf};
@@ -60,6 +61,9 @@ const CHUNKS: &str = "chunks";
 const PAGES: &str = "pages";
 const MANIFESTS: &str = "manifests";
 /// Encryption, compression and the disk at the same time; more wait. It bounds the memory too.
+/// Searches through file lists at the same time: each reads many pages, and the matching runs on
+/// an async thread, which a few of them leave to everything else.
+const MAX_SEARCHES: usize = 3;
 const MAX_WORK: usize = 4;
 /// So no device keeps the others waiting.
 const MAX_WORK_PER_DEVICE: usize = 2;
@@ -167,6 +171,8 @@ pub struct Store {
     /// Runs that wait for the gate. A sweep gives way to them.
     waiting_runs: Arc<AtomicUsize>,
     work: Arc<Semaphore>,
+    /// Searches that read the file list at the same time; the rest wait.
+    searches: Semaphore,
     device_work: std::sync::Mutex<HashMap<i64, Arc<Semaphore>>>,
     /// How far the file list of each running run is. Only in memory, because it names files; a run
     /// ends with the server anyway.
@@ -346,6 +352,7 @@ impl Store {
             manifests: Arc::new(manifests),
             key,
             work: Arc::new(Semaphore::new(MAX_WORK)),
+            searches: Semaphore::new(MAX_SEARCHES),
             device_work: std::sync::Mutex::default(),
             lists: std::sync::Mutex::default(),
             reserve: DISK_RESERVE,

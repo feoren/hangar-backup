@@ -8,6 +8,7 @@ use std::time::{Duration, UNIX_EPOCH};
 
 use hangar_backup_protocol::admin::RestoreRequest;
 use hangar_backup_protocol::agent::{CommandResult, Existing, RestoreTarget};
+use hangar_backup_protocol::copy::copy_suffix;
 use hangar_backup_protocol::Warning;
 
 mod support;
@@ -62,6 +63,8 @@ impl Setup {
                 },
             },
             existing,
+            copy_label: Some("wiederhergestellt".to_owned()),
+            offset_minutes: 0,
         }
     }
 
@@ -382,7 +385,7 @@ async fn a_withdrawn_restore_stops() {
     assert!(names.len() < 12, "{names:?}");
     assert!(names.iter().all(|name| name.ends_with(".bin")), "{names:?}");
     let result = commands.status(command).await.unwrap().result;
-    assert!(matches!(result, Some(CommandResult::Failed { .. })));
+    assert!(matches!(result, Some(CommandResult::Cancelled)));
     setup.end().await;
 }
 
@@ -445,5 +448,210 @@ async fn a_folder_keeps_its_time_when_a_missing_file_comes_back() {
     let restored = setup.restore(&[], "", Existing::Keep).await;
     assert_eq!((restored.files, restored.kept), (1, 1));
     assert_same(&setup.things("source"), &expected);
+    setup.end().await;
+}
+
+/// The text in the brackets of a copy made now: the word of [`Setup::request`] and today's date.
+fn today() -> String {
+    let seconds = UNIX_EPOCH.elapsed().unwrap().as_secs();
+    copy_suffix(
+        "wiederhergestellt",
+        i64::try_from(seconds / 86_400).unwrap(),
+    )
+}
+
+/// The names in `things` that `before` does not have.
+fn new_names(things: &Things, before: &Things) -> Vec<String> {
+    let new = things.keys().filter(|name| !before.contains_key(*name));
+    new.cloned().collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn both_versions_stay_when_asked_and_what_is_the_same_needs_no_copy() {
+    let setup = Setup::new("restore-both", make_tree).await;
+    let before = setup.things("source");
+    let source = setup.dir.path().join("source");
+    // Changed since, gone, and one where the first name of a copy is taken by somebody else.
+    fs::write(source.join("a.txt"), b"changed since").unwrap();
+    fs::write(source.join("many/5.txt"), b"other!").unwrap();
+    fs::remove_file(source.join("large.bin")).unwrap();
+    let day = today();
+    let taken = format!("a ({day}).txt");
+    fs::write(source.join(&taken), b"somebody else's").unwrap();
+    let changed = setup.things("source");
+
+    let restored = setup.restore(&[], "", Existing::KeepBoth).await;
+    assert!(restored.warnings.is_empty(), "{:?}", restored.warnings);
+    assert_eq!(restored.failed, 0);
+    let after = setup.things("source");
+    let folders = before.values().filter(|thing| thing.content.is_none());
+    let everything = before.len() - folders.count();
+    // The file that was gone is back, and the two that changed have a copy beside them.
+    assert_eq!(restored.files, 3, "{restored:?}");
+    assert_eq!(restored.kept as usize, everything - 3);
+    // What was there stays as it is, with its time.
+    for path in ["/a.txt", "/many/5.txt", &format!("/{taken}")] {
+        assert_eq!(after[path], changed[path], "{path}");
+    }
+    // Both copies come with the content, the time and the permissions of the backup, and the
+    // taken name makes the number go up.
+    let copies = new_names(&after, &changed);
+    let numbered = format!("/a ({day}) (2).txt");
+    let five = format!("/many/5 ({day}).txt");
+    assert_eq!(copies.len(), 3, "{copies:?}");
+    assert_eq!(after[&numbered], before["/a.txt"]);
+    assert_eq!(after[&five], before["/many/5.txt"]);
+    assert_eq!(after["/large.bin"], before["/large.bin"]);
+
+    // The same again: the copies are the ones that the backup has, so nothing more comes.
+    let again = setup.restore(&[], "", Existing::KeepBoth).await;
+    // A copy from an earlier restore proves nothing now, so the changed files get the next numbers
+    // and everything that is the same stays.
+    assert_eq!((again.files, again.failed), (2, 0), "{again:?}");
+    assert_eq!(again.kept as usize, everything - 2);
+    let more = new_names(&setup.things("source"), &after);
+    let third = format!("/a ({day}) (3).txt");
+    let second = format!("/many/5 ({day}) (2).txt");
+    assert_eq!(more.len(), 2, "{more:?}");
+    assert!(more.contains(&third) && more.contains(&second), "{more:?}");
+    assert_eq!(setup.things("source")[&third], before["/a.txt"]);
+    setup.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn both_versions_stay_in_another_folder_too() {
+    let setup = Setup::new("restore-both-folder", |source| {
+        write(&source.join("report.docx"), b"yesterday's");
+        write(&source.join("sub/report.docx"), b"deeper");
+    })
+    .await;
+    let before = setup.things("source");
+    let first = setup.restore(&[], "new", Existing::KeepBoth).await;
+    assert_eq!((first.files, first.kept), (2, 0));
+    let below = setup.below("new", "source");
+    let there = setup.dir.path().join(&below);
+    // Somebody works on in the meantime.
+    fs::write(there.join("report.docx"), b"today's").unwrap();
+    let second = setup.restore(&[], "new", Existing::KeepBoth).await;
+    assert_eq!((second.files, second.kept), (1, 1), "{second:?}");
+    let day = today();
+    let things = setup.things(&below);
+    assert_eq!(things["/report.docx"].content, Some(b"today's".to_vec()));
+    let copy = format!("/report ({day}).docx");
+    assert_eq!(things[&copy], before["/report.docx"]);
+    assert_eq!(things["/sub/report.docx"], before["/sub/report.docx"]);
+    // The files that were backed up are not touched.
+    assert_same(&setup.things("source"), &before);
+    setup.end().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_name_of_a_copy_stays_a_name_however_long() {
+    let long = format!("{}.txt", "ä".repeat(125));
+    assert_eq!(long.len(), 254);
+    let setup = Setup::new("restore-both-long", |source| {
+        write(&source.join(&long), b"long");
+        write(&source.join("x".repeat(255)), b"longest");
+    })
+    .await;
+    let source = setup.dir.path().join("source");
+    fs::write(source.join(&long), b"changed").unwrap();
+    fs::write(source.join("x".repeat(255)), b"changed").unwrap();
+    let restored = setup.restore(&[], "", Existing::KeepBoth).await;
+    assert_eq!((restored.files, restored.failed), (2, 0), "{restored:?}");
+    let names: Vec<String> = fs::read_dir(&source)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    assert_eq!(names.len(), 4, "{names:?}");
+    assert!(names.iter().all(|name| name.len() <= 255));
+    let copy = names
+        .iter()
+        .find(|name| name.starts_with('ä') && name.contains("(wieder"));
+    assert!(copy.unwrap().ends_with(".txt"));
+    setup.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_server_hears_how_far_a_restore_is() {
+    let setup = Setup::new("restore-progress", make_tree).await;
+    let before = setup.things("source");
+    let request = setup.request(&[], "new", Existing::Overwrite);
+    let command = setup.server.order_restore(setup.snapshot, request).await;
+    let mut seen = Vec::new();
+    let result = loop {
+        if let Some(progress) = setup.server.app.restores.progress(command) {
+            seen.push(progress);
+        }
+        let status = setup.server.app.commands.status(command).await.unwrap();
+        if let Some(result) = status.result {
+            break result;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    };
+    let CommandResult::Restored { files, bytes, .. } = result else {
+        panic!("{result:?}");
+    };
+    assert!(!seen.is_empty(), "no word of progress during the restore");
+    let folders = before.values().filter(|thing| thing.content.is_none());
+    let total = (before.len() - folders.count()) as u64;
+    for progress in &seen {
+        assert!(progress.files <= files && progress.bytes <= bytes);
+        let known = progress.total_files;
+        assert!(known.is_none_or(|known| known == total), "{progress:?}");
+    }
+    // Over, nothing is left to tell.
+    assert_eq!(setup.server.app.restores.progress(command), None);
+    setup.end().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_with_the_same_size_and_time_counts_as_the_same_whatever_it_holds() {
+    let setup = Setup::new("restore-both-same", make_tree).await;
+    let source = setup.dir.path().join("source");
+    let before = setup.things("source");
+    // The limit of the rule, written down: the content is not read, so this is not noticed.
+    fs::write(source.join("a.txt"), b"other").unwrap();
+    let options = fs::File::options().write(true).open(source.join("a.txt"));
+    let time = UNIX_EPOCH + Duration::new(1_000_000_000, 123_456_700);
+    options.unwrap().set_modified(time).unwrap();
+    assert_eq!(
+        setup.things("source")["/a.txt"].modified_ns,
+        before["/a.txt"].modified_ns
+    );
+    let restored = setup.restore(&[], "", Existing::KeepBoth).await;
+    assert_eq!((restored.files, restored.failed), (0, 0), "{restored:?}");
+    assert_eq!(fs::read(source.join("a.txt")).unwrap(), b"other");
+    // One byte more is a change, and the copy comes.
+    fs::write(source.join("a.txt"), b"other!").unwrap();
+    let restored = setup.restore(&[], "", Existing::KeepBoth).await;
+    assert_eq!(restored.files, 1, "{restored:?}");
+    setup.end().await;
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_link_of_the_same_time_that_leads_elsewhere_gets_a_copy_beside_it() {
+    let setup = Setup::new("restore-both-link", make_tree).await;
+    let source = setup.dir.path().join("source");
+    // Another target, the time of the old link.
+    let moved = source.join("moved");
+    std::os::unix::fs::symlink("/elsewhere", &moved).unwrap();
+    let touched = std::process::Command::new("touch")
+        .arg("-h")
+        .arg("-r")
+        .arg(source.join("link"))
+        .arg(&moved)
+        .status()
+        .unwrap();
+    assert!(touched.success());
+    fs::remove_file(source.join("link")).unwrap();
+    fs::rename(&moved, source.join("link")).unwrap();
+    let restored = setup.restore(&[], "", Existing::KeepBoth).await;
+    assert_eq!((restored.files, restored.failed), (1, 0), "{restored:?}");
+    let leads = |name: &str| fs::read_link(source.join(name)).unwrap();
+    assert_eq!(leads("link"), Path::new("/elsewhere"));
+    assert_eq!(leads(&format!("link ({})", today())), Path::new("a/b"));
     setup.end().await;
 }
