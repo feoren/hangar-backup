@@ -1,6 +1,7 @@
 // The server's routes and types (docs/http-api.md, crates/hangar-backup-protocol/src/admin.rs).
 // Names are the server's. Times are seconds since 1970.
 
+import { noteServerDate } from "./calendar";
 import { field, flag, list, number, oneOf, optional, text, type Check, WrongAnswer } from "./check";
 
 /** The error codes this interface has a text for; every other one is `other`. */
@@ -57,11 +58,13 @@ async function ask<T>(
   read: (response: Response) => Promise<T>,
 ): Promise<Answer<T>> {
   let response: Response;
+  const sentMs = Date.now();
   try {
     response = await fetch(`/api/v1${path}`, init);
   } catch {
     return { ok: false, error: "unreachable" };
   }
+  noteServerDate(response.headers.get("date"), sentMs, Date.now());
   try {
     if (response.ok) return { ok: true, value: await read(response) };
     const error = parseErrorCode(await response.json());
@@ -502,7 +505,7 @@ export const resumeRetention = () => send("POST", "/retention/resume", {}, nothi
 
 /** What the runs of one day on one device did. Days without any are missing. */
 export interface DayFigures {
-  /** Days since 1970 by this clock. */
+  /** Days since 1970 on the clock of the question; a calendar day of this one in `calendar.ts`. */
   day: number;
   deviceId: number;
   succeeded: number;

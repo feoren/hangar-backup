@@ -482,6 +482,9 @@ it("names the files a backup misses, and how many more there are", async () => {
 });
 
 it("shows what the last days brought, also as a table", async () => {
+  // Noon by this clock: a change of summer time in the period cannot move the day counts.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 4, 15, 12));
   const today = Math.floor((Date.now() - new Date().getTimezoneOffset() * 60_000) / 86_400_000);
   const day = { day: today, device_id: 1, succeeded: 2, warnings: 1, failed: 1 };
   const asked: string[] = [];
@@ -502,15 +505,19 @@ it("shows what the last days brought, also as a table", async () => {
   expect(shown().match(/75\s?%/g)?.length).toBe(2);
   expect(document.querySelectorAll(".column").length).toBe(60);
   expect(document.querySelectorAll(".data tbody tr").length).toBe(2);
+  // Twice the period and a day: the first half is what the charts compare with. Across a change to
+  // or from summer time there is one question for each offset; the one of the oldest day is longest.
+  const longest = () => Math.max(...asked.map((path) => Number(/days=(\d+)/.exec(path)?.[1])));
+  expect(longest()).toBe(61);
+  asked.length = 0;
   await click(text("chart.days", { count: "7" }));
   expect(document.querySelectorAll(".column").length).toBe(14);
-  // Twice the period: the second half is what the charts compare with.
-  expect(asked.map((path) => /days=(\d+)/.exec(path)?.[1])).toEqual(["60", "14"]);
+  expect(longest()).toBe(15);
 });
 
 it("compares the period with the one before it", async () => {
   const today = Math.floor((Date.now() - new Date().getTimezoneOffset() * 60_000) / 86_400_000);
-  const day = { device_id: 1, succeeded: 1, warnings: 0, failed: 0, bytes_read: 0 };
+  const day = { device_id: 1, succeeded: 1, warnings: 0, failed: 0 };
   serve(({ path }) => {
     if (path === "/devices") return Response.json([DEVICE]);
     if (path === "/jobs") return Response.json([JOB]);
@@ -562,19 +569,42 @@ it("names the jobs to look at first, also while another one runs", async () => {
   expect(state()).toBe("running");
 });
 
+it("goes by the server's clock, not the browser's, for a backup that is missing", async () => {
+  // Backed up an hour ago by this clock, but the server is three days further.
+  const now = Date.now();
+  const latest = [{ ...RUN, state: "succeeded", started_at: Math.floor(now / 1000) - 3600 }];
+  const daily = {
+    ...JOB,
+    schedules: [{ kind: "incremental", weekdays: [0, 1, 2, 3, 4, 5, 6], minute: 0 }],
+  };
+  const date = { date: new Date(now + 3 * 86_400_000).toUTCString() };
+  serve(({ path }) => {
+    if (path === "/devices") return Response.json([DEVICE], { headers: date });
+    if (path === "/jobs") return Response.json([daily], { headers: date });
+    return path === "/overview"
+      ? Response.json({ ...EMPTY_OVERVIEW, latest }, { headers: date })
+      : undefined;
+  });
+  await show(<Overview />);
+  expect(document.querySelector<HTMLElement>(".health")?.dataset["state"]).toBe("look");
+});
+
 it("shows nothing of the period before when another one cannot be loaded", async () => {
   const today = Math.floor((Date.now() - new Date().getTimezoneOffset() * 60_000) / 86_400_000);
   const day = { day: today, device_id: 1, succeeded: 3, warnings: 0, failed: 1, bytes_uploaded: 9 };
+  let broken = false;
   serve(({ path }) => {
     if (path === "/devices") return Response.json([DEVICE]);
     if (path === "/jobs") return Response.json([JOB]);
-    if (path.startsWith("/statistics?days=60")) return Response.json([{ ...day, bytes_read: 0 }]);
-    if (path.startsWith("/statistics")) return problem(500, "other");
+    if (path.startsWith("/statistics")) {
+      return broken ? problem(500, "other") : Response.json([day]);
+    }
     return path === "/overview" ? Response.json(EMPTY_OVERVIEW) : undefined;
   });
   await show(<Overview />);
   const hint = text("stat.success.hint", { good: "3", all: "4" });
   expect(shown()).toContain(hint);
+  broken = true;
   await click(text("chart.days", { count: "7" }));
   expect(shown()).not.toContain(hint);
   expect(document.querySelectorAll(".column").length).toBe(0);

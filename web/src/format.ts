@@ -61,7 +61,7 @@ const short = new Intl.DateTimeFormat(language, {
   timeZone: "UTC",
 });
 
-/** A day counted in milliseconds from 1970, without its year. */
+/** A day counted in milliseconds from 1970 in UTC, without its year. */
 export const shortDay = (ms: number) => short.format(ms);
 
 /** A change as "+12 %" or "−8 %", cut towards zero like `share`. */

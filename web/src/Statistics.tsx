@@ -1,6 +1,7 @@
-import { useCallback, useState, type ReactNode } from "react";
+import { useCallback, type ReactNode } from "react";
 
-import { fetchStatistics, type DayFigures, type Device, type Overview } from "./api";
+import { fetchStatistics, type Answer, type DayFigures, type Device, type Overview } from "./api";
+import { askings, dayMs, localFigures, midnights, serverNow, type Stop } from "./calendar";
 import { BarList, ColumnChart, LineChart, type Trend } from "./Charts";
 import { bytes, change, count, share, shortDay } from "./format";
 import { Icon } from "./Icon";
@@ -12,10 +13,6 @@ export const PERIODS = [7, 30, 90] as const;
 export type Period = (typeof PERIODS)[number];
 
 const REFRESH_MS = 60_000;
-const DAY_MS = 86_400_000;
-
-/** Minutes this clock is ahead of UTC. */
-const offset = () => -new Date().getTimezoneOffset();
 
 interface PeriodSwitchProps {
   days: Period;
@@ -60,20 +57,42 @@ export function Statistics(props: StatisticsProps) {
   );
 }
 
-/** The days of the period and those of the period before it, which the charts compare with. */
+/** The calendar days of the period and those of the period before it, which the charts compare
+ * with; `day` counts from 0 at the first day of the period before. */
 interface Split {
-  today: number;
+  /** The midnights of all those days, and the one after today. */
+  stops: Stop[];
   now: DayFigures[];
   before: DayFigures[];
 }
 
+/** Twice the period up to today: the first half is the period before. */
+async function loadSplit(days: number): Promise<Answer<Split>> {
+  const nowMs = serverNow();
+  const stops = midnights(nowMs, days * 2);
+  const asked = askings(stops, nowMs);
+  const answers = await Promise.all(asked.map(({ days, offset }) => fetchStatistics(days, offset)));
+  const answered = new Map<number, DayFigures[]>();
+  for (const [index, answer] of answers.entries()) {
+    if (!answer.ok) return answer;
+    const offset = asked[index]?.offset;
+    if (offset !== undefined) answered.set(offset, answer.value);
+  }
+  const figures = localFigures(stops, answered);
+  return {
+    ok: true,
+    value: {
+      stops,
+      now: figures.filter(({ day }) => day >= days),
+      before: figures.filter(({ day }) => day < days),
+    },
+  };
+}
+
 function PeriodFigures({ days, devices, overview }: StatisticsProps) {
-  // Twice as long: the second half is the period before.
-  const load = useCallback(() => fetchStatistics(days * 2, offset()), [days]);
-  const { value, error } = useLoaded(load, REFRESH_MS);
-  // Read once: a chart that stays open over midnight gets the new day with the next visit.
-  const [nowMs] = useState(() => Date.now());
-  const split = value && splitPeriod(value, days, nowMs);
+  // Each time anew from the server's clock: a page open over midnight moves on to the new day.
+  const load = useCallback(() => loadSplit(days), [days]);
+  const { value: split, error } = useLoaded(load, REFRESH_MS);
   return (
     <>
       {error && <Waiting error={error} />}
@@ -81,19 +100,6 @@ function PeriodFigures({ days, devices, overview }: StatisticsProps) {
       {split && <Charts split={split} days={days} devices={devices} />}
     </>
   );
-}
-
-function splitPeriod(figures: DayFigures[], days: number, nowMs: number): Split {
-  const today = Math.max(
-    Math.floor((nowMs + offset() * 60_000) / DAY_MS),
-    ...figures.map(({ day }) => day),
-  );
-  const first = today - days + 1;
-  return {
-    today,
-    now: figures.filter(({ day }) => day >= first),
-    before: figures.filter(({ day }) => day < first),
-  };
 }
 
 const sum = (figures: DayFigures[], of: (figure: DayFigures) => number) =>
@@ -181,14 +187,14 @@ interface ChartsProps {
 }
 
 function Charts({ split, days, devices }: ChartsProps) {
-  const { today, now, before } = split;
+  const { stops, now, before } = split;
   if (now.length === 0) return <p className="card empty">{text("chart.empty")}</p>;
   const perDay = Array.from({ length: days }, (_, index) => {
-    const day = today - days + 1 + index;
+    const day = days + index;
     return {
-      label: shortDay(day * DAY_MS),
+      label: shortDay(dayMs(stops[day]?.ms ?? 0)),
       own: now.filter((figure) => figure.day === day),
-      earlier: before.filter((figure) => figure.day === day - days),
+      earlier: before.filter((figure) => figure.day === index),
     };
   });
   const [newNow, newBefore] = [sum(now, uploaded), sum(before, uploaded)];

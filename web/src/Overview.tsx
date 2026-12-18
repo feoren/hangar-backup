@@ -11,6 +11,7 @@ import {
   type Overview as OverviewData,
 } from "./api";
 import { AddDevice } from "./AddDevice";
+import { serverNow } from "./calendar";
 import { ago } from "./format";
 import { Health } from "./Health";
 import { Icon } from "./Icon";
@@ -25,6 +26,7 @@ export interface Everything {
   devices: Device[];
   jobs: Job[];
   overview: OverviewData;
+  /** By the server's clock: a browser whose clock is wrong sees the same as any other. */
   nowMs: number;
 }
 
@@ -44,7 +46,7 @@ export async function fetchEverything(): Promise<Answer<Everything>> {
       devices: devices.value,
       jobs: jobs.value,
       overview: overview.value,
-      nowMs: Date.now(),
+      nowMs: serverNow(),
     },
   };
 }

@@ -4,6 +4,8 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { vi } from "vitest";
 
+import { forgetServerClock } from "./calendar";
+
 export interface Request {
   path: string;
   header: string | null;
@@ -52,6 +54,7 @@ export async function show(page: ReactNode) {
 }
 
 export function clear() {
+  forgetServerClock();
   act(() => {
     root?.unmount();
   });
