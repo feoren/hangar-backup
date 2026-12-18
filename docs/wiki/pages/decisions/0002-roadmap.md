@@ -70,8 +70,8 @@ Thin slices, in this order:
    from the walk's own checks, the copy is opened name by name without links and compared with the
    live file by its number and its count of names. Without administrator or system rights the file
    is skipped with a warning that gives the reason; the memory files of Windows are passed over. The
-   real shadow copy is tested on the Windows CI runner only (`HANGAR_REQUIRE_VSS=1`); **done** once
-   that run is green. Still open: application consistent copies with writers, and volumes mounted
+   real shadow copy is tested on the Windows CI runner only (`HANGAR_REQUIRE_VSS=1`). **Done 2026-12-18**: the first
+   such run on `windows-latest` made, read and released a real shadow copy. Still open: application consistent copies with writers, and volumes mounted
    below a folder of a job (their locked files are skipped with a warning).
 10. **Release:** tests for a full disk and for a download damaged in the middle; one slow client must
     not hold the only place for large pages, nor a few the places for answers; an attempt limit

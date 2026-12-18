@@ -97,3 +97,8 @@ runners until the first tag.
 (`agent/src/shadow/`, context `FILE_SHARE_BACKUP`), made once per run at the first locked file; the
 memory files of Windows are passed over. The real shadow copy is untested until the Windows CI run
 with `HANGAR_REQUIRE_VSS=1`.
+
+## [2026-12-18] update | Shadow copies verified on the CI runner
+[[0002-roadmap]] step 9 is done: on `windows-latest` (administrator) every test with a real shadow
+copy passed, including backup and restore of a locked file. A test that expected a locked file to
+stay unreadable now accepts it from a shadow copy where one can be made.
