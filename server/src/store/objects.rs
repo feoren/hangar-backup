@@ -12,6 +12,7 @@ use std::fs;
 use std::io::{self, Read as _};
 use std::ops::ControlFlow;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use hangar_backup_protocol::ChunkId;
 use hmac::{Hmac, KeyInit as _, Mac as _};
@@ -117,11 +118,23 @@ pub struct Removed {
     pub bytes: u64,
 }
 
+/// A change in whether objects sealed in an older way can be sealed anew. Only changes are logged:
+/// a disk that refuses every write must not flood the log with one line per chunk.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ResealChange {
+    Failing,
+    Recovered,
+}
+
 pub struct Objects {
     root: PathBuf,
     seal: Seal,
     name_key: Zeroizing<[u8; 32]>,
     max_bytes: usize,
+    /// What the objects are, for the log.
+    purpose: String,
+    /// Whether the last attempt to seal an object anew failed.
+    reseal_failing: AtomicBool,
 }
 
 impl Objects {
@@ -146,6 +159,8 @@ impl Objects {
             seal: Seal::new(key, purpose),
             name_key: key.derive(&format!("{purpose}-name")),
             max_bytes,
+            purpose: purpose.to_owned(),
+            reseal_failing: AtomicBool::new(false),
         })
     }
 
@@ -233,9 +248,32 @@ impl Objects {
         if !is_current(&sealed) {
             // Whatever keeps it from being written: it stays readable as it is, and the next full
             // backup tries again. An error here would ask the agent for a chunk that is there.
-            let _ = self.write(name, &plain, reserve);
+            let written = self.write(name, &plain, reserve);
+            match (self.note_reseal(written.is_ok()), written) {
+                (Some(ResealChange::Failing), Err(error)) => eprintln!(
+                    "warning: {} objects sealed in an older way cannot be sealed anew: {}; \
+                     they stay readable, and later backups try again",
+                    self.purpose,
+                    cause(&error)
+                ),
+                (Some(ResealChange::Recovered), _) => eprintln!(
+                    "{} objects sealed in an older way are sealed anew again",
+                    self.purpose
+                ),
+                _ => {}
+            }
         }
         Ok(plain.len())
+    }
+
+    /// Remembers how an attempt to seal an object anew ended; says so when that changes.
+    fn note_reseal(&self, written: bool) -> Option<ResealChange> {
+        let was_failing = self.reseal_failing.swap(!written, Ordering::Relaxed);
+        match (was_failing, written) {
+            (false, false) => Some(ResealChange::Failing),
+            (true, true) => Some(ResealChange::Recovered),
+            _ => None,
+        }
     }
 
     fn write(&self, name: &ObjectName, plain: &[u8], reserve: u64) -> Result<(), ObjectError> {
@@ -334,6 +372,18 @@ impl Objects {
             Some(error) => Err(ObjectError::Io(error)),
             None => Ok((removed, flow.is_continue())),
         }
+    }
+}
+
+/// Why writing failed, without the name of the object or a path.
+fn cause(error: &ObjectError) -> String {
+    match error {
+        ObjectError::Full(_) => "the disk is full".to_owned(),
+        ObjectError::Random => "the system has no random numbers".to_owned(),
+        ObjectError::Io(error) => format!("the disk: {}", error.kind()),
+        ObjectError::Missing(_) => "it is missing".to_owned(),
+        ObjectError::Damaged(_) => "it is damaged".to_owned(),
+        ObjectError::Mismatch | ObjectError::TooLarge { .. } => "it does not fit".to_owned(),
     }
 }
 
@@ -506,9 +556,12 @@ mod tests {
             .collect();
         fs::write(objects.path(&name), &sealed).unwrap();
         assert_eq!(objects.get(&name).unwrap(), plain);
+        let failing = || objects.reseal_failing.load(Ordering::Relaxed);
+        assert!(!failing());
         // A full backup seals it anew, but not on a full disk.
         assert_eq!(objects.check(&name, u64::MAX).unwrap(), plain.len());
         assert_eq!(fs::read(objects.path(&name)).unwrap(), sealed);
+        assert!(failing(), "the failure is noted");
         // Nor where nothing can be written.
         let temporary = objects.root.join(TEMPORARY);
         fs::remove_dir_all(&temporary).unwrap();
@@ -524,12 +577,54 @@ mod tests {
         assert!(objects.check(&name, 0).is_err());
         assert_eq!(fs::read(objects.path(&name)).unwrap(), damaged);
         fs::write(objects.path(&name), &sealed).unwrap();
+        assert!(failing(), "damage says nothing about sealing anew");
         assert_eq!(objects.check(&name, 0).unwrap(), plain.len());
         let renewed = fs::read(objects.path(&name)).unwrap();
         assert!(is_current(&renewed));
+        assert!(!failing(), "the recovery is noted");
         assert_eq!(objects.get(&name).unwrap(), plain);
         objects.check(&name, 0).unwrap();
         assert_eq!(fs::read(objects.path(&name)).unwrap(), renewed, "only once");
+    }
+
+    /// One line when sealing anew starts to fail and one when it works again, not one per object.
+    #[test]
+    fn only_changes_in_sealing_anew_are_logged() {
+        let objects = open("reseal");
+        let outcomes = [true, false, false, false, true, true, false, true];
+        let changes: Vec<_> = outcomes
+            .iter()
+            .map(|&written| objects.note_reseal(written))
+            .collect();
+        use ResealChange::{Failing, Recovered};
+        assert_eq!(
+            changes,
+            [
+                None,
+                Some(Failing),
+                None,
+                None,
+                Some(Recovered),
+                None,
+                Some(Failing),
+                Some(Recovered)
+            ]
+        );
+    }
+
+    #[test]
+    fn the_cause_names_neither_object_nor_path() {
+        let name = ObjectName::from_bytes([0xab; 32]);
+        let io = io::Error::new(io::ErrorKind::PermissionDenied, "C:\\secret\\path");
+        for error in [
+            ObjectError::Missing(name),
+            ObjectError::Damaged(name),
+            ObjectError::Io(io),
+            ObjectError::Full(7),
+        ] {
+            let text = cause(&error);
+            assert!(!text.contains("abab") && !text.contains("secret"), "{text}");
+        }
     }
 
     #[test]
