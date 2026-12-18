@@ -176,15 +176,17 @@ function Folder({ snapshot, path, source, chosen, toggle }: FolderProps) {
               return (
                 <tr key={entry.path}>
                   <td>
-                    <input
-                      type="checkbox"
-                      aria-label={text("choose", { name })}
-                      checked={covered || chosen.includes(entry.path)}
-                      disabled={covered}
-                      onChange={() => {
-                        toggle(entry.path);
-                      }}
-                    />
+                    <label className="pick">
+                      <input
+                        type="checkbox"
+                        aria-label={text("choose", { name })}
+                        checked={covered || chosen.includes(entry.path)}
+                        disabled={covered}
+                        onChange={() => {
+                          toggle(entry.path);
+                        }}
+                      />
+                    </label>
                   </td>
                   <td className="path">
                     {entry.type === "directory" ? (

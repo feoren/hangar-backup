@@ -176,15 +176,17 @@ function Listing({ device, at, open, picked, take, drop }: ListingProps) {
           return (
             <li key={entry.path}>
               {picked && (
-                <input
-                  type="checkbox"
-                  aria-label={text("choose", { name })}
-                  checked={covered || picked.includes(entry.path)}
-                  disabled={covered}
-                  onChange={(event) => {
-                    (event.target.checked ? take : drop)(entry.path);
-                  }}
-                />
+                <label className="pick">
+                  <input
+                    type="checkbox"
+                    aria-label={text("choose", { name })}
+                    checked={covered || picked.includes(entry.path)}
+                    disabled={covered}
+                    onChange={(event) => {
+                      (event.target.checked ? take : drop)(entry.path);
+                    }}
+                  />
+                </label>
               )}
               {entry.isFolder ? (
                 <button

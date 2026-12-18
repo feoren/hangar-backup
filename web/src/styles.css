@@ -315,6 +315,12 @@ legend {
   margin-top: 3px;
 }
 
+/* A box without words beside it, named by its own label. */
+.pick {
+  display: inline-flex;
+  cursor: pointer;
+}
+
 .choice small {
   display: block;
   overflow-wrap: anywhere;
@@ -1899,5 +1905,69 @@ dialog[open] {
 
   .tiles {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* A finger instead of a mouse: every target at least 44 by 44 px (WCAG 2.5.5). A mouse keeps the
+   compact sizes above. */
+@media (pointer: coarse) {
+  button,
+  .button,
+  input,
+  select,
+  .brand,
+  .page-title .segments button,
+  aside .plain {
+    min-height: 44px;
+  }
+
+  button,
+  .button {
+    min-width: 44px;
+  }
+
+  /* Text links and link buttons keep their line: the padding widens only what a finger hits. */
+  a:not(.button, .brand, aside nav a),
+  .link {
+    padding-block: 13px;
+    margin-block: -13px;
+  }
+
+  /* A short link keeps its own width: 44px would push the crumbs of a path apart. */
+  .link {
+    min-width: 0;
+    min-height: 0;
+  }
+
+  .choice {
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .choice input {
+    margin-top: 0;
+  }
+
+  /* A lone box: the label around it is the target, the box stays its size. */
+  .pick {
+    display: inline-grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin: -13px;
+  }
+
+  .news summary,
+  .data summary {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+  }
+}
+
+/* The menu beside the page; on a phone it floats with taller entries already. */
+@media (pointer: coarse) and (min-width: 761px) {
+  aside nav a {
+    min-height: 44px;
   }
 }
