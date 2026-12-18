@@ -86,3 +86,8 @@ the clock: the journal beside the status, what it holds, and the web view and it
 The owner wants a download per system. New [[0004-setup-download]]: the server hands out the agents,
 the Windows installer carries the invite as a tag, Linux and macOS get one line with `curl`. Source
 `raw/2026-12-17-curl-pinnedpubkey.md`; [[0002-roadmap]], step 8.
+
+## [2026-12-18] update | Release with every agent
+[[0004-setup-download]]: a tag builds the agents for Windows and macOS and puts them into the server
+image through the build context `release-agents`; an own build offers Linux only. Untested on the
+runners until the first tag.

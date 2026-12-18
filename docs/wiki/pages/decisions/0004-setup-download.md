@@ -6,7 +6,7 @@ superseded_by:
 tags: [agent, server, web, invite, install]
 sources: ["raw/2026-12-17-curl-pinnedpubkey.md"]
 created: 2026-12-17
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 # ADR 0004: Adding a computer in one step
@@ -34,6 +34,11 @@ Option 3 for Windows, one line for Linux and macOS.
   `hangar-backup-tray-<os>-<arch>`, `.exe` on Windows; `<os>` is `windows`, `linux` or `macos`,
   `<arch>` `x86_64` or `aarch64`. The image builds the Linux agent of its own architecture; the release
   adds the others. Only a platform whose agent is there is offered (rule 6 of `CLAUDE.md`).
+- **The release** (`.github/workflows/release.yml`, tag `vX.Y.Z`) builds agent and icon for Windows on
+  x86_64 and aarch64 runners and for macOS on one arm64 Mac for both architectures, and passes them
+  to `server/Dockerfile` as the build context `release-agents`, which is an empty stage otherwise. So
+  an image of one's own build offers only Linux, a published image every system. The release
+  attaches the programs with `SHA256SUMS` and signed provenance.
 - **Public:** `GET /downloads/{file}` gives a program. Programs hold no secret, like the source; the
   line for Linux needs them without a session. Only names of the list above are served, never a
   path. With a session, `GET /api/v1/downloads` lists the systems and the pin for `curl`.
@@ -72,6 +77,11 @@ Option 3 for Windows, one line for Linux and macOS.
 - `curl --insecure --pinnedpubkey sha256//...` refuses a server whose public key differs (error 90);
   `--insecure` skips only the check against the CAs. Measured with curl 8.18.0 and OpenSSL 3.5.5
   (`raw/2026-12-17-curl-pinnedpubkey.md`). The curl of macOS is untested.
+
+- An image built with `--build-context release-agents=<folder>` serves the Windows agent and icon of
+  that folder and its own Linux agent; without the context it builds as before (measured 2026-12-18
+  with Docker Desktop and debug builds). The release runners themselves are untested until the
+  first tag.
 
 - Windows 11 (build 26300) starts an unsigned agent with a tag behind its end: `--version` answered
   as without it (measured 2026-12-17 with a debug build).
