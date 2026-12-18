@@ -6,7 +6,7 @@ superseded_by:
 tags: [roadmap, release]
 sources: []
 created: 2026-12-13
-updated: 2026-12-15
+updated: 2026-12-18
 ---
 
 # ADR 0002: Order of work up to 0.1.0
@@ -62,7 +62,17 @@ Thin slices, in this order:
    are in [[0001-foundation]]. Still open: the warning about a target folder others may change, a check
    of who owns the access file, files that a user's program holds back with an oplock and that slow a
    run on Windows (shadow copies of step 9 help), and hard links to files of others.
-9. **Windows shadow copies.**
+9. **Windows shadow copies.** Built 2026-12-18 (`agent/src/shadow/`): a file that another program
+   holds open without sharing, or with a locked range, is read from a shadow copy of the Volume
+   Shadow Copy Service, bound by hand, context `FILE_SHARE_BACKUP`. It is made at the first locked
+   file, once per run, for the volumes of the job's paths, tried again while another program makes
+   a set, and released when the run ends. Only locked files are read from it: the real path comes
+   from the walk's own checks, the copy is opened name by name without links and compared with the
+   live file by its number and its count of names. Without administrator or system rights the file
+   is skipped with a warning that gives the reason; the memory files of Windows are passed over. The
+   real shadow copy is tested on the Windows CI runner only (`HANGAR_REQUIRE_VSS=1`); **done** once
+   that run is green. Still open: application consistent copies with writers, and volumes mounted
+   below a folder of a job (their locked files are skipped with a warning).
 10. **Release:** tests for a full disk and for a download damaged in the middle; one slow client must
     not hold the only place for large pages, nor a few the places for answers; an attempt limit
     that cannot keep the admin out (behind Docker Desktop all clients share one address; a cookie

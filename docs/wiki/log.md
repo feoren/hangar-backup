@@ -91,3 +91,9 @@ the Windows installer carries the invite as a tag, Linux and macOS get one line 
 [[0004-setup-download]]: a tag builds the agents for Windows and macOS and puts them into the server
 image through the build context `release-agents`; an own build offers Linux only. Untested on the
 runners until the first tag.
+
+## [2026-12-18] update | Windows shadow copies
+[[0001-foundation]] and [[0002-roadmap]] step 9: a locked file is read from a shadow copy
+(`agent/src/shadow/`, context `FILE_SHARE_BACKUP`), made once per run at the first locked file; the
+memory files of Windows are passed over. The real shadow copy is untested until the Windows CI run
+with `HANGAR_REQUIRE_VSS=1`.

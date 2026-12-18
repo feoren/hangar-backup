@@ -6,7 +6,7 @@ superseded_by:
 tags: [scope, architecture, storage, encryption, agent, web]
 sources: ["[[source-mapped-file-times]]"]
 created: 2026-12-13
-updated: 2026-12-17
+updated: 2026-12-18
 ---
 
 # ADR 0001: Foundation of Hangar Backup
@@ -305,7 +305,15 @@ Images of whole disks were one of them until the owner asked for them **(owner, 
 of [[0002-roadmap]].
 
 ## Consequences
-- Open files on Windows need Volume Shadow Copy; until that is built they are reported as skipped.
+- Files on Windows that another program holds open without sharing, or with a locked range, are
+  read from a shadow copy (Volume Shadow Copy Service, context `FILE_SHARE_BACKUP`, no writers):
+  made at the first such file, once per run for the volumes of the job, and released when the run
+  ends. Only locked files are read from it. It is crash consistent, not application consistent: a
+  database is read as after a power failure. Without administrator or system rights, or on a volume
+  that cannot have one, the file is skipped with a warning that gives its path and the reason. The
+  files `pagefile.sys`, `swapfile.sys` and `hiberfil.sys` in the root of a drive are passed over like
+  excluded paths, since they can never be read and are no loss; a folder of such a name is backed up
+  as usual.
 - An entry keeps path, kind, modification time, on Unix mode, owner and group as numbers, on Windows
   read-only, hidden and system. Creation times and hard links (as links) are not kept.
 - A path of the job that is itself a link, empty, excluded or gone gives a warning, and a drive that

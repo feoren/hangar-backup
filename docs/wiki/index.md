@@ -6,8 +6,8 @@ Catalog of all wiki pages. Updated on every ingest.
 - [[overview]]: state of knowledge, open risks (sources: 2, updated: 2026-12-15)
 
 ## Decisions
-- [[0001-foundation]]: scope, who can read the backups, chunk store, file lists and manifests, the three kinds, schedule, retention, agent, TLS, admin, formats, non-goals (sources: 1, updated: 2026-12-17)
-- [[0002-roadmap]]: order of work up to 0.1.0 in ten slices (sources: 0, updated: 2026-12-15)
+- [[0001-foundation]]: scope, who can read the backups, chunk store, file lists and manifests, the three kinds, schedule, retention, agent, TLS, admin, formats, non-goals (sources: 1, updated: 2026-12-18)
+- [[0002-roadmap]]: order of work up to 0.1.0 in ten slices (sources: 0, updated: 2026-12-18)
 - [[0003-version-scheme]]: X.Y.Z-Build, changelog as source of "What's new" (sources: 0, updated: 2026-12-17)
 - [[0004-setup-download]]: a download per system, the invite inside the Windows program, one line for Linux, the release puts every agent into the image (sources: 1, updated: 2026-12-18)
 
