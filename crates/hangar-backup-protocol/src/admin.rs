@@ -258,9 +258,8 @@ pub struct DayFigures {
     pub succeeded: u64,
     pub warnings: u64,
     pub failed: u64,
-    /// What the server did not have yet, and what was read to find that out.
+    /// What the server did not have yet.
     pub bytes_uploaded: u64,
-    pub bytes_read: u64,
 }
 
 pub const MAX_STATISTICS_DAYS: u32 = 366;

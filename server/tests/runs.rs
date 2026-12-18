@@ -774,6 +774,8 @@ async fn the_overview_tells_how_every_job_stands() {
         (&json!(0), &json!(1), &json!(1))
     );
     assert_eq!(figures["bytes_uploaded"], 10);
+    // Nobody reads what was read to find that out, so it is not sent.
+    assert!(figures.get("bytes_read").is_none());
     // A clock 14 hours ahead is in the next day after 10 o'clock, and never in an earlier one.
     let ahead = statistics("days=366&offset_minutes=99999").await.body;
     assert!(ahead[0]["day"].as_i64() >= figures["day"].as_i64());

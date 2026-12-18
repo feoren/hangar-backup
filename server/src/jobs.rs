@@ -304,13 +304,12 @@ impl Jobs {
         let today = (now_ms + offset_ms).div_euclid(DAY_MS);
         let first = today + 1 - i64::from(days.clamp(1, MAX_STATISTICS_DAYS));
         // TOTAL as in the overview.
-        let rows: Vec<(i64, i64, i64, i64, i64, f64, f64)> = sqlx::query_as(
+        let rows: Vec<(i64, i64, i64, i64, i64, f64)> = sqlx::query_as(
             "SELECT (started_ms + ?1) / 86400000 AS day, device_id,
                     COUNT(*) FILTER (WHERE state = 'succeeded'),
                     COUNT(*) FILTER (WHERE state = 'warnings'),
                     COUNT(*) FILTER (WHERE state = 'failed'),
-                    TOTAL(json_extract(stats, '$.bytes_uploaded')),
-                    TOTAL(json_extract(stats, '$.bytes_read'))
+                    TOTAL(json_extract(stats, '$.bytes_uploaded'))
              FROM runs
              WHERE started_ms >= ?2 AND state IN ('succeeded', 'warnings', 'failed')
              GROUP BY day, device_id ORDER BY day, device_id",
@@ -319,14 +318,13 @@ impl Jobs {
         .bind(first * DAY_MS - offset_ms)
         .fetch_all(&self.pool)
         .await?;
-        let figures = |(day, device_id, succeeded, warnings, failed, uploaded, read)| DayFigures {
+        let figures = |(day, device_id, succeeded, warnings, failed, uploaded)| DayFigures {
             day,
             device_id,
             succeeded: i64::unsigned_abs(succeeded),
             warnings: i64::unsigned_abs(warnings),
             failed: i64::unsigned_abs(failed),
             bytes_uploaded: f64::floor(uploaded) as u64,
-            bytes_read: f64::floor(read) as u64,
         };
         Ok(rows.into_iter().map(figures).collect())
     }
