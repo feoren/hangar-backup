@@ -649,7 +649,8 @@ it("keeps both only where the computer can", async () => {
   expect(sent[0]?.body).toMatchObject({
     existing: "keep_both",
     copy_label: text("restore.copy_label"),
-    offset_minutes: -new Date().getTimezoneOffset(),
+    // Taken from 0: in UTC a bare minus gives -0, which is not the 0 that is sent.
+    offset_minutes: 0 - new Date().getTimezoneOffset(),
   });
 });
 
