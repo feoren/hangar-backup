@@ -353,6 +353,8 @@ export const fr: Messages = {
     "Type de sauvegardes, durée de conservation et exclusions. Les réglages par défaut conviennent en général.",
   "job.create": "Créer la tâche",
   "job.missing.paths": "Choisis d'abord ce qu'il faut sauvegarder.",
+  "job.draft.restored": "Tes saisies non enregistrées sont de retour.",
+  "job.draft.discard": "Abandonner les saisies",
   "job.missing.name": "Donne un nom à la tâche.",
   "plan.daily": "Chaque jour",
   "plan.daily.hint": "Du lundi au samedi ce qui a changé, le dimanche tout.",

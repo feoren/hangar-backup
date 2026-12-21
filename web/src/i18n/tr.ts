@@ -340,6 +340,8 @@ export const tr: Messages = {
     "Yedekleme türü, ne kadar saklanacağı ve nelerin hariç tutulacağı. Varsayılanlar genellikle uygundur.",
   "job.create": "Yedekleme görevi oluştur",
   "job.missing.paths": "Önce neyin yedekleneceğini seç.",
+  "job.draft.restored": "Kaydedilmemiş girdilerin geri geldi.",
+  "job.draft.discard": "Girdileri sil",
   "job.missing.name": "Göreve bir ad ver.",
   "plan.daily": "Her gün",
   "plan.daily.hint": "Pazartesiden cumartesiye değişenler, pazar günü her şey.",

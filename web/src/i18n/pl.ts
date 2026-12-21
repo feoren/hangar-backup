@@ -342,6 +342,8 @@ export const pl: Messages = {
     "Rodzaj kopii, jak długo zostają i co jest pomijane. Ustawienia domyślne zwykle pasują.",
   "job.create": "Utwórz zadanie",
   "job.missing.paths": "Najpierw wybierz, co ma być kopiowane.",
+  "job.draft.restored": "Twoje niezapisane dane zostały przywrócone.",
+  "job.draft.discard": "Odrzuć dane",
   "job.missing.name": "Nadaj zadaniu nazwę.",
   "plan.daily": "Codziennie",
   "plan.daily.hint": "Od poniedziałku do soboty zmiany, w niedzielę wszystko.",

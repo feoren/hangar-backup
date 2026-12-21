@@ -1,4 +1,4 @@
-import { useCallback, useState, type SubmitEvent } from "react";
+import { useCallback, useEffect, useState, type SubmitEvent } from "react";
 
 import {
   changeJob,
@@ -10,6 +10,16 @@ import {
   type Device,
   type JobSettings,
 } from "./api";
+import {
+  draftOf,
+  draftOfJob,
+  draftOfNew,
+  draftsKept,
+  forgetDraft,
+  readDraft,
+  writeDraft,
+  type JobDraft,
+} from "./draft";
 import { FolderPicker } from "./FolderPicker";
 import { Icon } from "./Icon";
 import { lastName, shownPath } from "./paths";
@@ -29,6 +39,7 @@ export function NewJob({ deviceId }: { deviceId: number }) {
       title={text("job.new")}
       device={device}
       settings={NEW_JOB}
+      place={draftOfNew(deviceId)}
       isNew
       back={`/devices/${String(deviceId)}`}
       save={async (settings) => {
@@ -64,6 +75,7 @@ export function EditJob({ id }: { id: number }) {
       title={text("job.edit")}
       device={value.device}
       settings={value.settings}
+      place={draftOfJob(id)}
       back={page}
       save={async (settings) => {
         const answer = await changeJob(id, settings);
@@ -78,25 +90,75 @@ interface JobFormProps {
   title: string;
   device: Device;
   settings: JobSettings;
+  /** Where what was typed is kept until it is saved or thrown away. */
+  place: string;
   /** Only then can the method be chosen. */
   isNew?: boolean;
   back: string;
   save: (settings: JobSettings) => Promise<Answer<unknown>>;
 }
 
-function JobForm({ title, device, settings, isNew, back, save }: JobFormProps) {
-  const [name, setName] = useState(settings.name);
+/** Starts with what was typed before the session ended, if anything, and can throw that away. */
+function JobForm(props: JobFormProps) {
+  const { place } = props;
+  const [restored, setRestored] = useState(() => readDraft(place));
+  // A new round starts the fields again from the job as it is.
+  const [round, setRound] = useState(0);
+  return (
+    <JobFields
+      key={round}
+      {...props}
+      restored={restored}
+      discard={() => {
+        forgetDraft(place);
+        setRestored(null);
+        setRound(round + 1);
+      }}
+    />
+  );
+}
+
+interface JobFieldsProps extends JobFormProps {
+  restored: JobDraft | null;
+  discard: () => void;
+}
+
+function JobFields(props: JobFieldsProps) {
+  const { title, device, settings, place, isNew, back, save, restored, discard } = props;
   // The name follows the first folder until somebody types one of their own.
-  const [suggested, setSuggested] = useState<string | null>(isNew ? "" : null);
-  const [paths, setPaths] = useState(settings.paths);
-  const [excludes, setExcludes] = useState(settings.excludes.join("\n"));
-  const [enabled, setEnabled] = useState(settings.enabled);
-  const [method, setMethod] = useState(settings.method);
-  const [schedules, setSchedules] = useState(settings.schedules);
-  const [retention, setRetention] = useState(settings.retention);
+  const [start] = useState(() => draftOf(settings, isNew ? "" : null));
+  const first = restored ?? start;
+  const [name, setName] = useState(first.name);
+  const [suggested, setSuggested] = useState(first.suggested);
+  const [paths, setPaths] = useState(first.paths);
+  const [excludes, setExcludes] = useState(first.excludes);
+  const [enabled, setEnabled] = useState(first.enabled);
+  const [method, setMethod] = useState(first.method);
+  const [schedules, setSchedules] = useState(first.schedules);
+  const [retention, setRetention] = useState(first.retention);
   const [picking, setPicking] = useState(false);
   const { sending, error, send } = useSending();
   const { platform } = device;
+
+  useEffect(() => {
+    const typed = {
+      name,
+      enabled,
+      method,
+      paths,
+      excludes: excludes.split("\n"),
+      schedules,
+      retention,
+    };
+    writeDraft(place, draftOf(typed, suggested), start);
+  }, [place, start, name, suggested, enabled, method, paths, excludes, schedules, retention]);
+  // Leaving the form throws the draft away, unless the session ended under it.
+  useEffect(
+    () => () => {
+      if (!draftsKept()) forgetDraft(place);
+    },
+    [place],
+  );
 
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
@@ -104,7 +166,7 @@ function JobForm({ title, device, settings, isNew, back, save }: JobFormProps) {
       .split("\n")
       .map((line) => line.trim())
       .filter(Boolean);
-    await send(() =>
+    const answer = await send(() =>
       save({
         name: name.trim(),
         enabled,
@@ -115,6 +177,7 @@ function JobForm({ title, device, settings, isNew, back, save }: JobFormProps) {
         retention,
       }),
     );
+    if (answer?.ok) forgetDraft(place);
   };
   const choose = (picked: string[]) => {
     setPaths(picked);
@@ -138,6 +201,14 @@ function JobForm({ title, device, settings, isNew, back, save }: JobFormProps) {
         <Icon name="computer" />
         {device.name}
       </p>
+      {restored && (
+        <div className="notice banner draft" role="status">
+          <p>{text("job.draft.restored")}</p>
+          <button type="button" className="quiet" onClick={discard}>
+            {text("job.draft.discard")}
+          </button>
+        </div>
+      )}
       <form className="job-form" onSubmit={(event) => void submit(event)}>
         <section className="card step" aria-labelledby="step-what">
           <h2 id="step-what">
@@ -263,6 +334,7 @@ function JobForm({ title, device, settings, isNew, back, save }: JobFormProps) {
             type="button"
             className="quiet"
             onClick={() => {
+              forgetDraft(place);
               navigate(back, "replace");
             }}
           >

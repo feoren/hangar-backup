@@ -325,6 +325,8 @@ export const zh: Messages = {
   "job.more.hint": "备份类型、保留时长和排除内容。默认设置通常就合适。",
   "job.create": "创建备份任务",
   "job.missing.paths": "请先选择要备份的内容。",
+  "job.draft.restored": "未保存的输入已恢复。",
+  "job.draft.discard": "放弃这些输入",
   "job.missing.name": "请为任务命名。",
   "plan.daily": "每天",
   "plan.daily.hint": "周一至周六备份更改，周日备份全部。",

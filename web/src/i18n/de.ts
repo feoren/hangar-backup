@@ -348,6 +348,8 @@ export const de: Messages = {
     "Art der Backups, wie lange sie bleiben und was ausgelassen wird. Die Vorgaben passen meistens.",
   "job.create": "Backup-Auftrag anlegen",
   "job.missing.paths": "Wähle zuerst, was gesichert werden soll.",
+  "job.draft.restored": "Deine nicht gespeicherten Eingaben sind wieder da.",
+  "job.draft.discard": "Eingaben verwerfen",
   "job.missing.name": "Gib dem Auftrag einen Namen.",
   "plan.daily": "Jeden Tag",
   "plan.daily.hint": "Montag bis Samstag das Geänderte, sonntags alles.",

@@ -345,6 +345,8 @@ export const it: Messages = {
     "Tipo di backup, per quanto restano e cosa viene escluso. Le impostazioni predefinite di solito vanno bene.",
   "job.create": "Crea attività di backup",
   "job.missing.paths": "Scegli prima di cosa fare il backup.",
+  "job.draft.restored": "I tuoi dati non salvati sono stati ripristinati.",
+  "job.draft.discard": "Scarta i dati",
   "job.missing.name": "Dai un nome all'attività.",
   "plan.daily": "Ogni giorno",
   "plan.daily.hint": "Da lunedì a sabato ciò che è cambiato, la domenica tutto.",

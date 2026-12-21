@@ -349,6 +349,8 @@ export const ja: Messages = {
     "バックアップの種類、保存期間、除外するもの。通常は既定値のままで問題ありません。",
   "job.create": "バックアップジョブを作成",
   "job.missing.paths": "まずバックアップするものを選んでください。",
+  "job.draft.restored": "保存されていない入力内容を復元しました。",
+  "job.draft.discard": "入力内容を破棄",
   "job.missing.name": "ジョブに名前を付けてください。",
   "plan.daily": "毎日",
   "plan.daily.hint": "月曜から土曜は変更分、日曜はすべて。",

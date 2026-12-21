@@ -2229,6 +2229,15 @@ dialog[open] {
   gap: 14px;
 }
 
+/* What was typed before the session ended, back again, with the way to throw it away. */
+.notice.draft {
+  max-width: 760px;
+}
+
+.notice.draft button {
+  margin: 0;
+}
+
 .step {
   display: grid;
   justify-items: start;

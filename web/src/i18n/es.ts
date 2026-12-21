@@ -348,6 +348,8 @@ export const es: Messages = {
     "Tipo de copias, cuánto tiempo se guardan y qué se excluye. Los valores predeterminados suelen servir.",
   "job.create": "Crear tarea de copia",
   "job.missing.paths": "Elige primero de qué se hace la copia.",
+  "job.draft.restored": "Tus datos sin guardar se han recuperado.",
+  "job.draft.discard": "Descartar datos",
   "job.missing.name": "Ponle un nombre a la tarea.",
   "plan.daily": "Cada día",
   "plan.daily.hint": "De lunes a sábado lo que cambió, el domingo todo.",

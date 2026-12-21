@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 
 import { fetchSession, logOut, onSignedOut, type SessionInfo } from "./api";
 import { DevicePage } from "./DevicePage";
+import { forgetDrafts, keepDrafts, releaseDrafts } from "./draft";
 import { EditJob, NewJob } from "./JobForm";
 import { Icon } from "./Icon";
 import { Overview } from "./Overview";
@@ -22,6 +23,7 @@ export function App() {
   const [session, setSession] = useState<SessionInfo | null>();
   const refresh = useCallback(async () => {
     const answer = await fetchSession();
+    take(answer);
     setSession(answer.ok ? answer.value : null);
   }, []);
 
@@ -29,10 +31,16 @@ export function App() {
     let current = true;
     const look = () => {
       void fetchSession().then((answer) => {
-        if (current) setSession(answer.ok ? answer.value : null);
+        if (!current) return;
+        take(answer);
+        setSession(answer.ok ? answer.value : null);
       });
     };
-    onSignedOut(look);
+    onSignedOut(() => {
+      // A job form that closes now keeps what was typed, for after signing in again.
+      keepDrafts();
+      look();
+    });
     look();
     return () => {
       current = false;
@@ -48,6 +56,11 @@ export function App() {
       <ThemeSwitch />
     </main>
   );
+}
+
+/** Once signed in again, a form that closes takes its draft along as before. */
+function take(answer: Awaited<ReturnType<typeof fetchSession>>) {
+  if (answer.ok && answer.value.state === "signed_in") releaseDrafts();
 }
 
 interface EntranceProps {
@@ -128,7 +141,10 @@ function SignedIn({ session, refresh }: SignedInProps) {
             type="button"
             className="plain"
             title={text("logout")}
-            onClick={() => void logOut().then(refresh)}
+            onClick={() => {
+              forgetDrafts();
+              void logOut().then(refresh);
+            }}
           >
             <Icon name="logout" />
             <span className="label">{text("logout")}</span>

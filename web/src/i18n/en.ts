@@ -344,6 +344,8 @@ export const en = {
     "Kind of backups, how long they stay and what is left out. The defaults usually fit.",
   "job.create": "Create backup job",
   "job.missing.paths": "First choose what to back up.",
+  "job.draft.restored": "Your unsaved entries are back.",
+  "job.draft.discard": "Discard entries",
   "job.missing.name": "Give the job a name.",
   "plan.daily": "Every day",
   "plan.daily.hint": "Monday to Saturday what changed, Sunday everything.",

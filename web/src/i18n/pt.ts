@@ -349,6 +349,8 @@ export const pt: Messages = {
     "Tipo de cópias, quanto tempo ficam e o que fica de fora. As predefinições costumam servir.",
   "job.create": "Criar tarefa de cópia",
   "job.missing.paths": "Escolhe primeiro de que se faz a cópia.",
+  "job.draft.restored": "Os teus dados não guardados foram recuperados.",
+  "job.draft.discard": "Descartar dados",
   "job.missing.name": "Dá um nome à tarefa.",
   "plan.daily": "Todos os dias",
   "plan.daily.hint": "De segunda a sábado o que mudou, ao domingo tudo.",
