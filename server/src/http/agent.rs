@@ -1,8 +1,11 @@
 //! `/agent/v1`: the agents.
 
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
+use std::time::Duration;
 
-use axum::body::Bytes;
+use axum::body::{Body as AnswerBody, Bytes, HttpBody};
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Extension, Path, Query, Request, State};
 use axum::http::{header, StatusCode};
@@ -16,14 +19,18 @@ use hangar_backup_protocol::agent::{
     MAX_PAGE_BYTES,
 };
 use hangar_backup_protocol::{ChunkId, MAX_CHUNK_BYTES, PROTOCOL_HEADER, PROTOCOL_VERSION};
+use hyper::body::{Frame, SizeHint};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
+use tokio::time::Instant;
 
 use super::error::{bad_request, ApiError, ApiResult};
 use super::{Body, Client};
 use crate::app::App;
+use crate::attempts::Guesser;
 use crate::clock::now_ms;
 use crate::devices::DeviceError;
+use crate::limits::{Pace, LARGE_BODY_BYTES};
 use crate::store::{NewRun, RunOf};
 
 /// The device a request comes from. Only [`require_token`] makes one.
@@ -98,13 +105,14 @@ async fn enroll(
     client: Client,
     Body(request): Body<EnrollRequest>,
 ) -> ApiResult<Json<EnrollResponse>> {
+    let guesser = Guesser::Address(client.0);
     app.attempts
-        .begin(client.0, now_ms())
+        .begin(guesser, now_ms())
         .map_err(ApiError::too_many_attempts)?;
     let result = app.devices.enroll(&request, now_ms()).await;
     // Also after success: an invite says nothing about the password, which shares this limit.
     if !matches!(result, Err(DeviceError::Invite)) {
-        app.attempts.undo(client.0);
+        app.attempts.undo(guesser);
     }
     Ok(Json(result?))
 }
@@ -198,7 +206,7 @@ async fn restore_entries(
     let answer = app
         .restores
         .entries(&app.store, &app.commands, device.0, id, page);
-    page_answer(answer.await?, place).await
+    page_answer(&app, answer.await?, place).await
 }
 
 /// The files a run may take over from an earlier one without reading them again.
@@ -220,27 +228,79 @@ async fn earlier_files(
         entries,
         next_page,
     };
-    page_answer(answer, place).await
+    page_answer(&app, answer, place).await
 }
 
-async fn page_answer(answer: EntryPageResponse, place: impl Send + 'static) -> ApiResult<Response> {
+async fn page_answer(
+    app: &App,
+    answer: EntryPageResponse,
+    place: impl Send + 'static,
+) -> ApiResult<Response> {
     // Not on the async threads: a large page takes a while.
     let json = tokio::task::spawn_blocking(move || serde_json::to_vec(&answer).ok());
     let json = json.await.ok().flatten().ok_or_else(stopping)?;
     let kind = [(header::CONTENT_TYPE, "application/json")];
-    Ok((kind, held(json, place)).into_response())
+    Ok((kind, held(app, json, place)).into_response())
 }
 
+/// An answer is sent in pieces of this size, so its time limit is looked at while it goes out.
+const ANSWER_PIECE_BYTES: usize = 64 * 1024;
+
 /// An answer that keeps its place in memory until its last byte is sent, or whoever reads it too
-/// slowly is cut off.
-fn held(bytes: Vec<u8>, place: impl Send + 'static) -> Bytes {
-    struct Held<P>(Vec<u8>, #[allow(dead_code)] P);
-    impl<P> AsRef<[u8]> for Held<P> {
+/// slowly is cut off: below the pace by the connection, otherwise once the time a client at the
+/// pace needs has passed (`Paces::answer_time`).
+fn held(app: &App, bytes: Vec<u8>, place: impl Send + 'static) -> AnswerBody {
+    let time = app.paces.answer_time(bytes.len() as u64);
+    AnswerBody::new(Held {
+        rest: held_bytes(bytes, place),
+        until: Instant::now() + time,
+    })
+}
+
+/// The bytes and the place in one: the place goes once the last piece of them is gone.
+fn held_bytes(bytes: Vec<u8>, place: impl Send + 'static) -> Bytes {
+    struct Owner<P>(Vec<u8>, #[allow(dead_code)] P);
+    impl<P> AsRef<[u8]> for Owner<P> {
         fn as_ref(&self) -> &[u8] {
             &self.0
         }
     }
-    Bytes::from_owner(Held(bytes, place))
+    Bytes::from_owner(Owner(bytes, place))
+}
+
+struct Held {
+    rest: Bytes,
+    until: Instant,
+}
+
+impl HttpBody for Held {
+    type Data = Bytes;
+    type Error = std::io::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, std::io::Error>>> {
+        if self.rest.is_empty() {
+            return Poll::Ready(None);
+        }
+        if Instant::now() >= self.until {
+            // Breaks the connection off: the client must not take what came as the whole answer.
+            self.rest = Bytes::new();
+            return Poll::Ready(Some(Err(std::io::ErrorKind::TimedOut.into())));
+        }
+        let piece = self.rest.len().min(ANSWER_PIECE_BYTES);
+        let piece = self.rest.split_to(piece);
+        Poll::Ready(Some(Ok(Frame::data(piece))))
+    }
+
+    fn is_end_stream(&self) -> bool {
+        self.rest.is_empty()
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        SizeHint::with_exact(self.rest.len() as u64)
+    }
 }
 
 async fn restore_chunk(
@@ -248,13 +308,13 @@ async fn restore_chunk(
     Extension(device): Extension<DeviceId>,
     path: Result<Path<(i64, ChunkId)>, PathRejection>,
     query: Result<Query<PageQuery>, QueryRejection>,
-) -> ApiResult<Bytes> {
+) -> ApiResult<AnswerBody> {
     let ((id, chunk), page) = (path?.0, query?.0.page);
     let place = app.bodies.place(device.0).await.ok_or_else(stopping)?;
     let answer = app
         .restores
         .chunk(&app.store, &app.commands, device.0, id, page, chunk);
-    Ok(held(answer.await?, place))
+    Ok(held(&app, answer.await?, place))
 }
 
 async fn start_run(
@@ -390,11 +450,9 @@ fn stopping() -> ApiError {
     )
 }
 
-/// Bodies above this wait for each other.
-const LARGE_BODY_BYTES: u64 = 8 * 1024 * 1024;
-
 /// Reads a body once there is a place for it in memory. The place is kept until the caller drops
-/// it.
+/// it. A device that sends slower than the pace loses it: large bodies have to come faster, as
+/// there is only one place for them.
 async fn upload(
     app: &App,
     device: DeviceId,
@@ -419,10 +477,58 @@ async fn upload(
         }
         false => None,
     };
-    let bytes = axum::body::to_bytes(request.into_body(), limit)
-        .await
-        .map_err(|_| bad_request(StatusCode::BAD_REQUEST))?;
+    let pace = Pace::new(app.paces.patience, app.paces.upload_rate(length));
+    // At most `limit`, checked above.
+    let length = usize::try_from(length).unwrap_or(limit);
+    let bytes = read_body(request.into_body(), length, pace).await?;
     Ok((bytes, (place, large)))
+}
+
+/// The body, which must be `length` bytes long and come at the pace.
+async fn read_body(mut body: axum::body::Body, length: usize, mut pace: Pace) -> ApiResult<Bytes> {
+    let mut bytes = Vec::with_capacity(length);
+    loop {
+        let begin = Instant::now();
+        let next = std::future::poll_fn(|context| Pin::new(&mut body).poll_frame(context));
+        let frame = tokio::time::timeout(pace.left(), next)
+            .await
+            .map_err(|_| too_slow())?;
+        let Some(frame) = frame else {
+            break;
+        };
+        let frame = frame.map_err(|_| bad_request(StatusCode::BAD_REQUEST))?;
+        let Ok(data) = frame.into_data() else {
+            continue;
+        };
+        if bytes.len() + data.len() > length {
+            return Err(bad_request(StatusCode::BAD_REQUEST));
+        }
+        bytes.extend_from_slice(&data);
+        pace.moved(begin.elapsed(), data.len());
+    }
+    if bytes.len() != length {
+        return Err(bad_request(StatusCode::BAD_REQUEST));
+    }
+    Ok(bytes.into())
+}
+
+/// How long a request of the uploads may take: its body at the pace, and at least the usual time.
+pub(super) fn upload_time(app: &App, request: &Request) -> Duration {
+    let length = request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|text| text.parse::<u64>().ok())
+        .unwrap_or(0);
+    app.paces.upload_time(length)
+}
+
+fn too_slow() -> ApiError {
+    ApiError::new(
+        StatusCode::REQUEST_TIMEOUT,
+        "timeout",
+        "the body came too slowly",
+    )
 }
 
 /// Not on the async threads: a large page takes a while.
@@ -441,11 +547,83 @@ mod tests {
     #[test]
     fn an_answer_keeps_its_place_until_its_last_part_is_gone() {
         let place = Arc::new(());
-        let mut answer = held(vec![1, 2, 3], place.clone());
+        let mut answer = held_bytes(vec![1, 2, 3], place.clone());
         let sending = answer.split_to(2);
         drop(answer);
         assert_eq!((&sending[..], Arc::strong_count(&place)), (&[1, 2][..], 2));
         drop(sending);
         assert_eq!(Arc::strong_count(&place), 1);
+    }
+
+    async fn next(body: &mut Held) -> Option<Result<Frame<Bytes>, std::io::Error>> {
+        std::future::poll_fn(|context| Pin::new(&mut *body).poll_frame(context)).await
+    }
+
+    #[tokio::test]
+    async fn an_answer_goes_in_pieces_and_breaks_off_once_its_time_is_up() {
+        let mut body = Held {
+            rest: Bytes::from(vec![7; 3 * ANSWER_PIECE_BYTES]),
+            until: Instant::now() + Duration::from_millis(200),
+        };
+        let first = next(&mut body).await.unwrap().unwrap().into_data().unwrap();
+        assert_eq!(first.len(), ANSWER_PIECE_BYTES);
+        assert_eq!(
+            body.size_hint().exact(),
+            Some(2 * ANSWER_PIECE_BYTES as u64)
+        );
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(next(&mut body).await.unwrap().is_err());
+        assert!(next(&mut body).await.is_none());
+    }
+
+    /// Frames as a client sends them, at its own speed.
+    struct Sent(tokio::sync::mpsc::Receiver<Bytes>);
+
+    impl HttpBody for Sent {
+        type Data = Bytes;
+        type Error = std::io::Error;
+
+        fn poll_frame(
+            mut self: Pin<&mut Self>,
+            context: &mut Context<'_>,
+        ) -> Poll<Option<Result<Frame<Bytes>, std::io::Error>>> {
+            self.0
+                .poll_recv(context)
+                .map(|bytes| bytes.map(|bytes| Ok(Frame::data(bytes))))
+        }
+    }
+
+    /// `pieces` of `bytes` each, one every `every`.
+    fn sending(pieces: usize, bytes: usize, every: Duration) -> axum::body::Body {
+        let (sender, receiver) = tokio::sync::mpsc::channel(1);
+        tokio::spawn(async move {
+            for _ in 0..pieces {
+                tokio::time::sleep(every).await;
+                if sender.send(Bytes::from(vec![1; bytes])).await.is_err() {
+                    return;
+                }
+            }
+        });
+        axum::body::Body::new(Sent(receiver))
+    }
+
+    #[tokio::test]
+    async fn a_body_has_to_come_at_the_pace() {
+        let patience = Duration::from_millis(300);
+        let every = Duration::from_millis(30);
+        // 1000 bytes per second against a pace of 500.
+        let steady = sending(10, 30, every);
+        let read = read_body(steady, 300, Pace::new(patience, 500)).await;
+        assert_eq!(read.unwrap().len(), 300);
+        // A byte every 30 ms: never silent for long, yet far below the pace.
+        let trickle = sending(100, 1, every);
+        let begin = Instant::now();
+        let read = read_body(trickle, 100, Pace::new(patience, 500)).await;
+        assert_eq!(read.unwrap_err().into_response().status(), 408);
+        assert!(begin.elapsed() < Duration::from_secs(2));
+        // Shorter than it said.
+        let short = sending(1, 10, Duration::ZERO);
+        let read = read_body(short, 20, Pace::new(patience, 500)).await;
+        assert_eq!(read.unwrap_err().into_response().status(), 400);
     }
 }

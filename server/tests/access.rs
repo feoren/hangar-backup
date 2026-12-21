@@ -569,7 +569,7 @@ async fn one_address_gets_so_many_connections_and_no_more() {
 #[tokio::test]
 async fn a_client_that_takes_nothing_is_cut_off() {
     let server = Server::start_fully(&root("stalled"), false, None, Duration::ZERO, |app| {
-        app.write_timeout = Duration::from_millis(500);
+        app.paces.patience = Duration::from_millis(500);
     })
     .await;
     let page = server.raw("GET", "/", "", "").await;

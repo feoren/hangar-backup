@@ -21,7 +21,7 @@ use tokio_rustls::TlsAcceptor;
 
 use crate::app::App;
 use crate::http::{self, Client};
-use crate::limits::{Peers, WriteDeadline};
+use crate::limits::{Pace, Peers, WriteDeadline};
 
 /// Open connections at once; more wait until one closes.
 const MAX_CONNECTIONS: usize = 1024;
@@ -76,7 +76,8 @@ pub async fn serve(
         let Some(place) = peers.take(peer) else {
             continue;
         };
-        let stream = WriteDeadline::new(stream, app.write_timeout);
+        let pace = Pace::new(app.paces.patience, app.paces.answers);
+        let stream = WriteDeadline::new(stream, pace);
         let (router, acceptor, alive) = (router.clone(), acceptor.clone(), alive.clone());
         let stopping = app.stopping.subscribe();
         tokio::spawn(async move {

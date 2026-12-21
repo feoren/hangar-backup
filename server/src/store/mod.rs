@@ -14,6 +14,8 @@ mod adopt;
 mod browse;
 mod db;
 mod earlier;
+#[cfg(feature = "faults")]
+pub mod faults;
 pub(crate) mod files;
 mod key;
 mod manifest;
@@ -147,6 +149,23 @@ pub enum StoreError {
 }
 
 impl StoreError {
+    /// Whether the disk of the store, or its database, is full: asking again does not help until
+    /// the admin makes room.
+    pub fn is_disk_full(&self) -> bool {
+        match self {
+            Self::Object(ObjectError::Full(_) | ObjectError::NoSpace)
+            | Self::FileList {
+                source: ObjectError::Full(_) | ObjectError::NoSpace,
+                ..
+            } => true,
+            Self::Object(ObjectError::Io(error)) | Self::Folder { source: error, .. } => {
+                files::is_full(error)
+            }
+            Self::Database(error) => is_database_full(error),
+            _ => false,
+        }
+    }
+
     /// The snapshot that keeps the sweep from deleting anything, if the admin can see and delete it.
     pub fn blocking_snapshot(&self) -> Option<i64> {
         match self {
@@ -389,6 +408,11 @@ impl Store {
 
     fn lists(&self) -> std::sync::MutexGuard<'_, HashMap<i64, RunList>> {
         self.lists.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// A key for signing what the server hands out, such as the cookie of a known browser.
+    pub fn mac_key(&self, purpose: &str) -> Zeroizing<[u8; 32]> {
+        self.key.derive(&format!("{purpose}-mac"))
     }
 
     pub fn recovery_key(&self) -> Zeroizing<String> {
@@ -703,7 +727,7 @@ impl Store {
                     let _turn = turn;
                     match put_json(&pages, &report, reserve) {
                         // That the disk is full must still fit on it, a long list need not.
-                        Err(StoreError::Object(ObjectError::Full(_))) => {
+                        Err(StoreError::Object(ObjectError::Full(_) | ObjectError::NoSpace)) => {
                             put_json(&pages, &Report::new(Vec::new(), report.message), 0)
                         }
                         stored => stored,
@@ -751,6 +775,35 @@ impl Store {
         .await
     }
 
+    /// Makes the database full as it is now, or lifts that again. For tests only: SQLite keeps
+    /// the limit per connection, so every connection is taken and given back.
+    #[cfg(feature = "faults")]
+    pub async fn fill_database(&self, full: bool) -> Result<(), StoreError> {
+        for pool in [&self.db.pool, &self.db.quick] {
+            let mut connections = Vec::new();
+            for _ in 0..pool.options().get_max_connections() {
+                let mut connection = pool.acquire().await?;
+                let pages: i64 = match full {
+                    true => {
+                        sqlx::query_scalar("PRAGMA page_count")
+                            .fetch_one(&mut *connection)
+                            .await?
+                    }
+                    // SQLite's default.
+                    false => 4_294_967_294,
+                };
+                // A number the database gave, or a constant; a pragma takes no parameter.
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "PRAGMA max_page_count = {pages}"
+                )))
+                .execute(&mut *connection)
+                .await?;
+                connections.push(connection);
+            }
+        }
+        Ok(())
+    }
+
     pub async fn free_bytes(&self) -> Result<u64, StoreError> {
         let chunks = self.chunks.clone();
         blocking(move || Ok(chunks.free_bytes().map_err(ObjectError::Io)?)).await
@@ -759,6 +812,15 @@ impl Store {
     /// Forgets a snapshot. Its space comes back with the next [`Store::sweep`].
     pub async fn delete_snapshot(&self, snapshot: i64) -> Result<(), StoreError> {
         self.db.delete_snapshot(snapshot).await
+    }
+}
+
+/// `SQLITE_FULL`: the disk, or the largest size the database may have, is reached.
+fn is_database_full(error: &sqlx::Error) -> bool {
+    match error {
+        sqlx::Error::Database(error) => error.code().as_deref() == Some("13"),
+        sqlx::Error::Io(error) => files::is_full(error),
+        _ => false,
     }
 }
 

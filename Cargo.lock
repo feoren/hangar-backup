@@ -1405,6 +1405,7 @@ dependencies = [
  "fs4",
  "getrandom 0.4.4",
  "hangar-backup-protocol",
+ "hangar-backup-server",
  "hangar-backup-tls",
  "hkdf",
  "hmac",

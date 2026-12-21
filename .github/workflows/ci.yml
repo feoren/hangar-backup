@@ -80,6 +80,13 @@ jobs:
           HANGAR_REQUIRE_VSS: ${{ runner.os == 'Windows' && '1' || '' }}
         run: |
           cargo fmt --all --check
+          # The fault injection of the tests must never reach a build that is not a test. Not as
+          # `! cargo tree | grep`: bash does not stop at a negated command that fails.
+          tree=$(cargo tree --locked -p hangar-backup-server -e normal,features)
+          if grep -q 'feature "faults"' <<<"$tree"; then
+            echo "the feature faults is part of a normal build of the server" >&2
+            exit 1
+          fi
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked --no-fail-fast
 

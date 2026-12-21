@@ -160,6 +160,16 @@ fn damaged(error: &StoreError) -> ApiError {
 
 impl From<StoreError> for ApiError {
     fn from(error: StoreError) -> Self {
+        if error.is_disk_full() {
+            // The log learns why; the client only that it has to wait for room. Neither hears a
+            // path, a name or a key.
+            eprintln!("error: {}", disk_full_cause(&error));
+            return Self::new(
+                StatusCode::INSUFFICIENT_STORAGE,
+                "disk_full",
+                "the server's disk is full; nothing more can be stored until there is room",
+            );
+        }
         let (status, code) = match &error {
             StoreError::Object(ObjectError::Damaged(_) | ObjectError::Missing(_))
             | StoreError::FileList {
@@ -185,9 +195,6 @@ impl From<StoreError> for ApiError {
             StoreError::Object(ObjectError::TooLarge { .. }) => {
                 (StatusCode::PAYLOAD_TOO_LARGE, "too_large")
             }
-            StoreError::Object(ObjectError::Full(_)) => {
-                (StatusCode::INSUFFICIENT_STORAGE, "disk_full")
-            }
             StoreError::Object(_)
             | StoreError::Key(_)
             | StoreError::Folder { .. }
@@ -206,6 +213,17 @@ impl From<StoreError> for ApiError {
             | StoreError::Stopping => return Self::internal(&error),
         };
         Self::new(status, code, error.to_string())
+    }
+}
+
+/// Why the store is full, without the folder or object a [`StoreError`] may name.
+fn disk_full_cause(error: &StoreError) -> String {
+    match error {
+        StoreError::Object(ObjectError::Full(reserve)) => {
+            format!("the disk is full: backups leave {reserve} bytes free")
+        }
+        StoreError::Database(_) => "the database cannot grow: the disk is full".to_owned(),
+        _ => "the disk is full".to_owned(),
     }
 }
 

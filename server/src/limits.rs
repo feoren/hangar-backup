@@ -1,5 +1,5 @@
-//! Keeps single clients from taking every connection: so many per address, and none that stops
-//! reading its answer.
+//! Keeps single clients from taking every connection: so many per address, and none that reads
+//! its answer or sends its body so slowly that it holds a place for others.
 
 use std::collections::HashMap;
 use std::future::Future as _;
@@ -11,7 +11,7 @@ use std::task::{ready, Context, Poll};
 use std::time::Duration;
 
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio::time::Sleep;
+use tokio::time::{Instant, Sleep};
 
 use crate::attempts::network;
 
@@ -67,18 +67,118 @@ fn locked(open: &Mutex<HashMap<IpAddr, usize>>) -> MutexGuard<'_, HashMap<IpAddr
     open.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A stream that fails once the other side has taken nothing for `limit`.
+/// How slow a client may be. Every place it holds (a connection, memory for a body or an answer)
+/// is one another client waits for.
+#[derive(Debug, Clone, Copy)]
+pub struct Paces {
+    /// How long a client may keep the server waiting in all, beyond what its bytes earn back.
+    pub patience: Duration,
+    /// Bytes per second a client has to take of its answers.
+    pub answers: u64,
+    /// Bytes per second a device has to send of a body. Low: it sends several at once, maybe over
+    /// a slow line.
+    pub uploads: u64,
+    /// Bytes per second of a body that holds the one place for large ones.
+    pub large_uploads: u64,
+}
+
+impl Default for Paces {
+    fn default() -> Self {
+        Self {
+            patience: Duration::from_secs(30),
+            // 128 kbit/s.
+            answers: 16 * 1024,
+            // 32 kbit/s for each of the eight uploads an agent makes at once.
+            uploads: 4 * 1024,
+            // 512 kbit/s: a page above 8 MiB is rare, and while it comes no other device can send
+            // one.
+            large_uploads: 64 * 1024,
+        }
+    }
+}
+
+/// Bodies above this need the one place for large ones and come at [`Paces::large_uploads`].
+pub const LARGE_BODY_BYTES: u64 = 8 * 1024 * 1024;
+/// The least time a body or an answer gets, however small.
+pub const MIN_TRANSFER_TIME: Duration = Duration::from_secs(10 * 60);
+
+impl Paces {
+    /// The rate a body of `bytes` has to come at.
+    pub fn upload_rate(&self, bytes: u64) -> u64 {
+        match bytes > LARGE_BODY_BYTES {
+            true => self.large_uploads,
+            false => self.uploads,
+        }
+    }
+
+    /// How long a body of `bytes` may take in all: never less than a client at the pace needs.
+    pub fn upload_time(&self, bytes: u64) -> Duration {
+        self.time_for(bytes, self.upload_rate(bytes))
+    }
+
+    /// How long an answer of `bytes` may take to go out.
+    pub fn answer_time(&self, bytes: u64) -> Duration {
+        self.time_for(bytes, self.answers)
+    }
+
+    fn time_for(&self, bytes: u64, rate: u64) -> Duration {
+        let at_pace = Duration::from_secs(bytes.div_ceil(rate.max(1)));
+        MIN_TRANSFER_TIME.max(at_pace.saturating_add(self.patience))
+    }
+}
+
+/// A budget of waiting: it starts at `patience`, drains while the server waits for the client,
+/// and every byte the client moves earns back `1 / rate` of a second, never above `patience`. A
+/// client below the rate runs out of it, however it spreads its bytes; one that is fast only
+/// sometimes does not.
+#[derive(Debug, Clone, Copy)]
+pub struct Pace {
+    patience: Duration,
+    /// Bytes per second.
+    rate: u64,
+    left: Duration,
+}
+
+impl Pace {
+    pub fn new(patience: Duration, rate: u64) -> Self {
+        Self {
+            patience,
+            rate: rate.max(1),
+            left: patience,
+        }
+    }
+
+    /// How long the server may wait for the client from now on.
+    pub fn left(&self) -> Duration {
+        self.left
+    }
+
+    /// The client kept the server waiting for `waited`, then moved `bytes`.
+    pub fn moved(&mut self, waited: Duration, bytes: usize) {
+        let earned_ns = (bytes as u128 * 1_000_000_000) / u128::from(self.rate);
+        let earned = Duration::from_nanos(u64::try_from(earned_ns).unwrap_or(u64::MAX));
+        self.left = self
+            .left
+            .saturating_sub(waited)
+            .saturating_add(earned)
+            .min(self.patience);
+    }
+}
+
+/// A stream whose writes fail once the other side takes its answers slower than the pace allows,
+/// or nothing at all.
 pub struct WriteDeadline<S> {
     stream: S,
-    limit: Duration,
-    waiting: Option<Pin<Box<Sleep>>>,
+    pace: Pace,
+    /// Since when a write waits for the other side, and until when it may.
+    waiting: Option<(Instant, Pin<Box<Sleep>>)>,
 }
 
 impl<S> WriteDeadline<S> {
-    pub fn new(stream: S, limit: Duration) -> Self {
+    pub fn new(stream: S, pace: Pace) -> Self {
         Self {
             stream,
-            limit,
+            pace,
             waiting: None,
         }
     }
@@ -87,15 +187,21 @@ impl<S> WriteDeadline<S> {
         &mut self,
         context: &mut Context<'_>,
         written: Poll<io::Result<T>>,
+        bytes: impl Fn(&T) -> usize,
     ) -> Poll<io::Result<T>> {
-        if written.is_ready() {
-            self.waiting = None;
-            return written;
+        if let Poll::Ready(result) = written {
+            let waited = self
+                .waiting
+                .take()
+                .map_or(Duration::ZERO, |(since, _)| since.elapsed());
+            let moved = result.as_ref().map_or(0, bytes);
+            self.pace.moved(waited, moved);
+            return Poll::Ready(result);
         }
-        let limit = self.limit;
-        let waiting = self
+        let left = self.pace.left();
+        let (_, waiting) = self
             .waiting
-            .get_or_insert_with(|| Box::pin(tokio::time::sleep(limit)));
+            .get_or_insert_with(|| (Instant::now(), Box::pin(tokio::time::sleep(left))));
         ready!(waiting.as_mut().poll(context));
         Poll::Ready(Err(io::ErrorKind::TimedOut.into()))
     }
@@ -118,17 +224,17 @@ impl<S: AsyncWrite + Unpin> AsyncWrite for WriteDeadline<S> {
         bytes: &[u8],
     ) -> Poll<io::Result<usize>> {
         let written = Pin::new(&mut self.stream).poll_write(context, bytes);
-        self.check(context, written)
+        self.check(context, written, |count| *count)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
         let flushed = Pin::new(&mut self.stream).poll_flush(context);
-        self.check(context, flushed)
+        self.check(context, flushed, |()| 0)
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
         let closed = Pin::new(&mut self.stream).poll_shutdown(context);
-        self.check(context, closed)
+        self.check(context, closed, |()| 0)
     }
 }
 
@@ -150,22 +256,78 @@ mod tests {
         assert!(peers.take(one).is_some());
     }
 
-    #[tokio::test]
-    async fn whoever_stops_reading_is_cut_off_and_a_slow_reader_is_not() {
-        let limit = Duration::from_millis(400);
-        let (ours, mut theirs) = tokio::io::duplex(10);
-        let slow = tokio::spawn(async move {
-            let mut buffer = [0; 10];
-            for _ in 0..6 {
-                tokio::time::sleep(limit / 4).await;
+    /// A client at exactly the pace is never cut off by the time limit.
+    #[test]
+    fn the_time_limits_fit_the_paces() {
+        let paces = Paces::default();
+        let mib = 1024 * 1024;
+        assert_eq!(paces.upload_time(mib), MIN_TRANSFER_TIME);
+        // 8 MiB at 4 KiB/s, 64 MiB at 64 KiB/s, 64 MiB at 16 KiB/s.
+        assert_eq!(paces.upload_time(8 * mib), Duration::from_secs(2048 + 30));
+        assert_eq!(paces.upload_time(64 * mib), Duration::from_secs(1024 + 30));
+        assert_eq!(paces.answer_time(64 * mib), Duration::from_secs(4096 + 30));
+        assert_eq!(paces.answer_time(0), MIN_TRANSFER_TIME);
+    }
+
+    #[test]
+    fn bytes_earn_back_time_up_to_the_patience() {
+        let second = Duration::from_secs(1);
+        let mut pace = Pace::new(10 * second, 100);
+        pace.moved(4 * second, 100);
+        assert_eq!(pace.left(), 7 * second);
+        pace.moved(Duration::ZERO, 1_000_000);
+        assert_eq!(pace.left(), 10 * second);
+        pace.moved(30 * second, 0);
+        assert_eq!(pace.left(), Duration::ZERO);
+    }
+
+    /// Reads `rounds` times `piece` bytes, one round every `every`.
+    fn reader(
+        mut theirs: tokio::io::DuplexStream,
+        rounds: usize,
+        piece: usize,
+        every: Duration,
+    ) -> tokio::task::JoinHandle<tokio::io::DuplexStream> {
+        tokio::spawn(async move {
+            let mut buffer = vec![0; piece];
+            for _ in 0..rounds {
+                tokio::time::sleep(every).await;
                 theirs.read_exact(&mut buffer).await.unwrap();
             }
             theirs
-        });
-        let mut stream = WriteDeadline::new(ours, limit);
+        })
+    }
+
+    #[tokio::test]
+    async fn whoever_stops_reading_is_cut_off_and_a_slow_reader_is_not() {
+        let patience = Duration::from_millis(400);
+        let (ours, theirs) = tokio::io::duplex(10);
+        // 125 bytes per second, a little more than the pace asks.
+        let slow = reader(theirs, 6, 10, patience / 5);
+        let mut stream = WriteDeadline::new(ours, Pace::new(patience, 100));
         stream.write_all(&[0; 60]).await.unwrap();
         let _theirs = slow.await.unwrap();
         let error = stream.write_all(&[0; 60]).await.unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    }
+
+    /// One that takes a byte now and then, always before the patience runs out, is cut off all the
+    /// same: it would hold its places for ever.
+    #[tokio::test]
+    async fn a_reader_below_the_pace_is_cut_off() {
+        let patience = Duration::from_millis(400);
+        let (ours, theirs) = tokio::io::duplex(1);
+        // 10 bytes per second, a tenth of the pace.
+        let _trickle = reader(theirs, 1000, 1, Duration::from_millis(100));
+        let mut stream = WriteDeadline::new(ours, Pace::new(patience, 100));
+        let begin = Instant::now();
+        let error = stream.write_all(&[0; 1000]).await.unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+        // About 400 ms for the patience, and what the bytes on the way earned back.
+        assert!(
+            begin.elapsed() < Duration::from_secs(2),
+            "{:?}",
+            begin.elapsed()
+        );
     }
 }

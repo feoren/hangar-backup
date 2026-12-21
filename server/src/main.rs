@@ -6,6 +6,7 @@ use std::time::Duration;
 use anyhow::{bail, Context as _};
 use hangar_backup_server::admin::Admin;
 use hangar_backup_server::app::App;
+use hangar_backup_server::browsers::KnownBrowsers;
 use hangar_backup_server::config::Config;
 use hangar_backup_server::store::Store;
 use hangar_backup_server::tls::Identity;
@@ -83,7 +84,10 @@ async fn run() -> anyhow::Result<()> {
 #[tokio::main]
 async fn reset_password() -> anyhow::Result<()> {
     let store = open_store(&Config::from_env()?).await?;
-    Admin::open(store.pool()).await?.forget_password().await?;
+    Admin::open(store.pool(), KnownBrowsers::of(&store))
+        .await?
+        .forget_password()
+        .await?;
     store.close().await;
     println!("the password is gone; the next start shows a new setup code");
     Ok(())

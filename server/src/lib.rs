@@ -7,6 +7,7 @@ pub mod admin;
 pub mod agents;
 pub mod app;
 mod attempts;
+pub mod browsers;
 mod clock;
 pub mod commands;
 pub mod config;

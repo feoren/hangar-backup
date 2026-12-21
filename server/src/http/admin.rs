@@ -26,6 +26,8 @@ use super::error::{ApiError, ApiResult};
 use super::{download, setup, Body, Client};
 use crate::admin::{AdminError, Session, SESSION_LIFE_MS};
 use crate::app::{App, Browsed};
+use crate::attempts::Guesser;
+use crate::browsers;
 use crate::clock::now_ms;
 use crate::jobs::RunFilter;
 use crate::store::Search;
@@ -109,30 +111,88 @@ async fn require_session(
     Ok(next.run(request).await)
 }
 
-async fn current_session(app: &App, headers: &HeaderMap) -> Result<Session, AdminError> {
-    let token = headers
+/// Cookies of the browser looked at for the limit on guessing; more are ignored, so nobody makes
+/// the server check a long list.
+const MAX_BROWSER_COOKIES: usize = 4;
+
+fn cookie_values<'a>(headers: &'a HeaderMap, name: &'a str) -> impl Iterator<Item = &'a str> {
+    headers
         .get_all(header::COOKIE)
         .iter()
         .filter_map(|value| value.to_str().ok())
         .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
-        .find_map(|(name, value)| (name == COOKIE).then_some(value))
-        .ok_or(AdminError::SignedOut)?;
+        .filter_map(move |(key, value)| (key == name).then_some(value))
+}
+
+fn cookie_value<'a>(headers: &'a HeaderMap, name: &'a str) -> Option<&'a str> {
+    cookie_values(headers, name).next()
+}
+
+async fn current_session(app: &App, headers: &HeaderMap) -> Result<Session, AdminError> {
+    let token = cookie_value(headers, COOKIE).ok_or(AdminError::SignedOut)?;
     app.admin.session(token, now_ms()).await
 }
 
 fn cookie(app: &App, token: &str, seconds: i64) -> ApiResult<HeaderValue> {
+    set_cookie(app, COOKIE, token, "/", seconds)
+}
+
+fn set_cookie(
+    app: &App,
+    name: &str,
+    value: &str,
+    path: &str,
+    seconds: i64,
+) -> ApiResult<HeaderValue> {
     let secure = if app.is_https() { "; Secure" } else { "" };
-    let text =
-        format!("{COOKIE}={token}; Path=/; Max-Age={seconds}; HttpOnly; SameSite=Strict{secure}");
+    let text = format!(
+        "{name}={value}; Path={path}; Max-Age={seconds}; HttpOnly; SameSite=Strict{secure}"
+    );
     let mut value = HeaderValue::from_str(&text).map_err(|_| AdminError::SignedOut)?;
     value.set_sensitive(true);
     Ok(value)
 }
 
-fn signed_in(app: &App, token: &str) -> ApiResult<Response> {
-    let cookie = cookie(app, token, SESSION_LIFE_MS / 1000)?;
-    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response())
+/// The browser's own cookie for the limit on guessing, new after each right password. Only the
+/// routes below `/api/v1` see it.
+async fn known_browser(app: &App) -> ApiResult<Option<HeaderValue>> {
+    match app.admin.browser_cookie().await? {
+        Some(value) => Ok(Some(set_cookie(
+            app,
+            browsers::COOKIE,
+            &value,
+            "/api/v1",
+            browsers::LIFE_SECONDS,
+        )?)),
+        None => Ok(None),
+    }
+}
+
+/// No content, with the session's cookie when there is one, and the browser's.
+async fn with_cookies(app: &App, session: Option<&str>) -> ApiResult<Response> {
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    let headers = response.headers_mut();
+    if let Some(token) = session {
+        headers.append(
+            header::SET_COOKIE,
+            cookie(app, token, SESSION_LIFE_MS / 1000)?,
+        );
+    }
+    if let Some(browser) = known_browser(app).await? {
+        headers.append(header::SET_COOKIE, browser);
+    }
+    Ok(response)
+}
+
+/// Who an attempt counts for: a browser the admin signed in with before, or else the address.
+async fn guesser(app: &App, headers: &HeaderMap, client: Client) -> ApiResult<Guesser> {
+    // A cookie set with a longer path comes first, whoever set it: every one is looked at.
+    let values: Vec<&str> = cookie_values(headers, browsers::COOKIE)
+        .take(MAX_BROWSER_COOKIES)
+        .collect();
+    let known = app.admin.known_browser(&values).await?;
+    Ok(known.map_or(Guesser::Address(client.0), Guesser::Browser))
 }
 
 async fn health() -> Json<Health> {
@@ -159,17 +219,17 @@ async fn session(State(app): State<Arc<App>>, headers: HeaderMap) -> ApiResult<J
 /// Runs a check of a password or code under the limit for guessing.
 async fn guarded<T>(
     app: &App,
-    client: Client,
+    guesser: Guesser,
     check: impl Future<Output = Result<T, AdminError>>,
 ) -> ApiResult<T> {
     app.attempts
-        .begin(client.0, now_ms())
+        .begin(guesser, now_ms())
         .map_err(ApiError::too_many_attempts)?;
     let result = check.await;
     match result {
-        Ok(_) => app.attempts.succeeded(client.0),
+        Ok(_) => app.attempts.succeeded(guesser),
         Err(AdminError::WrongPassword | AdminError::WrongCode) => {}
-        Err(_) => app.attempts.undo(client.0),
+        Err(_) => app.attempts.undo(guesser),
     }
     Ok(result?)
 }
@@ -177,20 +237,26 @@ async fn guarded<T>(
 async fn set_up(
     State(app): State<Arc<App>>,
     client: Client,
+    headers: HeaderMap,
     Body(request): Body<SetupRequest>,
 ) -> ApiResult<Response> {
+    let guesser = guesser(&app, &headers, client).await?;
     let password = Zeroizing::new(request.password);
     let check = app.admin.set_up(&request.setup_code, password, now_ms());
-    signed_in(&app, &guarded(&app, client, check).await?)
+    let token = guarded(&app, guesser, check).await?;
+    with_cookies(&app, Some(&token)).await
 }
 
 async fn log_in(
     State(app): State<Arc<App>>,
     client: Client,
+    headers: HeaderMap,
     Body(request): Body<PasswordRequest>,
 ) -> ApiResult<Response> {
+    let guesser = guesser(&app, &headers, client).await?;
     let check = app.admin.log_in(Zeroizing::new(request.password), now_ms());
-    signed_in(&app, &guarded(&app, client, check).await?)
+    let token = guarded(&app, guesser, check).await?;
+    with_cookies(&app, Some(&token)).await
 }
 
 async fn log_out(
@@ -206,21 +272,26 @@ async fn change_password(
     State(app): State<Arc<App>>,
     Extension(session): Extension<Session>,
     client: Client,
+    headers: HeaderMap,
     Body(request): Body<PasswordChange>,
-) -> ApiResult<StatusCode> {
+) -> ApiResult<Response> {
+    let guesser = guesser(&app, &headers, client).await?;
     let (old, new) = (Zeroizing::new(request.old), Zeroizing::new(request.new));
-    guarded(&app, client, app.admin.change_password(session, old, new)).await?;
-    Ok(StatusCode::NO_CONTENT)
+    guarded(&app, guesser, app.admin.change_password(session, old, new)).await?;
+    // Every earlier cookie of a browser belonged to the old password.
+    with_cookies(&app, None).await
 }
 
 /// Asks for the password again: the key opens every backup for good.
 async fn recovery_key(
     State(app): State<Arc<App>>,
     client: Client,
+    headers: HeaderMap,
     Body(request): Body<PasswordRequest>,
 ) -> ApiResult<Json<RecoveryKey>> {
+    let guesser = guesser(&app, &headers, client).await?;
     let check = app.admin.check_password(Zeroizing::new(request.password));
-    guarded(&app, client, check).await?;
+    guarded(&app, guesser, check).await?;
     Ok(Json(RecoveryKey {
         key: app.store.recovery_key().to_string(),
     }))

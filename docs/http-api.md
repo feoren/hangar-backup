@@ -10,10 +10,18 @@ off behind a reverse proxy; the last address in `X-Forwarded-For` then counts as
 
 Setting up, signing in, every other question for the password and enrolling share a limit: after
 10 wrong attempts from one address (IPv6: one /64), or 200 from everywhere, within 10 minutes the
-answer is 429 with `Retry-After`. Only the right password or setup code clears an address.
+answer is 429 with `Retry-After`. Only the right password or setup code clears an address. After
+every right password the browser also gets the cookie `hangar_backup_browser` (`Path=/api/v1`,
+`HttpOnly`, `SameSite=Strict`, `Secure` over HTTPS, 400 days): a random id signed by the server
+together with the password. With it, its attempts count on their own, 10 in 10 minutes; they also count
+for everywhere, but neither the address nor everywhere blocks it, so whoever guesses from the same
+address (behind Docker Desktop every client has one) cannot keep the admin out. Of several such
+cookies the first 4 are looked at, and the first valid one counts. A new password makes every earlier one worthless;
+the browser that set it gets a new one.
 
-One address may hold 256 connections, and a client that takes nothing of its answer for 30 seconds
-is cut off.
+One address may hold 256 connections. A client has to take its answers at 16 KiB/s: it may keep the
+server waiting for 30 seconds in all, and every byte it takes earns back its share of that, so one
+that takes nothing, or takes a byte now and then, is cut off.
 
 ## Agent, `/agent/v1`
 
@@ -30,7 +38,7 @@ needs no token. Another version gets 426, an unknown token 401. A device reaches
 | ✓ `GET /commands/{id}/chunks/{chunk}?page=` | plain chunk bytes, only of a file the restore needs on this page; 410 when they are damaged or gone |
 | ✓ `POST /runs` | `StartRun`, `StartedRun` with what the run builds upon: the last snapshot of the job, for a differential one the last full one; without any it is a full run. A kind the job's method does not allow becomes the one it does. A run of the job that is still running has died with an earlier agent and fails. 409 `cancelled` when `after` names a run the admin wanted to end |
 | ✓ `POST /chunks/missing` | `ChunkQuery`, `MissingChunks`: what this device never sent or what is gone; a full run also has the known ones read again and asks for damaged ones |
-| ✓ `PUT /chunks/{id}?run_id=` | plain chunk bytes; the server checks the id; 507 when the disk has less than 1 GiB left |
+| ✓ `PUT /chunks/{id}?run_id=` | plain chunk bytes; the server checks the id; 507 when the disk has less than 1 GiB left or is full |
 | ✓ `POST /runs/{id}/entries` | `EntryPage`; 422 when it names a chunk this device has not sent, or with another length, or when the list is out of order: sorted as in `compare_paths`, nothing twice, nothing below a file or link, nothing outside the job's paths, every folder before what is in it except above those paths, pages one after the other |
 | ✓ `POST /runs/{id}/progress` | `Progress`, `ProgressResponse` |
 | ✓ `POST /runs/{id}/finish` | `FinishRun`; 422 when a page is missing; the same end again is fine |
@@ -38,7 +46,13 @@ needs no token. Another version gets 426, an unknown token 401. A device reaches
 
 Requests for another device's run get 409 like those for a run that has ended. Bodies of chunks,
 pages, ends and results need a `Content-Length`. Of these and of the answers to a restore or from `earlier` the
-server holds 32 at a time, 8 per device, and works on 4, 2 per device; more wait. They have 10 minutes, every other request has one. Of warnings
+server holds 32 at a time, 8 per device, and works on 4, 2 per device; more wait. Every other request has one minute. A body has to come at 4 KiB/s, one above 8 MiB at
+64 KiB/s, as there is one place for those; with the same 30 seconds of patience as above, or 408. Such
+a request has as long as its body needs at that rate plus 30 seconds, at least 10 minutes; an answer
+to a restore or from `earlier` as long as it needs at 16 KiB/s plus 30 seconds, at least 10 minutes,
+and breaks off after that. When
+the disk or the database of the server is full, the answer to any of them is 507 `disk_full`; nothing
+half written stays, and the run cannot end as a snapshot that misses what was refused. Of warnings
 and messages the server keeps 1000 characters, and only the message when the disk is full.
 
 A run without progress for 10 minutes counts as failed, and so does one the server's end cut off. One

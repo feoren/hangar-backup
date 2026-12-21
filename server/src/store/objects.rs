@@ -40,6 +40,9 @@ pub enum ObjectError {
     Random,
     #[error("the disk is full: backups leave {0} bytes free")]
     Full(u64),
+    /// More than the free space said fit, or a quota.
+    #[error("the disk is full")]
+    NoSpace,
     #[error("the disk: {0}")]
     Io(#[from] io::Error),
 }
@@ -287,8 +290,12 @@ impl Objects {
             .root
             .join(TEMPORARY)
             .join(format!("{:032x}", u128::from_be_bytes(random)));
-        files::write_durably(&temporary, &self.path(name), &sealed)?;
-        Ok(())
+        files::write_durably(&temporary, &self.path(name), &sealed).map_err(|error| {
+            match files::is_full(&error) {
+                true => ObjectError::NoSpace,
+                false => ObjectError::Io(error),
+            }
+        })
     }
 
     /// The plain bytes, checked: damaged, swapped or foreign files are an error, never content.
@@ -378,7 +385,7 @@ impl Objects {
 /// Why writing failed, without the name of the object or a path.
 fn cause(error: &ObjectError) -> String {
     match error {
-        ObjectError::Full(_) => "the disk is full".to_owned(),
+        ObjectError::Full(_) | ObjectError::NoSpace => "the disk is full".to_owned(),
         ObjectError::Random => "the system has no random numbers".to_owned(),
         ObjectError::Io(error) => format!("the disk: {}", error.kind()),
         ObjectError::Missing(_) => "it is missing".to_owned(),

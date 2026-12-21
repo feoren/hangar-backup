@@ -12,11 +12,13 @@ use tokio::sync::{watch, Notify, Semaphore};
 use crate::admin::{Admin, AdminError};
 use crate::agents::Agents;
 use crate::attempts::Attempts;
+use crate::browsers::KnownBrowsers;
 use crate::clock::now_ms;
 use crate::commands::Commands;
 use crate::config::Config;
 use crate::devices::Devices;
 use crate::jobs::{Jobs, JobsError};
+pub use crate::limits::Paces;
 use crate::restores::Restores;
 use crate::store::{RunOf, Store, StoreError, Sweep};
 use crate::tls::Identity;
@@ -61,8 +63,8 @@ pub struct App {
     polls: Mutex<HashMap<i64, Arc<Notify>>>,
     /// What each device works on: the run and a path. Only in memory, because it names files.
     paths: Mutex<HashMap<i64, (i64, String)>>,
-    /// How long a client may take nothing of its answer before it is cut off.
-    pub write_timeout: Duration,
+    /// How slowly a client may take its answers or send its bodies.
+    pub paces: Paces,
     /// How often silent runs and old orders are looked for.
     pub housekeeping: Duration,
     pub bodies: Bodies,
@@ -179,7 +181,7 @@ impl App {
         identity: Option<&Identity>,
     ) -> Result<Self, AdminError> {
         Ok(Self {
-            admin: Admin::open(store.pool()).await?,
+            admin: Admin::open(store.pool(), KnownBrowsers::of(&store)).await?,
             devices: Devices::new(store.pool()),
             jobs: Jobs::new(store.pool()),
             commands: Commands::new(store.pool(), store.seal("command")),
@@ -200,7 +202,7 @@ impl App {
             sweeps: Mutex::default(),
             polls: Mutex::default(),
             paths: Mutex::default(),
-            write_timeout: Duration::from_secs(30),
+            paces: Paces::default(),
             housekeeping: Duration::from_secs(30),
             bodies: Bodies::new(),
         })

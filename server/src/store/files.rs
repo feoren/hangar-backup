@@ -8,6 +8,11 @@ use std::path::Path;
 pub fn write_durably(temporary: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     let write = || {
         let mut file = fs::File::create_new(temporary)?;
+        #[cfg(feature = "faults")]
+        if let Some(room) = super::faults::room(temporary).filter(|room| *room < bytes.len()) {
+            file.write_all(&bytes[..room])?;
+            return Err(io::ErrorKind::StorageFull.into());
+        }
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
@@ -52,6 +57,14 @@ pub fn sync_folder(folder: &Path) -> io::Result<()> {
     #[cfg(not(unix))]
     let _ = folder;
     Ok(())
+}
+
+/// Whether an error says that the disk, or the share of it this user may take, is full.
+pub fn is_full(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+    )
 }
 
 pub fn remove_if_there(path: &Path) -> io::Result<()> {

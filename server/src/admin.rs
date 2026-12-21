@@ -9,6 +9,8 @@ use sqlx::SqlitePool;
 use tokio::sync::Semaphore;
 use zeroize::Zeroizing;
 
+use crate::attempts::BrowserId;
+use crate::browsers::KnownBrowsers;
 use crate::secret::{self, NoRandomness};
 
 pub const MIN_PASSWORD_CHARS: usize = 10;
@@ -55,14 +57,16 @@ pub struct Admin {
     setup_code: Mutex<Option<Zeroizing<String>>>,
     /// Argon2 takes 19 MiB and a whole processor; one at a time is enough for one admin.
     hashing: Arc<Semaphore>,
+    browsers: KnownBrowsers,
 }
 
 impl Admin {
-    pub async fn open(pool: SqlitePool) -> Result<Self, AdminError> {
+    pub async fn open(pool: SqlitePool, browsers: KnownBrowsers) -> Result<Self, AdminError> {
         let admin = Self {
             pool,
             setup_code: Mutex::default(),
             hashing: Arc::new(Semaphore::new(1)),
+            browsers,
         };
         if !admin.is_set_up().await? {
             *admin.code() = Some(secret::typed_code()?);
@@ -252,6 +256,29 @@ impl Admin {
         .execute(&self.pool)
         .await?;
         Ok(())
+    }
+
+    /// The cookie for a browser that has just shown the right password; `None` before the setup.
+    pub async fn browser_cookie(&self) -> Result<Option<String>, AdminError> {
+        match self.password_hash().await? {
+            Some(hash) => Ok(Some(self.browsers.issue(&hash)?)),
+            None => Ok(None),
+        }
+    }
+
+    /// The browser the first of these cookies names that was signed for the password there is
+    /// now. Another site can set a cookie of the same name that comes first; it must not hide the
+    /// real one.
+    pub async fn known_browser(&self, cookies: &[&str]) -> Result<Option<BrowserId>, AdminError> {
+        if cookies.is_empty() {
+            return Ok(None);
+        }
+        let Some(hash) = self.password_hash().await? else {
+            return Ok(None);
+        };
+        Ok(cookies
+            .iter()
+            .find_map(|cookie| self.browsers.check(cookie, &hash)))
     }
 
     /// The stored hash the password fits.

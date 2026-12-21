@@ -1,5 +1,10 @@
 //! Limits guessing of passwords and codes: so many wrong ones per address, and so many from
 //! everywhere together, in a window of time.
+//!
+//! A browser the admin signed in with before (see [`crate::browsers`]) counts on its own: behind
+//! Docker Desktop or a router every client has the same address, and whoever guesses there must
+//! not keep the admin out. Its failures count for everywhere, so many stolen cookies do not add
+//! up to unlimited guesses, but neither the address nor everywhere blocks it.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, Ipv6Addr};
@@ -7,6 +12,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 pub const WINDOW_MS: i64 = 10 * 60 * 1000;
 pub const PER_ADDRESS: u32 = 10;
+/// As many as for an address: whoever has the cookie of a browser still has to know the password.
+pub const PER_BROWSER: u32 = PER_ADDRESS;
 /// Reached only by guessing from many addresses. It then keeps the admin out as well, but nobody
 /// who is signed in already.
 pub const ALTOGETHER: u32 = 200;
@@ -41,6 +48,16 @@ impl Count {
     }
 }
 
+/// The one behind an attempt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Guesser {
+    Address(IpAddr),
+    /// A browser the admin signed in with before; only a cookie the server signed names one.
+    Browser(BrowserId),
+}
+
+pub type BrowserId = [u8; 16];
+
 /// `Err` holds the seconds to wait.
 pub struct Attempts(Mutex<State>);
 
@@ -48,6 +65,8 @@ struct State {
     altogether: Count,
     /// At most [`ALTOGETHER`] addresses per window.
     addresses: HashMap<IpAddr, Count>,
+    /// Only those the server signed: nobody else can add any.
+    browsers: HashMap<BrowserId, Count>,
 }
 
 impl Default for Attempts {
@@ -58,6 +77,7 @@ impl Default for Attempts {
                 since_ms: 0,
             },
             addresses: HashMap::new(),
+            browsers: HashMap::new(),
         }))
     }
 }
@@ -69,46 +89,78 @@ impl Attempts {
     }
 
     /// Counts an attempt as failed before it is checked, so many at once do not slip through.
-    pub fn begin(&self, address: IpAddr, now_ms: i64) -> Result<(), u64> {
+    pub fn begin(&self, guesser: Guesser, now_ms: i64) -> Result<(), u64> {
         let mut state = self.state();
-        let key = network(address);
         state.addresses.retain(|_, count| !count.is_over(now_ms));
-        let own = state.addresses.get(&key);
-        let blocked = own
-            .and_then(|count| count.blocked(PER_ADDRESS, now_ms))
-            .or_else(|| state.altogether.blocked(ALTOGETHER, now_ms));
-        if let Some(seconds) = blocked {
-            return Err(seconds);
+        state.browsers.retain(|_, count| !count.is_over(now_ms));
+        let fresh = Count {
+            failed: 0,
+            since_ms: now_ms,
+        };
+        match guesser {
+            Guesser::Browser(browser) => {
+                let own = state.browsers.entry(browser).or_insert(fresh);
+                if let Some(seconds) = own.blocked(PER_BROWSER, now_ms) {
+                    return Err(seconds);
+                }
+                own.add(now_ms);
+                state.altogether.add(now_ms);
+            }
+            Guesser::Address(address) => {
+                let key = network(address);
+                let own = state.addresses.get(&key);
+                let blocked = own
+                    .and_then(|count| count.blocked(PER_ADDRESS, now_ms))
+                    .or_else(|| state.altogether.blocked(ALTOGETHER, now_ms));
+                if let Some(seconds) = blocked {
+                    return Err(seconds);
+                }
+                state.altogether.add(now_ms);
+                state.addresses.entry(key).or_insert(fresh).add(now_ms);
+            }
         }
-        state.altogether.add(now_ms);
-        state
-            .addresses
-            .entry(key)
-            .or_insert(Count {
-                failed: 0,
-                since_ms: now_ms,
-            })
-            .add(now_ms);
         Ok(())
     }
 
     /// The attempt never came to a check, or was for something else. Only itself is taken back:
     /// whoever guesses could otherwise wipe out the failures with a request that needs no secret.
-    pub fn undo(&self, address: IpAddr) {
+    pub fn undo(&self, guesser: Guesser) {
         let mut state = self.state();
-        if let Some(count) = state.addresses.get_mut(&network(address)) {
-            if count.failed > 0 {
-                count.failed -= 1;
-                state.altogether.failed = state.altogether.failed.saturating_sub(1);
+        match guesser {
+            Guesser::Browser(browser) => {
+                if let Some(count) = state.browsers.get_mut(&browser) {
+                    if count.failed > 0 {
+                        count.failed -= 1;
+                        state.altogether.failed = state.altogether.failed.saturating_sub(1);
+                    }
+                }
+            }
+            Guesser::Address(address) => {
+                if let Some(count) = state.addresses.get_mut(&network(address)) {
+                    if count.failed > 0 {
+                        count.failed -= 1;
+                        state.altogether.failed = state.altogether.failed.saturating_sub(1);
+                    }
+                }
             }
         }
     }
 
-    /// The password or code was right: this address's earlier failures do not count any more.
-    pub fn succeeded(&self, address: IpAddr) {
+    /// The password or code was right: the earlier failures of whoever sent it do not count any
+    /// more.
+    pub fn succeeded(&self, guesser: Guesser) {
         let mut state = self.state();
-        if let Some(count) = state.addresses.remove(&network(address)) {
-            state.altogether.failed = state.altogether.failed.saturating_sub(count.failed);
+        match guesser {
+            Guesser::Browser(browser) => {
+                if let Some(count) = state.browsers.remove(&browser) {
+                    state.altogether.failed = state.altogether.failed.saturating_sub(count.failed);
+                }
+            }
+            Guesser::Address(address) => {
+                if let Some(count) = state.addresses.remove(&network(address)) {
+                    state.altogether.failed = state.altogether.failed.saturating_sub(count.failed);
+                }
+            }
         }
     }
 }
@@ -125,8 +177,12 @@ pub fn network(address: IpAddr) -> IpAddr {
 mod tests {
     use super::*;
 
-    fn ip(text: &str) -> IpAddr {
-        text.parse().unwrap()
+    fn ip(text: &str) -> Guesser {
+        Guesser::Address(text.parse().unwrap())
+    }
+
+    fn v6(address: Ipv6Addr) -> Guesser {
+        Guesser::Address(address.into())
     }
 
     #[test]
@@ -176,14 +232,14 @@ mod tests {
         let attempts = Attempts::default();
         for n in 0..ALTOGETHER {
             attempts
-                .begin(Ipv6Addr::new(1, 2, 3, n as u16, 0, 0, 0, 1).into(), 0)
+                .begin(v6(Ipv6Addr::new(1, 2, 3, n as u16, 0, 0, 0, 1)), 0)
                 .unwrap();
         }
         assert!(attempts.begin(ip("10.0.0.1"), 0).is_err());
         let attempts = Attempts::default();
         for n in 0..PER_ADDRESS {
             attempts
-                .begin(Ipv6Addr::new(1, 2, 3, 4, 0, 0, 0, n as u16).into(), 0)
+                .begin(v6(Ipv6Addr::new(1, 2, 3, 4, 0, 0, 0, n as u16)), 0)
                 .unwrap();
         }
         assert!(attempts.begin(ip("1:2:3:4:ffff::"), 0).is_err());
@@ -196,5 +252,64 @@ mod tests {
             attempts.begin(ip("10.0.0.1"), 5 * WINDOW_MS).unwrap();
         }
         attempts.begin(ip("10.0.0.1"), WINDOW_MS).unwrap();
+    }
+
+    /// Behind Docker Desktop every client has one address: whoever guesses there blocks it, and
+    /// everywhere too, but not a browser the admin signed in with before.
+    #[test]
+    fn a_known_browser_counts_on_its_own() {
+        let attempts = Attempts::default();
+        let (shared, admin, other) = (
+            ip("172.17.0.1"),
+            Guesser::Browser([1; 16]),
+            Guesser::Browser([2; 16]),
+        );
+        for _ in 0..PER_ADDRESS {
+            attempts.begin(shared, 0).unwrap();
+        }
+        for n in PER_ADDRESS..ALTOGETHER {
+            attempts
+                .begin(v6(Ipv6Addr::new(9, 9, 9, n as u16, 0, 0, 0, 1)), 0)
+                .unwrap();
+        }
+        assert!(attempts.begin(shared, 0).is_err());
+        assert!(
+            attempts.begin(ip("10.0.0.9"), 0).is_err(),
+            "everywhere is full"
+        );
+        for _ in 0..PER_BROWSER {
+            attempts.begin(admin, 0).unwrap();
+        }
+        assert_eq!(attempts.begin(admin, 0), Err(601));
+        attempts.begin(other, 0).unwrap();
+        attempts.succeeded(other);
+        assert!(
+            attempts.begin(shared, 0).is_err(),
+            "a browser clears no address"
+        );
+        attempts.begin(admin, WINDOW_MS).unwrap();
+        attempts.undo(admin);
+        attempts.succeeded(admin);
+    }
+
+    /// Guesses with cookies count for everywhere, which then blocks the addresses, yet no browser.
+    #[test]
+    fn a_browser_fills_everywhere_but_is_not_blocked_by_it() {
+        let attempts = Attempts::default();
+        let per_browser = ALTOGETHER / PER_BROWSER;
+        for n in 0..per_browser {
+            let browser = Guesser::Browser([n as u8; 16]);
+            for _ in 0..PER_BROWSER {
+                attempts.begin(browser, 0).unwrap();
+            }
+        }
+        assert!(
+            attempts.begin(ip("10.0.0.1"), 0).is_err(),
+            "everywhere is full"
+        );
+        attempts.begin(Guesser::Browser([200; 16]), 0).unwrap();
+        // A right password takes its own failures back from everywhere.
+        attempts.succeeded(Guesser::Browser([0; 16]));
+        attempts.begin(ip("10.0.0.1"), 0).unwrap();
     }
 }

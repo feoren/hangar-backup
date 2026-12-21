@@ -11,10 +11,10 @@ use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Request};
+use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Request, State};
 use axum::http::request::Parts;
 use axum::http::{header, HeaderName, HeaderValue, StatusCode};
-use axum::middleware::{from_fn, map_response, Next};
+use axum::middleware::{from_fn, from_fn_with_state, map_response, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -29,8 +29,6 @@ use crate::web;
 const MAX_BODY_BYTES: usize = 256 * 1024;
 /// Longer than a poll is held.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
-/// For chunks and pages: a slow line may take its time.
-const UPLOAD_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 
 pub fn router(app: Arc<App>) -> Router {
     let api = Router::new()
@@ -42,9 +40,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(
             Router::new()
                 .nest("/agent/v1", agent::uploads(&app))
-                .layer(from_fn(|request, next| {
-                    deadline(UPLOAD_TIMEOUT, request, next)
-                })),
+                .layer(from_fn_with_state(app.clone(), upload_deadline)),
         )
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .route("/downloads/{file}", get(setup::program));
@@ -109,6 +105,12 @@ async fn deadline(limit: Duration, request: Request, next: Next) -> Response {
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
+}
+
+/// For chunks and pages: a slow line may take its time, as long as a body at the pace needs.
+async fn upload_deadline(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
+    let limit = agent::upload_time(&app, &request);
+    deadline(limit, request, next).await
 }
 
 /// The address a request comes from, put there by the connection loop.
