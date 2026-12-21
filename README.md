@@ -118,12 +118,15 @@ because the server made its certificate itself. **From another computer, compare
 SHA-256 fingerprint with the one in the log before you enter the code.** The warning looks the same
 when somebody in your network pretends to be the server.
 
+Settings, reverse proxies, backing up the server itself and updates are in the
+[self-hosting guide](docs/self-hosting.md).
+
 `docker compose down` stops it again. The port is open for your whole network; the settings for
 that and for a reverse proxy are in [.env.example](.env.example).
 
 After 10 wrong passwords the server takes no more from that address for up to 10 minutes. With
-Docker Desktop all computers look like one address, so somebody else's attempts can keep you waiting
-too; whoever is signed in stays signed in.
+Docker Desktop all computers look like one address, but a browser that has signed in before keeps a
+count of its own, so somebody else's attempts do not keep you out of it.
 
 Lost the password? Then only access to the server itself helps:
 
