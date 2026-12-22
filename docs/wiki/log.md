@@ -149,3 +149,7 @@ folders others cannot write in. Changed: `decisions/0002-roadmap.md`.
 An installation hands an access file of the single installing user to the administrators; a restore
 shares one budget for cut-off oplock waits across its folders. Changed: `decisions/0002-roadmap.md`.
 
+## [2026-12-22] update | Step 10: N3, session cookie and other ports
+Over HTTPS the cookies carry the `__Host-` and `__Secure-` prefixes, every earlier session ends, and
+the guide asks for a host name of its own; a secret held in memory stays open. Changed:
+`decisions/0002-roadmap.md`.

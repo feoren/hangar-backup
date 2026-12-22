@@ -26,3 +26,12 @@ Only the latest release receives security fixes.
 
 Reports that break one of the first three promises are in scope, as are ways around the sign-in
 and paths that leave the chosen restore folder.
+
+## What it expects of the host
+
+Browsers send a cookie to every port of a host name. Run the web interface under a host name of its
+own, not beside other web services on the same name: any of them receives the admin's session
+cookie and could act as the admin
+([self-hosting guide](docs/self-hosting.md#a-host-name-of-its-own)). The `__Host-` prefix of the
+cookie keeps other hosts and unencrypted pages from setting it, but not other ports of the same
+host name from reading, setting or replacing it; such reports are out of scope while the guide's advice is not followed.

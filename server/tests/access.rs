@@ -73,7 +73,11 @@ async fn without_a_session_or_the_header_nothing_opens() {
         ("DELETE", "/devices/1"),
         ("POST", "/enrollments"),
     ] {
-        for cookie in ["", "hangar_backup_session=", "hangar_backup_session=abc"] {
+        for cookie in [
+            "",
+            "__Host-hangar_backup_session=",
+            "__Host-hangar_backup_session=abc",
+        ] {
             let answer = server.web(method, path, cookie, Value::Null).await;
             assert_eq!(
                 (answer.status, answer.code()),
@@ -90,6 +94,70 @@ async fn without_a_session_or_the_header_nothing_opens() {
     }
     let answer = server.raw("POST", "/api/v1/login", "", "{}").await;
     assert_eq!(answer.code(), "header");
+}
+
+/// Cookies do not tell ports apart. Over HTTPS the session's cookie has the `__Host-` prefix, so
+/// no plain HTTP page and no other host under the same domain can set one the server would read.
+#[tokio::test]
+async fn over_https_only_the_host_cookie_holds_the_session() {
+    let server = Server::start("host-cookie").await;
+    let code = server.app.admin.setup_code().unwrap().to_string();
+    let body = json!({ "setup_code": code, "password": PASSWORD });
+    let answer = server.web("POST", "/setup", "", body).await;
+    let lines: Vec<&str> = answer
+        .head
+        .lines()
+        .filter_map(|line| line.split_once(": "))
+        .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
+        .map(|(_, value)| value)
+        .collect();
+    let session = lines[0];
+    assert!(
+        session.starts_with("__Host-hangar_backup_session="),
+        "{session}"
+    );
+    let attributes: Vec<&str> = session.split("; ").skip(1).collect();
+    for part in ["Path=/", "Secure", "HttpOnly", "SameSite=Strict"] {
+        assert!(attributes.contains(&part), "{session}");
+    }
+    assert!(
+        !session.to_ascii_lowercase().contains("domain="),
+        "{session}"
+    );
+    let browser = lines
+        .iter()
+        .find(|line| line.starts_with("__Secure-hangar_backup_browser="))
+        .expect("the known browser's cookie");
+    assert!(
+        browser.split("; ").any(|part| part == "Secure"),
+        "{browser}"
+    );
+    // The cookies of versions before the prefixes are taken away.
+    for old in ["hangar_backup_session=;", "hangar_backup_browser=;"] {
+        let line = lines.iter().find(|line| line.starts_with(old));
+        let line = line.unwrap_or_else(|| panic!("{old} in {lines:?}"));
+        assert!(line.contains("Max-Age=0"), "{line}");
+    }
+
+    let cookie = answer.cookie();
+    assert_eq!(server.session_state(&cookie).await, "signed_in");
+    // One of the same name that comes first does not hide the real one; a long list is not read.
+    let planted = "__Host-hangar_backup_session=abc; ";
+    let behind = |count: usize| format!("{}{cookie}", planted.repeat(count));
+    assert_eq!(server.session_state(&behind(3)).await, "signed_in");
+    assert_eq!(server.session_state(&behind(4)).await, "signed_out");
+    // The same token without the prefix may have come from a page that was not encrypted.
+    let token = cookie.split_once('=').unwrap().1;
+    let plain = format!("hangar_backup_session={token}");
+    assert_eq!(server.session_state(&plain).await, "signed_out");
+    let answer = server.web("GET", "/devices", &plain, Value::Null).await;
+    assert_eq!((answer.status, answer.code()), (401, "signed_out"));
+    let answer = server.web("POST", "/logout", &cookie, Value::Null).await;
+    assert_eq!(answer.status, 204);
+    let gone = answer.header("set-cookie").unwrap();
+    assert!(gone.starts_with("__Host-hangar_backup_session=;"), "{gone}");
+    assert!(gone.contains("Max-Age=0"), "{gone}");
+    assert_eq!(server.session_state(&cookie).await, "signed_out");
 }
 
 #[tokio::test]
@@ -323,7 +391,7 @@ async fn an_invite_connects_one_device_which_stays_until_it_is_removed() {
     assert_eq!(rename.await.status, 204);
     assert_eq!(devices().await.body[0]["name"], "Desk");
     // A device is no admin and the admin is no device.
-    let as_cookie = format!("hangar_backup_session={token}");
+    let as_cookie = format!("__Host-hangar_backup_session={token}");
     let answer = server.web("GET", "/devices", &as_cookie, Value::Null).await;
     assert_eq!(answer.status, 401);
     assert_eq!(
@@ -527,6 +595,7 @@ async fn a_public_address_goes_into_invites_and_makes_the_cookie_secure() {
     let body = json!({ "setup_code": code, "password": PASSWORD });
     let answer = server.web("POST", "/setup", "", body).await;
     assert!(answer.header("set-cookie").unwrap().contains("; Secure"));
+    assert!(answer.cookie().starts_with("__Host-hangar_backup_session="));
     let invite = server.invite(&answer.cookie()).await;
     assert_eq!((invite.address.as_str(), invite.fingerprint), (url, None));
 }
@@ -554,6 +623,9 @@ async fn behind_a_proxy_the_clients_address_counts() {
     let headers = "x-hangar-backup: 1\r\nContent-Type: application/json\r\n";
     let answer = server.raw("POST", "/api/v1/setup", headers, &body).await;
     assert!(!answer.header("set-cookie").unwrap().contains("Secure"));
+    // A browser keeps no cookie with a prefix from a page that is not encrypted.
+    assert!(answer.cookie().starts_with("hangar_backup_session="));
+    assert_eq!(server.session_state(&answer.cookie()).await, "signed_in");
     let guess = |from: &str, password: &str| {
         let headers = format!("{headers}X-Forwarded-For: 6.6.6.6, {from}\r\n");
         let body = json!({ "password": password }).to_string();

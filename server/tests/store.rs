@@ -1226,3 +1226,31 @@ async fn a_damaged_list_of_a_run_that_broke_off_does_not_stop_the_sweep() {
     let (entries, _) = store.earlier_files(next, run.run, 0).await.unwrap();
     assert_eq!(entries, []);
 }
+
+/// Session cookies from before the `__Host-` prefix may have reached other services on the same
+/// host; the update ends every session, so those tokens are worthless.
+#[tokio::test]
+async fn the_update_to_prefixed_cookies_ends_every_session() {
+    let folders = Folders::new("sessions-ended");
+    let store = folders.open().await.unwrap();
+    let pool = store.pool();
+    sqlx::query("INSERT INTO sessions (token_hash, created_ms, last_used_ms) VALUES (?, 1, 1)")
+        .bind([7u8; 32].as_slice())
+        .execute(&pool)
+        .await
+        .unwrap();
+    // As before the update: the migration is still due.
+    sqlx::query("DELETE FROM _sqlx_migrations WHERE version = 9")
+        .execute(&pool)
+        .await
+        .unwrap();
+    store.close().await;
+
+    let store = folders.open().await.unwrap();
+    let sessions: i64 = sqlx::query_scalar("SELECT count(*) FROM sessions")
+        .fetch_one(&store.pool())
+        .await
+        .unwrap();
+    assert_eq!(sessions, 0);
+    store.close().await;
+}

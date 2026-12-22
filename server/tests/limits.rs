@@ -114,7 +114,7 @@ fn browser_cookie(answer: &Answer) -> String {
         .filter_map(|line| line.split_once(": "))
         .filter(|(name, _)| name.eq_ignore_ascii_case("set-cookie"))
         .map(|(_, value)| value)
-        .find(|value| value.starts_with("hangar_backup_browser="))
+        .find(|value| value.starts_with("__Secure-hangar_backup_browser="))
         .expect("a cookie of the browser");
     for part in ["Path=/api/v1", "HttpOnly", "SameSite=Strict", "Secure"] {
         assert!(
@@ -156,12 +156,18 @@ async fn whoever_guesses_from_the_same_address_does_not_keep_a_known_browser_out
 
     // A cookie of the same name that another site set with a longer path comes first; it must not
     // hide the real one.
-    let planted = format!("hangar_backup_browser=00.00; {forged}; {first}");
+    let planted = format!("__Secure-hangar_backup_browser=00.00; {forged}; {first}");
     assert_eq!(log_in_from(&server, &planted, PASSWORD).await.status, 204);
+    // Before the first sign-in after the update the browser has only the cookie without prefix.
+    let earlier = first.strip_prefix("__Secure-").unwrap();
+    assert_eq!(log_in_from(&server, earlier, PASSWORD).await.status, 204);
+    let forged_earlier = forged.strip_prefix("__Secure-").unwrap();
+    let guess = log_in_from(&server, forged_earlier, PASSWORD).await;
+    assert_eq!(guess.status, 429);
     let admin = log_in_from(&server, &first, PASSWORD).await;
     assert_eq!(admin.status, 204);
     let session = admin.cookie();
-    assert!(session.starts_with("hangar_backup_session="));
+    assert!(session.starts_with("__Host-hangar_backup_session="));
     assert_eq!(server.session_state(&session).await, "signed_in");
     // The right password from the browser clears neither the address nor anybody else.
     assert_eq!(log_in_from(&server, "", PASSWORD).await.status, 429);

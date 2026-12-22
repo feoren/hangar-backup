@@ -36,7 +36,17 @@ use crate::VERSION;
 
 /// Another website cannot send this header without the server's consent, which it never gives.
 const REQUEST_HEADER: &str = "x-hangar-backup";
+/// The session's cookie over plain HTTP, which only a server on loopback may speak to browsers.
 const COOKIE: &str = "hangar_backup_session";
+/// Over HTTPS the browser keeps a cookie of this name only from an encrypted page, with `Secure`,
+/// `Path=/` and no `Domain` (RFC 6265bis, cookie prefixes): neither a plain HTTP page nor another
+/// host under the same domain can set or replace it. Cookies do not tell ports apart, so any
+/// other HTTPS service on the same host name still receives it and can set or replace it;
+/// `docs/self-hosting.md` therefore asks for a host name of its own.
+const HOST_COOKIE: &str = "__Host-hangar_backup_session";
+/// The known browser's cookie over HTTPS: kept only with `Secure`, so no plain HTTP page on the
+/// host can plant cookies of this name that come first and hide the real one.
+const SECURE_BROWSER_COOKIE: &str = "__Secure-hangar_backup_browser";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Health {
@@ -113,9 +123,9 @@ async fn require_session(
     Ok(next.run(request).await)
 }
 
-/// Cookies of the browser looked at for the limit on guessing; more are ignored, so nobody makes
-/// the server check a long list.
-const MAX_BROWSER_COOKIES: usize = 4;
+/// Cookies of one name that are looked at; more are ignored, so nobody makes the server check a
+/// long list.
+const MAX_COOKIES: usize = 4;
 
 fn cookie_values<'a>(headers: &'a HeaderMap, name: &'a str) -> impl Iterator<Item = &'a str> {
     headers
@@ -125,19 +135,41 @@ fn cookie_values<'a>(headers: &'a HeaderMap, name: &'a str) -> impl Iterator<Ite
         .flat_map(|value| value.split(';'))
         .filter_map(|pair| pair.trim().split_once('='))
         .filter_map(move |(key, value)| (key == name).then_some(value))
+        .take(MAX_COOKIES)
 }
 
-fn cookie_value<'a>(headers: &'a HeaderMap, name: &'a str) -> Option<&'a str> {
-    cookie_values(headers, name).next()
+/// The name the session's cookie has on this server. Only this one is read: over HTTPS a cookie
+/// without the prefix may come from a page that was not encrypted.
+fn session_cookie(app: &App) -> &'static str {
+    if app.is_https() {
+        HOST_COOKIE
+    } else {
+        COOKIE
+    }
+}
+
+fn browser_cookie(app: &App) -> &'static str {
+    if app.is_https() {
+        SECURE_BROWSER_COOKIE
+    } else {
+        browsers::COOKIE
+    }
 }
 
 async fn current_session(app: &App, headers: &HeaderMap) -> Result<Session, AdminError> {
-    let token = cookie_value(headers, COOKIE).ok_or(AdminError::SignedOut)?;
-    app.admin.session(token, now_ms()).await
+    // Without the prefix, over HTTP on loopback, one of the same name set for a longer path comes
+    // first; it must not hide the real one.
+    for token in cookie_values(headers, session_cookie(app)) {
+        match app.admin.session(token, now_ms()).await {
+            Err(AdminError::SignedOut) => {}
+            found => return found,
+        }
+    }
+    Err(AdminError::SignedOut)
 }
 
 fn cookie(app: &App, token: &str, seconds: i64) -> ApiResult<HeaderValue> {
-    set_cookie(app, COOKIE, token, "/", seconds)
+    set_cookie(app, session_cookie(app), token, "/", seconds)
 }
 
 fn set_cookie(
@@ -162,7 +194,7 @@ async fn known_browser(app: &App) -> ApiResult<Option<HeaderValue>> {
     match app.admin.browser_cookie().await? {
         Some(value) => Ok(Some(set_cookie(
             app,
-            browsers::COOKIE,
+            browser_cookie(app),
             &value,
             "/api/v1",
             browsers::LIFE_SECONDS,
@@ -184,15 +216,26 @@ async fn with_cookies(app: &App, session: Option<&str>) -> ApiResult<Response> {
     if let Some(browser) = known_browser(app).await? {
         headers.append(header::SET_COOKIE, browser);
     }
+    // Versions before the prefixes set these over HTTPS as well. Their sessions ended with the
+    // update (migration 0009); the browser need not go on sending them to every port of the host.
+    if app.is_https() {
+        headers.append(header::SET_COOKIE, set_cookie(app, COOKIE, "", "/", 0)?);
+        let old_browser = set_cookie(app, browsers::COOKIE, "", "/api/v1", 0)?;
+        headers.append(header::SET_COOKIE, old_browser);
+    }
     Ok(response)
 }
 
 /// Who an attempt counts for: a browser the admin signed in with before, or else the address.
 async fn guesser(app: &App, headers: &HeaderMap, client: Client) -> ApiResult<Guesser> {
     // A cookie set with a longer path comes first, whoever set it: every one is looked at.
-    let values: Vec<&str> = cookie_values(headers, browsers::COOKIE)
-        .take(MAX_BROWSER_COOKIES)
-        .collect();
+    let mut values: Vec<&str> = cookie_values(headers, browser_cookie(app)).collect();
+    // Before the first sign-in after the update the browser has only the one without the prefix.
+    // Its signature counts, not where it came from, so an attack during the update keeps no admin
+    // out.
+    if app.is_https() {
+        values.extend(cookie_values(headers, browsers::COOKIE));
+    }
     let known = app.admin.known_browser(&values).await?;
     Ok(known.map_or(Guesser::Address(client.0), Guesser::Browser))
 }

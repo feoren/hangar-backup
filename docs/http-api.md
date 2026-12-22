@@ -15,12 +15,14 @@ address begins with `https://`.
 Setting up, signing in, every other question for the password and enrolling share a limit: after
 10 wrong attempts from one address (IPv6: one /64), or 200 from everywhere, within 10 minutes the
 answer is 429 with `Retry-After`. Only the right password or setup code clears an address. After
-every right password the browser also gets the cookie `hangar_backup_browser` (`Path=/api/v1`,
-`HttpOnly`, `SameSite=Strict`, `Secure` over HTTPS, 400 days): a random id signed by the server
+every right password the browser also gets the cookie `hangar_backup_browser`, named
+`__Secure-hangar_backup_browser` over HTTPS (`Path=/api/v1`, `HttpOnly`, `SameSite=Strict`,
+`Secure` over HTTPS, 400 days): a random id signed by the server
 together with the password. With it, its attempts count on their own, 10 in 10 minutes; they also count
 for everywhere, but neither the address nor everywhere blocks it, so whoever guesses from the same
 address (behind Docker Desktop every client has one) cannot keep the admin out. Of several such
-cookies the first 4 are looked at, and the first valid one counts. A new password makes every earlier one worthless;
+cookies the first 4 are looked at, and the first valid one counts; over HTTPS then also the first 4
+without the prefix, which a browser still has from an earlier version. A new password makes every earlier one worthless;
 the browser that set it gets a new one.
 
 One address may hold 256 connections. A client has to take its answers at 16 KiB/s: it may keep the
@@ -106,9 +108,14 @@ without a session (ADR 0004). `HANGAR_BACKUP_AGENTS` names the folder they lie i
 
 ## Web interface, `/api/v1`
 
-Session cookie; every request that changes something also needs the header `x-hangar-backup: 1`,
-which another website cannot send. Without a session the answer is 401. A session ends 24 hours
-after its last use and 30 days after signing in.
+Session cookie `__Host-hangar_backup_session` over HTTPS (`Path=/`, `Secure`, no `Domain`), and
+`hangar_backup_session` only over plain HTTP on loopback; `HttpOnly`, `SameSite=Strict`. Over HTTPS
+the session cookie without the prefix is not read, and signing in takes away the ones of earlier
+versions. Of several session cookies the first 4 are looked at, and the first valid one counts.
+Cookies do not tell ports apart: the web interface needs a host name of its own
+([self-hosting guide](self-hosting.md#a-host-name-of-its-own)). Every request that changes
+something also needs the header `x-hangar-backup: 1`, which another website cannot send. Without a
+session the answer is 401. A session ends 24 hours after its last use and 30 days after signing in.
 
 | Route | Body, answer |
 | --- | --- |

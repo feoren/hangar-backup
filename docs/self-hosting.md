@@ -59,7 +59,8 @@ HANGAR_BACKUP_HOST_BIND=127.0.0.1
 ```
 
 The server refuses to start with `HANGAR_BACKUP_TLS=off` without `HANGAR_BACKUP_PUBLIC_URL`,
-because passwords and backups would then cross the network unencrypted. In the container this holds
+because passwords and backups would then cross the network unencrypted. The address must begin with
+`https://`: only then do the cookies get `Secure` and their protecting prefixes. In the container this holds
 also with `HANGAR_BACKUP_HOST_BIND=127.0.0.1`: the server itself always listens on every interface
 of the container. The proxy must append the client's address to `X-Forwarded-For`; the server uses
 it to slow down password guessing. It believes the header only from the addresses in
@@ -77,6 +78,19 @@ Docker's own gateway address.
 Allow request bodies of a few megabytes and requests of up to 10 minutes on the proxy: an agent
 sends chunks of about 4 MiB at most, which takes time on a slow line, and a device's request for
 work is held open for 25 seconds.
+
+## A host name of its own
+
+Give the web interface a host name that no other web service uses, such as
+`backup.example.org`, and not just a port on a machine that serves other things too. Browsers do
+not tell ports apart for cookies: the session cookie of `https://nas:8480` is also sent to
+`https://nas:5001`, `https://nas:9443` and every other HTTPS service under the name `nas`. Whoever
+controls one of them, or reads its logs, could take the session and act as the admin, who may
+restore files onto every device. Over HTTPS the server names the cookie
+`__Host-hangar_backup_session`, so no other host under the same domain and no page without
+encryption can set or replace it, but an HTTPS service on another port of the same host name still
+receives it and can set or replace it. With a reverse proxy this costs one more DNS name; on a home network a second name for
+the same address (a `CNAME` or a host entry) is enough. Until then, at least sign out after use.
 
 ## The two volumes
 
@@ -192,7 +206,8 @@ docker compose up -d
 ```
 
 The server updates its database on the first start of a new version. Back it up first; an older
-version does not start on a database a newer one has changed.
+version does not start on a database a newer one has changed. An update may end every
+session (as the one to `__Host-` cookies does); then sign in again.
 
 ## Signing in
 

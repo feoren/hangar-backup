@@ -154,6 +154,17 @@ Thin slices, in this order:
     up and 440 restored, 390 MiB/s for large ones, an unchanged incremental run of 100 000 files in
     12 s; the cost is per file. Still open: signed packages (needs a code signing certificate), and vfat and sshfs
     measured on a real device.
+    **N3 of the release review, 2026-12-22:** cookies do not tell ports apart, so every HTTPS
+    service on the same host name receives the session cookie. Over HTTPS it is now
+    `__Host-hangar_backup_session` (the known browser's `__Secure-hangar_backup_browser`); the
+    names without prefix are no longer read there and are taken away at sign-in, migration 0009
+    ends every earlier session, and the self-hosting guide and `SECURITY.md` ask for a host name of
+    its own. Binding the session to the address was rejected: a service on the same host replays
+    from a trusted proxy's address and may name any client in `X-Forwarded-For`, and changing
+    addresses would sign the admin out. Still open: a second secret the web interface holds in
+    memory (`sessionStorage`, which is kept per port) and sends as a header, so the cookie alone
+    opens nothing; needs a change of the wire types, `docs/http-api.md` and `web/src/api.ts`
+    together, and costs the session on a new tab.
 11. **Image of a whole disk (owner, 2026-12-15):** a full backup as an image, later ones with the
     changed blocks only, and two ways back: from a boot stick that starts without the operating
     system, connects to the server and writes the disk back; and single drives, folders and files
