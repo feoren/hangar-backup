@@ -1,8 +1,36 @@
 [
   {
     "version": "0.1.0",
-    "date": null,
+    "date": "2026-12-23",
     "items": [
+      {
+        "de": "Das Symbol neben der Uhr hat ein neues Fenster: Es zeigt die Aufträge, die letzten Backups und wie viele davon erfolgreich waren, und „Jetzt sichern“ startet dort gleich ein Backup.",
+        "en": "The icon beside the clock has a new window: it shows the jobs, the last backups and how many of them succeeded, and “Back up now” starts a backup right there.",
+        "el": "Το εικονίδιο δίπλα στο ρολόι έχει νέο παράθυρο: δείχνει τις εργασίες, τα τελευταία αντίγραφα και πόσα από αυτά πέτυχαν, και ένα κουμπί ξεκινά εκεί αμέσως ένα αντίγραφο.",
+        "es": "El icono junto al reloj tiene una ventana nueva: muestra las tareas, las últimas copias y cuántas salieron bien, y un botón inicia allí mismo una copia.",
+        "fr": "L’icône à côté de l’horloge a une nouvelle fenêtre : elle montre les tâches, les dernières sauvegardes et combien ont réussi, et un bouton y lance aussitôt une sauvegarde.",
+        "it": "L’icona accanto all’orologio ha una nuova finestra: mostra le attività, gli ultimi backup e quanti sono riusciti, e un pulsante avvia subito un backup da lì.",
+        "ja": "時計の横のアイコンのウィンドウが新しくなりました。ジョブ、最近のバックアップ、成功した件数が表示され、ボタンでその場からバックアップを開始できます。",
+        "pl": "Ikona obok zegara ma nowe okno: pokazuje zadania, ostatnie kopie i ile z nich się udało, a przycisk od razu uruchamia tam kopię.",
+        "pt": "O ícone ao lado do relógio tem uma janela nova: mostra as tarefas, as últimas cópias e quantas foram bem-sucedidas, e um botão inicia logo ali uma cópia.",
+        "ru": "У значка рядом с часами новое окно: в нём видны задания, последние копии и сколько из них удалось, а кнопка сразу запускает там копирование.",
+        "tr": "Saatin yanındaki simgenin yeni bir penceresi var: görevleri, son yedekleri ve kaçının başarılı olduğunu gösterir, bir düğme de oradan hemen yedekleme başlatır.",
+        "zh": "时钟旁的图标有了新窗口：显示任务、最近的备份以及其中成功的次数，还可以用按钮直接在那里开始备份。"
+      },
+      {
+        "de": "Ein Auftrag kann auch das Abbild einer großen Datei sichern, etwa einer virtuellen Festplatte: Spätere Backups speichern nur die geänderten Blöcke.",
+        "en": "A job can also keep the image of one large file, such as a virtual disk: later backups store only the blocks that changed.",
+        "el": "Μια εργασία μπορεί επίσης να κρατά το είδωλο ενός μεγάλου αρχείου, όπως ενός εικονικού δίσκου: τα επόμενα αντίγραφα αποθηκεύουν μόνο τα μπλοκ που άλλαξαν.",
+        "es": "Una tarea también puede guardar la imagen de un archivo grande, como un disco virtual: las copias posteriores guardan solo los bloques que han cambiado.",
+        "fr": "Une tâche peut aussi conserver l’image d’un gros fichier, par exemple un disque virtuel : les sauvegardes suivantes n’enregistrent que les blocs modifiés.",
+        "it": "Un’attività può conservare anche l’immagine di un file grande, come un disco virtuale: i backup successivi salvano solo i blocchi cambiati.",
+        "ja": "仮想ディスクのような大きなファイル 1 つのイメージもジョブで保存できます。2 回目以降は変更されたブロックだけを保存します。",
+        "pl": "Zadanie może też przechowywać obraz jednego dużego pliku, na przykład dysku wirtualnego: późniejsze kopie zapisują tylko zmienione bloki.",
+        "pt": "Uma tarefa também pode guardar a imagem de um ficheiro grande, como um disco virtual: as cópias seguintes guardam só os blocos que mudaram.",
+        "ru": "Задание может сохранять и образ одного большого файла, например виртуального диска: последующие копии записывают только изменившиеся блоки.",
+        "tr": "Bir görev, sanal disk gibi büyük tek bir dosyanın kalıbını da saklayabilir: sonraki yedekler yalnızca değişen blokları kaydeder.",
+        "zh": "任务还可以保存单个大文件（例如虚拟磁盘）的映像：之后的备份只存储发生变化的数据块。"
+      },
       {
         "de": "Die Suche findet Dateien im ganzen Backup. Beim Wiederherstellen kannst du beide Fassungen behalten, siehst den Fortschritt, und ein abgebrochener Lauf heißt auch so.",
         "en": "Search finds files in the whole backup. When restoring you can keep both versions, see the progress, and a withdrawn restore is called cancelled.",
