@@ -352,8 +352,8 @@ impl Db {
         // The run may be there without its end: the copy was made, or the server ended, before that.
         let adopted = sqlx::query(
             "INSERT INTO runs (id, device_id, job_id, kind, started_by, state, has_snapshot, pages,
-                               stats, report, started_ms, sign_ms, finished_ms)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9, ?10, ?10, ?11)
+                               stats, report, started_ms, sign_ms, finished_ms, local)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9, ?10, ?10, ?11, ?12)
              ON CONFLICT (id) DO UPDATE SET state = excluded.state, has_snapshot = 1,
                pages = excluded.pages, stats = excluded.stats, report = excluded.report,
                finished_ms = excluded.finished_ms
@@ -370,6 +370,7 @@ impl Db {
         .bind(&run.report)
         .bind(run.started_ms)
         .bind(run.finished_ms)
+        .bind(run.local)
         .execute(&mut *tx)
         .await?
         .rows_affected();

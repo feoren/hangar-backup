@@ -3,8 +3,8 @@
 use std::fs;
 use std::path::PathBuf;
 
-use hangar_backup_protocol::RunState;
-use hangar_backup_server::store::{KeyError, Store, StoreError};
+use hangar_backup_protocol::{RunState, Trigger};
+use hangar_backup_server::store::{KeyError, NewRun, Store, StoreError};
 
 mod common;
 use common::backups::*;
@@ -119,7 +119,11 @@ async fn a_lost_database_is_made_anew() {
     let store = folders.open().await.unwrap();
     let job = add_job(&store, 1).await;
     let first = back_up(&store, job, &[b"one", b"two"]).await;
-    let second = back_up(&store, job, &[b"one"]).await;
+    let here = NewRun {
+        trigger: Trigger::Local,
+        ..job
+    };
+    let second = back_up(&store, here, &[b"one"]).await;
     assert!(matches!(folders.rebuild().await, Err(StoreError::InUse(_))));
     store.close().await;
     assert!(matches!(
@@ -137,6 +141,12 @@ async fn a_lost_database_is_made_anew() {
     assert_eq!(read_back(&store, first).await, [b"one", b"two"]);
     assert_eq!(read_back(&store, second).await, [b"one"]);
     assert_eq!(done(store.sweep().await.unwrap()), (0, 0));
+    // Retention still knows which one somebody at the device started.
+    let local: Vec<(i64, bool)> = sqlx::query_as("SELECT id, local FROM runs ORDER BY id")
+        .fetch_all(&store.pool())
+        .await
+        .unwrap();
+    assert_eq!(local, [(first, false), (second, true)]);
     // The device is known and need not send again what it has sent.
     let token: Vec<u8> = sqlx::query_scalar("SELECT token_hash FROM devices WHERE id = ?")
         .bind(job.device)

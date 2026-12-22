@@ -32,6 +32,8 @@ struct Snapshot {
     /// As the server counted them on its pages, never as the device said.
     files: i64,
     started_ms: i64,
+    /// Somebody at the device started it, who may be any of its users.
+    local: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -46,6 +48,7 @@ struct Row {
     /// A page whose files the server has not counted yet.
     uncounted: bool,
     started_ms: i64,
+    local: bool,
 }
 
 impl Store {
@@ -156,7 +159,7 @@ async fn surplus(connection: &mut SqliteConnection, now_ms: i64) -> Result<Vec<i
                 (SELECT COALESCE(SUM(files), 0) FROM run_pages WHERE run_id = runs.id) AS files,
                 EXISTS (SELECT 1 FROM run_pages WHERE run_id = runs.id AND files IS NULL)
                   AS uncounted,
-                started_ms
+                started_ms, local
          FROM runs JOIN jobs ON jobs.id = job_id
          WHERE has_snapshot = 1
            AND COALESCE(json_extract(settings, '$.retention.keep_last'),
@@ -187,6 +190,7 @@ async fn surplus(connection: &mut SqliteConnection, now_ms: i64) -> Result<Vec<i
             complete: row.complete,
             files: row.files,
             started_ms: row.started_ms,
+            local: row.local,
         });
     }
     jobs.retain(|job, _| !uncounted.contains(job));
@@ -202,6 +206,7 @@ async fn surplus(connection: &mut SqliteConnection, now_ms: i64) -> Result<Vec<i
 /// have the files. So each rule is applied twice: to all snapshots, and to the sound ones alone.
 /// A poor one may take up room for a while, but it never costs a sound one. And `keep_last` never
 /// lets one go that is younger than [`KEEP_LAST_FLOOR_MS`]: a device decides how often it runs.
+/// Nor does one that somebody at the device started take the room of another in `keep_last`.
 fn not_kept(retention: &Retention, snapshots: &[Snapshot], now_ms: i64) -> Vec<i64> {
     if *retention == Retention::default() {
         return Vec::new();
@@ -224,7 +229,10 @@ fn not_kept(retention: &Retention, snapshots: &[Snapshot], now_ms: i64) -> Vec<i
         let newest = [group.first(), group.iter().find(|one| one.full)];
         kept.extend(newest.into_iter().flatten().map(|one| one.id));
         if let Some(count) = retention.keep_last {
-            kept.extend(group.iter().take(count as usize).map(|one| one.id));
+            let count = count as usize;
+            kept.extend(group.iter().take(count).map(|one| one.id));
+            let others = group.iter().filter(|one| !one.local);
+            kept.extend(others.take(count).map(|one| one.id));
         }
         if let Some(days) = retention.keep_days {
             let days = i64::from(days) * DAY_MS;
@@ -265,6 +273,7 @@ mod tests {
                 complete: true,
                 files: 100,
                 started_ms: day * DAY_MS,
+                local: false,
             })
             .collect()
     }
@@ -304,6 +313,7 @@ mod tests {
                 complete: true,
                 files: 100,
                 started_ms: now - age * hour,
+                local: false,
             })
             .collect();
         let retention = Retention {
@@ -324,6 +334,22 @@ mod tests {
         // Two weeks later the rule alone decides again.
         let later = not_kept(&retention, &all, now + KEEP_LAST_FLOOR_MS + DAY_MS);
         assert_eq!(later.len(), all.len() - 2);
+    }
+
+    /// Any program of any user of the device may start a backup once a minute.
+    #[test]
+    fn what_somebody_at_the_device_starts_pushes_nothing_out() {
+        let mut all = daily(30);
+        for one in &mut all[..10] {
+            one.local = true;
+        }
+        let kept = kept(Some(3), None, &all);
+        assert_eq!(kept, [30, 29, 28, 20, 19, 18]);
+        // Without any other, the rule counts them like all.
+        for one in &mut all {
+            one.local = true;
+        }
+        assert_eq!(super::tests::kept(Some(3), None, &all), [30, 29, 28]);
     }
 
     #[test]

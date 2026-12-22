@@ -122,19 +122,23 @@ impl Db {
         .await?;
         let run: Option<i64> = sqlx::query_scalar(
             "INSERT INTO runs (device_id, job_id, kind, started_by, started_ms, sign_ms, baseline,
-                               resumes, first_try)
-             SELECT device_id, id, ?1, ?2, ?3, ?3, ?4, ?5, ?6 FROM jobs
+                               resumes, first_try, local)
+             SELECT device_id, id, ?1, ?2, ?3, ?3, ?4, ?5, ?6, ?9 FROM jobs
              WHERE id = ?7 AND device_id = ?8
              RETURNING id",
         )
         .bind(name(kind)?)
-        .bind(name(new.trigger)?)
+        .bind(name(match new.trigger {
+            Trigger::Local => Trigger::Manual,
+            other => other,
+        })?)
         .bind(now_ms())
         .bind(baseline)
         .bind(resumes)
         .bind(first_try)
         .bind(new.job)
         .bind(new.device)
+        .bind(new.trigger == Trigger::Local)
         .fetch_optional(&mut *tx)
         .await?;
         let run = run.ok_or(StoreError::NoJob(new.job))?;

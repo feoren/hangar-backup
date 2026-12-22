@@ -70,10 +70,11 @@ it had listed is kept for 7 days or until the job's next snapshot: the next run 
 whose line broke starts that run by itself.
 
 The agent keeps the schedules of its jobs itself, by the clock of the device, and starts those runs
-with the trigger `schedule`. The server looks every half minute for what `Retention` no longer keeps and deletes
+with the trigger `schedule`; `manual` is an order of the admin, `local` a start by somebody at the
+device. The server looks every half minute for what `Retention` no longer keeps and deletes
 it, so a lower number takes effect right after it was saved. The space comes back with a sweep, never
 while a backup runs. With `keep_last` and `keep_days` a snapshot stays when one of them keeps it; the days count back
-from the newest snapshot. `keep_last` never lets a snapshot go that started less than 14 days ago: a device decides
+from the newest snapshot. Snapshots of `local` runs take no room from the others in `keep_last`. It never lets a snapshot go that started less than 14 days ago: a device decides
 how often it runs. Retention goes by the files the server counted on a snapshot's pages, never by `stats.files`; a
 snapshot without files pushes no snapshot with files out. Pages from before the server counted, or taken in from a
 manifest, are counted first, and the job keeps everything until then. After the server found its database older than the backups, or made anew,

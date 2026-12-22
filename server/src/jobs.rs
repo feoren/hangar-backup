@@ -4,7 +4,7 @@ use hangar_backup_protocol::admin::{
     DayFigures, Overview, PastRun, Run, HISTORY_DAYS, MAX_STATISTICS_DAYS,
 };
 use hangar_backup_protocol::agent::{AgentConfig, Command, FEATURE_IMAGE};
-use hangar_backup_protocol::{BackupKind, Job, JobError, JobSettings};
+use hangar_backup_protocol::{BackupKind, Job, JobError, JobSettings, Trigger};
 use sqlx::SqlitePool;
 
 use crate::commands::Commands;
@@ -20,7 +20,7 @@ const MAX_HISTORY: u32 = 1000;
 macro_rules! run_columns {
     () => {
         "SELECT runs.id, job_id, json_extract(settings, '$.name') AS job_name,
-            runs.device_id, devices.name AS device_name, kind, started_by, state,
+            runs.device_id, devices.name AS device_name, kind, started_by, local, state,
             started_ms, finished_ms, stats, has_snapshot,
             json_type(settings, '$.image') IS NOT NULL AS image
      FROM runs JOIN jobs ON jobs.id = job_id JOIN devices ON devices.id = runs.device_id"
@@ -94,6 +94,7 @@ struct RunRow {
     device_name: String,
     kind: String,
     started_by: String,
+    local: bool,
     state: String,
     started_ms: i64,
     finished_ms: Option<i64>,
@@ -423,7 +424,10 @@ impl RunRow {
             device_id: self.device_id,
             device_name: self.device_name,
             kind: parse(&self.kind)?,
-            trigger: parse(&self.started_by)?,
+            trigger: match self.local {
+                true => Trigger::Local,
+                false => parse(&self.started_by)?,
+            },
             state: parse(&self.state)?,
             started_at: self.started_ms / 1000,
             finished_at: self.finished_ms.map(|ms| ms / 1000),

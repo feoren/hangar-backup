@@ -219,7 +219,10 @@ impl JobSettings {
 #[serde(rename_all = "snake_case")]
 pub enum Trigger {
     Schedule,
+    /// The admin ordered it.
     Manual,
+    /// Somebody at the device started it. Its snapshot pushes no other one out of `keep_last`.
+    Local,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
