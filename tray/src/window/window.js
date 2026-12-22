@@ -2,6 +2,8 @@
 "use strict";
 
 const STATES = ["succeeded", "warnings", "failed", "cancelled"];
+/** Runs in sight; the older ones unfold. */
+const IN_SIGHT = 4;
 let texts = {};
 let language = "en";
 let drawn = "";
@@ -47,8 +49,10 @@ function ago(seconds, now) {
 
 const when = (seconds) =>
   new Intl.DateTimeFormat(language, {
-    dateStyle: "medium",
-    timeStyle: "short",
+    day: "numeric",
+    month: "short",
+    hour: "numeric",
+    minute: "2-digit",
   }).format(new Date(seconds * 1000));
 
 function duration(seconds) {
@@ -69,6 +73,90 @@ function usable(tag) {
   }
 }
 
+/** The jobs the button at the top starts, each with a message of its own. */
+let startable = [];
+
+/** A button that cannot be used keeps its place and the focus, and says so to screen readers. */
+const allow = (button, allowed) => button.setAttribute("aria-disabled", String(!allowed));
+const start = (jobs) => jobs.forEach((job) => window.ipc.postMessage(`start:${job}`));
+
+/** What a job does now, or how its last backup ended. */
+function stateOf(job, data) {
+  // A journal left behind by an agent that stopped mid-run must not claim a running backup.
+  const alive = data.status !== "idle";
+  if (alive && data.status === "running" && job.running) return ["running", "running"];
+  if (alive && job.waiting) return ["running", "waiting"];
+  if (data.asked?.includes(job.id)) return ["running", "starting"];
+  if (STATES.includes(job.last)) return [job.last, job.last];
+  return ["none", "never"];
+}
+
+function jobLine(job, last, data, single) {
+  const line = element("li", "line");
+  const [state, key] = stateOf(job, data);
+  const left = element("div", "text");
+  const name = element("div", "name", job.name);
+  name.title = job.name;
+  const sub = element("div", "sub");
+  sub.append(element("span", `badge ${state}`, say(key)));
+  const more = [];
+  if (last && state !== "running") more.push(ago(last.ended, data.now));
+  if (!job.active) more.push(say("off"));
+  if (more.length > 0) sub.append(`, ${more.join(", ")}`);
+  left.append(name, sub);
+  line.append(left);
+  // With one job the button at the top does the same.
+  if (single || !job.active || !canStart(data)) return line;
+  const button = element("button", "play");
+  button.type = "button";
+  button.dataset.job = String(job.id);
+  button.title = say("startOne", { name: job.name });
+  button.setAttribute("aria-label", button.title);
+  const free = state !== "running";
+  allow(button, free);
+  button.addEventListener("click", () => {
+    if (free) start([job.id]);
+  });
+  line.append(button);
+  return line;
+}
+
+/** Only an agent that runs and takes such wishes is offered one. */
+const canStart = (data) => data.status !== "idle" && data.journal?.can_start === true;
+
+function runLine(run, name) {
+  const line = element("li", "line");
+  const left = element("div", "text");
+  const title = element("div", "name", name);
+  title.title = name;
+  const sub = element("div", "sub");
+  sub.append(element("span", `badge ${run.state}`, say(run.state)), `, ${when(run.ended)}`);
+  if (run.files_skipped > 0) sub.append(`, ${say("skipped", { n: run.files_skipped })}`);
+  left.append(title, sub);
+  const end = element("div", "end");
+  const how = `${say(run.kind)}, ${duration(run.ended - run.started)}`;
+  end.append(
+    element("div", "", say("new", { size: bytes(run.bytes_uploaded) })),
+    element("div", "", how),
+    element("span", "spoken", say("files", { n: run.files })),
+  );
+  line.title = say("files", { n: run.files });
+  line.append(left, end);
+  return line;
+}
+
+function column(run, name, most) {
+  const made = element("div", `column ${run.state}`);
+  const label = `${name}, ${when(run.ended)}: ${bytes(run.bytes_uploaded)}, ${say(run.state)}`;
+  made.setAttribute("role", "listitem");
+  made.setAttribute("aria-label", label);
+  made.title = label;
+  const bar = element("span");
+  bar.style.height = `${Math.max(3, (run.bytes_uploaded / most) * 100)}%`;
+  made.append(bar);
+  return made;
+}
+
 /** The icon calls this every two seconds; only a change draws anew, so tooltips and screen readers keep their place. */
 function show(data) {
   const key = JSON.stringify({ ...data, now: Math.floor(data.now / 60) });
@@ -78,103 +166,68 @@ function show(data) {
   language = usable(data.language);
   document.documentElement.lang = language;
   document.body.dataset.status = data.status;
-  if ($("state").textContent !== data.statusText) $("state").textContent = data.statusText;
+  $("state").textContent = data.statusText;
+  if ($("spoken").textContent !== data.statusText) $("spoken").textContent = data.statusText;
   for (const [id, key] of [
-    ["t-last", "last"],
-    ["t-success", "success"],
-    ["t-new", "newData"],
-    ["t-chart", "chart"],
     ["t-jobs", "jobs"],
     ["t-runs", "runs"],
-    ["manage", "manage"],
+    ["t-older", "older"],
+    ["t-chart", "chart"],
     ["empty", "empty"],
+    ["start", "start"],
   ]) {
     $(id).textContent = say(key);
   }
   const journal = data.journal ?? { jobs: [], runs: [] };
   const names = new Map(journal.jobs.map((job) => [job.id, job.name]));
+  const nameOf = (run) => names.get(run.job) ?? `#${run.job}`;
   const runs = [...journal.runs].reverse();
-  // A run that somebody cancelled is neither a success nor a failure, so it is not counted at all.
-  const counted = runs.filter((run) => run.state !== "cancelled");
-  const good = counted.filter((run) => run.state === "succeeded" || run.state === "warnings");
-  $("last").textContent = runs.length === 0 ? say("never") : ago(runs[0].ended, data.now);
-  $("success").textContent =
-    counted.length === 0 ? "0" : say("of", { good: good.length, all: counted.length });
-  $("new").textContent = bytes(runs.reduce((sum, run) => sum + run.bytes_uploaded, 0));
+  $("last").textContent =
+    runs.length === 0 ? say("never") : `${say("last")}: ${ago(runs[0].ended, data.now)}`;
 
-  $("chart-card").hidden = runs.length === 0;
-  const shown = journal.runs.slice(-30);
-  const most = Math.max(1, ...shown.map((run) => run.bytes_uploaded));
-  fill(
-    $("chart"),
-    shown.map((run) => {
-      const column = element("div", `column ${run.state}`);
-      const label = `${names.get(run.job) ?? `#${run.job}`}, ${when(run.ended)}: ${bytes(run.bytes_uploaded)}, ${say(run.state)}`;
-      column.setAttribute("role", "listitem");
-      column.setAttribute("aria-label", label);
-      column.title = label;
-      const bar = element("span");
-      bar.style.height = `${Math.max(3, (run.bytes_uploaded / most) * 100)}%`;
-      column.append(bar);
-      return column;
-    }),
-  );
-  fill(
-    $("legend"),
-    ["succeeded", "warnings", "failed", "cancelled"].map((state) =>
-      element("li", state, say(state)),
-    ),
-  );
+  const active = journal.jobs.filter((job) => job.active);
+  startable = active.filter((job) => stateOf(job, data)[0] !== "running").map((job) => job.id);
+  $("start").hidden = active.length === 0 || !canStart(data);
+  allow($("start"), startable.length > 0);
 
+  // Whose wish came to nothing matters only where there is more than one.
+  const [about, reason] = data.note ?? [];
+  const whose = active.length > 1 && names.has(about) ? `${names.get(about)}: ` : "";
+  const note = reason ? whose + say(reason) : "";
+  if ($("note").textContent !== note) $("note").textContent = note;
+
+  // The buttons are made anew; whoever uses the keyboard stays where they were.
+  const focused = document.activeElement?.dataset?.job;
   $("jobs-card").hidden = journal.jobs.length === 0;
   fill(
     $("jobs"),
     journal.jobs.map((job) => {
-      const line = element("li");
-      const left = element("div");
-      left.style.minWidth = "0";
-      const name = element("div", "name", job.name);
-      name.title = job.name;
-      left.append(name);
-      if (!job.active) left.append(element("div", "sub", say("off")));
-      // A journal left behind by an agent that stopped mid-run must not claim a running backup.
-      const running = job.running && data.status === "running";
-      const state = running ? "running" : (job.last ?? "none");
-      const text = running ? say("running") : job.last ? say(job.last) : say("never");
-      const known = STATES.includes(state) || state === "running";
-      line.append(left, element("span", `badge ${known ? state : "none"}`, text));
-      return line;
+      const last = runs.find((run) => run.job === job.id);
+      return jobLine(job, last, data, active.length === 1);
     }),
   );
+  if (focused) document.querySelector(`[data-job="${focused}"]`)?.focus();
 
   $("empty").hidden = runs.length > 0;
+  $("runs-card").hidden = runs.length === 0;
+  const charted = journal.runs.slice(-30);
+  const most = Math.max(1, ...charted.map((run) => run.bytes_uploaded));
+  // A single column says nothing.
+  $("chart").hidden = charted.length < 2;
+  $("t-chart").hidden = charted.length < 2;
+  $("chart").setAttribute("aria-label", say("chart"));
   fill(
-    $("runs"),
-    runs.map((run) => {
-      const line = element("li");
-      const left = element("div");
-      left.style.minWidth = "0";
-      const name = element("div", "name", names.get(run.job) ?? `#${run.job}`);
-      name.title = name.textContent ?? "";
-      left.append(name);
-      const details = [
-        when(run.ended),
-        say(run.kind),
-        duration(run.ended - run.started),
-        say("files", { n: run.files }),
-      ];
-      if (run.files_skipped > 0) details.push(say("skipped", { n: run.files_skipped }));
-      left.append(element("div", "sub", details.join(", ")));
-      const end = element("div", "end");
-      end.append(element("span", `badge ${run.state}`, say(run.state)));
-      end.append(element("div", "sub", bytes(run.bytes_uploaded)));
-      line.append(left, end);
-      return line;
-    }),
+    $("chart"),
+    charted.map((run) => column(run, nameOf(run), most)),
   );
+  const lines = runs.map((run) => runLine(run, nameOf(run)));
+  fill($("runs"), lines.slice(0, IN_SIGHT));
+  fill($("older-runs"), lines.slice(IN_SIGHT));
+  $("older").hidden = lines.length <= IN_SIGHT;
 }
 
 window.show = show;
+$("start").addEventListener("click", () => start(startable));
 window.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !event.defaultPrevented) window.ipc.postMessage("close");
 });

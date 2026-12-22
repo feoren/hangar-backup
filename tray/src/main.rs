@@ -1,7 +1,7 @@
 //! The icon beside the clock: the logo with a dot that says how the backups of this computer stand.
 //! Green: everything is backed up. Yellow: a backup is missing. Red: the last one failed. Blue: one
 //! is running. Gray: the agent does not run or has nothing to do. A click opens a window with the last
-//! backups; everything is managed in the web interface.
+//! backups that also starts one; everything else is managed in the web interface.
 
 #![cfg_attr(windows, windows_subsystem = "windows")]
 

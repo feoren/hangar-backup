@@ -61,49 +61,132 @@ test("Escape asks the icon to close the window, other keys do not", () => {
   assert.deepEqual(sent, ["close"]);
 });
 
-test("cancelled runs are not counted among the runs, neither as success nor as failure", () => {
-  const { window, document } = page();
-  show(window, [
-    run("succeeded"),
-    run("warnings"),
-    run("failed"),
-    run("cancelled"),
-    run("cancelled"),
-  ]);
-  assert.equal(document.getElementById("success").textContent, "2 of 3");
+const JOBS = [
+  { id: 1, name: "Documents", active: true, running: false, waiting: false, last: "succeeded" },
+  { id: 2, name: "Photos", active: true, running: false, waiting: false, last: null },
+  { id: 3, name: "Old", active: false, running: false, waiting: false, last: null },
+];
+const withJobs = (window, jobs, extra = {}) =>
+  show(window, [], { journal: { jobs, runs: [], can_start: true }, ...extra });
+const disabled = (button) => button.getAttribute("aria-disabled") === "true";
+
+test("the button starts every job that is switched on, the small ones one alone", () => {
+  const { window, document, sent } = page();
+  withJobs(window, JOBS);
+  const start = document.getElementById("start");
+  assert.equal(start.hidden, false);
+  start.click();
+  assert.deepEqual(sent.splice(0), ["start:1", "start:2"]);
+  const small = [...document.querySelectorAll("#jobs button")];
+  assert.deepEqual(
+    small.map((button) => button.getAttribute("aria-label")),
+    ["Back up Documents now", "Back up Photos now"],
+  );
+  small[1].click();
+  assert.deepEqual(sent, ["start:2"]);
 });
 
-test("only cancelled runs leave the count at zero", () => {
-  const { window, document } = page();
-  show(window, [run("cancelled")]);
-  assert.equal(document.getElementById("success").textContent, "0");
+test("what runs, waits or was asked for is not started again", () => {
+  const { window, document, sent } = page();
+  const jobs = [
+    { ...JOBS[0], running: true },
+    { ...JOBS[1], waiting: true },
+    { ...JOBS[1], id: 4 },
+  ];
+  withJobs(window, jobs, { status: "running", asked: [4] });
+  const badges = [...document.querySelectorAll("#jobs .badge")].map((badge) => badge.textContent);
+  assert.deepEqual(badges, ["running now", "waiting", "starting"]);
+  const buttons = [document.getElementById("start"), ...document.querySelectorAll("#jobs button")];
+  for (const button of buttons) {
+    assert.ok(disabled(button));
+    button.click();
+  }
+  assert.deepEqual(sent, []);
 });
 
-test("no runs: nothing counted and the chart hidden", () => {
+test("one job needs no button of its own", () => {
+  const { window, document, sent } = page();
+  withJobs(window, [JOBS[0], JOBS[2]]);
+  assert.equal(document.querySelectorAll("#jobs button").length, 0);
+  document.getElementById("start").click();
+  assert.deepEqual(sent, ["start:1"]);
+});
+
+test("no start is offered without an agent that takes it, or without a job", () => {
+  const { window, document } = page();
+  const start = document.getElementById("start");
+  withJobs(window, JOBS, { status: "idle" });
+  assert.equal(start.hidden, true);
+  // An agent of an earlier version.
+  show(window, [], { journal: { jobs: JOBS, runs: [] } });
+  assert.equal(start.hidden, true);
+  assert.equal(document.querySelectorAll("#jobs button").length, 0);
+  withJobs(window, [JOBS[2]]);
+  assert.equal(start.hidden, true);
+});
+
+test("a wish that came to nothing is explained", () => {
+  const { window, document } = page();
+  for (const note of ["noteSoon", "noteUnknown", "noteFailed"]) {
+    withJobs(window, JOBS, { note: [2, note] });
+    assert.equal(document.getElementById("note").textContent, `Photos: ${TEXTS.en[note]}`);
+    withJobs(window, [JOBS[0]], { note: [1, note] });
+    assert.equal(document.getElementById("note").textContent, TEXTS.en[note]);
+  }
+  withJobs(window, JOBS);
+  assert.equal(document.getElementById("note").textContent, "");
+});
+
+test("the keyboard stays on the button of a job when the list is drawn anew", () => {
+  const { window, document } = page();
+  withJobs(window, JOBS);
+  document.querySelector('[data-job="2"]').focus();
+  withJobs(window, JOBS, { asked: [2] });
+  assert.equal(document.activeElement.dataset.job, "2");
+  assert.ok(disabled(document.activeElement));
+});
+
+test("the state is a heading, and what changes it is spoken", () => {
   const { window, document } = page();
   show(window, []);
-  assert.equal(document.getElementById("success").textContent, "0");
-  assert.equal(document.getElementById("chart-card").hidden, true);
-  assert.equal(document.getElementById("empty").hidden, false);
+  const heading = document.querySelector("h1:not([role])");
+  assert.notEqual(heading.textContent, "");
+  assert.equal(document.querySelector("[role=status]").textContent, heading.textContent);
 });
 
-test("a cancelled run has its own column and badge, and the legend lists it", () => {
+test("no runs: the chart and the list make room for a word about it", () => {
+  const { window, document } = page();
+  show(window, []);
+  assert.equal(document.getElementById("runs-card").hidden, true);
+  assert.equal(document.getElementById("empty").hidden, false);
+  assert.equal(document.getElementById("last").textContent, "No backup yet");
+});
+
+test("the newest runs are in sight and the older ones unfold", () => {
+  const { window, document } = page();
+  const runs = [1, 2, 3, 4, 5, 6].map((at) => run("succeeded", { ended: 1000 + at, files: at }));
+  show(window, runs);
+  assert.equal(document.querySelectorAll("#runs li").length, 4);
+  assert.equal(document.querySelectorAll("#older-runs li").length, 2);
+  // Kind, duration and files are there to be read, not only under the mouse.
+  assert.match(document.querySelector("#runs li").textContent, /Full, .*Files: 6/);
+  assert.equal(document.getElementById("older").hidden, false);
+  show(window, runs.slice(0, 4));
+  assert.equal(document.getElementById("older").hidden, true);
+});
+
+test("a cancelled run has its own column and badge", () => {
   const { window, document } = page();
   show(window, [run("cancelled", { ended: 1100 }), run("failed")]);
-  const columns = [...document.querySelectorAll("#chart .column")].map(
-    (column) => column.className,
-  );
+  const columns = [...document.querySelectorAll("#chart .column")].map((made) => made.className);
   assert.deepEqual(columns, ["column cancelled", "column failed"]);
-  const legend = [...document.querySelectorAll("#legend li")].map((item) => item.className);
-  assert.deepEqual(legend, ["succeeded", "warnings", "failed", "cancelled"]);
   const badges = [...document.querySelectorAll("#runs .badge")].map((badge) => badge.textContent);
   assert.deepEqual(badges.sort(), ["Cancelled", "Failed"]);
 });
 
-test("the legend and the style sheet know every state of a run", () => {
+test("the style sheet knows every state of a run", () => {
   const css = readFileSync(new URL("../src/window/window.css", import.meta.url), "utf8");
-  for (const state of ["succeeded", "warnings", "failed", "cancelled"]) {
-    assert.match(css, new RegExp(`\\.legend \\.${state}::before|\\.legend li::before`), state);
+  for (const state of ["succeeded", "warnings", "failed", "cancelled", "running"]) {
     assert.match(css, new RegExp(`\\.badge\\.${state}`), state);
   }
   assert.match(css, /\.column\.cancelled span\s*\{\s*background: var\(--mark-cancel\)/);

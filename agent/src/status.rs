@@ -93,6 +93,9 @@ pub struct Journal {
     pub jobs: Vec<JobLine>,
     /// The newest last.
     pub runs: Vec<Entry>,
+    /// The agent takes [`crate::ask_for_backup`]; one of an earlier version does not say so.
+    #[serde(default)]
+    pub can_start: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,6 +107,9 @@ pub struct JobLine {
     pub active: bool,
     pub last: Option<RunState>,
     pub running: bool,
+    /// Its next backup begins after what runs now.
+    #[serde(default)]
+    pub waiting: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +142,10 @@ pub struct Board {
     running: bool,
     /// The job whose backup runs, and since when, in seconds since 1970.
     started: Option<(i64, i64)>,
+    /// The jobs whose backup waits for its turn.
+    waiting: Vec<i64>,
+    /// The icon can ask for a backup.
+    can_start: bool,
 }
 
 impl Board {
@@ -158,7 +168,26 @@ impl Board {
             late: Vec::new(),
             running: false,
             started: None,
+            waiting: Vec::new(),
+            can_start: false,
         })
+    }
+
+    /// From now on the icon can ask for a backup.
+    pub fn set_can_start(&mut self) {
+        self.can_start = true;
+        self.tell();
+    }
+
+    pub fn set_waiting(&mut self, waiting: Vec<i64>) {
+        if self.waiting != waiting {
+            self.waiting = waiting;
+            self.tell();
+        }
+    }
+
+    pub fn is_running(&self, job: i64) -> bool {
+        self.running && self.started.is_some_and(|(id, _)| id == job)
     }
 
     pub fn set_jobs(&mut self, jobs: &[Job]) {
@@ -177,6 +206,7 @@ impl Board {
     pub fn begin(&mut self, job: &Job) {
         self.running = true;
         self.started = Some((job.id, Timestamp::now().as_second()));
+        self.waiting.retain(|id| *id != job.id);
         let last = self.stored.jobs.entry(job.id).or_insert_with(|| Last {
             result: None,
             of: String::new(),
@@ -244,8 +274,10 @@ impl Board {
             active: self.stored.active.contains_key(id),
             last: self.stored.jobs.get(id).and_then(|last| last.result),
             running: running == Some(*id),
+            waiting: self.waiting.contains(id),
         });
         Journal {
+            can_start: self.can_start,
             jobs: jobs.collect(),
             runs: self.stored.recent.iter().cloned().collect(),
         }

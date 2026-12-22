@@ -1,6 +1,6 @@
 [package]
 name = "hangar-backup-tray"
-description = "Hangar Backup icon beside the clock: shows how the backups of this computer stand"
+description = "Hangar Backup icon beside the clock: shows how the backups of this computer stand and starts one"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

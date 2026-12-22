@@ -41,7 +41,7 @@ pub enum RunError {
 pub struct Order {
     pub job_id: i64,
     pub kind: BackupKind,
-    /// Who asked for it. What the admin ordered is made although the schedule is switched off.
+    /// Who asked for it. What the admin ordered is made although the job is switched off.
     pub trigger: Trigger,
     /// The backup counts for every time of the schedule up to this one.
     pub until: Option<Timestamp>,
@@ -54,6 +54,8 @@ pub struct Order {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finished {
     pub run_id: i64,
+    /// As the server made it: full when there was nothing to build upon.
+    pub kind: BackupKind,
     pub state: RunState,
     pub stats: RunStats,
 }
@@ -135,6 +137,7 @@ pub async fn execute(
     };
     let finished = |state| Finished {
         run_id,
+        kind: started.kind,
         state,
         stats: shared.stats(),
     };

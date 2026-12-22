@@ -12,43 +12,37 @@
     <script src="window.js" defer></script>
   </head>
   <body>
-    <header class="state">
-      <span class="logo"><img src="logo.svg" alt="" /><i class="dot"></i></span>
-      <div>
-        <h1>Hangar Backup</h1>
-        <p id="state" role="status"></p>
+    <header>
+      <div class="state">
+        <span class="logo"><img src="logo.svg" alt="" /><i class="dot"></i></span>
+        <div>
+          <h1 id="state"></h1>
+          <p id="last"></p>
+        </div>
       </div>
+      <button type="button" class="start" id="start" hidden></button>
+      <p class="note" id="note" role="alert"></p>
+      <p class="spoken" id="spoken" role="status"></p>
+      <div class="busy" aria-hidden="true"></div>
     </header>
     <main>
-      <dl class="tiles">
-        <div>
-          <dt id="t-last"></dt>
-          <dd id="last"></dd>
-        </div>
-        <div>
-          <dt id="t-success"></dt>
-          <dd id="success"></dd>
-        </div>
-        <div>
-          <dt id="t-new"></dt>
-          <dd id="new"></dd>
-        </div>
-      </dl>
-      <section class="card" id="chart-card">
-        <h2 id="t-chart"></h2>
-        <div class="chart" id="chart" role="list"></div>
-        <ul class="legend" id="legend"></ul>
-      </section>
-      <section class="card" id="jobs-card">
+      <section id="jobs-card">
         <h2 id="t-jobs"></h2>
-        <ul class="jobs" id="jobs"></ul>
+        <ul class="card" id="jobs"></ul>
       </section>
-      <section class="card">
+      <section>
         <h2 id="t-runs"></h2>
-        <p class="empty" id="empty" hidden></p>
-        <ol class="runs" id="runs"></ol>
+        <p class="card empty" id="empty" hidden></p>
+        <div class="card" id="runs-card">
+          <p class="caption" id="t-chart"></p>
+          <div class="chart" id="chart" role="list"></div>
+          <ol id="runs"></ol>
+          <details id="older">
+            <summary id="t-older"></summary>
+            <ol id="older-runs"></ol>
+          </details>
+        </div>
       </section>
-      <p class="hint" id="manage"></p>
     </main>
   </body>
 </html>

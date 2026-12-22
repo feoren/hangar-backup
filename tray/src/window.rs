@@ -62,6 +62,10 @@ struct Shown<'a> {
     /// Seconds since 1970.
     now: i64,
     journal: Option<&'a Journal>,
+    /// The jobs the icon has asked a backup for that has not shown yet.
+    asked: &'a [i64],
+    /// The job of the last wish that came to nothing, and the key of what to say about it.
+    note: Option<(i64, &'a str)>,
 }
 
 pub struct Window {
@@ -81,8 +85,8 @@ impl Window {
     ) -> anyhow::Result<Self> {
         let frame = WindowBuilder::new()
             .with_title("Hangar Backup")
-            .with_inner_size(LogicalSize::new(460.0, 700.0))
-            .with_min_inner_size(LogicalSize::new(360.0, 420.0))
+            .with_inner_size(LogicalSize::new(380.0, 560.0))
+            .with_min_inner_size(LogicalSize::new(320.0, 360.0))
             .with_window_icon(icon)
             .build(target)?;
         let builder = WebViewBuilder::new_with_web_context(context)
@@ -96,7 +100,10 @@ impl Window {
                 let signal = match request.body().as_str() {
                     "ready" => Signal::Ready,
                     "close" => Signal::Close,
-                    _ => return,
+                    other => match other.strip_prefix("start:").map(str::parse) {
+                        Some(Ok(job)) => Signal::Start(job),
+                        _ => return,
+                    },
                 };
                 // Fails only when the loop has ended.
                 let _ = proxy.send_event(signal);
@@ -150,6 +157,8 @@ impl Window {
         status: Status,
         status_text: &str,
         journal: Option<&Journal>,
+        asked: &[i64],
+        note: Option<(i64, &str)>,
     ) -> anyhow::Result<()> {
         if !self.ready {
             return Ok(());
@@ -165,6 +174,8 @@ impl Window {
             status_text,
             now: i64::try_from(now.as_secs()).unwrap_or(i64::MAX),
             journal,
+            asked,
+            note,
         };
         // JSON is a literal of the script: what the journal holds stays text.
         let script = format!("window.show({})", serde_json::to_string(&shown)?);

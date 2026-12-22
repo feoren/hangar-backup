@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::time::{Duration, SystemTime};
 
-use hangar_backup_agent::{read_status, Status};
+use hangar_backup_agent::{ask_for_backup, read_journal, read_status, Asked, Status};
 use hangar_backup_protocol::{BackupKind, RunState, Trigger};
 use hangar_backup_server::app::Browsed;
 
@@ -252,11 +252,49 @@ async fn the_status_follows_the_backups() {
     until(Status::Failed).await;
     agent.stop().await.unwrap();
 
-    // Without the server the missed time shows all the same.
+    // Somebody at the computer starts one from the icon.
     fs::rename(root.join("gone"), root.join("source")).unwrap();
+    let agent = Agent::start(settings(&folder));
+    until(Status::Failed).await;
+    let runs = server
+        .app
+        .jobs
+        .runs(Default::default())
+        .await
+        .unwrap()
+        .len();
+    // Taken once the server has named the jobs.
+    let asked = async || {
+        let folder = folder.clone();
+        let asked = tokio::task::spawn_blocking(move || ask_for_backup(&folder, job));
+        asked.await.unwrap()
+    };
+    let mut answer = asked().await;
+    for _ in 0..600 {
+        if !matches!(answer, Err(_) | Ok(Asked::Unknown)) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        answer = asked().await;
+    }
+    assert_eq!(answer.unwrap(), Asked::Queued);
+    let run = server.ended(runs + 1).await;
+    assert_eq!(
+        (run.state, run.trigger),
+        (RunState::Succeeded, Trigger::Local)
+    );
+    until(Status::Saved).await;
+    assert!(read_journal(&folder).unwrap().can_start);
+    assert_eq!(asked().await.unwrap(), Asked::Soon);
+    agent.stop().await.unwrap();
+    assert!(asked().await.is_err(), "nobody listens any more");
+
+    // Without the server the missed time shows all the same.
     let agent = Agent::start(settings(&folder));
     server.schedule(job, BackupKind::Incremental).await;
     server.order(job).await;
+    // The status says so already from the backup before.
+    server.ended(runs + 2).await;
     until(Status::Saved).await;
     agent.stop().await.unwrap();
     server.stop().await;

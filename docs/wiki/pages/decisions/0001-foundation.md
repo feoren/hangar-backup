@@ -195,8 +195,9 @@ starts with; change it here when a better reason turns up.
 - No option of the systemd unit may hide a folder: it would be missing in the backups without a word.
 
 ## Icon beside the clock
-- A program of its own, `tray/`: a service has no desktop. It only shows; everything is managed in the
-  web interface **(owner, 2026-12-15)**. Logo and dot are drawn at build time as in Hangar Drive.
+- A program of its own, `tray/`: a service has no desktop. It shows, and since
+  2026-12-22 its window also starts a backup **(owner)**; everything else is managed in the web
+  interface **(owner, 2026-12-15)**. Logo and dot are drawn at build time as in Hangar Drive.
 - **Green** saved, **yellow** a backup is missing, **red** failed, **blue** running **(owner)**. Yellow
   also stands for a backup with gaps, one that was cancelled or cut off, one whose time passed ten
   minutes ago, also while the server does not answer, and a job that names other folders since.
@@ -210,6 +211,17 @@ starts with; change it here when a better reason turns up.
   readable by every user of the computer like the state, names included **(owner, 2026-12-17)**: the
   names the admin gave the jobs and, for the last 60 backups, kind, result, times, counts and sizes.
   Never a path, the name of a file or an error text. It outlives the agent, so the window also shows the history while the agent is stopped.
+- **Starting a backup from the window (2026-12-22):** the icon asks the agent through a named pipe
+  on Windows and a socket in the status folder on macOS (`agent/src/ask.rs`). The request is the
+  number of a job, the answer one word, nothing else passes. With a service everybody signed in at
+  the computer may ask, not over the network; an agent run by hand takes only its own user. Only
+  jobs that are switched on start, not one that runs or waits already, and each at most once a
+  minute: any program of any user may ask, and each backup costs the server room and
+  the computer time. The agent chooses the kind: the job's own method, full for an image; without a backup
+  to build upon the server makes it a full one, as always. What waits is dropped when the admin
+  switches the job off. A file the icon drops was turned down: the agent would
+  read a folder that everybody can write to. The Linux service opens no channel, it has no icon.
+- The window uses the colors of the logo, coral, navy and cream, with the values of the web interface.
 - The window is the web view of the system (WebView2, WKWebView) through `wry`, as in Hangar Drive. It
   loads only the pages built into `hangar-backup-tray` from a scheme of its own, under a policy that
   allows no other source; navigation elsewhere, new windows, downloads, developer tools, its context
@@ -231,6 +243,9 @@ starts with; change it here when a better reason turns up.
 - **`keep_last` keeps the last 14 days in any case (2026-12-22).** Otherwise a device that was taken
   over could start enough runs to push every real backup out. The 14 days count by the server's clock
   from the start of a run.
+- **What somebody at the device starts takes no room from the others in `keep_last` (2026-12-22).**
+  Such runs carry the trigger `local`. The rule keeps the last ones of all, and the last ones without
+  these: otherwise any user of a device could push the weekly backups of months out by starting a few.
 - The days count back from the newest snapshot, not from today: a computer that is off keeps what it
   has. After a break longer than the days, the first new snapshot does not yet push the old ones out,
   the second does. One from the future was made with a wrong clock and is no measure.

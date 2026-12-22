@@ -4,6 +4,7 @@
 
 mod access;
 mod api;
+mod ask;
 mod backup;
 mod browse;
 mod changed;
@@ -54,6 +55,7 @@ use log::log;
 
 pub use access::{default_dir, Access, AccessError, DIR_VARIABLE};
 pub use api::ApiError;
+pub use ask::{ask_for_backup, Asked};
 pub use backup::RunError;
 pub use connect::{connect, ConnectError, Connected};
 pub use device::platform;

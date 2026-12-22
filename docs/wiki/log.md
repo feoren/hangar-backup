@@ -157,3 +157,8 @@ the guide asks for a host name of its own; a secret held in memory stays open. C
 ## [2026-12-22] update | Images in the web interface
 Jobs for the image of a file, their history and writing back; `can_image` in `Device`. Drives stay
 out until tested on real ones. Changed: `decisions/0002-roadmap.md`, `decisions/0005-disk-image.md`.
+
+## [2026-12-22] update | The icon's window starts backups
+New design in the colors of the logo, and a channel from the icon to the agent that takes the number
+of a job. Such runs carry the trigger `local` and push nothing out of `keep_last`. Changed:
+`decisions/0001-foundation.md`.

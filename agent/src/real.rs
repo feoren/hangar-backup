@@ -728,6 +728,21 @@ pub fn make_folder(path: &Path, rules: &str) -> io::Result<()> {
     }
 }
 
+/// Calls `work` with `SECURITY_ATTRIBUTES` that hold these rules (SDDL), for a call of another crate.
+/// The pointer is valid only inside of it.
+pub fn with_rules<T>(
+    rules: &str,
+    work: impl FnOnce(*mut std::ffi::c_void) -> io::Result<T>,
+) -> io::Result<T> {
+    let rules = Rules::parse(rules)?;
+    let mut attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: rules.0,
+        bInheritHandle: 0,
+    };
+    work((&raw mut attributes).cast())
+}
+
 /// Makes a new file, for reading and writing, with these rules (SDDL) from the first moment on:
 /// nobody else can open it in between, and it is shared neither for deleting nor for renaming.
 /// Fails when the name is taken, and never follows a link.

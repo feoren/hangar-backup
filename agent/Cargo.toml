@@ -17,7 +17,7 @@ thiserror.workspace = true
 anyhow.workspace = true
 # Async runtime, timers, signals and the blocking thread that reads files. MIT, tokio-rs; the
 # version the server uses.
-tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+tokio = { version = "1.54", features = ["io-util", "rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
 # The HTTP client: one connection pool, HTTP/1.1, no redirects followed. MIT, both tokio-rs and
 # already in the tree through the server. Alternative: reqwest, a second HTTP stack on top.
 hyper = { version = "1.13", default-features = false, features = ["http1", "client"] }

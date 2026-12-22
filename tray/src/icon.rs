@@ -1,15 +1,16 @@
 //! The icon itself and the loop that keeps it current.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context as _;
 use hangar_backup_agent::{
-    default_dir, platform, read_journal, read_status, system, Status, DIR_VARIABLE,
+    ask_for_backup, default_dir, platform, read_journal, read_status, system, Asked, Journal,
+    Status, DIR_VARIABLE,
 };
 use tao::event::{Event, StartCause, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder};
+use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
 use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use wry::WebContext;
@@ -21,6 +22,8 @@ include!(concat!(env!("OUT_DIR"), "/icons.rs"));
 
 const APP: &str = "Hangar Backup";
 const LOOK_EVERY: Duration = Duration::from_secs(2);
+/// How long the agent may take to answer, and a backup it took to show in the journal.
+const SHOWS_WITHIN: Duration = Duration::from_secs(10);
 
 /// What the loop hears of besides time and the window.
 pub enum Signal {
@@ -30,6 +33,99 @@ pub enum Signal {
     Ready,
     /// The page asks to be closed, as with the Escape key.
     Close,
+    /// The page asks for a backup of this job.
+    Start(i64),
+    /// What the agent said to it; `None` when it did not answer.
+    Answered(i64, Option<Asked>),
+}
+
+struct Wish {
+    job: i64,
+    /// The last step: it was asked for, or taken.
+    since: Instant,
+    taken: bool,
+}
+
+/// The backups somebody asked for in the window, until they show in the journal.
+#[derive(Default)]
+struct Wishes {
+    open: Vec<Wish>,
+    /// The job of the last one that came to nothing, and the key of the text about it.
+    note: Option<(i64, &'static str)>,
+}
+
+impl Wishes {
+    /// `false` when this one is asked for already.
+    fn add(&mut self, job: i64, now: Instant) -> bool {
+        self.note = None;
+        let new = self.open.iter().all(|wish| wish.job != job);
+        if new {
+            self.open.push(Wish {
+                job,
+                since: now,
+                taken: false,
+            });
+        }
+        new
+    }
+
+    fn answered(&mut self, job: i64, answer: Option<Asked>, now: Instant) {
+        let note = match answer {
+            Some(Asked::Queued) => {
+                for wish in self.open.iter_mut().filter(|wish| wish.job == job) {
+                    (wish.since, wish.taken) = (now, true);
+                }
+                return;
+            }
+            // It runs or waits, as was wished.
+            Some(Asked::Busy) => None,
+            Some(Asked::Soon) => Some("noteSoon"),
+            Some(Asked::Unknown) => Some("noteUnknown"),
+            None => Some("noteFailed"),
+        };
+        if let Some(note) = note {
+            self.note = Some((job, note));
+        }
+        self.open.retain(|wish| wish.job != job);
+    }
+
+    /// Forgets what the journal shows by now, and what never came.
+    fn look(&mut self, journal: Option<&Journal>, now: Instant) {
+        let note = &mut self.note;
+        self.open.retain(|wish| {
+            let shows = journal.is_some_and(|journal| {
+                let mut lines = journal.jobs.iter();
+                lines.any(|line| line.id == wish.job && (line.running || line.waiting))
+            });
+            let over = now.duration_since(wish.since) >= SHOWS_WITHIN;
+            if over && !wish.taken && !shows {
+                *note = Some((wish.job, "noteFailed"));
+            }
+            !(over || wish.taken && shows)
+        });
+    }
+
+    fn jobs(&self) -> Vec<i64> {
+        self.open.iter().map(|wish| wish.job).collect()
+    }
+}
+
+/// Asks the agent on a thread of its own: the window must not stand still meanwhile.
+fn ask(proxy: &EventLoopProxy<Signal>, dir: PathBuf, job: i64) {
+    let answer_to = proxy.clone();
+    let asking = std::thread::Builder::new()
+        .name("ask".into())
+        .spawn(move || {
+            let answer = ask_for_backup(&dir, job);
+            if let Err(error) = &answer {
+                eprintln!("hangar-backup-tray: the agent does not answer: {error}");
+            }
+            let _ = answer_to.send_event(Signal::Answered(job, answer.ok()));
+        });
+    if asking.is_err() {
+        // Fails only when the loop has ended.
+        let _ = proxy.send_event(Signal::Answered(job, None));
+    }
 }
 
 /// Shows the icon until somebody closes it. Returns at once when there is one already.
@@ -50,12 +146,14 @@ pub fn show() -> anyhow::Result<()> {
         match (&service, by_hand) {
             (Some(service), Status::Idle) => {
                 let status = read_status(service, now);
+                if status == Status::Idle && read_journal(service).is_none() {
+                    return (status, read_journal(&own), own.clone());
+                }
                 // The journal of the service also while it does not run, unless only one by hand
                 // has one.
-                let journal = read_journal(service).or_else(|| read_journal(&own));
-                (status, journal)
+                (status, read_journal(service), service.clone())
             }
-            _ => (by_hand, read_journal(&own)),
+            _ => (by_hand, read_journal(&own), own.clone()),
         }
     };
     let language = sys_locale::get_locale().unwrap_or_default();
@@ -82,6 +180,7 @@ pub fn show() -> anyhow::Result<()> {
     }
     let mut shown: Option<Shown> = None;
     let mut window: Option<Window> = None;
+    let mut wishes = Wishes::default();
     events.run(move |event, target, flow| {
         // Held as long as the icon is there.
         let _ = &only_one;
@@ -109,6 +208,18 @@ pub fn show() -> anyhow::Result<()> {
                 ..
             })) => open = windowed,
             Event::UserEvent(Signal::Close) => window = None,
+            Event::UserEvent(Signal::Start(job)) => {
+                if wishes.add(job, Instant::now()) {
+                    // The agent whose jobs the window shows.
+                    let (_, _, agent) = state();
+                    ask(&proxy, agent, job);
+                }
+                look = true;
+            }
+            Event::UserEvent(Signal::Answered(job, answer)) => {
+                wishes.answered(job, answer, Instant::now());
+                look = true;
+            }
             Event::UserEvent(Signal::Ready) => {
                 if let Some(window) = &mut window {
                     window.ready();
@@ -131,15 +242,20 @@ pub fn show() -> anyhow::Result<()> {
         if open {
             match &window {
                 Some(window) => window.focus(),
-                None => match Window::open(target, proxy.clone(), &mut context, window_icon()) {
-                    Ok(new) => window = Some(new),
-                    // Without a web view, as on a Windows without WebView2: the icon goes on.
-                    Err(error) => eprintln!("hangar-backup-tray: {error:#}"),
-                },
+                None => {
+                    // What went wrong the last time is no news any more.
+                    wishes.note = None;
+                    match Window::open(target, proxy.clone(), &mut context, window_icon()) {
+                        Ok(new) => window = Some(new),
+                        // Without a web view, as on a Windows without WebView2: the icon goes on.
+                        Err(error) => eprintln!("hangar-backup-tray: {error:#}"),
+                    }
+                }
             }
         }
         if look {
-            let (status, journal) = state();
+            let (status, journal, _) = state();
+            wishes.look(journal.as_ref(), Instant::now());
             let drawn = match &mut shown {
                 Some(shown) => shown.change(status, texts, size),
                 None => Shown::new(status, texts, size, windowed).map(|new| shown = Some(new)),
@@ -149,7 +265,14 @@ pub fn show() -> anyhow::Result<()> {
                 eprintln!("hangar-backup-tray: {error:#}");
             }
             if let Some(window) = &window {
-                let told = window.show(&language, status, texts.of(status), journal.as_ref());
+                let told = window.show(
+                    &language,
+                    status,
+                    texts.of(status),
+                    journal.as_ref(),
+                    &wishes.jobs(),
+                    wishes.note,
+                );
                 if let Err(error) = told {
                     eprintln!("hangar-backup-tray: {error:#}");
                 }
@@ -264,7 +387,64 @@ fn icon(status: Status, size: u32) -> anyhow::Result<Icon> {
 
 #[cfg(test)]
 mod tests {
+    use hangar_backup_agent::JobLine;
+
     use super::*;
+
+    #[test]
+    fn a_wish_stays_until_it_shows_or_comes_to_nothing() {
+        let now = Instant::now();
+        let mut wishes = Wishes::default();
+        assert!(wishes.add(1, now));
+        assert!(!wishes.add(1, now), "asked for already");
+        assert!(wishes.add(2, now));
+        wishes.look(None, now);
+        assert_eq!(wishes.jobs(), [1, 2]);
+        wishes.answered(1, Some(Asked::Queued), now);
+        wishes.answered(2, None, now);
+        assert_eq!(wishes.jobs(), [1]);
+        assert_eq!(wishes.note, Some((2, "noteFailed")));
+        let mut journal = Journal {
+            jobs: vec![JobLine {
+                id: 1,
+                name: "Test".into(),
+                active: true,
+                last: None,
+                running: false,
+                waiting: false,
+            }],
+            ..Journal::default()
+        };
+        wishes.look(Some(&journal), now);
+        assert_eq!(wishes.jobs(), [1]);
+        journal.jobs[0].waiting = true;
+        wishes.look(Some(&journal), now);
+        assert!(wishes.jobs().is_empty());
+        // One that was over between two looks.
+        wishes.add(1, now);
+        assert_eq!(wishes.note, None);
+        wishes.answered(1, Some(Asked::Queued), now);
+        wishes.look(None, now + SHOWS_WITHIN);
+        assert!(wishes.jobs().is_empty());
+        assert_eq!(wishes.note, None);
+        // An agent that never says anything.
+        wishes.add(1, now);
+        wishes.look(None, now + SHOWS_WITHIN);
+        assert!(wishes.jobs().is_empty());
+        assert_eq!(wishes.note, Some((1, "noteFailed")));
+        for (answer, note) in [
+            (Asked::Busy, None),
+            (Asked::Soon, Some("noteSoon")),
+            (Asked::Unknown, Some("noteUnknown")),
+        ] {
+            wishes.add(1, now);
+            wishes.answered(1, Some(answer), now);
+            assert_eq!(
+                (wishes.jobs(), wishes.note),
+                (vec![], note.map(|note| (1, note)))
+            );
+        }
+    }
 
     #[test]
     fn every_state_has_an_icon_of_its_own_in_every_size() {

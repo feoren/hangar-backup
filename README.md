@@ -76,7 +76,8 @@ There is no ready-made agent to download yet. This is the goal for version
 - **No domain needed.** The server makes its own certificate, and the invite tells the agent which
   one to trust.
 - **Runs in the background.** The agent is a service on Windows, Linux (systemd) and macOS
-  (launchd), without a window. An icon beside the clock shows how the backups stand.
+  (launchd), without a window. An icon beside the clock shows how the backups stand and starts one
+  on a click.
 
 ### Not part of the first version
 
@@ -219,8 +220,10 @@ On Windows and macOS `hangar-backup-tray` shows an icon beside the clock, the lo
 when everything is backed up, yellow when a backup is missing or has gaps, red when the last one
 failed, blue while one is running, and gray when the agent is not running or has no job. The
 installation shows it at once on Windows, which may first hide it behind the arrow beside the clock.
-A click on it opens a window with the state, a chart of the last backups, the jobs and the history;
-the right button opens its menu.
+A click on it opens a window with the state, the jobs, a chart of the last backups and the history;
+the right button opens its menu. **Back up now** starts every job that is switched on, the button
+beside a job only that one. Everybody signed in at the computer may do that, at most once a minute
+for each job; everything else is managed in the web interface.
 
 Run by hand it keeps its access in your user folder; `HANGAR_BACKUP_AGENT_DIR` names another one. It
 backs up what your user may read. Pipes, sockets and devices are left out, on Linux also `/proc`,

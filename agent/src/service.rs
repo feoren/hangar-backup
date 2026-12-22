@@ -3,6 +3,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -16,6 +17,7 @@ use tokio::sync::{mpsc, watch, Notify};
 
 use crate::access::{Access, AccessError, Readers};
 use crate::api::{Api, ApiError};
+use crate::ask::{Asked, Channel};
 use crate::backup::{self, Order, RunError};
 use crate::control::Control;
 use crate::schedule::{thoroughness, Clock};
@@ -56,6 +58,8 @@ struct State {
     board: Board,
     /// Each with the command that waits for it to begin.
     queue: VecDeque<(Option<i64>, Order)>,
+    /// The job whose backup left the queue last and is not over: it runs, or waits for the server.
+    current: Option<i64>,
     /// Before any backup: somebody waits for their files.
     restores: VecDeque<(i64, Restoring)>,
     /// The backups that wait, the restores that wait or run, and the folders being listed. The
@@ -66,9 +70,29 @@ struct State {
     /// The last orders to back up: one handed out before the server heard that it has begun must not
     /// count twice.
     taken: VecDeque<i64>,
+    /// When somebody at this computer last started a backup of a job.
+    asked: HashMap<i64, Instant>,
+}
+
+impl State {
+    /// Tells the icon whose backup waits. After every change of the queue that it should see at once;
+    /// the look at the schedule catches up on the others.
+    fn note_waiting(&mut self) {
+        let queued = self.queue.iter().map(|(_, order)| order.job_id);
+        let waiting = queued
+            .chain(self.current)
+            .filter(|job| !self.board.is_running(*job))
+            .collect();
+        self.board.set_waiting(waiting);
+    }
 }
 
 const MAX_TAKEN: usize = 1000;
+/// Between two backups of a job that somebody at the computer asks for: any program of any user may
+/// ask, and each one makes a snapshot on the server.
+const ASK_GAP: Duration = Duration::from_secs(60);
+/// Between two tries to open the channel to the icon while somebody else holds its name.
+const LISTEN_AGAIN: Duration = Duration::from_secs(30);
 /// Runs of one order, when one after the other breaks off. Each one waits for the server for a
 /// quarter of an hour and goes on where the last one was.
 const MAX_RUNS: u32 = 5;
@@ -138,10 +162,47 @@ impl Shared {
         None
     }
 
+    /// Takes the wish of somebody at this computer for a backup of a job. Only one that is switched
+    /// on: what the admin has stopped, nobody else starts.
+    fn ask(&self, job_id: i64, now: Instant) -> Asked {
+        let mut state = self.state();
+        let known = state.jobs.iter().find(|job| job.id == job_id);
+        let Some(job) = known.filter(|job| job.settings.enabled) else {
+            return Asked::Unknown;
+        };
+        let method = job.settings.method.kind();
+        let whole = job.settings.image.is_some();
+        let waits = state.queue.iter().any(|(_, order)| order.job_id == job_id);
+        if waits || state.current == Some(job_id) {
+            return Asked::Busy;
+        }
+        let last = state.asked.get(&job_id);
+        if last.is_some_and(|last| now.duration_since(*last) < ASK_GAP) {
+            return Asked::Soon;
+        }
+        state.asked.insert(job_id, now);
+        let order = Order {
+            job_id,
+            // Without a backup to build upon the server makes it a full one.
+            kind: if whole { BackupKind::Full } else { method },
+            trigger: Trigger::Local,
+            until: None,
+            after: None,
+            broken: 0,
+        };
+        state.queue.push_back((None, order));
+        state.note_waiting();
+        self.wake.notify_one();
+        Asked::Queued
+    }
+
     fn set_jobs(&self, jobs: Vec<Job>) {
         let mut state = self.state();
         noted(state.clock.set_jobs(&jobs, Timestamp::now()));
         state.board.set_jobs(&jobs);
+        state
+            .asked
+            .retain(|id, _| jobs.iter().any(|job| job.id == *id));
         state.jobs = jobs;
     }
 
@@ -159,6 +220,10 @@ impl Shared {
             };
             if let Some((_, order)) = state.queue.iter_mut().find(waits) {
                 order.until = Some(due.until);
+                // Its snapshot is one of the schedule now and counts like the others.
+                if order.trigger == Trigger::Local {
+                    order.trigger = Trigger::Schedule;
+                }
                 continue;
             }
             let order = Order {
@@ -211,11 +276,22 @@ impl Shared {
 
     fn next(&self) -> Option<Task> {
         let mut state = self.state();
+        state.current = None;
+        let task = Self::take(&mut state);
+        if let Some(Task::Backup(_, job, _)) = &task {
+            state.current = Some(job.id);
+        }
+        state.note_waiting();
+        task
+    }
+
+    fn take(state: &mut State) -> Option<Task> {
         if let Some((command, order)) = state.restores.pop_front() {
             return Some(Task::Restore(command, order));
         }
         while let Some((command, order)) = state.queue.pop_front() {
-            // Disabled meanwhile: that stops the schedule, not what the admin orders.
+            // Disabled meanwhile: that stops the schedule and whoever sits at the device, not what
+            // the admin orders.
             let wanted = |job: &&Job| {
                 job.id == order.job_id && (order.trigger == Trigger::Manual || job.settings.enabled)
             };
@@ -239,6 +315,31 @@ fn noted(saved: std::io::Result<()>) {
     }
 }
 
+/// Takes the wishes from the icon until the agent stops. The backups go on without it; the icon then
+/// offers no start.
+async fn listen(shared: Arc<Shared>, dir: PathBuf, public: bool, shutdown: watch::Receiver<bool>) {
+    let mut stopped = shutdown.clone();
+    let mut told = false;
+    loop {
+        match Channel::open(&dir, public) {
+            Ok(channel) => {
+                shared.state().board.set_can_start();
+                let answer = |job| shared.ask(job, Instant::now());
+                return channel.serve(shutdown, answer).await;
+            }
+            Err(error) if !told => {
+                log(format!("the icon cannot start backups: {error}"));
+                told = true;
+            }
+            Err(_) => {}
+        }
+        let wait = tokio::time::timeout(LISTEN_AGAIN, stopped.wait_for(|stop| *stop));
+        if wait.await.is_ok() {
+            return;
+        }
+    }
+}
+
 /// Looks at the schedule until the agent stops.
 async fn keep_schedule(shared: Arc<Shared>, interval: Duration, shutdown: watch::Receiver<bool>) {
     let mut stopped = shutdown.clone();
@@ -248,6 +349,7 @@ async fn keep_schedule(shared: Arc<Shared>, interval: Duration, shutdown: watch:
     {
         shared.enqueue_due();
         let mut state = shared.state();
+        state.note_waiting();
         let late = state.clock.late(Timestamp::now(), &TimeZone::system());
         state.board.refresh(late);
     }
@@ -288,13 +390,20 @@ pub async fn run(
             clock: Clock::load(&settings.dir, &origin),
             board: Board::load(&settings.dir, &settings.status_dir, &origin, public)?,
             queue: VecDeque::new(),
+            current: None,
             restores: VecDeque::new(),
             working: Vec::new(),
             undelivered: HashMap::new(),
             taken: VecDeque::new(),
+            asked: HashMap::new(),
         }),
         wake: Notify::new(),
         answered: watch::channel(()).0,
+    });
+    // Linux has no icon, so its service opens nothing to other users that nobody needs.
+    let asking = (!(cfg!(target_os = "linux") && public)).then(|| {
+        let dir = settings.status_dir.clone();
+        tokio::spawn(listen(shared.clone(), dir, public, shutdown.clone()))
     });
     let (fatal_sender, mut fatal) = mpsc::unbounded_channel();
     let runner = tokio::spawn(runner(
@@ -318,6 +427,9 @@ pub async fn run(
     stop_sender.send_replace(true);
     let _ = runner.await;
     let _ = schedule.await;
+    if let Some(asking) = asking {
+        let _ = asking.await;
+    }
     shared.state().board.leave();
     watcher.abort();
     result.map_err(ServiceError::from)
@@ -595,7 +707,7 @@ async fn runner(
         };
         let outcome = result.map(|state| Outcome {
             state,
-            kind: order.kind,
+            kind: ended.as_ref().map_or(order.kind, |finished| finished.kind),
             stats: ended
                 .as_ref()
                 .map(|finished| finished.stats.clone())
@@ -676,10 +788,12 @@ mod tests {
                 clock,
                 board: Board::load(dir.path(), dir.path(), "here", false).unwrap(),
                 queue: VecDeque::new(),
+                current: None,
                 restores: VecDeque::new(),
                 working: Vec::new(),
                 undelivered: HashMap::new(),
                 taken: VecDeque::new(),
+                asked: HashMap::new(),
             }),
             wake: Notify::new(),
             answered: watch::channel(()).0,
@@ -711,6 +825,62 @@ mod tests {
         shared.enqueue(7, 1, BackupKind::Incremental);
         shared.enqueue_due();
         assert_eq!(shared.state().queue.len(), 2);
+    }
+
+    #[test]
+    fn somebody_at_the_computer_starts_a_job_once_a_minute_and_never_one_switched_off() {
+        let dir = TempDir::new("service-ask");
+        let shared = late(&dir);
+        let now = Instant::now();
+        assert_eq!(shared.ask(2, now), Asked::Unknown);
+        assert_eq!(shared.ask(1, now), Asked::Queued);
+        assert_eq!(shared.ask(1, now), Asked::Busy, "it waits");
+        let Some(Task::Backup(None, begun, order)) = shared.next() else {
+            panic!("the backup waits");
+        };
+        // No backup of the schedule. The server makes it whole when it is the first one.
+        shared.state().note_waiting();
+        assert_eq!(
+            shared.ask(1, now + ASK_GAP),
+            Asked::Busy,
+            "the server is awaited"
+        );
+        assert_eq!(
+            (order.kind, order.trigger, order.until),
+            (BackupKind::Incremental, Trigger::Local, None)
+        );
+        shared.state().board.begin(&begun);
+        assert_eq!(shared.ask(1, now + ASK_GAP), Asked::Busy, "it runs");
+        let outcome = Outcome {
+            state: RunState::Succeeded,
+            kind: BackupKind::Full,
+            stats: Default::default(),
+        };
+        shared.state().board.end(&begun, Some(outcome));
+        assert!(shared.next().is_none());
+        assert_eq!(shared.ask(1, now + ASK_GAP / 2), Asked::Soon);
+        assert_eq!(shared.ask(1, now + ASK_GAP), Asked::Queued);
+        // It waits while the admin switches the job off.
+        shared.set_jobs(vec![job(false)]);
+        assert!(shared.next().is_none());
+        assert_eq!(shared.ask(1, now + ASK_GAP * 9), Asked::Unknown);
+    }
+
+    /// Its snapshot must count like every other one of the schedule.
+    #[test]
+    fn a_missed_time_makes_a_wish_that_waits_one_of_the_schedule() {
+        let dir = TempDir::new("service-ask-due");
+        let shared = late(&dir);
+        assert_eq!(shared.ask(1, Instant::now()), Asked::Queued);
+        // As much as the schedule wants, or it would get a backup of its own.
+        shared.state().queue[0].1.kind = BackupKind::Full;
+        shared.enqueue_due();
+        assert_eq!(shared.state().queue.len(), 1);
+        let Some(Task::Backup(None, _, order)) = shared.next() else {
+            panic!("the backup waits");
+        };
+        assert_eq!(order.trigger, Trigger::Schedule);
+        assert!(order.until.is_some());
     }
 
     #[test]
