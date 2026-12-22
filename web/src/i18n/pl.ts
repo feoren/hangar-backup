@@ -118,7 +118,7 @@ export const pl: Messages = {
   "retention.last": "Tyle ostatnich kopii",
   "retention.days": "Kopie z tylu dni",
   "retention.hint":
-    "Kopia zostaje, dopóki zachowuje ją jedno z tych ustawień. Wszystkie inne są trwale usuwane zaraz po zapisaniu. Najnowsza i najnowsza pełna zostają zawsze. Gdy oba pola są puste, nic nie jest usuwane.",
+    "Kopia zostaje, dopóki zachowuje ją jedno z tych ustawień. Wszystkie inne są trwale usuwane zaraz po zapisaniu. Najnowsza, najnowsza pełna i, gdy podasz liczbę, wszystkie z ostatnich 14 dni zostają zawsze. Gdy oba pola są puste, nic nie jest usuwane.",
   "retention.held":
     "Baza danych serwera była starsza niż kopie zapasowe i została uzupełniona. Stare kopie będą znów usuwane dopiero, gdy sprawdzisz, co przechowuje każde zadanie.",
   "retention.resume": "Sprawdzone, usuwaj znów stare",

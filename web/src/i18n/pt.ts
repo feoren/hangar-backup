@@ -121,7 +121,7 @@ export const pt: Messages = {
   "retention.last": "Quantas das últimas cópias de segurança",
   "retention.days": "Cópias de segurança de quantos dias",
   "retention.hint":
-    "Uma cópia de segurança fica enquanto um dos dois valores a mantiver. Todas as outras são eliminadas definitivamente logo depois de guardares. A mais recente e a completa mais recente ficam sempre. Com ambos os campos vazios, nada é eliminado.",
+    "Uma cópia de segurança fica enquanto um dos dois valores a mantiver. Todas as outras são eliminadas definitivamente logo depois de guardares. A mais recente, a completa mais recente e, se indicares um número, todas as dos últimos 14 dias ficam sempre. Com ambos os campos vazios, nada é eliminado.",
   "retention.held":
     "A base de dados do servidor era mais antiga do que as cópias de segurança e foi completada. As cópias antigas só voltam a ser eliminadas depois de verificares o que cada tarefa guarda.",
   "retention.resume": "Verificado, voltar a eliminar as antigas",

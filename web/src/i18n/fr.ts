@@ -121,7 +121,7 @@ export const fr: Messages = {
   "retention.last": "Nombre de dernières sauvegardes",
   "retention.days": "Sauvegardes d'autant de jours",
   "retention.hint":
-    "Une sauvegarde reste tant que l'un des deux réglages la conserve. Toutes les autres sont supprimées définitivement juste après l'enregistrement. La plus récente et la complète la plus récente restent toujours. Si les deux champs sont vides, rien n'est supprimé.",
+    "Une sauvegarde reste tant que l'un des deux réglages la conserve. Toutes les autres sont supprimées définitivement juste après l'enregistrement. La plus récente, la complète la plus récente et, si tu indiques un nombre, toutes celles des 14 derniers jours restent toujours. Si les deux champs sont vides, rien n'est supprimé.",
   "retention.held":
     "La base de données du serveur était plus ancienne que les sauvegardes et a été complétée. Les anciennes sauvegardes ne seront de nouveau supprimées qu'après que tu as vérifié ce que chaque tâche conserve.",
   "retention.resume": "Vérifié, supprimer à nouveau les anciennes",

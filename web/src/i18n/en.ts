@@ -119,7 +119,7 @@ export const en = {
   "retention.last": "This many of the last backups",
   "retention.days": "Backups from this many days",
   "retention.hint":
-    "A backup stays as long as one of the two keeps it. All others are deleted for good right after you save. The newest and the newest full one always stay. With both fields empty nothing is deleted.",
+    "A backup stays as long as one of the two keeps it. All others are deleted for good right after you save. The newest, the newest full one and, when you set a number, all from the last 14 days always stay. With both fields empty nothing is deleted.",
   "retention.held":
     "The server's database was older than the backups and has been completed. Old backups are deleted again only after you have checked what each job keeps.",
   "retention.resume": "Checked, delete old ones again",

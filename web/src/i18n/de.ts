@@ -120,7 +120,7 @@ export const de: Messages = {
   "retention.last": "So viele der letzten Backups",
   "retention.days": "Backups aus so vielen Tagen",
   "retention.hint":
-    "Ein Backup bleibt, solange eine der beiden Angaben es behält. Alle anderen werden gleich nach dem Speichern endgültig gelöscht. Das neueste und das neueste volle bleiben immer. Sind beide Felder leer, wird nichts gelöscht.",
+    "Ein Backup bleibt, solange eine der beiden Angaben es behält. Alle anderen werden gleich nach dem Speichern endgültig gelöscht. Das neueste, das neueste volle und, wenn du eine Anzahl angibst, alle der letzten 14 Tage bleiben immer. Sind beide Felder leer, wird nichts gelöscht.",
   "retention.held":
     "Die Datenbank des Servers war älter als die Backups und wurde ergänzt. Alte Backups werden erst wieder gelöscht, wenn du in jedem Auftrag geprüft hast, was aufgehoben wird.",
   "retention.resume": "Geprüft, alte wieder löschen",

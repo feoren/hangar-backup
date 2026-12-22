@@ -117,7 +117,7 @@ export const tr: Messages = {
   "retention.last": "Son yedeklerden kaç tanesi",
   "retention.days": "Kaç günün yedekleri",
   "retention.hint":
-    "İki ayardan biri koruduğu sürece bir yedek kalır. Diğerlerinin hepsi kaydettikten hemen sonra kalıcı olarak silinir. En yeni yedek ve en yeni tam yedek her zaman kalır. İki alan da boşsa hiçbir şey silinmez.",
+    "İki ayardan biri koruduğu sürece bir yedek kalır. Diğerlerinin hepsi kaydettikten hemen sonra kalıcı olarak silinir. En yeni yedek, en yeni tam yedek ve bir sayı girersen son 14 günün tüm yedekleri her zaman kalır. İki alan da boşsa hiçbir şey silinmez.",
   "retention.held":
     "Sunucunun veritabanı yedeklerden daha eskiydi ve tamamlandı. Eski yedekler ancak her görevin neyi sakladığını kontrol ettikten sonra yeniden silinir.",
   "retention.resume": "Kontrol edildi, eskileri yeniden sil",

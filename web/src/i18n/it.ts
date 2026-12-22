@@ -119,7 +119,7 @@ export const it: Messages = {
   "retention.last": "Quanti degli ultimi backup",
   "retention.days": "Backup di quanti giorni",
   "retention.hint":
-    "Un backup resta finché uno dei due valori lo conserva. Tutti gli altri vengono eliminati definitivamente subito dopo il salvataggio. Il più recente e il completo più recente restano sempre. Con entrambi i campi vuoti non si elimina nulla.",
+    "Un backup resta finché uno dei due valori lo conserva. Tutti gli altri vengono eliminati definitivamente subito dopo il salvataggio. Il più recente, il completo più recente e, se indichi un numero, tutti quelli degli ultimi 14 giorni restano sempre. Con entrambi i campi vuoti non si elimina nulla.",
   "retention.held":
     "Il database del server era più vecchio dei backup ed è stato completato. I vecchi backup verranno eliminati di nuovo solo dopo che avrai controllato cosa conserva ogni attività.",
   "retention.resume": "Controllato, elimina di nuovo i vecchi",
