@@ -107,3 +107,8 @@ stay unreadable now accepts it from a shadow copy where one can be made.
 [[0001-foundation]] Restoring: the third choice "keep both" with its copy names and the older
 agents, the search through a snapshot with its measurements (`docs/http-api.md`), restore progress
 and the result `cancelled`. Glossary: keep both, copy, search.
+
+## [2026-12-22] update | ADR 0005 disk image proposed
+Research for step 11 filed as [[0005-disk-image]] (proposed): Windows NTFS system disk, fixed 1 MiB
+blocks read again on every run, Debian live boot stick, files through the `ntfs` crate. Changed:
+`decisions/0005-disk-image.md`, `decisions/0002-roadmap.md`, `index.md`.

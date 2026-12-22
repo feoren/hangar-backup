@@ -6,7 +6,7 @@ superseded_by:
 tags: [roadmap, release]
 sources: []
 created: 2026-12-13
-updated: 2026-12-18
+updated: 2026-12-22
 ---
 
 # ADR 0002: Order of work up to 0.1.0
@@ -86,7 +86,7 @@ Thin slices, in this order:
     changed blocks only, and two ways back: from a boot stick that starts without the operating
     system, connects to the server and writes the disk back; and single drives, folders and files
     out of the image while the system runs. Needs the service with system rights (step 8) and shadow
-    copies (step 9). Format, platforms and how the stick is made need an ADR first.
+    copies (step 9). Format, platforms and how the stick is made: [[0005-disk-image]], proposed 2026-12-22.
 
 ## Consequences
 Server, agent and web can be worked on in parallel once the wire types are fixed for a slice. A
