@@ -89,6 +89,15 @@ impl Config {
             trusted_proxies,
         })
     }
+
+    /// Without TLS of its own and open to the network, while every private network counts as a
+    /// proxy: then anyone in the LAN can name any address in `X-Forwarded-For` and so get around
+    /// the limits that the sign-in keeps per address. Worth a warning at the start.
+    pub fn trusts_the_whole_network(&self) -> bool {
+        !self.tls
+            && !self.address.ip().is_loopback()
+            && self.trusted_proxies == TrustedProxies::default()
+    }
 }
 
 #[cfg(test)]
@@ -160,5 +169,24 @@ mod tests {
         let one = read(&[("HANGAR_BACKUP_TRUSTED_PROXIES", "203.0.113.7")]).unwrap();
         assert!(one.trusted_proxies.contains("203.0.113.7".parse().unwrap()));
         assert!(!one.trusted_proxies.contains("10.0.0.1".parse().unwrap()));
+    }
+
+    #[test]
+    fn behind_a_proxy_in_the_network_the_default_proxies_are_named() {
+        let off = ("HANGAR_BACKUP_TLS", "off");
+        let open = ("HANGAR_BACKUP_BIND", "0.0.0.0");
+        let url = ("HANGAR_BACKUP_PUBLIC_URL", "https://nas");
+        let proxy = ("HANGAR_BACKUP_TRUSTED_PROXIES", "172.18.0.2");
+        let warned = |settings: &[(&str, &str)]| read(settings).unwrap().trusts_the_whole_network();
+        assert!(warned(&[off, open, url]));
+        assert!(!warned(&[off, open, url, proxy]));
+        assert!(!warned(&[
+            off,
+            open,
+            url,
+            ("HANGAR_BACKUP_TRUSTED_PROXIES", "none")
+        ]));
+        assert!(!warned(&[off]), "only this machine reaches the port");
+        assert!(!warned(&[open]), "with TLS of its own nobody is believed");
     }
 }

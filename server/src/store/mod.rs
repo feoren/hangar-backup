@@ -196,6 +196,9 @@ pub struct Store {
     /// How far the file list of each running run is. Only in memory, because it names files; a run
     /// ends with the server anyway.
     lists: std::sync::Mutex<HashMap<i64, RunList>>,
+    /// The name of the last page that retention tried to count; the next round goes on after it,
+    /// so that pages that cannot be read do not hold up the others. Empty: from the start.
+    counted_up_to: std::sync::Mutex<Vec<u8>>,
     reserve: u64,
     /// Keep a second server out of both folders. The system lets go of them when the process
     /// ends.
@@ -374,6 +377,7 @@ impl Store {
             searches: Semaphore::new(MAX_SEARCHES),
             device_work: std::sync::Mutex::default(),
             lists: std::sync::Mutex::default(),
+            counted_up_to: std::sync::Mutex::default(),
             reserve: DISK_RESERVE,
             gate: Arc::default(),
             waiting_runs: Arc::default(),

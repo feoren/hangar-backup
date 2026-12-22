@@ -66,6 +66,14 @@ async fn run() -> anyhow::Result<()> {
              must append the client's address to X-Forwarded-For"
         ),
     }
+    if config.trusts_the_whole_network() {
+        eprintln!(
+            "warning: HANGAR_BACKUP_TRUSTED_PROXIES is left at all private networks, so every \
+             device there counts as a proxy and can name any address in X-Forwarded-For, which \
+             gets around the limits on sign-in attempts; set it to the address of the reverse \
+             proxy"
+        );
+    }
     if let Some(code) = app.admin.setup_code() {
         println!(
             "this server is not set up yet; open the web interface and enter this setup code: {}",

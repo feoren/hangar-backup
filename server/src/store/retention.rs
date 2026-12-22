@@ -86,14 +86,26 @@ impl Store {
 
     /// Counts the files on pages that came without a count: from before the server counted them,
     /// or taken in from a manifest. Until all pages of a job are counted, its retention waits.
+    ///
+    /// Each round goes on after the page the last one ended with, and starts again from the first
+    /// once it reaches the end: pages that cannot be read stay without a count, and however many of
+    /// them there are, they must not keep the pages of other jobs from their turn.
     async fn count_files(&self) -> Result<(), StoreError> {
+        let after = self.counted_up_to().clone();
         let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
             "SELECT run_id, object FROM run_pages JOIN runs ON runs.id = run_id
-             WHERE files IS NULL AND has_snapshot = 1 GROUP BY object LIMIT ?",
+             WHERE files IS NULL AND has_snapshot = 1 AND object > ?
+             GROUP BY object ORDER BY object LIMIT ?",
         )
+        .bind(after.as_slice())
         .bind(COUNT_AT_ONCE)
         .fetch_all(&self.db.pool)
         .await?;
+        // Set before the pages are read: one that fails is passed over next time.
+        *self.counted_up_to() = match rows.last() {
+            Some((_, last)) if i64::try_from(rows.len()) == Ok(COUNT_AT_ONCE) => last.clone(),
+            _ => Vec::new(),
+        };
         for (run, object) in rows {
             let name = object_name(object)?;
             let files = match self.read_page(run, name).await {
@@ -109,6 +121,12 @@ impl Store {
                 .await?;
         }
         Ok(())
+    }
+
+    fn counted_up_to(&self) -> std::sync::MutexGuard<'_, Vec<u8>> {
+        self.counted_up_to
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     pub async fn resume_retention(&self) -> Result<(), StoreError> {

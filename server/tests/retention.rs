@@ -295,6 +295,44 @@ async fn an_interrupted_sweep_goes_on_soon() {
     assert!(app.store.unswept().await.unwrap().is_empty());
 }
 
+/// More damaged pages without a count than are read in one round, and their names come first: the
+/// pages of the other jobs must still be counted.
+#[tokio::test]
+async fn damaged_pages_without_a_count_hold_up_no_other_job() {
+    let folders = Folders::new("retention-damaged-uncounted");
+    let app = app(&folders).await;
+    let damaged = add_job(&app.store, 1).await;
+    let job = add_job(&app.store, 2).await;
+    keep_last(&app, job.job, 1).await;
+    let broken = back_up_files(&app, damaged, b"x", 1).await;
+    for page in 1..=65_u8 {
+        // Pages that are not on the disk, named before any real one.
+        let mut object = [0_u8; 32];
+        object[31] = page;
+        sqlx::query("INSERT INTO run_pages (run_id, page, object) VALUES (?, ?, ?)")
+            .bind(broken)
+            .bind(i64::from(page))
+            .bind(object.as_slice())
+            .execute(&app.store.pool())
+            .await
+            .unwrap();
+    }
+    let old = back_up_files(&app, job, b"1", 5).await;
+    let newest = back_up_files(&app, job, b"2", 5).await;
+    // As if taken in from their manifests.
+    sqlx::query("UPDATE run_pages SET files = NULL WHERE run_id IN (?, ?)")
+        .bind(old)
+        .bind(newest)
+        .execute(&app.store.pool())
+        .await
+        .unwrap();
+    age(&app, job.job, 30).await;
+    for _ in 0..3 {
+        app.clean().await;
+    }
+    assert_eq!(left(&app).await, [broken, newest]);
+}
+
 /// The copy was made while the last backup ran, so the run itself is in it.
 #[tokio::test]
 async fn a_copy_made_during_a_backup_deletes_nothing_by_its_old_rules() {

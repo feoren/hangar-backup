@@ -17,8 +17,14 @@ const DEFAULT: [(IpAddr, u8); 6] = [
 const MAX_NETWORKS: usize = 64;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
-#[error("HANGAR_BACKUP_TRUSTED_PROXIES must be `none` or addresses with an optional /prefix, separated by commas")]
-pub struct ProxiesError;
+pub enum ProxiesError {
+    #[error("HANGAR_BACKUP_TRUSTED_PROXIES must be `none` or addresses with an optional /prefix, separated by commas")]
+    Invalid,
+    /// Its prefix would count the 96 bits in front of the IPv4 address, so a `/8` would take in
+    /// far more than meant.
+    #[error("HANGAR_BACKUP_TRUSTED_PROXIES: write IPv4 addresses as such, for example 10.0.0.0/8 and not ::ffff:10.0.0.0/104")]
+    Mapped,
+}
 
 /// One network: an address and how many of its leading bits count.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,19 +39,21 @@ impl Network {
             Some((address, prefix)) => (address, Some(prefix)),
             None => (text, None),
         };
-        let address: IpAddr = address.parse().map_err(|_| ProxiesError)?;
-        let address = address.to_canonical();
+        let address: IpAddr = address.parse().map_err(|_| ProxiesError::Invalid)?;
+        if matches!(address, IpAddr::V6(v6) if v6.to_ipv4_mapped().is_some()) {
+            return Err(ProxiesError::Mapped);
+        }
         let bits = bits(address);
         let prefix = match prefix {
             // Digits only: `u8::from_str` would also take a sign.
             Some(prefix) if !prefix.is_empty() && prefix.bytes().all(|b| b.is_ascii_digit()) => {
-                prefix.parse::<u8>().map_err(|_| ProxiesError)?
+                prefix.parse::<u8>().map_err(|_| ProxiesError::Invalid)?
             }
-            Some(_) => return Err(ProxiesError),
+            Some(_) => return Err(ProxiesError::Invalid),
             None => bits,
         };
         if prefix > bits {
-            return Err(ProxiesError);
+            return Err(ProxiesError::Invalid);
         }
         Ok(Self { address, prefix })
     }
@@ -108,7 +116,7 @@ impl TrustedProxies {
             .map(|one| Network::parse(one.trim()))
             .collect::<Result<Vec<_>, _>>()?;
         if networks.is_empty() || networks.len() > MAX_NETWORKS {
-            return Err(ProxiesError);
+            return Err(ProxiesError::Invalid);
         }
         Ok(Self(networks))
     }
@@ -190,9 +198,24 @@ mod tests {
             "10.0.0.0/8,",
             "10.0.0.0/8 192.168.0.0/16",
         ] {
-            assert_eq!(TrustedProxies::parse(wrong), Err(ProxiesError), "{wrong:?}");
+            assert_eq!(
+                TrustedProxies::parse(wrong),
+                Err(ProxiesError::Invalid),
+                "{wrong:?}"
+            );
         }
         let many = vec!["10.0.0.1"; MAX_NETWORKS + 1].join(",");
-        assert_eq!(TrustedProxies::parse(&many), Err(ProxiesError));
+        assert_eq!(TrustedProxies::parse(&many), Err(ProxiesError::Invalid));
+        for mapped in [
+            "::ffff:10.0.0.0/104",
+            "::ffff:192.168.1.2",
+            "10.0.0.1, ::ffff:a00:1",
+        ] {
+            assert_eq!(
+                TrustedProxies::parse(mapped),
+                Err(ProxiesError::Mapped),
+                "{mapped:?}"
+            );
+        }
     }
 }
