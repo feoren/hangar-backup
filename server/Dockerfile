@@ -10,9 +10,12 @@
 #   docker build -f server/Dockerfile --build-context release-agents=<folder> .
 FROM scratch AS release-agents
 
-FROM --platform=$BUILDPLATFORM node:24-alpine AS web
+FROM --platform=$BUILDPLATFORM node:24-alpine@sha256:deb5d6677935319519001805859a80efb24b45a7e9e291f574809f3b938eba6f AS web
 WORKDIR /web
-RUN npm install --global pnpm@12.18.0
+# The pnpm that `packageManager` in web/package.json names, checked by Corepack against the
+# registry's signatures. No prompt: there is nobody to answer it.
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable pnpm
 COPY web/package.json web/pnpm-lock.yaml web/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 COPY web/ ./
