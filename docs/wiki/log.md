@@ -112,3 +112,7 @@ and the result `cancelled`. Glossary: keep both, copy, search.
 Research for step 11 filed as [[0005-disk-image]] (proposed): Windows NTFS system disk, fixed 1 MiB
 blocks read again on every run, Debian live boot stick, files through the `ntfs` crate. Changed:
 `decisions/0005-disk-image.md`, `decisions/0002-roadmap.md`, `index.md`.
+
+## [2026-12-22] update | Step 10 hardening and security review
+Recorded what step 10 built and the new retention rules (server counts files, `keep_last` keeps 14
+days). Changed: `decisions/0001-foundation.md`, `decisions/0002-roadmap.md`.

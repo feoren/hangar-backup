@@ -82,6 +82,15 @@ Thin slices, in this order:
     survives the end of the session; security review,
     self-hosting guide, measurements (also of the file list an incremental run loads), signed
     packages, also because an administrator installs the agent from a folder with downloads.
+    **Built 2026-12-22:** minimum rates instead of fixed places for slow clients, a signed cookie
+    that gives a known browser a count of its own, 507 for a full disk or database with nothing half
+    written, a download that breaks off when a chunk is damaged, file numbers not trusted on FAT,
+    exFAT, FUSE, SMB and 9p, a file replaced before it is opened looked at once more, the job form
+    kept across the end of a session, a security review with its fixes (retention counted by the
+    server, `keep_last` keeps 14 days, trusted proxies, chunks written anew on first sending, HSTS)
+    and the [self-hosting guide](../../../self-hosting.md) with a tested backup of the server itself.
+    Still open: measurements, signed packages (needs a code signing certificate), and vfat and sshfs
+    measured on a real device.
 11. **Image of a whole disk (owner, 2026-12-15):** a full backup as an image, later ones with the
     changed blocks only, and two ways back: from a boot stick that starts without the operating
     system, connects to the server and writes the disk back; and single drives, folders and files

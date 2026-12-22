@@ -224,6 +224,13 @@ starts with; change it here when a better reason turns up.
   than half the files of the largest. Each rule is applied twice, to all snapshots and to the sound ones
   alone. Warnings alone do not make a snapshot poor: one file that is always locked would otherwise
   keep everything for ever.
+- **The server counts, the device only reports (2026-12-22).** The files of a snapshot are counted
+  by the server from its file lists, not taken from the device's statistics. Lists from before the
+  count, or taken over from manifests, are counted first; until all lists of a job are counted, the
+  job keeps everything.
+- **`keep_last` keeps the last 14 days in any case (2026-12-22).** Otherwise a device that was taken
+  over could start enough runs to push every real backup out. The 14 days count by the server's clock
+  from the start of a run.
 - The days count back from the newest snapshot, not from today: a computer that is off keeps what it
   has. After a break longer than the days, the first new snapshot does not yet push the old ones out,
   the second does. One from the future was made with a wrong clock and is no measure.
