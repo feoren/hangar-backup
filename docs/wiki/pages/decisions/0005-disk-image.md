@@ -80,7 +80,9 @@ image byte for byte, in a virtual disk under `tests/.tmp/` or a VM, never on a r
 
 ### Slice 1: block image of one source (built 2026-12-22)
 Backs up and writes back the image of one file or device, byte for byte checked. No shadow copy, no
-partition table, no stick, no interface yet.
+partition table, no stick yet. The web interface (2026-12-22) offers it for files only: a drive as
+source is refused in the form until one was backed up, written back and compared on each system, and
+the form says that nothing may write to the file meanwhile, since there is no shadow copy.
 
 - **An image is the content of a job, not a run kind.** `JobSettings.image: Option<ImageSettings
   { source }>` is fixed for the job's life like the method (changing it is 409 `content`). Reason: the
@@ -142,7 +144,7 @@ partition table, no stick, no interface yet.
   of by name.
 - **Compatibility.** Feature `image` in `AGENT_FEATURES`; an agent without it is not given image
   jobs or orders, and creating such a job for it is 409 `unsupported`.
-- **Left for later slices:** VSS, stick, interface, browsing files out of an image (see slice 2).
+- **Left for later slices:** VSS, stick, drives in the interface, browsing files out of an image (see slice 2).
 
 ### Slice 2: the disk with its partitions (2a built 2026-12-22, 2b planned)
 Slice 2 splits where the machine in use decides: what needs no operating system call and no

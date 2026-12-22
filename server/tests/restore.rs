@@ -543,6 +543,19 @@ async fn a_snapshot_is_searched_by_name_in_pieces() {
     assert_eq!(stranger.status, 401);
 }
 
+/// The web interface offers images only where this says so.
+#[tokio::test]
+async fn a_device_says_whether_its_agent_can_handle_images() {
+    let setup = Setup::new("can-image").await;
+    let devices = || async { setup.get("/devices").await.body };
+    assert_eq!(devices().await[0]["can_image"], false);
+    poll_with(&setup, "keep_both").await;
+    assert_eq!(devices().await[0]["can_image"], false);
+    poll_with(&setup, "keep_both,image").await;
+    assert_eq!(devices().await[0]["can_image"], true);
+    assert_eq!(devices().await[0]["can_keep_both"], true);
+}
+
 /// A poll that names what the agent can do, as the agent's own does.
 async fn poll_with(setup: &Setup, features: &str) {
     let path = format!("/poll?revision=1&agent_version=1&features={features}");

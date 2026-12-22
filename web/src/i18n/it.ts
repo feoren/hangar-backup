@@ -382,4 +382,58 @@ export const it: Messages = {
     "Il programma su questo computer non sa ancora tenere entrambi. Aggiornalo o scegli altro.",
   "error.copy": "La copia non si può chiamare così. Scegli di tenere o di sovrascrivere.",
   "error.query": "Scrivi da 1 a 255 caratteri per cercare.",
+  image: "Immagine",
+  "image.of": "Immagine di {source}",
+  "image.hint":
+    "Ogni backup rilegge l'intero file e salva solo i blocchi che il server non ha ancora. Un'immagine si ripristina per intero.",
+  "image.backup":
+    "Questo backup è un'immagine di {size}. Per ora non se ne possono estrarre singoli file. Si ripristina per intero, in un file.",
+  "image.restore": "Riscrivi",
+  "image.target": "File di destinazione",
+  "image.target.hint":
+    "Il percorso completo di un file su {device}, per esempio {example}. Un'unità non può ancora essere la destinazione.",
+  "image.target.drive": "Per ora non si può riscrivere su un'unità. Scrivi il percorso di un file.",
+  "image.path.wrong": "Non è un percorso completo su questo computer.",
+  "image.overwrite": "Sovrascrivi il file se esiste",
+  "image.overwrite.hint":
+    "Deve essere grande almeno quanto l'immagine ({size}). Ciò che contiene dopo l'immagine resta.",
+  "image.overwrite.lost":
+    "L'immagine sostituisce ciò che si trova in quel punto del file. Quel contenuto va perso definitivamente.",
+  "image.plan.pick": "Scrivi il file in cui deve andare l'immagine.",
+  "image.plan.keep":
+    "L'immagine ({size}) viene scritta in {target} su {device} e poi controllata blocco per blocco. Se il file esiste già, non viene scritto nulla.",
+  "image.plan.overwrite":
+    "L'immagine ({size}) viene scritta in {target} su {device} e poi controllata blocco per blocco. Se il file esiste già, viene sostituito.",
+  "image.submit.overwrite": "Riscrivi e sovrascrivi",
+  "image.running":
+    "Il computer sta riscrivendo l'immagine e poi controlla ogni blocco. Se è offline, parte non appena torna online. Puoi lasciare questa pagina: il risultato resta nella cronologia per una settimana.",
+  "image.restored": "L'immagine è stata riscritta e controllata.",
+  "image.error.unsupported":
+    "Il programma su questo computer non gestisce ancora le immagini. Aggiornalo.",
+  "image.error.target":
+    "La destinazione deve essere il percorso completo di un file su questo computer.",
+  "image.error.job": "Il percorso non è valido. Scrivi il percorso completo di un file.",
+  "job.content.files": "File e cartelle",
+  "job.content.files.hint": "Scegli cartelle e file sul computer.",
+  "job.content.image.hint":
+    "Un singolo file grande, byte per byte, per esempio un disco virtuale. Sempre un backup completo.",
+  "job.source": "File",
+  "job.source.hint":
+    "Il percorso completo, per esempio {file}. Nulla deve scrivere nel file durante il backup, quindi spegni prima una macchina virtuale. Altrimenti l'immagine potrebbe essere inutilizzabile.",
+  "job.source.drive":
+    "Il backup di un'intera unità non è ancora possibile. Scrivi il percorso di un file.",
+  "image.progress": "{size} scritti",
+  "image.cancelled": "La riscrittura è stata annullata. Il file di destinazione è invariato.",
+  "job.missing.source": "Scrivi prima il percorso di ciò di cui fare il backup.",
+  "job.more.hint.image":
+    "Per quanto restano i backup. Le impostazioni predefinite di solito vanno bene.",
+  "plan.daily.full.hint": "Ogni giorno un'immagine completa.",
+  "progress.image": "{read} letti su {size}",
+  "error.not_image": "Questo backup contiene file, non un'immagine.",
+  "error.image": "Questo backup è un'immagine. Si ripristina per intero, non file per file.",
+  "error.in_use":
+    "Il computer sta leggendo un'immagine da questo file proprio ora. Scegli un altro file o aspetta che quel backup finisca.",
+  "error.content":
+    "Un'attività resta legata a ciò che salva: file o un'immagine. Per l'altro tipo, crea una nuova attività.",
+  "error.wrong_list": "Il computer ha inviato il tipo di elenco sbagliato per questo backup.",
 };

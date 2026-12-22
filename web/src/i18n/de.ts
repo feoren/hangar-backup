@@ -387,4 +387,56 @@ export const de: Messages = {
     "Das Programm auf diesem Computer kann „Beide behalten“ noch nicht. Aktualisiere es oder wähle etwas anderes.",
   "error.copy": "Die Kopie lässt sich so nicht benennen. Wähle „Behalten“ oder „Überschreiben“.",
   "error.query": "Gib 1 bis 255 Zeichen zum Suchen ein.",
+  image: "Abbild",
+  "image.of": "Abbild von {source}",
+  "image.hint":
+    "Jedes Backup liest die ganze Datei neu und speichert nur Blöcke, die der Server noch nicht hat. Ein Abbild kommt als Ganzes zurück.",
+  "image.backup":
+    "Dieses Backup ist ein Abbild mit {size}. Einzelne Dateien lassen sich daraus noch nicht holen. Es kommt als Ganzes zurück, in eine Datei.",
+  "image.restore": "Zurückschreiben",
+  "image.target": "Zieldatei",
+  "image.target.hint":
+    "Der vollständige Pfad einer Datei auf {device}, zum Beispiel {example}. Ein Laufwerk geht als Ziel noch nicht.",
+  "image.target.drive":
+    "Auf ein Laufwerk zurückschreiben geht noch nicht. Gib den Pfad einer Datei ein.",
+  "image.path.wrong": "Das ist kein vollständiger Pfad auf diesem Computer.",
+  "image.overwrite": "Datei überschreiben, falls es sie schon gibt",
+  "image.overwrite.hint":
+    "Sie muss mindestens so groß sein wie das Abbild ({size}). Was darin hinter dem Abbild liegt, bleibt.",
+  "image.overwrite.lost":
+    "Das Abbild ersetzt, was an dieser Stelle in der Datei steht. Das ist dann endgültig verloren.",
+  "image.plan.pick": "Gib die Datei ein, in die das Abbild soll.",
+  "image.plan.keep":
+    "Das Abbild ({size}) wird nach {target} auf {device} geschrieben und danach Block für Block geprüft. Gibt es die Datei schon, wird nichts geschrieben.",
+  "image.plan.overwrite":
+    "Das Abbild ({size}) wird nach {target} auf {device} geschrieben und danach Block für Block geprüft. Gibt es die Datei schon, wird sie ersetzt.",
+  "image.submit.overwrite": "Zurückschreiben und überschreiben",
+  "image.running":
+    "Der Computer schreibt das Abbild zurück und prüft danach jeden Block. Ist er offline, beginnt es, sobald er wieder da ist. Du kannst diese Seite verlassen; das Ergebnis bleibt eine Woche im Verlauf.",
+  "image.restored": "Das Abbild ist zurückgeschrieben und geprüft.",
+  "image.error.unsupported":
+    "Das Programm auf diesem Computer kann noch keine Abbilder. Aktualisiere es.",
+  "image.error.target": "Das Ziel muss der vollständige Pfad einer Datei auf diesem Computer sein.",
+  "image.error.job": "Der Pfad ist nicht gültig. Gib den vollständigen Pfad einer Datei ein.",
+  "job.content.files": "Dateien und Ordner",
+  "job.content.files.hint": "Du wählst Ordner und Dateien auf dem Computer.",
+  "job.content.image.hint":
+    "Eine einzelne große Datei, Byte für Byte, etwa eine virtuelle Festplatte. Immer ein volles Backup.",
+  "job.source": "Datei",
+  "job.source.hint":
+    "Der vollständige Pfad, zum Beispiel {file}. Während des Backups darf nichts in die Datei schreiben, schalte eine virtuelle Maschine also vorher aus. Sonst ist das Abbild womöglich unbrauchbar.",
+  "job.source.drive": "Ein ganzes Laufwerk sichern geht noch nicht. Gib den Pfad einer Datei ein.",
+  "image.progress": "{size} geschrieben",
+  "image.cancelled": "Das Zurückschreiben wurde abgebrochen. Die Zieldatei ist unverändert.",
+  "job.missing.source": "Gib zuerst den Pfad ein, der gesichert wird.",
+  "job.more.hint.image": "Wie lange Backups bleiben. Die Vorgaben passen meist.",
+  "plan.daily.full.hint": "Jeden Tag ein volles Abbild.",
+  "progress.image": "{read} von {size} gelesen",
+  "error.not_image": "Dieses Backup enthält Dateien, kein Abbild.",
+  "error.image": "Dieses Backup ist ein Abbild. Es kommt als Ganzes zurück, nicht Datei für Datei.",
+  "error.in_use":
+    "Der Computer liest gerade ein Abbild aus dieser Datei. Wähle eine andere Datei oder warte, bis dieses Backup fertig ist.",
+  "error.content":
+    "Ein Auftrag bleibt bei dem, was er sichert: Dateien oder ein Abbild. Für das andere lege einen neuen Auftrag an.",
+  "error.wrong_list": "Der Computer hat für dieses Backup die falsche Art von Liste geschickt.",
 };

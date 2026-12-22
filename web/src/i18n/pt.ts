@@ -386,4 +386,56 @@ export const pt: Messages = {
     "O programa neste computador ainda não consegue manter ambos. Atualiza-o ou escolhe outra opção.",
   "error.copy": "A cópia não pode ter este nome. Escolhe manter ou substituir.",
   "error.query": "Escreve de 1 a 255 caracteres para procurar.",
+  image: "Imagem",
+  "image.of": "Imagem de {source}",
+  "image.hint":
+    "Cada cópia volta a ler o ficheiro inteiro e guarda só os blocos que o servidor ainda não tem. Uma imagem é restaurada inteira.",
+  "image.backup":
+    "Esta cópia é uma imagem de {size}. Ainda não é possível tirar ficheiros soltos dela. É restaurada inteira, para um ficheiro.",
+  "image.restore": "Escrever de volta",
+  "image.target": "Ficheiro de destino",
+  "image.target.hint":
+    "O caminho completo de um ficheiro em {device}, por exemplo {example}. Uma unidade ainda não pode ser o destino.",
+  "image.target.drive":
+    "Ainda não é possível escrever numa unidade. Escreve o caminho de um ficheiro.",
+  "image.path.wrong": "Isto não é um caminho completo neste computador.",
+  "image.overwrite": "Substituir o ficheiro se já existir",
+  "image.overwrite.hint":
+    "Tem de ser pelo menos tão grande como a imagem ({size}). O que estiver nele depois da imagem fica.",
+  "image.overwrite.lost":
+    "A imagem substitui o que está nesse lugar do ficheiro. Isso perde-se definitivamente.",
+  "image.plan.pick": "Escreve o ficheiro para onde deve ir a imagem.",
+  "image.plan.keep":
+    "A imagem ({size}) é escrita em {target} em {device} e depois verificada bloco a bloco. Se o ficheiro já existir, nada é escrito.",
+  "image.plan.overwrite":
+    "A imagem ({size}) é escrita em {target} em {device} e depois verificada bloco a bloco. Se o ficheiro já existir, é substituído.",
+  "image.submit.overwrite": "Escrever de volta e substituir",
+  "image.running":
+    "O computador está a escrever a imagem de volta e depois verifica cada bloco. Se estiver offline, começa assim que voltar a estar online. Podes sair desta página: o resultado fica uma semana no histórico.",
+  "image.restored": "A imagem foi escrita de volta e verificada.",
+  "image.error.unsupported": "O programa neste computador ainda não suporta imagens. Atualiza-o.",
+  "image.error.target": "O destino tem de ser o caminho completo de um ficheiro neste computador.",
+  "image.error.job": "O caminho não é válido. Escreve o caminho completo de um ficheiro.",
+  "job.content.files": "Ficheiros e pastas",
+  "job.content.files.hint": "Escolhes pastas e ficheiros no computador.",
+  "job.content.image.hint":
+    "Um único ficheiro grande, byte a byte, por exemplo um disco virtual. Sempre uma cópia completa.",
+  "job.source": "Ficheiro",
+  "job.source.hint":
+    "O caminho completo, por exemplo {file}. Nada pode escrever no ficheiro durante a cópia, por isso desliga primeiro uma máquina virtual. Caso contrário, a imagem pode ficar inutilizável.",
+  "job.source.drive":
+    "Ainda não é possível copiar uma unidade inteira. Escreve o caminho de um ficheiro.",
+  "image.progress": "{size} escritos",
+  "image.cancelled": "A escrita de volta foi cancelada. O ficheiro de destino não foi alterado.",
+  "job.missing.source": "Escreve primeiro o caminho do que se copia.",
+  "job.more.hint.image": "Quanto tempo ficam as cópias. As predefinições costumam servir.",
+  "plan.daily.full.hint": "Todos os dias uma imagem completa.",
+  "progress.image": "{read} de {size} lidos",
+  "error.not_image": "Esta cópia contém ficheiros, não uma imagem.",
+  "error.image": "Esta cópia é uma imagem. É restaurada inteira, não ficheiro a ficheiro.",
+  "error.in_use":
+    "O computador está agora a ler uma imagem deste ficheiro. Escolhe outro ficheiro ou espera que essa cópia termine.",
+  "error.content":
+    "Uma tarefa fica com o que copia: ficheiros ou uma imagem. Para o outro, cria uma tarefa nova.",
+  "error.wrong_list": "O computador enviou o tipo de lista errado para esta cópia.",
 };

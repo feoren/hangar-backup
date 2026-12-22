@@ -18,6 +18,7 @@ import { serverNow } from "./calendar";
 import { moment } from "./days";
 import { FileIcon } from "./FileIcon";
 import { bytes, count, dateTime } from "./format";
+import { ImageRestoreDialog } from "./ImageRestore";
 import { isBelow, lastName, parentOf, placeOf, shownPath, wayTo } from "./paths";
 import { RestoreDialog } from "./RestoreDialog";
 import { Link, navigate, snapshotAddress } from "./router";
@@ -46,10 +47,11 @@ async function fetchBackup(id: number): Promise<Answer<Backup>> {
   ]);
   if (!run.ok) return run;
   if (!devices.ok) return devices;
-  if (!top.ok) return top;
+  // An image has no files: the server answers its folders with 409 `image`.
+  if (!top.ok && !run.value.image) return top;
   const source = devices.value.find((known) => known.id === run.value.deviceId);
   if (!source) return { ok: false, error: "not_found" };
-  const tops = top.value.entries.map((entry) => entry.path);
+  const tops = top.ok ? top.value.entries.map((entry) => entry.path) : [];
   // Without the others this one can still be browsed.
   const others = await fetchRuns({ job: run.value.jobId, before: null });
   const known = others.ok ? others.value.filter((other) => other.restorable) : [];
@@ -74,6 +76,7 @@ export function SnapshotPage({ id, path }: { id: number; path: string | null }) 
   const [chosen, setChosen] = useState<Picked[]>([]);
   const [restoring, setRestoring] = useState<Picked[] | null>(null);
   if (!value) return <Waiting error={error} retry={reload} />;
+  if (value.run.image) return <ImageBackup backup={value} />;
   const { run, source, devices, tops, moments, nowMs } = value;
   const steps = path === null ? [] : wayTo(path);
   const shown = steps.filter((step) => tops.some((top) => step === top || isBelow(step, top)));
@@ -146,6 +149,51 @@ export function SnapshotPage({ id, path }: { id: number; path: string | null }) 
           chosen={restoring}
           close={() => {
             setRestoring(null);
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+/** A backup of an image: no files to open or download, it goes back as a whole into a file. */
+function ImageBackup({ backup }: { backup: Backup }) {
+  const { run, source, devices, moments, nowMs } = backup;
+  const [restoring, setRestoring] = useState(false);
+  return (
+    <>
+      <PageTitle title={run.jobName} />
+      <p className="muted">
+        <Link to={`/devices/${String(source.id)}`}>{source.name}</Link>
+      </p>
+      <Moments run={run} moments={moments} path={null} nowMs={nowMs} />
+      {run.state !== "succeeded" && (
+        <p className="backup-state">
+          <StateMark state={run.state} />
+          <Link to={`/runs/${String(run.id)}`}>{text("run.details")}</Link>
+        </p>
+      )}
+      <section className="card image-backup" aria-label={text("image")}>
+        <p>{text("image.backup", { size: bytes(run.stats.bytes) })}</p>
+        <div className="actions">
+          <button
+            type="button"
+            onClick={() => {
+              setRestoring(true);
+            }}
+          >
+            <FileIcon name="restore" />
+            {text("image.restore")}
+          </button>
+        </div>
+      </section>
+      {restoring && (
+        <ImageRestoreDialog
+          run={run}
+          source={source}
+          devices={devices}
+          close={() => {
+            setRestoring(false);
           }}
         />
       )}

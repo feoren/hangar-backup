@@ -42,14 +42,20 @@ export function StateMark({ state, label }: { state: ShownState; label?: string 
   );
 }
 
+/** What a run did. An image has no files to count: its size, what was read and what was new. */
 export function RunFacts({ run }: { run: Run }) {
-  const facts: [MessageKey, string][] = [
-    ["stats.files", count(run.stats.files)],
+  const sizes: [MessageKey, string][] = [
     ["stats.size", bytes(run.stats.bytes)],
     ["stats.read", bytes(run.stats.bytesRead)],
     ["stats.uploaded", bytes(run.stats.bytesUploaded)],
-    ["stats.skipped", count(run.stats.filesSkipped)],
   ];
+  const facts: [MessageKey, string][] = run.image
+    ? sizes
+    : [
+        ["stats.files", count(run.stats.files)],
+        ...sizes,
+        ["stats.skipped", count(run.stats.filesSkipped)],
+      ];
   return (
     <dl className="facts">
       {facts.map(([key, value]) => (

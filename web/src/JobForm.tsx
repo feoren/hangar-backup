@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type SubmitEvent } from "react";
+import { useCallback, useEffect, useId, useState, type SubmitEvent } from "react";
 
 import {
   changeJob,
@@ -22,11 +22,12 @@ import {
 } from "./draft";
 import { FolderPicker } from "./FolderPicker";
 import { Icon } from "./Icon";
+import { IMAGE_EXAMPLES, imageError, imageName, isDevicePath, isImagePath } from "./image";
 import { lastName, shownPath } from "./paths";
 import { navigate } from "./router";
-import { MethodFields, PlanFields, RetentionFields } from "./Schedule";
+import { fullOnly, MethodFields, PlanFields, RetentionFields, withMethod } from "./Schedule";
 import { text } from "./text";
-import { ErrorText, Field, PageTitle, useSending, Waiting } from "./ui";
+import { Choice, ErrorText, Field, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
 export function NewJob({ deviceId }: { deviceId: number }) {
@@ -127,7 +128,7 @@ function JobFields(props: JobFieldsProps) {
   const { title, device, settings, place, isNew, back, save, restored, discard } = props;
   // The name follows the first folder until somebody types one of their own.
   const [start] = useState(() => draftOf(settings, isNew ? "" : null));
-  const first = restored ?? start;
+  const first = fitting(restored, start, isNew === true) ?? start;
   const [name, setName] = useState(first.name);
   const [suggested, setSuggested] = useState(first.suggested);
   const [paths, setPaths] = useState(first.paths);
@@ -136,6 +137,8 @@ function JobFields(props: JobFieldsProps) {
   const [method, setMethod] = useState(first.method);
   const [schedules, setSchedules] = useState(first.schedules);
   const [retention, setRetention] = useState(first.retention);
+  // The source of an image as typed; `null` for a job of files.
+  const [image, setImage] = useState(first.image);
   const [picking, setPicking] = useState(false);
   const { sending, error, send } = useSending();
   const { platform } = device;
@@ -149,9 +152,22 @@ function JobFields(props: JobFieldsProps) {
       excludes: excludes.split("\n"),
       schedules,
       retention,
+      ...(image === null ? {} : { image: { source: image } }),
     };
     writeDraft(place, draftOf(typed, suggested), start);
-  }, [place, start, name, suggested, enabled, method, paths, excludes, schedules, retention]);
+  }, [
+    place,
+    start,
+    name,
+    suggested,
+    enabled,
+    method,
+    paths,
+    excludes,
+    schedules,
+    retention,
+    image,
+  ]);
   // Leaving the form throws the draft away, unless the session ended under it.
   useEffect(
     () => () => {
@@ -166,19 +182,30 @@ function JobFields(props: JobFieldsProps) {
       .split("\n")
       .map((line) => line.trim())
       .filter(Boolean);
+    // An image has no folders and nothing left out: whatever was chosen for files stays behind.
+    const content =
+      image === null
+        ? { paths, excludes: patterns }
+        : { paths: [], excludes: [], image: { source: image.trim() } };
     const answer = await send(() =>
-      save({
-        name: name.trim(),
-        enabled,
-        method,
-        paths,
-        excludes: patterns,
-        schedules,
-        retention,
-      }),
+      save({ name: name.trim(), enabled, method, schedules, retention, ...content }),
     );
     if (answer?.ok) forgetDraft(place);
   };
+  // The name follows the source of an image as it follows the first folder.
+  const follow = (next: string) => {
+    if (suggested !== null && name === suggested && next !== "") {
+      setName(next);
+      setSuggested(next);
+    }
+  };
+  const chooseContent = (toImage: boolean) => {
+    if (toImage === (image !== null)) return;
+    setImage(toImage ? "" : null);
+    setSchedules(toImage ? fullOnly(schedules) : withMethod(schedules, method));
+  };
+  // A new job of a device whose agent can read images may be one; a job keeps what it is.
+  const canChoose = isNew === true && (device.canImage || image !== null);
   const choose = (picked: string[]) => {
     setPaths(picked);
     setPicking(false);
@@ -189,10 +216,12 @@ function JobFields(props: JobFieldsProps) {
       setSuggested(next);
     }
   };
+  const sourceReady = image !== null && sourceProblem(image.trim(), platform) === null;
   const complete =
-    paths.length > 0 &&
+    (image === null ? paths.length > 0 : sourceReady) &&
     name.trim() !== "" &&
     schedules.every(({ weekdays }) => weekdays.length > 0);
+  const shownError = error && image !== null ? imageError(error) : null;
 
   return (
     <>
@@ -217,39 +246,74 @@ function JobFields(props: JobFieldsProps) {
             </span>
             {text("job.paths")}
           </h2>
-          {paths.length === 0 ? (
-            <p className="muted">{text("job.paths.none")}</p>
-          ) : (
-            <ul className="paths">
-              {paths.map((path) => (
-                <li key={path}>
-                  <Icon name="folder" />
-                  <code>{shownPath(path, platform)}</code>
-                  <button
-                    type="button"
-                    className="plain"
-                    aria-label={text("job.paths.drop", { path: shownPath(path, platform) })}
-                    title={text("remove")}
-                    onClick={() => {
-                      setPaths(paths.filter((other) => other !== path));
-                    }}
-                  >
-                    {text("remove")}
-                  </button>
-                </li>
-              ))}
-            </ul>
+          {canChoose && (
+            <div className="content-choices" role="radiogroup" aria-labelledby="step-what">
+              <Choice
+                name="content"
+                checked={image === null}
+                choose={() => {
+                  chooseContent(false);
+                }}
+                label={text("job.content.files")}
+                hint={text("job.content.files.hint")}
+              />
+              <Choice
+                name="content"
+                checked={image !== null}
+                choose={() => {
+                  chooseContent(true);
+                }}
+                label={text("image")}
+                hint={text("job.content.image.hint")}
+              />
+            </div>
           )}
-          <button
-            type="button"
-            className={paths.length === 0 ? undefined : "quiet"}
-            onClick={() => {
-              setPicking(true);
-            }}
-          >
-            <Icon name="folder" />
-            {text(paths.length === 0 ? "job.paths.choose" : "job.paths.change")}
-          </button>
+          {image !== null ? (
+            <SourceField
+              value={image}
+              platform={platform}
+              change={(typed) => {
+                setImage(typed);
+                follow(imageName(typed.trim()));
+              }}
+            />
+          ) : (
+            <>
+              {paths.length === 0 ? (
+                <p className="muted">{text("job.paths.none")}</p>
+              ) : (
+                <ul className="paths">
+                  {paths.map((path) => (
+                    <li key={path}>
+                      <Icon name="folder" />
+                      <code>{shownPath(path, platform)}</code>
+                      <button
+                        type="button"
+                        className="plain"
+                        aria-label={text("job.paths.drop", { path: shownPath(path, platform) })}
+                        title={text("remove")}
+                        onClick={() => {
+                          setPaths(paths.filter((other) => other !== path));
+                        }}
+                      >
+                        {text("remove")}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              <button
+                type="button"
+                className={paths.length === 0 ? undefined : "quiet"}
+                onClick={() => {
+                  setPicking(true);
+                }}
+              >
+                <Icon name="folder" />
+                {text(paths.length === 0 ? "job.paths.choose" : "job.paths.change")}
+              </button>
+            </>
+          )}
         </section>
         <section className="card step" aria-labelledby="step-when">
           <h2 id="step-when">
@@ -258,7 +322,13 @@ function JobFields(props: JobFieldsProps) {
             </span>
             {text("schedule")}
           </h2>
-          <PlanFields method={method} schedules={schedules} change={setSchedules} />
+          <PlanFields
+            key={image === null ? "files" : "image"}
+            method={method}
+            fullOnly={image !== null}
+            schedules={schedules}
+            change={setSchedules}
+          />
           {!isNew && schedules.length > 0 && (
             <label className="choice">
               <input
@@ -295,41 +365,49 @@ function JobFields(props: JobFieldsProps) {
         <details className="card advanced">
           <summary>
             <span>{text("job.more")}</span>
-            <small>{text("job.more.hint")}</small>
+            <small>{text(image === null ? "job.more.hint" : "job.more.hint.image")}</small>
           </summary>
           <div className="advanced-parts">
-            <MethodFields
-              method={method}
-              fixed={!isNew}
-              change={(next) => {
-                setMethod(next);
-                setSchedules(
-                  schedules.map((old) => (old.kind === "full" ? old : { ...old, kind: next })),
-                );
-              }}
-            />
-            <RetentionFields retention={retention} change={setRetention} />
-            <div className="field">
-              <label htmlFor="excludes">{text("job.excludes")}</label>
-              <textarea
-                id="excludes"
-                rows={4}
-                spellCheck={false}
-                aria-describedby="excludes-hint"
-                value={excludes}
-                onChange={(event) => {
-                  setExcludes(event.target.value);
+            {image === null && (
+              <MethodFields
+                method={method}
+                fixed={!isNew}
+                change={(next) => {
+                  setMethod(next);
+                  setSchedules(
+                    schedules.map((old) => (old.kind === "full" ? old : { ...old, kind: next })),
+                  );
                 }}
               />
-              <small id="excludes-hint">{text("job.excludes.hint")}</small>
-            </div>
+            )}
+            <RetentionFields retention={retention} change={setRetention} />
+            {image === null && (
+              <div className="field">
+                <label htmlFor="excludes">{text("job.excludes")}</label>
+                <textarea
+                  id="excludes"
+                  rows={4}
+                  spellCheck={false}
+                  aria-describedby="excludes-hint"
+                  value={excludes}
+                  onChange={(event) => {
+                    setExcludes(event.target.value);
+                  }}
+                />
+                <small id="excludes-hint">{text("job.excludes.hint")}</small>
+              </div>
+            )}
           </div>
         </details>
         <div role="alert">
-          <ErrorText error={error} />
+          {shownError ? <p className="error">{text(shownError)}</p> : <ErrorText error={error} />}
         </div>
         <div className="actions form-end">
-          {!complete && <small className="missing">{text(missing(paths, name))}</small>}
+          {!complete && (
+            <small className="missing">
+              {text(image === null ? missing(paths, name) : missingOfImage(sourceReady, name))}
+            </small>
+          )}
           <button
             type="button"
             className="quiet"
@@ -365,4 +443,67 @@ function JobFields(props: JobFieldsProps) {
 function missing(paths: string[], name: string) {
   if (paths.length === 0) return "job.missing.paths" as const;
   return name.trim() === "" ? ("job.missing.name" as const) : ("schedule.no_day" as const);
+}
+
+function missingOfImage(sourceReady: boolean, name: string) {
+  if (!sourceReady) return "job.missing.source" as const;
+  return name.trim() === "" ? ("job.missing.name" as const) : ("schedule.no_day" as const);
+}
+
+/**
+ * A draft that fits the form: one of a job that exists keeps the job's content, files or an image,
+ * since that cannot change (409 `content`). `null` when there is none.
+ */
+function fitting(restored: JobDraft | null, start: JobDraft, isNew: boolean): JobDraft | null {
+  if (restored === null || isNew) return restored;
+  if ((restored.image === null) === (start.image === null)) return restored;
+  const { image, paths, excludes } = start;
+  // An image makes full backups only; a job of files can keep any times.
+  const schedules = image === null ? restored.schedules : fullOnly(restored.schedules);
+  return { ...restored, image, paths, excludes, schedules };
+}
+
+/** What is wrong with a source as typed, or `null` when it can be sent. */
+function sourceProblem(typed: string, platform: Device["platform"]) {
+  if (isDevicePath(typed)) return "job.source.drive" as const;
+  return isImagePath(typed, platform) ? null : ("image.path.wrong" as const);
+}
+
+interface SourceFieldProps {
+  value: string;
+  platform: Device["platform"];
+  change: (value: string) => void;
+}
+
+/**
+ * The file an image is read from, typed as the device writes it. Said to be wrong only
+ * once something is typed: an empty field is what is still missing, named beside the button.
+ */
+function SourceField({ value, platform, change }: SourceFieldProps) {
+  const id = useId();
+  const typed = value.trim();
+  const wrong = typed === "" ? null : sourceProblem(typed, platform);
+  return (
+    <div className="field">
+      <label htmlFor={id}>{text("job.source")}</label>
+      <input
+        id={id}
+        value={value}
+        spellCheck={false}
+        autoComplete="off"
+        autoCapitalize="off"
+        aria-invalid={wrong !== null || undefined}
+        aria-describedby={wrong !== null ? `${id}-hint ${id}-error` : `${id}-hint`}
+        onChange={(event) => {
+          change(event.target.value);
+        }}
+      />
+      <small id={`${id}-hint`}>{text("job.source.hint", { file: IMAGE_EXAMPLES[platform] })}</small>
+      {wrong !== null && (
+        <p id={`${id}-error`} className="error">
+          {text(wrong)}
+        </p>
+      )}
+    </div>
+  );
 }

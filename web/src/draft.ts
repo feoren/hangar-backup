@@ -1,13 +1,16 @@
 // A job form that is half filled when the session ends comes back after signing in again. The
 // form keeps what was typed in `sessionStorage`, which only this tab sees and which goes with it.
-// A job holds no secrets: folders, a name, times and how long backups stay.
+// A job holds no secrets: folders or the name of an image's source, a name, times and how long
+// backups stay.
 
 import { KINDS, METHODS, type JobSettings, type Retention, type Schedule } from "./api";
 import { field, flag, list, number, oneOf, optional, text, type Check } from "./check";
 
 /** What the job form holds; the excluded patterns as typed, one per line. */
-export interface JobDraft extends Omit<JobSettings, "excludes"> {
+export interface JobDraft extends Omit<JobSettings, "excludes" | "image"> {
   excludes: string;
+  /** The source of an image as typed, `null` for a job of files. */
+  image: string | null;
   /** The name the form suggested from the first folder, `null` once somebody typed one. */
   suggested: string | null;
 }
@@ -42,6 +45,7 @@ export function draftOf(settings: JobSettings, suggested: string | null): JobDra
     method: settings.method,
     paths: settings.paths,
     excludes: settings.excludes.join("\n"),
+    image: settings.image?.source ?? null,
     schedules: settings.schedules.map(({ kind, weekdays, minute }) => ({ kind, weekdays, minute })),
     retention: { keepLast: settings.retention.keepLast, keepDays: settings.retention.keepDays },
   };
@@ -65,6 +69,8 @@ const draft: Check<JobDraft> = (value) => ({
   method: field(value, "method", oneOf(METHODS)),
   paths: field(value, "paths", list(text)),
   excludes: field(value, "excludes", text),
+  // A draft from before images had no such field: it was one of files.
+  image: field(value, "image", optional(text)),
   schedules: field(value, "schedules", list(schedule)),
   retention: field(value, "retention", retention),
 });

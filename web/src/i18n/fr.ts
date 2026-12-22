@@ -390,4 +390,59 @@ export const fr: Messages = {
     "Le programme de cet ordinateur ne sait pas encore garder les deux. Mets-le à jour ou choisis autre chose.",
   "error.copy": "La copie ne peut pas être nommée ainsi. Choisis de conserver ou d'écraser.",
   "error.query": "Saisis 1 à 255 caractères pour chercher.",
+  image: "Image",
+  "image.of": "Image de {source}",
+  "image.hint":
+    "Chaque sauvegarde relit tout le fichier et ne stocke que les blocs que le serveur n'a pas encore. Une image se restaure en entier.",
+  "image.backup":
+    "Cette sauvegarde est une image de {size}. On ne peut pas encore en extraire des fichiers isolés. Elle se restaure en entier, dans un fichier.",
+  "image.restore": "Réécrire",
+  "image.target": "Fichier cible",
+  "image.target.hint":
+    "Le chemin complet d'un fichier sur {device}, par exemple {example}. Un disque ne peut pas encore être la cible.",
+  "image.target.drive":
+    "La réécriture sur un disque n'est pas encore possible. Saisis le chemin d'un fichier.",
+  "image.path.wrong": "Ce n'est pas un chemin complet sur cet ordinateur.",
+  "image.overwrite": "Écraser le fichier s'il existe",
+  "image.overwrite.hint":
+    "Il doit être au moins aussi grand que l'image ({size}). Ce qui s'y trouve après l'image reste.",
+  "image.overwrite.lost":
+    "L'image remplace ce qui se trouve à cet endroit du fichier. C'est alors perdu définitivement.",
+  "image.plan.pick": "Saisis le fichier dans lequel l'image doit aller.",
+  "image.plan.keep":
+    "L'image ({size}) est écrite dans {target} sur {device}, puis vérifiée bloc par bloc. Si le fichier existe déjà, rien n'est écrit.",
+  "image.plan.overwrite":
+    "L'image ({size}) est écrite dans {target} sur {device}, puis vérifiée bloc par bloc. Si le fichier existe déjà, il est remplacé.",
+  "image.submit.overwrite": "Réécrire et écraser",
+  "image.running":
+    "L'ordinateur réécrit l'image puis vérifie chaque bloc. S'il est hors ligne, cela démarre dès son retour. Tu peux quitter cette page, le résultat reste une semaine dans l'historique.",
+  "image.restored": "L'image est réécrite et vérifiée.",
+  "image.error.unsupported":
+    "Le programme de cet ordinateur ne gère pas encore les images. Mets-le à jour.",
+  "image.error.target": "La cible doit être le chemin complet d'un fichier sur cet ordinateur.",
+  "image.error.job": "Le chemin n'est pas valide. Saisis le chemin complet d'un fichier.",
+  "job.content.files": "Fichiers et dossiers",
+  "job.content.files.hint": "Tu choisis des dossiers et des fichiers sur l'ordinateur.",
+  "job.content.image.hint":
+    "Un seul gros fichier, octet par octet, par exemple un disque virtuel. Toujours une sauvegarde complète.",
+  "job.source": "Fichier",
+  "job.source.hint":
+    "Le chemin complet, par exemple {file}. Rien ne doit écrire dans le fichier pendant la sauvegarde : éteins donc d'abord une machine virtuelle. Sinon, l'image risque d'être inutilisable.",
+  "job.source.drive":
+    "Sauvegarder un disque entier n'est pas encore possible. Saisis le chemin d'un fichier.",
+  "image.progress": "{size} écrits",
+  "image.cancelled": "La réécriture a été annulée. Le fichier cible est inchangé.",
+  "job.missing.source": "Saisis d'abord le chemin de ce qu'il faut sauvegarder.",
+  "job.more.hint.image":
+    "Durée de conservation des sauvegardes. Les réglages par défaut conviennent en général.",
+  "plan.daily.full.hint": "Une image complète chaque jour.",
+  "progress.image": "{read} lus sur {size}",
+  "error.not_image": "Cette sauvegarde contient des fichiers, pas une image.",
+  "error.image":
+    "Cette sauvegarde est une image. Elle se restaure en entier, pas fichier par fichier.",
+  "error.in_use":
+    "L'ordinateur lit en ce moment une image depuis ce fichier. Choisis un autre fichier ou attends la fin de cette sauvegarde.",
+  "error.content":
+    "Une tâche garde ce qu'elle sauvegarde : des fichiers ou une image. Pour l'autre, crée une nouvelle tâche.",
+  "error.wrong_list": "L'ordinateur a envoyé le mauvais type de liste pour cette sauvegarde.",
 };

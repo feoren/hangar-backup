@@ -211,6 +211,7 @@ impl Row {
             last_seen_at: self.last_seen_ms.map(|ms| ms / 1000),
             online: self.last_seen_ms.is_some_and(|ms| now_ms - ms < ONLINE_MS),
             can_keep_both: has_feature(&self.features, FEATURE_KEEP_BOTH),
+            can_image: has_feature(&self.features, FEATURE_IMAGE),
         })
     }
 }

@@ -379,4 +379,55 @@ export const pl: Messages = {
     "Program na tym komputerze nie umie jeszcze zachować obu. Zaktualizuj go albo wybierz coś innego.",
   "error.copy": "Kopii nie można tak nazwać. Wybierz zachowanie albo zastąpienie.",
   "error.query": "Wpisz od 1 do 255 znaków, aby szukać.",
+  image: "Obraz",
+  "image.of": "Obraz {source}",
+  "image.hint":
+    "Każda kopia czyta cały plik od nowa i zapisuje tylko bloki, których serwer jeszcze nie ma. Obraz przywraca się w całości.",
+  "image.backup":
+    "Ta kopia to obraz o rozmiarze {size}. Nie można jeszcze wyjmować z niego pojedynczych plików. Przywraca się go w całości, do pliku.",
+  "image.restore": "Zapisz z powrotem",
+  "image.target": "Plik docelowy",
+  "image.target.hint":
+    "Pełna ścieżka pliku na komputerze {device}, na przykład {example}. Dysk nie może jeszcze być celem.",
+  "image.target.drive": "Zapis na dysk nie jest jeszcze możliwy. Wpisz ścieżkę pliku.",
+  "image.path.wrong": "To nie jest pełna ścieżka na tym komputerze.",
+  "image.overwrite": "Nadpisz plik, jeśli istnieje",
+  "image.overwrite.hint":
+    "Musi być co najmniej tak duży jak obraz ({size}). To, co leży w nim za obrazem, zostaje.",
+  "image.overwrite.lost":
+    "Obraz zastąpi to, co jest w tym miejscu pliku. Zostanie to bezpowrotnie utracone.",
+  "image.plan.pick": "Wpisz plik, do którego ma trafić obraz.",
+  "image.plan.keep":
+    "Obraz ({size}) zostanie zapisany do {target} na komputerze {device}, a potem sprawdzony blok po bloku. Jeśli plik już istnieje, nic nie zostanie zapisane.",
+  "image.plan.overwrite":
+    "Obraz ({size}) zostanie zapisany do {target} na komputerze {device}, a potem sprawdzony blok po bloku. Jeśli plik już istnieje, zostanie zastąpiony.",
+  "image.submit.overwrite": "Zapisz z powrotem i nadpisz",
+  "image.running":
+    "Komputer zapisuje obraz z powrotem, a potem sprawdza każdy blok. Jeśli jest offline, zacznie, gdy wróci. Możesz opuścić tę stronę, wynik pozostanie w historii przez tydzień.",
+  "image.restored": "Obraz został zapisany z powrotem i sprawdzony.",
+  "image.error.unsupported":
+    "Program na tym komputerze nie obsługuje jeszcze obrazów. Zaktualizuj go.",
+  "image.error.target": "Cel musi być pełną ścieżką pliku na tym komputerze.",
+  "image.error.job": "Ścieżka jest nieprawidłowa. Wpisz pełną ścieżkę pliku.",
+  "job.content.files": "Pliki i foldery",
+  "job.content.files.hint": "Wybierasz foldery i pliki na komputerze.",
+  "job.content.image.hint":
+    "Pojedynczy duży plik, bajt po bajcie, na przykład dysk wirtualny. Zawsze pełna kopia.",
+  "job.source": "Plik",
+  "job.source.hint":
+    "Pełna ścieżka, na przykład {file}. Podczas kopii nic nie może zapisywać do tego pliku, więc najpierw wyłącz maszynę wirtualną. W przeciwnym razie obraz może być bezużyteczny.",
+  "job.source.drive": "Kopia całego dysku nie jest jeszcze możliwa. Wpisz ścieżkę pliku.",
+  "image.progress": "Zapisano {size}",
+  "image.cancelled": "Zapisywanie z powrotem zostało anulowane. Plik docelowy pozostał bez zmian.",
+  "job.missing.source": "Najpierw wpisz ścieżkę tego, co ma być kopiowane.",
+  "job.more.hint.image": "Jak długo zostają kopie. Ustawienia domyślne zwykle pasują.",
+  "plan.daily.full.hint": "Codziennie pełny obraz.",
+  "progress.image": "Odczytano {read} z {size}",
+  "error.not_image": "Ta kopia zawiera pliki, a nie obraz.",
+  "error.image": "Ta kopia to obraz. Przywraca się go w całości, nie plik po pliku.",
+  "error.in_use":
+    "Komputer właśnie czyta obraz z tego pliku. Wybierz inny plik albo poczekaj, aż ta kopia się skończy.",
+  "error.content":
+    "Zadanie zostaje przy tym, co kopiuje: plikach albo obrazie. Do drugiego utwórz nowe zadanie.",
+  "error.wrong_list": "Komputer wysłał zły rodzaj listy dla tej kopii.",
 };

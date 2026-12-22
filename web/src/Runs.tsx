@@ -141,6 +141,12 @@ function RunList({ job }: { job: number | null }) {
   );
 }
 
+/** What kind of backup a run made; an image is always read whole, so it names itself instead. */
+const kindOf = (run: Run) => text(run.image ? "image" : `kind.${run.kind}`);
+
+/** Where a backup that restores leads: into its files, or for an image to writing it back. */
+const openKey = (run: Run) => (run.image ? "image.restore" : "browse.open");
+
 function RunRow({ run, withJob }: { run: Run; withJob: boolean }) {
   const state = shownState(run);
   const time = clock(run.startedAt * 1000);
@@ -153,9 +159,9 @@ function RunRow({ run, withJob }: { run: Run; withJob: boolean }) {
         </Link>
       </span>
       <span className="row-what">
-        {withJob ? run.jobName : text(`kind.${run.kind}`)}
+        {withJob ? run.jobName : kindOf(run)}
         <small>
-          {withJob && `${run.deviceName}, ${text(`kind.${run.kind}`)}, `}
+          {withJob && `${run.deviceName}, ${kindOf(run)}, `}
           {bytes(run.stats.bytes)}
         </small>
       </span>
@@ -166,7 +172,7 @@ function RunRow({ run, withJob }: { run: Run; withJob: boolean }) {
         {run.restorable && (
           <Link to={snapshotAddress(run.id, null)} className="button quiet">
             <FileIcon name="restore" />
-            {text("browse.open")}
+            {text(openKey(run))}
           </Link>
         )}
       </span>
@@ -202,19 +208,25 @@ export function JobPage({ id }: { id: number }) {
       </p>
       {error && <Waiting error={error} />}
       <div className="card job-facts">
-        <ul>
-          {job.paths.map((path) => (
-            <li key={path}>
-              <code>{shownPath(path, device.platform)}</code>
-            </li>
-          ))}
-        </ul>
+        {job.image ? (
+          <p>
+            {text("image")}: <code>{plain(job.image.source)}</code>
+          </p>
+        ) : (
+          <ul>
+            {job.paths.map((path) => (
+              <li key={path}>
+                <code>{shownPath(path, device.platform)}</code>
+              </li>
+            ))}
+          </ul>
+        )}
         <ul className="jobs">
           <JobRow job={job} device={device} all={value} reload={reload} alone />
         </ul>
         <h2>{text("schedule")}</h2>
         <ScheduleText job={job} />
-        <p className="muted">{text("kind.hint")}</p>
+        <p className="muted">{text(job.image ? "image.hint" : "kind.hint")}</p>
       </div>
       <h2>{text("nav.runs")}</h2>
       <RunList job={id} />
@@ -275,7 +287,7 @@ export function RunPage({ id }: { id: number }) {
             </button>
             <Link to={snapshotAddress(id, null)} className="button">
               <FileIcon name="restore" />
-              {text("browse.open")}
+              {text(openKey(run))}
             </Link>
           </>
         )}
@@ -295,7 +307,7 @@ export function RunPage({ id }: { id: number }) {
         </div>
         <div>
           <dt>{text("kind")}</dt>
-          <dd>{text(`kind.${run.kind}`)}</dd>
+          <dd>{kindOf(run)}</dd>
         </div>
         <div>
           <dt>{text("run.started")}</dt>

@@ -74,6 +74,9 @@ pub struct Device {
     /// Whether the agent can restore with [`Existing::KeepBoth`]. Known after its first poll;
     /// the server refuses that choice for a device that cannot.
     pub can_keep_both: bool,
+    /// Whether the agent can back up and write back images (ADR 0005). Known after its first
+    /// poll; the server refuses both for a device that cannot.
+    pub can_image: bool,
 }
 
 /// Answer to `POST /api/v1/enrollments`: the text the admin hands to the agent. See

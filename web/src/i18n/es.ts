@@ -385,4 +385,57 @@ export const es: Messages = {
     "El programa de este ordenador aún no puede conservar ambos. Actualízalo o elige otra opción.",
   "error.copy": "La copia no se puede nombrar así. Elige conservar o sobrescribir.",
   "error.query": "Escribe de 1 a 255 caracteres para buscar.",
+  image: "Imagen",
+  "image.of": "Imagen de {source}",
+  "image.hint":
+    "Cada copia vuelve a leer todo el archivo y guarda solo los bloques que el servidor aún no tiene. Una imagen se restaura entera.",
+  "image.backup":
+    "Esta copia es una imagen de {size}. Todavía no se pueden sacar archivos sueltos de ella. Se restaura entera, en un archivo.",
+  "image.restore": "Escribir de vuelta",
+  "image.target": "Archivo de destino",
+  "image.target.hint":
+    "La ruta completa de un archivo en {device}, por ejemplo {example}. Una unidad todavía no puede ser el destino.",
+  "image.target.drive":
+    "Todavía no se puede escribir en una unidad. Escribe la ruta de un archivo.",
+  "image.path.wrong": "No es una ruta completa en este equipo.",
+  "image.overwrite": "Sobrescribir el archivo si ya existe",
+  "image.overwrite.hint":
+    "Debe ser al menos tan grande como la imagen ({size}). Lo que haya en él detrás de la imagen se queda.",
+  "image.overwrite.lost":
+    "La imagen sustituye lo que hay en ese lugar del archivo. Eso se pierde de forma definitiva.",
+  "image.plan.pick": "Escribe el archivo en el que debe ir la imagen.",
+  "image.plan.keep":
+    "La imagen ({size}) se escribe en {target} en {device} y después se comprueba bloque a bloque. Si el archivo ya existe, no se escribe nada.",
+  "image.plan.overwrite":
+    "La imagen ({size}) se escribe en {target} en {device} y después se comprueba bloque a bloque. Si el archivo ya existe, se sustituye.",
+  "image.submit.overwrite": "Escribir de vuelta y sobrescribir",
+  "image.running":
+    "El equipo está escribiendo la imagen de vuelta y después comprueba cada bloque. Si está sin conexión, empieza en cuanto vuelva a estar en línea. Puedes salir de esta página: el resultado queda una semana en el historial.",
+  "image.restored": "La imagen se ha escrito de vuelta y comprobado.",
+  "image.error.unsupported": "El programa de este equipo aún no admite imágenes. Actualízalo.",
+  "image.error.target": "El destino debe ser la ruta completa de un archivo en este equipo.",
+  "image.error.job": "La ruta no es válida. Escribe la ruta completa de un archivo.",
+  "job.content.files": "Archivos y carpetas",
+  "job.content.files.hint": "Eliges carpetas y archivos del equipo.",
+  "job.content.image.hint":
+    "Un único archivo grande, byte a byte, por ejemplo un disco virtual. Siempre una copia completa.",
+  "job.source": "Archivo",
+  "job.source.hint":
+    "La ruta completa, por ejemplo {file}. Nada debe escribir en el archivo durante la copia, así que apaga antes la máquina virtual. Si no, la imagen puede quedar inservible.",
+  "job.source.drive":
+    "Todavía no se puede copiar una unidad entera. Escribe la ruta de un archivo.",
+  "image.progress": "{size} escritos",
+  "image.cancelled": "La escritura se canceló. El archivo de destino no ha cambiado.",
+  "job.missing.source": "Escribe primero la ruta de lo que se copia.",
+  "job.more.hint.image":
+    "Cuánto tiempo se guardan las copias. Los valores predeterminados suelen servir.",
+  "plan.daily.full.hint": "Cada día una imagen completa.",
+  "progress.image": "{read} de {size} leídos",
+  "error.not_image": "Esta copia contiene archivos, no una imagen.",
+  "error.image": "Esta copia es una imagen. Se restaura entera, no archivo por archivo.",
+  "error.in_use":
+    "El equipo está leyendo ahora una imagen de este archivo. Elige otro archivo o espera a que termine esa copia.",
+  "error.content":
+    "Una tarea se queda con lo que copia: archivos o una imagen. Para lo otro, crea una tarea nueva.",
+  "error.wrong_list": "El equipo envió un tipo de lista equivocado para esta copia.",
 };

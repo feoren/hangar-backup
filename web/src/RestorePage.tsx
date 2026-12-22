@@ -4,6 +4,8 @@ import {
   cancelCommand,
   fetchCommand,
   fetchRestore,
+  fetchRun,
+  type Answer,
   type CommandResult,
   type Restore,
   type RestoreProgress,
@@ -36,6 +38,18 @@ export function RestorePage({ id }: { id: number }) {
   // What it restores and how far it is; without it the result is just as clear.
   const loadEntry = useCallback(() => fetchRestore(id), [id]);
   const { value: entry } = useLoaded(loadEntry, every);
+  // Whether it writes an image back: that has no files to count, only its size.
+  const snapshotId = entry?.snapshotId ?? null;
+  const loadImage = useCallback(
+    async (): Promise<Answer<boolean>> =>
+      snapshotId === null
+        ? { ok: true, value: false }
+        : fetchRun(snapshotId).then((run) =>
+            run.ok ? { ok: true, value: run.value.image === true } : run,
+          ),
+    [snapshotId],
+  );
+  const { value: image = false } = useLoaded(loadImage, null);
   const cancelling = useSending();
   if (!value) return <Waiting error={error} />;
   const { result } = value;
@@ -52,13 +66,13 @@ export function RestorePage({ id }: { id: number }) {
               state="running"
               title={text(entry?.progress ? "state.running" : "restore.open")}
             >
-              <p className="muted">{text("restore.running")}</p>
+              <p className="muted">{text(image ? "image.running" : "restore.running")}</p>
             </Headline>
           ) : (
-            <Result result={result} />
+            <Result result={result} image={image} />
           )}
         </div>
-        {result === null && entry?.progress && <Progress progress={entry.progress} />}
+        {result === null && entry?.progress && <Progress progress={entry.progress} image={image} />}
         {result === null && (
           <div className="actions">
             <button
@@ -76,9 +90,17 @@ export function RestorePage({ id }: { id: number }) {
       {(result?.result === "failed" || result?.result === "restored") && (
         <Problems warnings={result.warnings} />
       )}
-      {result?.result === "restored" && (
-        <Figures files={result.files} size={result.bytes} kept={result.kept} />
-      )}
+      {result?.result === "restored" &&
+        (image ? (
+          <dl className="facts">
+            <div>
+              <dt>{text("stats.size")}</dt>
+              <dd>{bytes(result.bytes)}</dd>
+            </div>
+          </dl>
+        ) : (
+          <Figures files={result.files} size={result.bytes} kept={result.kept} />
+        ))}
       {entry && (
         <p>
           <Link to={snapshotAddress(entry.snapshotId, null)} className="button quiet">
@@ -101,10 +123,17 @@ function Context({ entry }: { entry: Restore }) {
 }
 
 /** Done of all there is to do; without a total only the count so far, never a guessed bar. */
-function Progress({ progress }: { progress: RestoreProgress }) {
+function Progress({ progress, image }: { progress: RestoreProgress; image: boolean }) {
   const done = progress.files + progress.kept + progress.failed;
   const { totalFiles } = progress;
   const size = bytes(progress.bytes);
+  if (image) {
+    return (
+      <div className="restore-progress">
+        <p className="muted">{text("image.progress", { size })}</p>
+      </div>
+    );
+  }
   return (
     <div className="restore-progress">
       {totalFiles !== null && totalFiles > 0 && (
@@ -159,14 +188,14 @@ function Headline({ state, title, children }: HeadlineProps) {
 }
 
 /** What went wrong comes first: it is what somebody has to do something about. */
-function Result({ result }: { result: CommandResult }) {
+function Result({ result, image }: { result: CommandResult; image: boolean }) {
   switch (result.result) {
     case "done":
       return <Headline state="succeeded" title={text("restore.done")} />;
     case "cancelled":
       return (
         <Headline state="cancelled" title={text("restore.cancelled")}>
-          <p className="muted">{text("restore.cancelled.hint")}</p>
+          <p className="muted">{text(image ? "image.cancelled" : "restore.cancelled.hint")}</p>
         </Headline>
       );
     case "failed":
@@ -176,6 +205,8 @@ function Result({ result }: { result: CommandResult }) {
         </Headline>
       );
     case "restored":
+      // The agent read every block back and compared it before it gave the file its name.
+      if (image) return <Headline state="succeeded" title={text("image.restored")} />;
       if (result.failed > 0) {
         return (
           <Headline

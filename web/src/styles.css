@@ -2251,7 +2251,8 @@ dialog[open] {
   font-size: 17px;
 }
 
-.step > .field {
+.step > .field,
+.step > .content-choices {
   width: 100%;
 }
 
@@ -2279,13 +2280,13 @@ dialog[open] {
   width: 100%;
 }
 
-.plan-choices {
+:is(.plan-choices, .content-choices) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
 }
 
-.plan-choices .choice {
+:is(.plan-choices, .content-choices) .choice {
   align-items: start;
   padding: 12px 14px;
   border: 1px solid var(--border);
@@ -2295,21 +2296,21 @@ dialog[open] {
     border-color 0.15s;
 }
 
-.plan-choices .choice:hover {
+:is(.plan-choices, .content-choices) .choice:hover {
   background: var(--raised);
 }
 
-.plan-choices .choice:has(input:checked) {
+:is(.plan-choices, .content-choices) .choice:has(input:checked) {
   background: color-mix(in srgb, var(--accent) 7%, var(--panel));
   border-color: var(--accent);
 }
 
-.plan-choices .choice:has(input:focus-visible) {
+:is(.plan-choices, .content-choices) .choice:has(input:focus-visible) {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-.plan-choices .choice input:focus-visible {
+:is(.plan-choices, .content-choices) .choice input:focus-visible {
   outline: none;
 }
 
@@ -2585,7 +2586,7 @@ button.entry:not(:disabled):hover {
 }
 
 @media (max-width: 520px) {
-  .plan-choices {
+  :is(.plan-choices, .content-choices) {
     grid-template-columns: minmax(0, 1fr);
   }
 }
@@ -2943,6 +2944,13 @@ button.entry:not(:disabled):hover {
 /* The dialog. */
 .restore-form {
   gap: 20px;
+}
+
+/* A backup of an image: what it is, and the one way back. */
+.image-backup {
+  display: grid;
+  justify-items: start;
+  gap: 16px;
 }
 
 /* Where a found entry lies: a way into its folder, quieter than the name above it. */

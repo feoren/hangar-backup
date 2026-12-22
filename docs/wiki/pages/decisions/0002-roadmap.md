@@ -171,7 +171,8 @@ Thin slices, in this order:
     out of the image while the system runs. Needs the service with system rights (step 8) and shadow
     copies (step 9). Format, platforms and how the stick is made: [[0005-disk-image]], proposed 2026-12-22.
     **Slice 1 built 2026-12-22:** block image of one file or device, back up and write back with
-    byte-for-byte check, retention and sweep aware; no VSS, partition table, stick or interface yet.
+    byte-for-byte check, retention and sweep aware; no VSS, partition table or stick yet. The web
+    interface makes and writes back images of files; drives are not offered until tested on real ones.
     **Slice 2a built 2026-12-22:** partition table read from the bytes, plan of the disk, free
     clusters left unread, bitmap call (Windows); shadow copy and virtual-disk tests planned as 2b.
 

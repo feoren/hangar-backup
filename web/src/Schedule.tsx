@@ -89,12 +89,14 @@ export function MethodFields({ method, fixed, change }: MethodFieldsProps) {
 
 interface ScheduleFieldsProps {
   method: Method;
+  /** Full backups only, as for an image. */
+  fullOnly: boolean;
   schedules: Schedule[];
   change: (schedules: Schedule[]) => void;
 }
 
 /** Every time of its own, for a plan that none of the simple ones is. */
-function ScheduleFields({ method, schedules, change }: ScheduleFieldsProps) {
+function ScheduleFields({ method, fullOnly, schedules, change }: ScheduleFieldsProps) {
   // The time fields keep what is typed, so each row needs a name of its own when another one goes.
   const [rows, setRows] = useState(() => schedules.map((_, index) => index));
   const replace = (index: number, next: Partial<Schedule>) => {
@@ -102,7 +104,7 @@ function ScheduleFields({ method, schedules, change }: ScheduleFieldsProps) {
   };
   return (
     <div className="custom-plan">
-      {(["full", method] as const).map((kind) => (
+      {(fullOnly ? (["full"] as const) : (["full", method] as const)).map((kind) => (
         <div key={kind === "full" ? "full" : "between"} className="times">
           <h3>{text(`kind.${kind}`)}</h3>
           {schedules.map(
@@ -133,7 +135,7 @@ function ScheduleFields({ method, schedules, change }: ScheduleFieldsProps) {
           </button>
         </div>
       ))}
-      {schedules.length > 0 && !schedules.some(({ kind }) => kind === "full") && (
+      {!fullOnly && schedules.length > 0 && !schedules.some(({ kind }) => kind === "full") && (
         <p className="notice">{text("schedule.no_full")}</p>
       )}
     </div>
@@ -161,17 +163,39 @@ const weekly = (day: number, minute: number): Schedule[] => [
   { kind: "full", weekdays: [day], minute },
 ];
 
+const EVERY_DAY = [0, 1, 2, 3, 4, 5, 6];
+
+/** For an image, which knows no other kind: a full one every day. */
+const dailyFull = (minute: number): Schedule[] => [{ kind: "full", weekdays: EVERY_DAY, minute }];
+
+/**
+ * The times of a job that becomes an image: only the full ones stay, and when none was among them,
+ * a weekly one at the same time takes their place. Without times it stays a job started by hand.
+ */
+export function fullOnly(schedules: Schedule[]): Schedule[] {
+  const full = schedules.filter(({ kind }) => kind === "full");
+  if (schedules.length === 0 || full.length > 0) return full;
+  return weekly(SUNDAY, schedules[0]?.minute ?? NOON);
+}
+
+/** The times of an image that becomes a job of files again: the plan a new job starts with. */
+export const withMethod = (schedules: Schedule[], method: Method): Schedule[] =>
+  schedules.length === 0 ? [] : daily(method, schedules[0]?.minute ?? NOON);
+
 const same = (one: number[], other: number[]) =>
   one.length === other.length && one.every((day, index) => day === other[index]);
 
 /** Which simple plan the times are, or `custom` when they are none of them. */
-export function planOf(schedules: Schedule[], method: Method): Plan {
+export function planOf(schedules: Schedule[], method: Method, fullOnly = false): Plan {
   const [first, second, ...rest] = schedules;
   if (first === undefined) return "manual";
   if (second === undefined) {
-    return first.kind === "full" && first.weekdays.length === 1 ? "weekly" : "custom";
+    if (first.kind !== "full") return "custom";
+    if (first.weekdays.length === 1) return "weekly";
+    return fullOnly && same(first.weekdays, EVERY_DAY) ? "daily" : "custom";
   }
   const isDaily =
+    !fullOnly &&
     rest.length === 0 &&
     first.kind === method &&
     second.kind === "full" &&
@@ -183,25 +207,28 @@ export function planOf(schedules: Schedule[], method: Method): Plan {
 
 interface PlanFieldsProps {
   method: Method;
+  /** Full backups only, as for an image: every day is a full one then. */
+  fullOnly?: boolean;
   schedules: Schedule[];
   change: (schedules: Schedule[]) => void;
 }
 
 /** When a job runs, as one of a few plain choices; the times of its own only when asked for. */
-export function PlanFields({ method, schedules, change }: PlanFieldsProps) {
-  const [plan, setPlan] = useState(() => planOf(schedules, method));
+export function PlanFields({ method, fullOnly = false, schedules, change }: PlanFieldsProps) {
+  const [plan, setPlan] = useState(() => planOf(schedules, method, fullOnly));
   const minute = schedules[0]?.minute ?? NOON;
   const day = schedules[0]?.weekdays[0] ?? SUNDAY;
+  const everyDay = (at: number) => (fullOnly ? dailyFull(at) : daily(method, at));
   const choose = (next: Plan) => {
     setPlan(next);
-    if (next === "daily") change(daily(method, minute));
+    if (next === "daily") change(everyDay(minute));
     if (next === "weekly") change(weekly(SUNDAY, minute));
     if (next === "manual") change([]);
     // The times so far are where a plan of its own starts.
-    if (next === "custom" && schedules.length === 0) change(daily(method, minute));
+    if (next === "custom" && schedules.length === 0) change(everyDay(minute));
   };
   const at = (typed: number) => {
-    change(plan === "daily" ? daily(method, typed) : weekly(day, typed));
+    change(plan === "daily" ? everyDay(typed) : weekly(day, typed));
   };
   return (
     <div className="plan">
@@ -215,7 +242,9 @@ export function PlanFields({ method, schedules, change }: PlanFieldsProps) {
               choose(known);
             }}
             label={text(`plan.${known}`)}
-            hint={text(`plan.${known}.hint`)}
+            hint={text(
+              fullOnly && known === "daily" ? "plan.daily.full.hint" : `plan.${known}.hint`,
+            )}
           />
         ))}
       </div>
@@ -256,7 +285,7 @@ export function PlanFields({ method, schedules, change }: PlanFieldsProps) {
         </div>
       )}
       {plan === "custom" && (
-        <ScheduleFields method={method} schedules={schedules} change={change} />
+        <ScheduleFields method={method} fullOnly={fullOnly} schedules={schedules} change={change} />
       )}
       {plan !== "manual" && <small>{text("schedule.hint")}</small>}
     </div>

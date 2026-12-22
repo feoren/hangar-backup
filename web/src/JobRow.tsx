@@ -15,7 +15,7 @@ import {
 import { ago, bytes, count } from "./format";
 import { Icon } from "./Icon";
 import type { Everything } from "./Overview";
-import { shownPath } from "./paths";
+import { plain, shownPath } from "./paths";
 import { Link, snapshotAddress } from "./router";
 import { DayStrip, shownState, StateMark } from "./RunParts";
 import { text } from "./text";
@@ -44,7 +44,11 @@ export function JobRow({ job, device, all, reload, alone }: JobRowProps) {
       {!alone && (
         <div className="job-name">
           <Link to={`/jobs/${String(job.id)}`}>{job.name}</Link>
-          <small>{job.paths.map((path) => shownPath(path, device.platform)).join(", ")}</small>
+          <small>
+            {job.image
+              ? text("image.of", { source: plain(job.image.source) })
+              : job.paths.map((path) => shownPath(path, device.platform)).join(", ")}
+          </small>
         </div>
       )}
       <DayStrip history={history} nowMs={nowMs} />
@@ -59,11 +63,11 @@ export function JobRow({ job, device, all, reload, alone }: JobRowProps) {
         )}
       </div>
       <div className="job-actions">
-        {/* Who looks for yesterday's file looks here first. */}
+        {/* Who looks for yesterday's file looks here first. An image goes back as a whole. */}
         {newest !== null && (
           <Link to={snapshotAddress(newest, null)} className="button quiet files">
             <Icon name="restore" />
-            {text("job.files")}
+            {text(job.image ? "image.restore" : "job.files")}
           </Link>
         )}
         {running ? (
@@ -96,6 +100,13 @@ interface ProgressProps {
   reload: () => Promise<void>;
 }
 
+/** What a run did so far: files, or for an image how much of its source it has read. */
+function progressText({ image, stats }: Run) {
+  return image
+    ? text("progress.image", { read: bytes(stats.bytesRead), size: bytes(stats.bytes) })
+    : text("progress", { files: count(stats.files), size: bytes(stats.bytes) });
+}
+
 export function Progress({ run, platform, reload }: ProgressProps) {
   const { error, send } = useSending();
   const [cancelled, setCancelled] = useState(false);
@@ -107,9 +118,7 @@ export function Progress({ run, platform, reload }: ProgressProps) {
   return (
     <div className="progress">
       <progress aria-label={text("state.running")} />
-      <small>
-        {text("progress", { files: count(run.stats.files), size: bytes(run.stats.bytes) })}
-      </small>
+      <small>{progressText(run)}</small>
       <small className="path">
         {run.currentPath === null ? "" : shownPath(run.currentPath, platform)}
       </small>
@@ -190,16 +199,16 @@ export function StartButton(props: StartButtonProps) {
       {open === null ? (
         <>
           {/* Calm beside every job; the page keeps one main button. The job's own kind, or a full
-              one before there is any backup to build on. */}
+              one before there is any backup to build on. An image is always read whole. */}
           <button
             type="button"
             className="quiet"
             disabled={sending}
-            onClick={() => void start(hasBackup ? job.method : "full")}
+            onClick={() => void start(hasBackup && !job.image ? job.method : "full")}
           >
             {text("run.start")}
           </button>
-          {hasBackup && (
+          {hasBackup && !job.image && (
             <MoreMenu label={text("run.more", { job: job.name })}>
               <button
                 type="button"

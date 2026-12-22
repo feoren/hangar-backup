@@ -30,6 +30,11 @@ export const ERROR_CODES = [
   "unsupported",
   "copy",
   "query",
+  "not_image",
+  "image",
+  "in_use",
+  "content",
+  "wrong_list",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number] | "unreachable" | "other";
 
@@ -155,6 +160,8 @@ export interface Device {
   online: boolean;
   /** Whether its agent can restore with "keep both"; known after its first contact. */
   canKeepBoth: boolean;
+  /** Whether its agent can back up and write back images (feature `image`); known likewise. */
+  canImage: boolean;
 }
 
 const device: Check<Device> = (value) => ({
@@ -167,6 +174,7 @@ const device: Check<Device> = (value) => ({
   lastSeenAt: field(value, "last_seen_at", optional(number)),
   online: field(value, "online", flag),
   canKeepBoth: field(value, "can_keep_both", optional(flag)) ?? false,
+  canImage: field(value, "can_image", optional(flag)) ?? false,
 });
 
 export const fetchDevices = () => get("/devices", list(device));

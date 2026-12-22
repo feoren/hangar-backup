@@ -377,4 +377,55 @@ export const tr: Messages = {
     "Bu bilgisayardaki program henüz ikisini de tutamıyor. Programı güncelle ya da başka bir seçenek seç.",
   "error.copy": "Kopya bu şekilde adlandırılamaz. Tutmayı ya da üzerine yazmayı seç.",
   "error.query": "Aramak için 1 ile 255 arası karakter yaz.",
+  image: "Kalıp",
+  "image.of": "{source} kalıbı",
+  "image.hint":
+    "Her yedekleme dosyanın tamamını yeniden okur ve yalnızca sunucuda henüz olmayan blokları saklar. Bir kalıp bütün olarak geri yüklenir.",
+  "image.backup":
+    "Bu yedek {size} boyutunda bir kalıp. İçinden tek tek dosyalar henüz alınamıyor. Bütün olarak bir dosyaya geri yazılır.",
+  "image.restore": "Geri yaz",
+  "image.target": "Hedef dosya",
+  "image.target.hint":
+    "{device} üzerindeki bir dosyanın tam yolu, örneğin {example}. Bir sürücü henüz hedef olamaz.",
+  "image.target.drive": "Bir sürücüye geri yazmak henüz mümkün değil. Bir dosyanın yolunu yaz.",
+  "image.path.wrong": "Bu, bu bilgisayarda tam bir yol değil.",
+  "image.overwrite": "Dosya varsa üzerine yaz",
+  "image.overwrite.hint":
+    "En az kalıp kadar ({size}) büyük olmalı. İçinde kalıbın arkasında kalan kısım olduğu gibi kalır.",
+  "image.overwrite.lost":
+    "Kalıp, dosyanın o yerindeki içeriğin yerine geçer. O içerik kalıcı olarak kaybolur.",
+  "image.plan.pick": "Kalıbın yazılacağı dosyayı yaz.",
+  "image.plan.keep":
+    "Kalıp ({size}), {device} üzerinde {target} konumuna yazılır ve ardından blok blok denetlenir. Dosya zaten varsa hiçbir şey yazılmaz.",
+  "image.plan.overwrite":
+    "Kalıp ({size}), {device} üzerinde {target} konumuna yazılır ve ardından blok blok denetlenir. Dosya zaten varsa değiştirilir.",
+  "image.submit.overwrite": "Geri yaz ve üzerine yaz",
+  "image.running":
+    "Bilgisayar kalıbı geri yazıyor ve ardından her bloğu denetliyor. Çevrimdışıysa geri gelince başlar. Bu sayfadan ayrılabilirsin, sonuç bir hafta boyunca geçmişte kalır.",
+  "image.restored": "Kalıp geri yazıldı ve denetlendi.",
+  "image.error.unsupported":
+    "Bu bilgisayardaki program henüz kalıpları desteklemiyor. Programı güncelle.",
+  "image.error.target": "Hedef, bu bilgisayardaki bir dosyanın tam yolu olmalı.",
+  "image.error.job": "Yol geçerli değil. Bir dosyanın tam yolunu yaz.",
+  "job.content.files": "Dosyalar ve klasörler",
+  "job.content.files.hint": "Bilgisayardaki klasörleri ve dosyaları seçersin.",
+  "job.content.image.hint":
+    "Tek bir büyük dosya, bayt bayt, örneğin sanal bir disk. Her zaman tam yedekleme.",
+  "job.source": "Dosya",
+  "job.source.hint":
+    "Tam yol, örneğin {file}. Yedekleme sırasında dosyaya hiçbir şey yazılmamalı, bu yüzden önce sanal makineyi kapat. Yoksa kalıp kullanılamaz olabilir.",
+  "job.source.drive": "Bütün bir sürücü henüz yedeklenemiyor. Bir dosyanın yolunu yaz.",
+  "image.progress": "{size} yazıldı",
+  "image.cancelled": "Geri yazma iptal edildi. Hedef dosya değişmedi.",
+  "job.missing.source": "Önce yedeklenecek şeyin yolunu yaz.",
+  "job.more.hint.image": "Yedeklerin ne kadar saklanacağı. Varsayılanlar genellikle uygundur.",
+  "plan.daily.full.hint": "Her gün tam bir kalıp.",
+  "progress.image": "{size} içinden {read} okundu",
+  "error.not_image": "Bu yedek kalıp değil, dosyalar içeriyor.",
+  "error.image": "Bu yedek bir kalıp. Dosya dosya değil, bütün olarak geri yüklenir.",
+  "error.in_use":
+    "Bilgisayar şu anda bu dosyadan bir kalıp okuyor. Başka bir dosya seç ya da o yedekleme bitene kadar bekle.",
+  "error.content":
+    "Bir görev yedeklediği şeyle kalır: dosyalar ya da bir kalıp. Diğeri için yeni bir görev oluştur.",
+  "error.wrong_list": "Bilgisayar bu yedek için yanlış türde bir liste gönderdi.",
 };

@@ -381,4 +381,54 @@ export const en = {
     "The program on this computer cannot keep both yet. Update it or choose something else.",
   "error.copy": "The copy cannot be named like this. Choose Keep it or Overwrite it.",
   "error.query": "Type 1 to 255 characters to search.",
+  image: "Image",
+  "image.of": "Image of {source}",
+  "image.hint":
+    "Every backup reads the whole file again and stores only blocks the server does not have yet. An image goes back as a whole.",
+  "image.backup":
+    "This backup is an image of {size}. Single files cannot be taken out of it yet. It goes back as a whole, into a file.",
+  "image.restore": "Write back",
+  "image.target": "Target file",
+  "image.target.hint":
+    "The full path of a file on {device}, for example {example}. A drive cannot be the target yet.",
+  "image.target.drive": "Writing back to a drive is not possible yet. Type the path of a file.",
+  "image.path.wrong": "This is not a full path on this computer.",
+  "image.overwrite": "Overwrite the file if it exists",
+  "image.overwrite.hint":
+    "It has to be at least as large as the image ({size}). Whatever lies behind the image in it stays.",
+  "image.overwrite.lost":
+    "The image replaces what is at that place in the file. That is then lost for good.",
+  "image.plan.pick": "Type the file the image should go into.",
+  "image.plan.keep":
+    "The image ({size}) is written to {target} on {device} and then checked block by block. If the file exists already, nothing is written.",
+  "image.plan.overwrite":
+    "The image ({size}) is written to {target} on {device} and then checked block by block. If the file exists already, it is replaced.",
+  "image.submit.overwrite": "Write back and overwrite",
+  "image.running":
+    "The computer is writing the image back and then checks every block. If it is offline, it starts once it is back. You can leave this page; the result stays in the history for a week.",
+  "image.restored": "The image is written back and checked.",
+  "image.error.unsupported": "The program on this computer cannot handle images yet. Update it.",
+  "image.error.target": "The target has to be the full path of a file on this computer.",
+  "image.error.job": "The path is not valid. Type the full path of a file.",
+  "job.content.files": "Files and folders",
+  "job.content.files.hint": "You choose folders and files on the computer.",
+  "job.content.image.hint":
+    "A single large file, byte for byte, such as a virtual disk. Always a full backup.",
+  "job.source": "File",
+  "job.source.hint":
+    "The full path, for example {file}. Nothing may write to the file during the backup, so shut down a virtual machine first. Otherwise the image may be unusable.",
+  "job.source.drive": "Backing up a whole drive is not possible yet. Type the path of a file.",
+  "image.progress": "{size} written",
+  "image.cancelled": "Writing back was cancelled. The target file is unchanged.",
+  "job.missing.source": "First type the path of what to back up.",
+  "job.more.hint.image": "How long backups stay. The defaults usually fit.",
+  "plan.daily.full.hint": "A full image every day.",
+  "progress.image": "{read} of {size} read",
+  "error.not_image": "This backup holds files, not an image.",
+  "error.image": "This backup is an image. It goes back as a whole, not file by file.",
+  "error.in_use":
+    "The computer is reading an image from this file right now. Choose another file or wait until that backup is done.",
+  "error.content":
+    "A job keeps what it backs up: files or an image. For the other, create a new job.",
+  "error.wrong_list": "The computer sent the wrong kind of list for this backup.",
 };
