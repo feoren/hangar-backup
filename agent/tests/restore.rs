@@ -38,6 +38,10 @@ impl Setup {
         let dir = TempDir::new(test);
         let source = dir.path().join("source");
         fs::create_dir_all(&source).unwrap();
+        // The folders of an administrator are not open to everybody; below the test folders they would
+        // be, and a restore into one that was there names that.
+        #[cfg(windows)]
+        support::close_to_others(&source);
         make(&source);
         let server = Server::start(dir.path(), "127.0.0.1:0").await;
         server.connect(dir.path()).await;

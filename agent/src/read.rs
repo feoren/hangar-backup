@@ -660,4 +660,143 @@ mod tests {
         assert!(matches!(outcome, Ok(Outcome::Read(_))));
         assert_eq!(seen.get(), 3_000_000);
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_file_another_program_holds_back_is_read_when_it_lets_go() {
+        use std::sync::mpsc;
+        use std::time::{Duration, Instant};
+
+        let dir = TempDir::new("read-oplock");
+        let path = dir.path().join("held");
+        std::fs::write(&path, pseudo(300_000, 3)).unwrap();
+        let expected = cut(&path, 1);
+        let holder = crate::testutil::oplock::Holder::new(&path);
+        let (sender, receiver) = mpsc::channel();
+        let reading = path.clone();
+        let begun = Instant::now();
+        std::thread::spawn(move || {
+            let outcome = read_alone(&reading, None, 1, &mut |_, _| Ok(()), &|_| (), &|| false);
+            let _ = sender.send(match outcome {
+                Ok(Outcome::Read(read)) => Some((read.chunks, begun.elapsed())),
+                _ => None,
+            });
+        });
+        assert!(holder.is_asked(10_000), "the open did not touch the oplock");
+        // The open waits for the holder and neither fails nor reads what the holder may still change.
+        assert!(receiver.recv_timeout(Duration::from_millis(500)).is_err());
+        holder.release();
+        let (chunks, took) = receiver
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the read hangs")
+            .expect("the read failed");
+        assert_eq!(chunks, expected);
+        assert!(took >= Duration::from_millis(500), "{took:?}");
+    }
+
+    /// A program that never answers must not hold up the run: the open is given up after a while, and
+    /// the file counts as one that another program holds, which a shadow copy may still read.
+    #[cfg(windows)]
+    #[test]
+    fn an_oplock_nobody_answers_does_not_hold_the_read_up() {
+        use std::time::{Duration, Instant};
+
+        let dir = TempDir::new("read-oplock-silent");
+        let path = dir.path().join("held");
+        std::fs::write(&path, pseudo(300_000, 3)).unwrap();
+        let holder = crate::testutil::oplock::Holder::new(&path);
+        let within = Within::new(dir.path())
+            .ok()
+            .unwrap()
+            .patience(Duration::from_millis(700), Duration::from_secs(60));
+        let begun = Instant::now();
+        let outcome = read_file(
+            &within,
+            &path,
+            None,
+            1,
+            &mut |_, _| Ok(()),
+            &|_| (),
+            &|| false,
+        );
+        let took = begun.elapsed();
+        assert!(matches!(outcome, Ok(Outcome::Locked { counted: 0 })));
+        assert!(holder.is_asked(0));
+        assert!(
+            took >= Duration::from_millis(600) && took < Duration::from_secs(5),
+            "{took:?}"
+        );
+        // The wait that was cut off leaves nothing behind for the next file.
+        let other = dir.path().join("other");
+        std::fs::write(&other, b"free").unwrap();
+        let outcome = read_file(
+            &within,
+            &other,
+            None,
+            1,
+            &mut |_, _| Ok(()),
+            &|_| (),
+            &|| false,
+        );
+        assert!(matches!(outcome, Ok(Outcome::Read(_))));
+        // And the holder lets go at last.
+        holder.release();
+        let outcome = read_file(
+            &within,
+            &path,
+            None,
+            1,
+            &mut |_, _| Ok(()),
+            &|_| (),
+            &|| false,
+        );
+        assert!(matches!(outcome, Ok(Outcome::Read(_))));
+    }
+
+    /// One cut-off wait per file is not enough: with many files that nobody gives up the run would
+    /// still take hours. After the budget of the run is used up, such a file is told at once.
+    #[cfg(windows)]
+    #[test]
+    fn many_files_nobody_gives_up_do_not_hold_the_run_up_for_long() {
+        use std::time::{Duration, Instant};
+
+        let dir = TempDir::new("read-oplock-many");
+        let (patience, budget, files) = (Duration::from_millis(500), Duration::from_secs(1), 12);
+        let within = Within::new(dir.path())
+            .ok()
+            .unwrap()
+            .patience(patience, budget);
+        let mut holders = Vec::new();
+        let mut paths = Vec::new();
+        for number in 0..files {
+            let path = dir.path().join(format!("held{number}"));
+            std::fs::write(&path, b"x").unwrap();
+            holders.push(crate::testutil::oplock::Holder::new(&path));
+            paths.push(path);
+        }
+        let begun = Instant::now();
+        for path in &paths {
+            let outcome = read_file(&within, path, None, 1, &mut |_, _| Ok(()), &|_| (), &|| {
+                false
+            });
+            assert!(matches!(outcome, Ok(Outcome::Locked { counted: 0 })));
+        }
+        let took = begun.elapsed();
+        // Without a budget it would be the patience for each of them, 6 s.
+        assert!(took >= budget && took < Duration::from_secs(3), "{took:?}");
+        drop(holders);
+        // A file that is free is read at once, also after the budget is used up.
+        let free = dir.path().join("free");
+        std::fs::write(&free, b"free").unwrap();
+        let outcome = read_file(
+            &within,
+            &free,
+            None,
+            1,
+            &mut |_, _| Ok(()),
+            &|_| (),
+            &|| false,
+        );
+        assert!(matches!(outcome, Ok(Outcome::Read(_))));
+    }
 }

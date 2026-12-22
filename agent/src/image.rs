@@ -269,7 +269,7 @@ pub fn locate(path: &str) -> Result<(Dir, String), PlaceError> {
     if !std::fs::metadata(paths::to_system(folder)).is_ok_and(|meta| meta.is_dir()) {
         return Err(PlaceError::NotFolder);
     }
-    let resolved = place::resolve(folder, false)?;
+    let resolved = place::resolve(folder, false, &place::Budget::default())?;
     if resolved.made {
         return Err(PlaceError::NotFolder);
     }

@@ -28,10 +28,20 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, WIN32_FIND_DATAW,
 };
 
-use super::{Found, Handover, Kind, Lacking, Unsafe, GUARD_END, GUARD_START};
+use super::{Budget, Found, Handover, Kind, Lacking, Unsafe, GUARD_END, GUARD_START};
 use crate::paths;
 use crate::read::modified_ns;
-use crate::real::{self, lies_in, real_path};
+use crate::real::{self, bounded_in, lies_in, real_path, BUDGET, PATIENCE};
+
+/// Whether the rules of the folder at `path`, which is looked at itself, let others change it.
+fn open_to_others(path: &Path) -> bool {
+    matches!(real::exposure_at(path, true), Ok(Some(exposure)) if is_open(exposure))
+}
+
+/// The owner can always change the rules, so an owner of the others counts too.
+fn is_open(exposure: real::Exposure) -> bool {
+    exposure.owner_is_other || exposure.others_change
+}
 
 /// The name on the disk, which is one of its folder's own: a file also answers to other cases.
 pub type Key = String;
@@ -46,15 +56,20 @@ pub struct Dir {
     real: Option<PathBuf>,
     /// Where paths start, such as a drive: no junction can take its place.
     top: bool,
-    /// Before `_handle`, so it goes first.
+    /// How long a change may wait for a program that keeps a file back with an oplock.
+    patience: Duration,
+    /// How long all such waits of one restore may take together, and what they took so far.
+    budget: Duration,
+    spent: Budget,
+    /// Before `handle`, so it goes first.
     guard: RefCell<Option<File>>,
-    /// Only held.
-    _handle: File,
+    /// Held, and asked who may change the folder.
+    handle: File,
 }
 
 impl Dir {
-    pub fn start(start: &str) -> io::Result<Self> {
-        let mut dir = Self::hold(paths::to_system(start))?;
+    pub fn start(start: &str, budget: &Budget) -> io::Result<Self> {
+        let mut dir = Self::hold_in(paths::to_system(start), budget.clone())?;
         dir.top = match &dir.real {
             // Some letters stand for a folder (`subst`), and that one can be exchanged.
             Some(real) if !start.starts_with('/') => real.parent().is_none(),
@@ -67,7 +82,12 @@ impl Dir {
     }
 
     /// Fails for a link, also for a junction.
+    #[cfg(test)]
     fn hold(path: PathBuf) -> io::Result<Self> {
+        Self::hold_in(path, Budget::default())
+    }
+
+    fn hold_in(path: PathBuf, budget: Budget) -> io::Result<Self> {
         let handle = OpenOptions::new()
             .read(true)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
@@ -81,13 +101,16 @@ impl Dir {
             path,
             real: real_path(&handle).ok(),
             top: false,
+            patience: PATIENCE,
+            budget: BUDGET,
+            spent: budget,
             guard: RefCell::default(),
-            _handle: handle,
+            handle,
         })
     }
 
     pub fn open(&self, name: &str) -> io::Result<Self> {
-        let dir = Self::hold(self.path.join(name))?;
+        let dir = Self::hold_in(self.path.join(name), self.spent.clone())?;
         self.check(dir.real.as_deref())?;
         Ok(dir)
     }
@@ -101,6 +124,12 @@ impl Dir {
             true => Ok(()),
             false => Err(io::Error::other(Unsafe::Exchanged)),
         }
+    }
+
+    /// A call that may wait for a program that keeps a file back with an oplock, within the budget of
+    /// the whole restore.
+    fn wait<T>(&self, work: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+        bounded_in(self.patience, self.budget, &self.spent.0, work)
     }
 
     /// Before every change in this folder: from now on it stays what it is.
@@ -189,6 +218,7 @@ impl Dir {
             size: meta.len(),
             // Who owns it says little here: what counts are access lists.
             stranger: None,
+            open_to_others: kind == Kind::Folder && open_to_others(&path),
         }))
     }
 
@@ -224,11 +254,13 @@ impl Dir {
     /// A file that is there, for reading. Fails for a link.
     pub fn open_file(&self, name: &str) -> io::Result<File> {
         const REPARSE_POINT: u32 = 0x400;
-        let file = OpenOptions::new()
-            .read(true)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(self.path.join(name))?;
+        let file = self.wait(|| {
+            OpenOptions::new()
+                .read(true)
+                .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(self.path.join(name))
+        })?;
         let meta = file.metadata()?;
         if !meta.is_file() || meta.file_attributes() & REPARSE_POINT != 0 {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -246,14 +278,14 @@ impl Dir {
         if meta.file_type().is_symlink() && meta.file_attributes() & 0x10 != 0 {
             return fs::remove_dir(path);
         }
-        fs::remove_file(path)
+        self.wait(|| fs::remove_file(&path))
     }
 
     /// Takes the place of a file or link in one step.
     pub fn replace(&self, from: &str, to: &str) -> io::Result<()> {
         self.guard()?;
         let (from, to) = (self.path.join(from), self.path.join(to));
-        let Err(error) = fs::rename(&from, &to) else {
+        let Err(error) = self.wait(|| fs::rename(&from, &to)) else {
             return Ok(());
         };
         // Windows does not replace a read-only file. The admin asked for it, so the mark goes, and
@@ -266,13 +298,18 @@ impl Dir {
         if !meta.is_file() || !meta.permissions().readonly() {
             return Err(error);
         }
+        // The mark belongs to the file and not to the name: with another name, which may be that of
+        // somebody else, it would go from that one too.
+        if real::names_of(&file)? > 1 {
+            return Err(error);
+        }
         let mut permissions = meta.permissions();
         #[allow(clippy::permissions_set_readonly_false)] // Windows only: no mode is involved.
         permissions.set_readonly(false);
         file.set_permissions(permissions)?;
         // A share replaces no file that is open.
         drop(file);
-        fs::rename(&from, &to).inspect_err(|_| {
+        self.wait(|| fs::rename(&from, &to)).inspect_err(|_| {
             if let Ok(file) = Self::open_to_change(&to) {
                 let _ = file.set_permissions(meta.permissions());
             }
@@ -335,9 +372,10 @@ impl Dir {
         true
     }
 
-    /// Who owns it says little here: what counts are access lists.
+    /// Whether others than the system, the administrators and the agent's user may change it.
+    /// What cannot be asked of it is not held against it.
     pub fn is_strange(&self) -> bool {
-        false
+        real::exposure(&self.handle, true).is_ok_and(is_open)
     }
 
     /// Only the time of this folder.
@@ -474,6 +512,101 @@ mod tests {
     use std::ptr;
 
     use super::*;
+
+    fn read_only(path: &Path, on: bool) {
+        let mut permissions = fs::metadata(path).unwrap().permissions();
+        #[allow(clippy::permissions_set_readonly_false)] // Windows only: no mode is involved.
+        permissions.set_readonly(on);
+        fs::set_permissions(path, permissions).unwrap();
+    }
+
+    /// A hard link in the target to a read-only file of somebody else: replacing it must not take
+    /// the mark off that file, which all its names share.
+    #[test]
+    fn replacing_a_name_of_a_shared_file_leaves_the_other_names_alone() {
+        let temp = crate::testutil::TempDir::new("place-hard-link");
+        let [victim, name, new] = ["victim", "name", "new"].map(|name| temp.path().join(name));
+        fs::write(&victim, "theirs").unwrap();
+        read_only(&victim, true);
+        fs::hard_link(&victim, &name).unwrap();
+        fs::write(&new, "restored").unwrap();
+        let dir = Dir::hold(temp.path().to_owned()).unwrap();
+        dir.replace("new", "name").unwrap_err();
+        assert!(fs::metadata(&victim).unwrap().permissions().readonly());
+        assert_eq!(fs::read_to_string(&victim).unwrap(), "theirs");
+        assert_eq!(fs::read_to_string(&name).unwrap(), "theirs");
+        // Without the other name it is replaced, as before.
+        fs::remove_file(&victim).ok();
+        read_only(&name, true);
+        dir.replace("new", "name").unwrap();
+        assert_eq!(fs::read_to_string(&name).unwrap(), "restored");
+        drop(dir);
+    }
+
+    /// Somebody who holds a file at the target with an oplock and never answers must not hold up the
+    /// restore: the change is given up, with the error of a file in use, and the file stays as it was.
+    #[test]
+    fn a_name_that_another_program_holds_back_is_given_up_after_a_while() {
+        use crate::testutil::{oplock::Holder, TempDir};
+        let temp = TempDir::new("place-oplock");
+        let (held, new) = (temp.path().join("held"), temp.path().join("new"));
+        fs::write(&held, "theirs").unwrap();
+        fs::write(&new, "restored").unwrap();
+        let mut dir = Dir::hold(temp.path().to_owned()).unwrap();
+        dir.patience = Duration::from_millis(500);
+        let holder = Holder::new(&held);
+        for failed in [
+            dir.replace("new", "held").unwrap_err(),
+            dir.remove("held").unwrap_err(),
+        ] {
+            assert_eq!(failed.raw_os_error(), Some(32), "{failed:?}");
+        }
+        assert!(holder.is_asked(0));
+        // The same for a file that is only read, as the image of a disk does.
+        let failed = dir.open_file("held").unwrap_err();
+        assert_eq!(failed.raw_os_error(), Some(32), "{failed:?}");
+        assert_eq!(fs::read_to_string(&new).unwrap(), "restored");
+        holder.release();
+        assert_eq!(fs::read_to_string(&held).unwrap(), "theirs");
+        dir.replace("new", "held").unwrap();
+        assert_eq!(fs::read_to_string(&held).unwrap(), "restored");
+    }
+
+    /// One cut-off wait per file is not enough for a restore either: of many target files that nobody
+    /// gives up, the restore as a whole may wait for the budget and no longer. The folders of one
+    /// restore spend from one account.
+    #[test]
+    fn many_target_files_nobody_gives_up_do_not_hold_the_restore_up_for_long() {
+        use crate::testutil::{oplock::Holder, TempDir};
+        let temp = TempDir::new("place-oplock-many");
+        let (patience, budget) = (Duration::from_millis(500), Duration::from_secs(1));
+        fs::create_dir(temp.path().join("below")).unwrap();
+        let mut top = Dir::hold(temp.path().to_owned()).unwrap();
+        (top.patience, top.budget) = (patience, budget);
+        let mut below = top.open("below").unwrap();
+        (below.patience, below.budget) = (patience, budget);
+        let mut holders = Vec::new();
+        let mut targets = Vec::new();
+        for (folder, dir) in [("", &top), ("below", &below)] {
+            fs::write(temp.path().join(folder).join("new"), "restored").unwrap();
+            for number in 0..6 {
+                let name = format!("held{number}");
+                let held = temp.path().join(folder).join(&name);
+                fs::write(&held, "theirs").unwrap();
+                holders.push(Holder::new(&held));
+                targets.push((dir, name));
+            }
+        }
+        let begun = std::time::Instant::now();
+        for (dir, name) in targets {
+            let failed = dir.replace("new", &name).unwrap_err();
+            assert_eq!(failed.raw_os_error(), Some(32), "{failed:?}");
+        }
+        let took = begun.elapsed();
+        // Without a budget it would be the patience for each of the twelve, 6 s.
+        assert!(took >= budget && took < Duration::from_secs(3), "{took:?}");
+        drop(holders);
+    }
 
     #[test]
     fn a_private_folder_takes_nothing_from_the_one_above() {

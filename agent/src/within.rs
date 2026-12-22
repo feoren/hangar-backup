@@ -58,6 +58,14 @@ impl Within {
         }
     }
 
+    /// For a test that cannot wait for the real time.
+    #[cfg(all(windows, test))]
+    pub fn patience(mut self, patience: std::time::Duration, budget: std::time::Duration) -> Self {
+        self.place.patience = patience;
+        self.place.budget = budget;
+        self
+    }
+
     /// What `path` is itself, also when it is a link.
     pub fn look(&self, path: &Path) -> Result<Metadata, Failure> {
         self.place.look(path, &self.below(path)?)
@@ -396,6 +404,8 @@ mod system {
     use std::fs::{File, Metadata, OpenOptions};
     use std::os::windows::fs::OpenOptionsExt as _;
     use std::path::{Component, Path, PathBuf, Prefix};
+    use std::sync::atomic::AtomicU64;
+    use std::time::Duration;
 
     use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
     use windows_sys::Win32::Storage::FileSystem::{
@@ -405,24 +415,42 @@ mod system {
 
     use super::{stack, Names, MAX_LINKS};
     use crate::read::Failure;
-    use crate::real::{is_link_trusted, lies_in, link_target, list, real_path};
+    use crate::real::{
+        bounded_in, is_link_trusted, lies_in, link_target, list, real_path, BUDGET, PATIENCE,
+    };
 
     /// Everything opened says itself where it lies, and that has to be where it was asked for.
     pub struct Place {
         /// Where the path of the job really lies.
         root: PathBuf,
+        /// How long opening a file may wait for a program that holds it back with an oplock.
+        pub patience: Duration,
+        /// How long all of them together may wait while this path is read: somebody with many such
+        /// files would otherwise hold up the run for hours, one open after the other.
+        pub budget: Duration,
+        /// What was waited in vain so far, in nanoseconds.
+        spent: AtomicU64,
     }
 
     impl Place {
+        fn of(root: PathBuf) -> Self {
+            Self {
+                root,
+                patience: PATIENCE,
+                budget: BUDGET,
+                spent: AtomicU64::new(0),
+            }
+        }
+
         pub fn new(root: &Path) -> Result<Self, Failure> {
             let Some(parent) = root.parent() else {
                 let root = real_path(&only_look().open(root)?)?;
-                return Ok(Self { root });
+                return Ok(Self::of(root));
             };
             let above = way(parent)?;
             let root = real_path(&itself().open(root)?)?;
             match lies_in(&root, &above) || is_share(&above) {
-                true => Ok(Self { root }),
+                true => Ok(Self::of(root)),
                 false => Err(Failure::Swapped),
             }
         }
@@ -491,10 +519,13 @@ mod system {
 
         pub fn open(&self, path: &Path, below: &[&OsStr]) -> Result<File, Failure> {
             // Should it be somebody's pipe by now, they must not act in the name of the agent.
-            let file = OpenOptions::new()
-                .read(true)
-                .security_qos_flags(SECURITY_IDENTIFICATION)
-                .open(path)?;
+            let opened = bounded_in(self.patience, self.budget, &self.spent, || {
+                OpenOptions::new()
+                    .read(true)
+                    .security_qos_flags(SECURITY_IDENTIFICATION)
+                    .open(path)
+            });
+            let file = opened?;
             self.check(&file, below)?;
             Ok(file)
         }

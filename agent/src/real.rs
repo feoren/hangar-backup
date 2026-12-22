@@ -5,15 +5,19 @@ use std::fs::{File, OpenOptions};
 use std::io;
 use std::mem::offset_of;
 use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
-use std::os::windows::fs::OpenOptionsExt as _;
+use std::os::windows::fs::{MetadataExt as _, OpenOptionsExt as _};
 use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle};
 use std::path::{Component, Path, PathBuf};
 use std::ptr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
 use windows_sys::Win32::Foundation::{
-    LocalFree, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, GENERIC_ALL, GENERIC_READ, GENERIC_WRITE,
-    INVALID_HANDLE_VALUE,
+    DuplicateHandle, LocalFree, DUPLICATE_SAME_ACCESS, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES,
+    ERROR_OPERATION_ABORTED, ERROR_SHARING_VIOLATION, GENERIC_ALL, GENERIC_READ, GENERIC_WRITE,
+    HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
@@ -23,18 +27,19 @@ use windows_sys::Win32::Security::{
     EqualSid, GetAce, GetSecurityDescriptorDacl, GetSecurityDescriptorGroup,
     GetSecurityDescriptorOwner, GetTokenInformation, IsWellKnownSid, TokenUser,
     WinBuiltinAdministratorsSid, WinLocalSystemSid, ACCESS_ALLOWED_ACE, ACE_HEADER, ACL,
-    DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, INHERIT_ONLY_ACE,
-    OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
-    SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+    CONTAINER_INHERIT_ACE, DACL_SECURITY_INFORMATION, GROUP_SECURITY_INFORMATION, INHERIT_ONLY_ACE,
+    OBJECT_INHERIT_ACE, OWNER_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION,
+    PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
     CreateDirectoryW, CreateFileW, FileFullDirectoryInfo, FileFullDirectoryRestartInfo,
-    GetFileInformationByHandleEx, GetFinalPathNameByHandleW, CREATE_NEW, DELETE, FILE_APPEND_DATA,
-    FILE_ATTRIBUTE_NORMAL, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    GetFileInformationByHandle, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
+    BY_HANDLE_FILE_INFORMATION, CREATE_NEW, DELETE, FILE_APPEND_DATA, FILE_ATTRIBUTE_NORMAL,
+    FILE_DELETE_CHILD, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     FILE_FULL_DIR_INFO, FILE_NAME_NORMALIZED, FILE_NAME_OPENED, FILE_READ_ATTRIBUTES,
-    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA,
-    MAXIMUM_REPARSE_DATA_BUFFER_SIZE, READ_CONTROL, VOLUME_NAME_DOS, VOLUME_NAME_NT, WRITE_DAC,
-    WRITE_OWNER,
+    FILE_READ_DATA, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA,
+    FILE_WRITE_EA, MAXIMUM_REPARSE_DATA_BUFFER_SIZE, READ_CONTROL, VOLUME_NAME_DOS, VOLUME_NAME_NT,
+    WRITE_DAC, WRITE_OWNER,
 };
 use windows_sys::Win32::System::Ioctl::FSCTL_GET_REPARSE_POINT;
 use windows_sys::Win32::System::LibraryLoader::{
@@ -45,8 +50,10 @@ use windows_sys::Win32::System::SystemServices::{
     ACCESS_ALLOWED_ACE_TYPE, ACCESS_DENIED_ACE_TYPE, IO_REPARSE_TAG_MOUNT_POINT,
     IO_REPARSE_TAG_SYMLINK, VER_NT_WORKSTATION,
 };
-use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
-use windows_sys::Win32::System::IO::DeviceIoControl;
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, GetCurrentThread, OpenProcessToken,
+};
+use windows_sys::Win32::System::IO::{CancelSynchronousIo, DeviceIoControl};
 
 /// Whether `path` is one name below `folder`. The start of a share has no slash at its end, the
 /// paths below it have one there, and to the standard library these are different.
@@ -188,13 +195,29 @@ pub fn is_link_trusted(link: &File) -> io::Result<bool> {
 /// write to a folder can turn it into a link and it keeps its owner, so for an agent that reads
 /// everything (`system`) nobody else may change it either.
 fn may_follow(link: &File, system: bool) -> io::Result<bool> {
+    with_security(link, |owner, list| {
+        // SAFETY: `owner` points into the descriptor, which `with_security` frees after this.
+        if owner.is_null() || !unsafe { is_trusted(owner) }? {
+            return Ok(false);
+        }
+        // SAFETY: so does `list`.
+        Ok(!system || unsafe { is_closed(list, CHANGES, false) }?)
+    })
+}
+
+/// Hands the owner and the list of rights of an open file or folder to `ask`; both are valid only
+/// for that long. The handle needs `READ_CONTROL`.
+fn with_security<T>(
+    file: &File,
+    ask: impl FnOnce(PSID, *const ACL) -> io::Result<T>,
+) -> io::Result<T> {
     let mut owner: PSID = ptr::null_mut();
     let mut list: *mut ACL = ptr::null_mut();
     let mut descriptor: PSECURITY_DESCRIPTOR = ptr::null_mut();
-    // SAFETY: the handle is open for as long as `link` lives, and the results outlive the call.
+    // SAFETY: the handle is open for as long as `file` lives, and the results outlive the call.
     let code = unsafe {
         GetSecurityInfo(
-            link.as_raw_handle(),
+            file.as_raw_handle(),
             SE_FILE_OBJECT,
             OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
             &raw mut owner,
@@ -207,29 +230,276 @@ fn may_follow(link: &File, system: bool) -> io::Result<bool> {
     if code != 0 {
         return Err(io::Error::from_raw_os_error(code.cast_signed()));
     }
-    let trusted = || {
-        // SAFETY: `owner` points into `descriptor`, which is freed only below.
-        if owner.is_null() || !unsafe { is_trusted(owner) }? {
-            return Ok(false);
-        }
-        // SAFETY: so does `list`.
-        Ok(!system || unsafe { is_closed(list) }?)
-    };
-    let trusted = trusted();
+    let found = ask(owner, list);
     // SAFETY: the system allocated it above, and nothing uses it any more.
     unsafe { LocalFree(descriptor) };
-    trusted
+    found
+}
+
+/// Every right to read what is in a file.
+const READS: u32 = FILE_READ_DATA | GENERIC_READ | GENERIC_ALL;
+
+/// What a folder's rights add beyond [`CHANGES`]: to delete or rename what lies in it.
+const FOLDER_CHANGES: u32 = CHANGES | FILE_DELETE_CHILD;
+
+/// Who besides the system, the administrators and the agent's own user has a say over a file or
+/// folder. What is denied to somebody is not looked at, so this can only be too strict.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Exposure {
+    /// The owner can always change the rules, so he decides who else may.
+    pub owner_is_other: bool,
+    /// Somebody else may change the content, or the rules, or take it away.
+    pub others_change: bool,
+    /// Somebody else may read the content.
+    pub others_read: bool,
+}
+
+/// Asks the open `file` (or folder, with `folder`) who may do what with it. The handle needs
+/// `READ_CONTROL`.
+pub fn exposure(file: &File, folder: bool) -> io::Result<Exposure> {
+    with_security(file, |owner, list| {
+        // SAFETY: both point into the descriptor, which `with_security` frees after this.
+        unsafe {
+            Ok(Exposure {
+                owner_is_other: owner.is_null() || !is_trusted(owner)?,
+                others_change: match folder {
+                    true => !is_closed(list, FOLDER_CHANGES, true)?,
+                    false => !is_closed(list, CHANGES, false)?,
+                },
+                others_read: !is_closed(list, READS, false)?,
+            })
+        }
+    })
+}
+
+/// As [`exposure`] for what lies at `path`, which is looked at itself and never through a link:
+/// `None` when it is one.
+pub fn exposure_at(path: &Path, folder: bool) -> io::Result<Option<Exposure>> {
+    const REPARSE_POINT: u32 = 0x400;
+    let file = OpenOptions::new()
+        .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)?;
+    if file.metadata()?.file_attributes() & REPARSE_POINT != 0 {
+        return Ok(None);
+    }
+    exposure(&file, folder).map(Some)
+}
+
+/// How many names a file has: more than one when it is a hard link. The handle needs
+/// `FILE_READ_ATTRIBUTES`.
+pub fn names_of(file: &File) -> io::Result<u32> {
+    // SAFETY: an all-zero structure is a valid value of it.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: the handle is open for as long as `file` lives, and the call writes into `info`.
+    if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &raw mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(info.nNumberOfLinks)
+}
+
+/// Another program that holds a file back with an oplock gets asked to let go when the agent opens
+/// it, and the open waits for the answer. The system sets no limit that a program in need could
+/// count on, and a program that never answers, which any user may write for the files they own,
+/// would hold up a whole run. So the wait is cut off.
+struct Watch {
+    waiting: Mutex<Vec<Waiting>>,
+    changed: Condvar,
+}
+
+struct Waiting {
+    id: u64,
+    /// A handle of the thread that waits, which is open for as long as this entry is here.
+    thread: usize,
+    deadline: Instant,
+    cancelled: bool,
+}
+
+/// How soon a cancel that found nothing waiting is tried again.
+const AGAIN: Duration = Duration::from_millis(50);
+
+fn lock(waiting: &Mutex<Vec<Waiting>>) -> MutexGuard<'_, Vec<Waiting>> {
+    waiting.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The entry of one call of [`bounded`], which goes when this does, also when `work` panics: the
+/// watch must never use the handle of a thread that has ended.
+struct Watched {
+    watch: &'static Watch,
+    id: u64,
+}
+
+impl Watched {
+    /// Takes the entry away. Whether the wait was cancelled; `false` once it is gone.
+    fn end(&self) -> bool {
+        let mut waiting = lock(&self.watch.waiting);
+        let at = waiting.iter().position(|entry| entry.id == self.id);
+        at.map(|at| waiting.swap_remove(at))
+            .is_some_and(|entry| entry.cancelled)
+    }
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+/// The thread that cancels what waits too long, `None` when there is none and nothing can be cut off.
+fn watch() -> Option<&'static Watch> {
+    static WATCH: OnceLock<Option<&'static Watch>> = OnceLock::new();
+    *WATCH.get_or_init(|| {
+        let watch: &'static Watch = Box::leak(Box::new(Watch {
+            waiting: Mutex::new(Vec::new()),
+            changed: Condvar::new(),
+        }));
+        let started = std::thread::Builder::new()
+            .name("oplock-watch".into())
+            .spawn(|| watch_over(watch));
+        started.ok().map(|_| watch)
+    })
+}
+
+fn watch_over(watch: &Watch) {
+    let mut waiting = lock(&watch.waiting);
+    loop {
+        let now = Instant::now();
+        let mut next: Option<Instant> = None;
+        for entry in waiting.iter_mut().filter(|entry| !entry.cancelled) {
+            if entry.deadline <= now {
+                // SAFETY: the thread's handle stays open until its entry is gone, which its owner
+                // does under this lock, also when it unwinds. A thread that is not waiting by now is
+                // not touched.
+                let hit = unsafe { CancelSynchronousIo(entry.thread as HANDLE) } != 0;
+                // Between two steps of `work` nothing waits, and the next step may wait again:
+                // then it is tried once more shortly.
+                match hit {
+                    true => entry.cancelled = true,
+                    false => entry.deadline = now + AGAIN,
+                }
+            }
+            if !entry.cancelled {
+                next = Some(next.map_or(entry.deadline, |at| at.min(entry.deadline)));
+            }
+        }
+        waiting = match next {
+            Some(at) => watch.changed.wait_timeout(waiting, at - now),
+            None => watch
+                .changed
+                .wait_timeout(waiting, Duration::from_secs(3600)),
+        }
+        .unwrap_or_else(PoisonError::into_inner)
+        .0;
+    }
+}
+
+thread_local! {
+    /// A handle of this thread that the watch may use from another one.
+    static THIS_THREAD: io::Result<OwnedHandle> = {
+        let mut copy = ptr::null_mut();
+        // SAFETY: both pseudo handles are always valid, and `copy` outlives the call.
+        let made = unsafe {
+            DuplicateHandle(
+                GetCurrentProcess(),
+                GetCurrentThread(),
+                GetCurrentProcess(),
+                &raw mut copy,
+                0,
+                0,
+                DUPLICATE_SAME_ACCESS,
+            )
+        };
+        match made {
+            0 => Err(io::Error::last_os_error()),
+            // SAFETY: the call has just made the handle, and nothing else closes it.
+            _ => Ok(unsafe { OwnedHandle::from_raw_handle(copy) }),
+        }
+    };
+}
+
+/// Programs that keep a file back with an oplock answer within moments, unless somebody wants the
+/// backup or restore to wait. A file that is not given up by then is one that another program holds.
+pub const PATIENCE: Duration = Duration::from_secs(10);
+
+/// The most that waiting in vain for files that other programs hold may cost in all during one run
+/// or restore, and what each wait may still last when that is used up: enough for a program that
+/// answers in moments.
+pub const BUDGET: Duration = Duration::from_secs(60);
+const LEAST: Duration = Duration::from_millis(20);
+
+/// As [`bounded`], with a budget of its own: `spent` is what the waits that were cut off have cost
+/// so far, in nanoseconds, and each cut-off adds to it. What was waited in vain is gone from what
+/// may still be waited.
+pub fn bounded_in<T>(
+    patience: Duration,
+    budget: Duration,
+    spent: &AtomicU64,
+    work: impl FnOnce() -> io::Result<T>,
+) -> io::Result<T> {
+    let used = Duration::from_nanos(spent.load(Ordering::Relaxed));
+    let patience = patience.min(budget.saturating_sub(used)).max(LEAST);
+    let begun = Instant::now();
+    let result = bounded(patience, work);
+    if result.is_err() && begun.elapsed() >= patience {
+        let nanos = u64::try_from(begun.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        spent.fetch_add(nanos, Ordering::Relaxed);
+    }
+    result
+}
+
+/// Runs `work`, which opens a file: the agent's own part of it must not do more than that. When it
+/// waits for another program longer than `patience` the wait is cancelled and the result is the
+/// error of a file that another program holds (`ERROR_SHARING_VIOLATION`), which is what it is.
+pub fn bounded<T>(patience: Duration, work: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    static COUNT: AtomicU64 = AtomicU64::new(0);
+    let Some(watch) = watch() else {
+        return work();
+    };
+    let thread =
+        THIS_THREAD.with(|thread| thread.as_ref().ok().map(|handle| handle.as_raw_handle()));
+    let Some(thread) = thread else {
+        return work();
+    };
+    let id = COUNT.fetch_add(1, Ordering::Relaxed);
+    let watched = {
+        let mut waiting = lock(&watch.waiting);
+        waiting.push(Waiting {
+            id,
+            thread: thread as usize,
+            deadline: Instant::now() + patience,
+            cancelled: false,
+        });
+        watch.changed.notify_one();
+        Watched { watch, id }
+    };
+    let result = work();
+    let cancelled = watched.end();
+    drop(watched);
+    match result {
+        Err(error)
+            if cancelled && error.raw_os_error() == Some(ERROR_OPERATION_ABORTED.cast_signed()) =>
+        {
+            Err(io::Error::from_raw_os_error(
+                ERROR_SHARING_VIOLATION.cast_signed(),
+            ))
+        }
+        result => result,
+    }
 }
 
 /// The owner, whoever that is.
 const OWNER_RIGHTS: &str = "S-1-3-4";
 
-/// Whether nobody but those trusted has one of the rights in [`CHANGES`]. What is denied to somebody
-/// is not looked at: that can only be too strict.
+/// Whoever makes a file or folder, as a name in a rule that is handed on to what is made.
+const CREATOR_OWNER: &str = "S-1-3-0";
+
+/// Whether nobody but those trusted has one of the rights in `rights`. What is denied to somebody
+/// is not looked at: that can only be too strict. With `inherited` the rules that are only handed on
+/// to what is made in the folder count too, because what a restore makes there gets them.
 ///
 /// # Safety
 /// `list` has to be null or a valid list.
-unsafe fn is_closed(list: *const ACL) -> io::Result<bool> {
+unsafe fn is_closed(list: *const ACL, rights: u32, inherited: bool) -> io::Result<bool> {
     // Without a list everybody may do everything.
     if list.is_null() {
         return Ok(false);
@@ -243,8 +513,10 @@ unsafe fn is_closed(list: *const ACL) -> io::Result<bool> {
         }
         // SAFETY: every entry begins with this header.
         let header = unsafe { entry.cast::<ACE_HEADER>().read_unaligned() };
+        let flags = u32::from(header.AceFlags);
         // Only for what is made in the folder later.
-        if u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 {
+        let handed_on = flags & (OBJECT_INHERIT_ACE | CONTAINER_INHERIT_ACE) != 0;
+        if flags & INHERIT_ONLY_ACE != 0 && !(inherited && handed_on) {
             continue;
         }
         match u32::from(header.AceType) {
@@ -261,9 +533,11 @@ unsafe fn is_closed(list: *const ACL) -> io::Result<bool> {
         };
         // SAFETY: the SID lies in the list.
         let trusted = || unsafe {
-            Ok::<_, io::Error>(text_of(sid).as_deref() == Some(OWNER_RIGHTS) || is_trusted(sid)?)
+            let text = text_of(sid);
+            let own = matches!(text.as_deref(), Some(OWNER_RIGHTS | CREATOR_OWNER));
+            Ok::<_, io::Error>(own || is_trusted(sid)?)
         };
-        if mask & CHANGES != 0 && !trusted()? {
+        if mask & rights != 0 && !trusted()? {
             return Ok(false);
         }
     }
@@ -488,61 +762,116 @@ pub fn create_file(path: &Path, rules: &str) -> io::Result<File> {
 /// it. Fails for a link.
 pub fn set_rules(path: &Path, rules: &str) -> io::Result<()> {
     let rules = Rules::parse(rules)?;
-    let (mut owner, mut group) = (ptr::null_mut(), ptr::null_mut());
-    let mut list: *mut ACL = ptr::null_mut();
-    let (mut present, mut defaulted) = (0, 0);
-    // SAFETY: the descriptor is valid as long as `rules` lives, and the results, which point into
-    // it, outlive the calls.
-    let read = unsafe {
-        GetSecurityDescriptorOwner(rules.0, &raw mut owner, &raw mut defaulted) != 0
-            && GetSecurityDescriptorGroup(rules.0, &raw mut group, &raw mut defaulted) != 0
-            && GetSecurityDescriptorDacl(
-                rules.0,
-                &raw mut present,
-                &raw mut list,
-                &raw mut defaulted,
-            ) != 0
-    };
-    if !read {
-        return Err(io::Error::last_os_error());
-    }
-    // Without a list everybody may do everything.
-    if present == 0 || list.is_null() {
-        return Err(io::ErrorKind::InvalidInput.into());
-    }
-    let mut what = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
-    let mut access = FILE_READ_ATTRIBUTES | READ_CONTROL | WRITE_DAC;
-    if !owner.is_null() {
-        what |= OWNER_SECURITY_INFORMATION;
-        access |= WRITE_OWNER;
-    }
-    if !group.is_null() {
-        what |= GROUP_SECURITY_INFORMATION;
-        access |= WRITE_OWNER;
-    }
+    let parts = rules.parts()?;
     let folder = OpenOptions::new()
-        .access_mode(access)
+        .access_mode(parts.access)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
     if !folder.metadata()?.is_dir() {
         return Err(io::ErrorKind::NotADirectory.into());
     }
-    // SAFETY: the handle is open, and everything the pointers lead to lives as long as `rules`.
-    let code = unsafe {
-        SetSecurityInfo(
-            folder.as_raw_handle(),
-            SE_FILE_OBJECT,
+    parts.put(&folder)
+}
+
+/// As [`set_rules`], for a file or folder that is open already, on that handle. It needs `WRITE_DAC`
+/// (and `WRITE_OWNER` when the rules name an owner or group).
+pub fn set_rules_on(file: &File, rules: &str) -> io::Result<()> {
+    let rules = Rules::parse(rules)?;
+    rules.parts()?.put(file)
+}
+
+/// What a set of rules says, as the calls that set them want it. Valid as long as the rules.
+struct Parts {
+    what: u32,
+    /// What a handle needs to have to set them.
+    access: u32,
+    owner: PSID,
+    group: PSID,
+    list: *mut ACL,
+}
+
+impl Rules {
+    fn parts(&self) -> io::Result<Parts> {
+        let (mut owner, mut group) = (ptr::null_mut(), ptr::null_mut());
+        let mut list: *mut ACL = ptr::null_mut();
+        let (mut present, mut defaulted) = (0, 0);
+        // SAFETY: the descriptor is valid as long as `self` lives, and the results, which point into
+        // it, outlive the calls.
+        let read = unsafe {
+            GetSecurityDescriptorOwner(self.0, &raw mut owner, &raw mut defaulted) != 0
+                && GetSecurityDescriptorGroup(self.0, &raw mut group, &raw mut defaulted) != 0
+                && GetSecurityDescriptorDacl(
+                    self.0,
+                    &raw mut present,
+                    &raw mut list,
+                    &raw mut defaulted,
+                ) != 0
+        };
+        if !read {
+            return Err(io::Error::last_os_error());
+        }
+        // Without a list everybody may do everything.
+        if present == 0 || list.is_null() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mut what = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION;
+        let mut access = FILE_READ_ATTRIBUTES | READ_CONTROL | WRITE_DAC;
+        if !owner.is_null() {
+            what |= OWNER_SECURITY_INFORMATION;
+            access |= WRITE_OWNER;
+        }
+        if !group.is_null() {
+            what |= GROUP_SECURITY_INFORMATION;
+            access |= WRITE_OWNER;
+        }
+        Ok(Parts {
             what,
+            access,
             owner,
             group,
             list,
-            ptr::null(),
-        )
-    };
-    match code {
-        0 => Ok(()),
-        code => Err(io::Error::from_raw_os_error(code.cast_signed())),
+        })
     }
+}
+
+impl Parts {
+    fn put(&self, file: &File) -> io::Result<()> {
+        // SAFETY: the handle is open, and everything the pointers lead to lives as long as the rules
+        // that `self` was made from, which the caller keeps.
+        let code = unsafe {
+            SetSecurityInfo(
+                file.as_raw_handle(),
+                SE_FILE_OBJECT,
+                self.what,
+                self.owner,
+                self.group,
+                self.list,
+                ptr::null(),
+            )
+        };
+        match code {
+            0 => Ok(()),
+            code => Err(io::Error::from_raw_os_error(code.cast_signed())),
+        }
+    }
+}
+
+/// Who owns an open file or folder, as the text of its SID. The handle needs `READ_CONTROL`.
+pub fn owner_text(file: &File) -> io::Result<Option<String>> {
+    // SAFETY: the owner lives as long as `with_security` keeps the descriptor.
+    with_security(file, |owner, _| Ok(unsafe { text_of(owner) }))
+}
+
+/// The user of this program's token, as the text of its SID. For an administrator who installs with
+/// elevated rights that is the same user as without them.
+pub fn user_text() -> io::Result<String> {
+    let mut found = None;
+    // SAFETY: `own_user` hands over a valid SID, which is used only inside the call.
+    own_user(|own| {
+        found = unsafe { text_of(own) };
+        true
+    })?;
+    found.ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
 
 /// Libraries come from the system's folder only and not from the one this program lies in: there
@@ -586,6 +915,52 @@ mod tests {
         ] {
             assert_eq!(lies_in(path.as_ref(), folder.as_ref()), inside, "{path}");
         }
+    }
+
+    /// A cancel that comes while `work` waits for nothing, here between two steps, does not use up
+    /// the cut-off: the open that waits after it is cancelled all the same.
+    #[test]
+    fn a_wait_that_begins_after_the_deadline_is_cut_off_too() {
+        let dir = TempDir::new("real-bounded-late");
+        let held = dir.path().join("held");
+        std::fs::write(&held, "theirs").unwrap();
+        let holder = crate::testutil::oplock::Holder::new(&held);
+        let patience = Duration::from_millis(200);
+        let begun = Instant::now();
+        let error = bounded(patience, || {
+            std::thread::sleep(patience * 2);
+            OpenOptions::new().read(true).open(&held)
+        })
+        .unwrap_err();
+        assert_eq!(
+            error.raw_os_error(),
+            Some(ERROR_SHARING_VIOLATION.cast_signed())
+        );
+        assert!(
+            begun.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            begun.elapsed()
+        );
+        assert!(holder.is_asked(0));
+    }
+
+    /// The watch must not keep the handle of a thread whose work has panicked.
+    #[test]
+    fn a_panic_in_the_work_leaves_no_entry_behind() {
+        let id = std::thread::spawn(|| {
+            let caught = std::panic::catch_unwind(|| {
+                bounded::<()>(Duration::from_secs(60), || panic!("in the work"))
+            });
+            assert!(caught.is_err());
+        });
+        id.join().unwrap();
+        let watch = watch().unwrap();
+        // Other tests may have entries of their own, but none of a thread that has ended.
+        let left = lock(&watch.waiting)
+            .iter()
+            .filter(|entry| entry.deadline > Instant::now() + Duration::from_secs(30))
+            .count();
+        assert_eq!(left, 0);
     }
 
     /// As for the folder of the secrets, when somebody has made it before.
@@ -637,6 +1012,111 @@ mod tests {
             assert_eq!(may_follow(&link, true).unwrap(), closed, "{rules}");
             assert!(may_follow(&link, false).unwrap(), "{rules}");
         }
+    }
+
+    /// What a restore into a folder that was there already needs to know, and what the access file
+    /// needs: who besides the system, the administrators and this user may change and read.
+    #[test]
+    fn a_folder_says_who_besides_the_trusted_may_change_and_read_it() {
+        let dir = TempDir::new("real-exposure");
+        let folder = dir.path().join("folder");
+        std::fs::create_dir(&folder).unwrap();
+        // (rules, others change a folder, others change a file, others read)
+        for (rules, folder_open, file_open, read) in [
+            (
+                "D:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;OW)",
+                false,
+                false,
+                false,
+            ),
+            // Handed on to what is made in the folder later: not a change of the folder itself, but
+            // what a restore makes there gets it.
+            (
+                "D:P(A;;FA;;;SY)(A;;FA;;;OW)(A;OICIIO;FA;;;AU)",
+                true,
+                false,
+                false,
+            ),
+            (
+                "D:P(A;;FA;;;SY)(A;;FA;;;OW)(A;CIIO;FA;;;AU)",
+                true,
+                false,
+                false,
+            ),
+            // Whoever makes it, which is the agent's user.
+            (
+                "D:P(A;;FA;;;SY)(A;;FA;;;OW)(A;OICIIO;FA;;;CO)",
+                false,
+                false,
+                false,
+            ),
+            // Everybody may look and read.
+            ("D:P(A;;FA;;;OW)(A;;FR;;;WD)", false, false, true),
+            ("D:P(A;;FA;;;OW)(A;;0x1301bf;;;AU)", true, true, true),
+            // Deleting what lies in it is a change of the folder and not of a file.
+            ("D:P(A;;FA;;;OW)(A;;0x40;;;BU)", true, false, false),
+            ("D:P(A;;FA;;;OW)(A;;0x100;;;BU)", true, true, false),
+            ("D:P(A;;FA;;;WD)", true, true, true),
+        ] {
+            set_rules(&folder, rules).unwrap();
+            let held = itself(&folder);
+            let ask = |folder| exposure(&held, folder).unwrap();
+            assert_eq!(ask(true).others_change, folder_open, "{rules}");
+            assert_eq!(ask(false).others_change, file_open, "{rules}");
+            assert_eq!(ask(true).others_read, read, "{rules}");
+            assert!(!ask(true).owner_is_other, "{rules}");
+            let seen = exposure_at(&folder, true).unwrap().unwrap();
+            assert_eq!(seen, ask(true), "{rules}");
+        }
+    }
+
+    #[test]
+    fn what_is_a_link_is_not_asked_who_may_change_it() {
+        let dir = TempDir::new("real-exposure-link");
+        let link = dir.path().join("link");
+        let plain = |path: &Path| path.to_str().unwrap().replace(r"\\?\", "");
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J", &plain(&link), &plain(dir.path())])
+            .output()
+            .unwrap();
+        assert!(made.status.success());
+        assert_eq!(exposure_at(&link, true).unwrap(), None);
+        assert!(exposure_at(dir.path(), true).unwrap().is_some());
+    }
+
+    /// What the backup relies on: nobody can give a file of somebody else a second name in a folder
+    /// of their own, because a name needs the right to write the file's attributes.
+    #[test]
+    fn a_file_whose_attributes_somebody_may_not_write_gets_no_second_name_from_them() {
+        let dir = TempDir::new("real-names-denied");
+        let (one, two) = (dir.path().join("one"), dir.path().join("two"));
+        std::fs::write(&one, "secret").unwrap();
+        let denied = std::process::Command::new("icacls")
+            .arg(&one)
+            .args(["/deny", "*S-1-1-0:(WA)"])
+            .output()
+            .unwrap();
+        assert!(denied.status.success());
+        let error = std::fs::hard_link(&one, &two).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error:?}");
+        let allowed = std::process::Command::new("icacls")
+            .arg(&one)
+            .args(["/remove:d", "*S-1-1-0"])
+            .output()
+            .unwrap();
+        assert!(allowed.status.success());
+        std::fs::hard_link(&one, &two).unwrap();
+    }
+
+    #[test]
+    fn the_names_of_a_file_are_counted() {
+        let dir = TempDir::new("real-names");
+        let (one, two) = (dir.path().join("one"), dir.path().join("two"));
+        std::fs::write(&one, "").unwrap();
+        assert_eq!(names_of(&itself(&one)).unwrap(), 1);
+        std::fs::hard_link(&one, &two).unwrap();
+        assert_eq!(names_of(&itself(&one)).unwrap(), 2);
+        assert_eq!(names_of(&itself(&two)).unwrap(), 2);
     }
 
     #[test]

@@ -11,6 +11,8 @@ use hangar_backup_protocol::agent::{
     Action, Command, CommandResult, DeviceToken, Existing, Platform, RestoreOrder, RestoreTarget,
 };
 use hangar_backup_protocol::{ChunkId, ChunkRef, Entry, EntryKind};
+#[cfg(windows)]
+use support::{close_to_others, open_to_others};
 use support::{settings, until, Agent, Mock, State, TempDir, TOKEN};
 
 fn entry(path: &str, kind: EntryKind) -> Entry {
@@ -388,10 +390,113 @@ async fn a_short_name_does_not_lead_to_another_file() {
     }
 }
 
+/// A folder that was there before the restore and that others may change is told, one that only
+/// the system, the administrators and the agent's user may change is not.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_others_can_change_is_named() {
+    for open in [true, false] {
+        let list = vec![folder("/h"), file("/h/x")];
+        let setup = setup_with("hostile-acl", &[], vec![list], |state| {
+            let path = in_target(state, "h");
+            match open {
+                true => open_to_others(path.parent().unwrap()),
+                false => close_to_others(path.parent().unwrap()),
+            }
+            fs::create_dir(&path).unwrap();
+        })
+        .await;
+        let (files, failed, warnings) = restored(setup.result().await);
+        assert_eq!((files, failed), (1, 0), "{warnings:?}");
+        let named = warnings.iter().filter(|text| text.contains("others than"));
+        assert_eq!(named.count(), usize::from(open), "{warnings:?}");
+        setup.agent.stop().await.unwrap();
+    }
+}
+
+/// The marker of a restore that was cut off counts only in a folder that nobody else may write in:
+/// otherwise they could have put it there, to have the folder set to what they like.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_marker_in_a_folder_others_can_write_in_is_not_believed() {
+    for open in [true, false] {
+        let list = vec![folder("/h"), file("/h/x")];
+        let setup = setup_with("hostile-marker", &[], vec![list], |state| {
+            let path = in_target(state, "h");
+            match open {
+                true => open_to_others(path.parent().unwrap()),
+                false => close_to_others(path.parent().unwrap()),
+            }
+            fs::create_dir(&path).unwrap();
+            fs::write(path.join(".hangar-backup-restore.new"), b"").unwrap();
+        })
+        .await;
+        let (files, failed, _) = restored(setup.result().await);
+        assert_eq!((files, failed), (1, 0));
+        // Believed, the folder is finished with the time of the backup.
+        assert_eq!(time_of(&setup.target("h")) == SECONDS, !open);
+        setup.agent.stop().await.unwrap();
+    }
+}
+
+/// Another name of the file that is replaced may belong to somebody else: a restore replaces the
+/// name it was asked for and writes through no link.
+#[tokio::test(flavor = "multi_thread")]
+async fn replacing_a_name_does_not_write_into_the_other_names_of_its_file() {
+    let list = vec![folder("/h"), file("/h/a")];
+    let setup = setup_with("hostile-shared", &[], vec![list], |state| {
+        order(state).existing = Existing::Overwrite;
+        let a = in_target(state, "h/a");
+        fs::write(a.with_file_name("theirs"), b"theirs").unwrap();
+        fs::hard_link(a.with_file_name("theirs"), &a).unwrap();
+    })
+    .await;
+    let (files, failed, warnings) = restored(setup.result().await);
+    assert_eq!((files, failed), (1, 0), "{warnings:?}");
+    assert_eq!(fs::read(setup.target("h/a")).unwrap(), b"/h/a");
+    assert_eq!(fs::read(setup.target("h/theirs")).unwrap(), b"theirs");
+    setup.agent.stop().await.unwrap();
+}
+
+/// Windows keeps the read-only mark with the file and not with the name, so taking it off to replace
+/// one name would take it off the others.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_read_only_file_with_other_names_keeps_its_mark() {
+    let list = vec![folder("/h"), file("/h/a")];
+    let setup = setup_with("hostile-shared-read-only", &[], vec![list], |state| {
+        order(state).existing = Existing::Overwrite;
+        let a = in_target(state, "h/a");
+        let theirs = a.with_file_name("theirs");
+        fs::write(&theirs, b"theirs").unwrap();
+        let mut permissions = fs::metadata(&theirs).unwrap().permissions();
+        permissions.set_readonly(true);
+        fs::set_permissions(&theirs, permissions).unwrap();
+        fs::hard_link(&theirs, &a).unwrap();
+    })
+    .await;
+    let (files, failed, _) = restored(setup.result().await);
+    assert_eq!((files, failed), (0, 1));
+    let theirs = setup.target("h/theirs");
+    assert!(fs::metadata(&theirs).unwrap().permissions().readonly());
+    assert_eq!(fs::read(setup.target("h/a")).unwrap(), b"theirs");
+    setup.agent.stop().await.unwrap();
+    let mut permissions = fs::metadata(&theirs).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)] // Windows only: no mode is involved.
+    permissions.set_readonly(false);
+    fs::set_permissions(&theirs, permissions).unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_folder_an_earlier_restore_made_is_finished_by_the_next() {
     let list = vec![folder("/h"), folder("/h/other"), file("/h/x")];
     let setup = setup_with("hostile-crash", &[], vec![list], |state| {
+        #[cfg(windows)]
+        {
+            // The folder is not the one that is looked at here.
+            let target = in_target(state, "h");
+            close_to_others(target.parent().unwrap());
+        }
         // As an agent leaves it that was stopped inside, whatever the number of its order was.
         for name in [".hangar-backup-restore.new", ".hangar-backup-restore.tmp"] {
             fs::write(in_target(state, &format!("h/{name}")), b"").unwrap();

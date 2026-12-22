@@ -32,6 +32,38 @@ use tokio::task::JoinHandle;
 pub const TOKEN: &str = "tok-test";
 pub const SEED: u64 = 42;
 
+/// Only the system, the administrators and this user may change what is made in the folder from now
+/// on. Windows hands the rules of a folder on, and below the test folders everybody may write.
+#[cfg(windows)]
+pub fn close_to_others(folder: &Path) {
+    // By their numbers: the names of these groups depend on the language of the system.
+    let user = format!(
+        "{}\\{}",
+        std::env::var("USERDOMAIN").unwrap(),
+        std::env::var("USERNAME").unwrap()
+    );
+    let closed = std::process::Command::new("icacls")
+        .arg(folder)
+        .args(["/inheritance:r", "/grant:r"])
+        .args(["*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"])
+        .arg(format!("{user}:(OI)(CI)F"))
+        .output()
+        .unwrap();
+    assert!(closed.status.success());
+}
+
+/// Every signed-in user may change what is made in the folder from now on, whatever the folders
+/// above hand on: a test must not depend on where the project lies.
+#[cfg(windows)]
+pub fn open_to_others(folder: &Path) {
+    let opened = std::process::Command::new("icacls")
+        .arg(folder)
+        .args(["/grant", "*S-1-5-11:(OI)(CI)M"])
+        .output()
+        .unwrap();
+    assert!(opened.status.success());
+}
+
 pub struct TempDir(PathBuf);
 
 impl TempDir {
@@ -527,6 +559,11 @@ pub fn fast() -> Timing {
 }
 
 pub fn settings(dir: &Path) -> Settings {
+    // The agent starts only in a folder that others cannot change; below the test folders they could.
+    #[cfg(windows)]
+    if dir.exists() {
+        close_to_others(dir);
+    }
     Settings {
         timing: fast(),
         ..Settings::new(dir.to_owned())

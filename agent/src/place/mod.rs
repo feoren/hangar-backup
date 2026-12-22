@@ -12,6 +12,8 @@ mod unix;
 mod windows;
 
 use std::io;
+use std::sync::atomic::AtomicU64;
+use std::sync::Arc;
 
 #[cfg(unix)]
 pub use unix::{Dir, Key};
@@ -41,6 +43,9 @@ pub struct Found {
     pub size: u64,
     /// On Unix the owner, when it is neither root nor the agent's user.
     pub stranger: Option<u32>,
+    /// On Windows a folder that others than the system, the administrators and the agent's user
+    /// may change or whose rules they may change.
+    pub open_to_others: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -157,14 +162,19 @@ fn split_for(path: &str, windows: bool) -> Option<(&str, Vec<&str>)> {
 /// Links in front of a restored path that may be followed, one after the other.
 const MAX_LINKS: u32 = 40;
 
+/// What waiting in vain for files that other programs hold has cost one restore so far, shared by
+/// all its folders; only Windows has such files.
+#[derive(Clone, Default)]
+pub struct Budget(#[cfg_attr(not(windows), allow(dead_code))] Arc<AtomicU64>);
+
 pub struct Resolved {
     pub dir: Dir,
     /// Folders that were not there and were made, only for the agent's own user.
     pub made: bool,
     /// The last one is among them.
     pub new: bool,
-    /// On Unix: it, or one it was reached through by [`Resolved::descend`], belongs to somebody
-    /// else than root or the agent's user.
+    /// It, or one it was reached through by [`Resolved::descend`], belongs to somebody else than
+    /// root or the agent's user (Unix), or others may change it (Windows).
     pub strange: bool,
 }
 
@@ -172,9 +182,9 @@ pub struct Resolved {
 /// is missing of it; with `private` for the agent alone. Links are only followed where nobody but
 /// the system's administrator or the agent's user could have put them: anybody else could lead a
 /// restore with the agent's rights to a place of their choice.
-pub fn resolve(path: &str, private: bool) -> Result<Resolved, PlaceError> {
+pub fn resolve(path: &str, private: bool, budget: &Budget) -> Result<Resolved, PlaceError> {
     let (start, names) = split(path).ok_or(PlaceError::Name)?;
-    let mut dirs = vec![Dir::start(start)?];
+    let mut dirs = vec![Dir::start(start, budget)?];
     let mut names: Vec<String> = names.into_iter().rev().map(str::to_owned).collect();
     let (mut made, mut new, mut links) = (false, false, 0);
     while let Some(name) = names.pop() {

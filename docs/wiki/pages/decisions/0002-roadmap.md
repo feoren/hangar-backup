@@ -59,9 +59,70 @@ Thin slices, in this order:
    change it, protect the access file with an access list on
    Windows and check its owner, start helper programs by their full path. **Done 2026-12-16** for
    Windows and Linux; on Linux the installation itself and on macOS everything is untested. The rules
-   are in [[0001-foundation]]. Still open: the warning about a target folder others may change, a check
-   of who owns the access file, files that a user's program holds back with an oplock and that slow a
-   run on Windows (shadow copies of step 9 help), and hard links to files of others.
+   are in [[0001-foundation]]. **Rest built 2026-12-22**, all of it tested without administrator
+   rights:
+   - *Target folder others may change (Windows):* a folder that was there before a restore, and the
+     folder the admin chose, is asked who may do what with it (`real::exposure`, the access list
+     read from the open handle). It is named in the result's warnings, with the first path and the
+     count, when somebody besides the system, the administrators, the TrustedInstaller and the
+     agent's user may write, append, delete, delete what is in it, or change its rules, or when
+     somebody else owns it (an owner can always change the rules). A warning and no abort, as on
+     Unix, because the admin chose the target; what is denied to somebody is not weighed against
+     what is allowed, which can only be too strict. Folders the restore makes are private anyway.
+   - *Access file:* the file is made with its rules from the first moment (system, administrators,
+     the user who made it) and not with what the folder above hands on. Made by an elevated
+     administrator it is made as the administrators' (`O:BA`), because the service runs as the
+     system and trusts only the system, the administrators and itself, and a file owned by one
+     single administrator (UAC off, built-in administrator) would keep it from starting for good;
+     without the right to do so (`ERROR_INVALID_OWNER`) it belongs to the user who made it, which is
+     the one who runs the agent. The elevated case needs administrator rights to test and has an
+     ignored test. At every start of the agent, and when an installation would keep an existing
+     connection, `Access::check_protected` and `Access::load_protected` open the file once, never
+     through a link, look at that handle and read from it, and look at the folder it lies in as
+     well. **The start is refused** when it is a link, when somebody besides the system, the
+     administrators and the agent's user owns it or may change it, or when its folder belongs to
+     somebody else or others may change what is in it (they could replace the file). Decided so,
+     and not only warned, because whoever can change the file names the server that gets all data
+     and gives the agent, which runs as the system, its orders; a refused start costs one visible
+     failure, a warning would cost the machine. A file others may read (the token) is made private
+     again on the same handle (Windows: the rules of a new file, Unix: mode 0600), and only logged
+     when that is not possible. Connecting again writes a new file and so repairs the rest. Unix:
+     root or the agent's user must own file and folder and neither group nor others may write.
+     `Access::save` makes a missing folder private on Windows. An installation that keeps a
+     connection first runs `Access::take_over`: a file of an old installation (UAC off, the
+     built-in administrator) belongs to the one user who installed it, whom the installing token
+     trusts but the service does not. If the owner is exactly the user of the installing token
+     (`may_take_over`, compared as SID text), nobody else can change the file, and its folder is
+     closed, owner and rules are set to the administrators' on the handle that was looked at
+     (opened with `WRITE_OWNER`); any other owner stays refused. The elevated way has an ignored
+     test and is `[UNVERIFIED]` on a machine without administrator rights.
+   - *Oplocks:* a program that holds a file with an oplock is asked to let go when the agent opens
+     the file, and the open waits for its answer. Measured: with a holder that never answers the
+     open did not return in over ten minutes, so any user could stall a whole run with files of
+     their own; this was a gap. The wait is now cut off after 10 s (`real::bounded`: a thread that
+     calls `CancelSynchronousIo`, repeated until it hits), the file counts as held by another
+     program, and so goes the way of step 9 (shadow copy, else a warning with the reason). Because
+     10 s for each of very many such files is hours, all cut-off waits while one path of a job is
+     read (one `Within`, made per path of the job) share a budget of 60 s, after which every open
+     waits 20 ms at most and a held file is told at once. The same cut-off covers replacing and removing a name and opening a file for reading
+     in a restore or an image (`Dir::open_file`). A restore has a budget of its own, shared by all
+     the folders it opens (`place::Budget`, the same sum as above); an image takes one per call.
+     Tests: `read::tests` and `place::windows::tests`; with a holder that answers late the file is
+     read whole and equal; twelve files that nobody gives up take about the budget and not twelve
+     times the patience, for reading and for twelve replaced target files in two folders.
+   - *Target folder, handed-on rules:* for a folder, the rules that are only handed on to what is
+     made in it (inherit-only for files or subfolders) count as well, because what a restore makes
+     there gets them; the creator-owner entry is trusted. Whether others may read is not warned
+     about. A restore believes the marker of an interrupted earlier restore only in a folder that
+     others may not write in.
+   - *Hard links:* reading is no gap: a second name needs the right to write the file's attributes
+     (tested), so nobody can lead the agent to a file of somebody else that they could not change,
+     and what is read is stored under the path of the name. Restoring writes a new file and
+     replaces the name, never the content behind it (tested with a second name of a file). One gap
+     was found and closed: to replace a read-only file Windows needs the mark off, which belongs
+     to the file and not the name, so a second name of a read-only file of somebody else lost its
+     mark; now a file with more than one name is left alone and the entry fails with a warning.
+   Still open of step 8: nothing on Windows that does not need administrator rights.
 9. **Windows shadow copies.** Built 2026-12-18 (`agent/src/shadow/`): a file that another program
    holds open without sharing, or with a locked range, is read from a shadow copy of the Volume
    Shadow Copy Service, bound by hand, context `FILE_SHARE_BACKUP`. It is made at the first locked

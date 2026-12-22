@@ -132,3 +132,20 @@ lists, upload checks, restore rules. Changed: `decisions/0005-disk-image.md`,
 Recorded the disk plan (partition table from the bytes, volumes from a second source, free clusters
 unread) and the plan of 2b with what could not run on a machine without administrator rights.
 Changed: `decisions/0005-disk-image.md`, `decisions/0002-roadmap.md`.
+
+## [2026-12-22] update | Step 8 rest on Windows
+Recorded the built rest of step 8: warning for restore targets others may change (access list),
+refusal to start with an access file others may change or own (decision and reason), the oplock
+gap (a holder that never answers stalled a run for good, now cut off after 10 s) and the hard link
+review with its one fix. Changed: `decisions/0002-roadmap.md`.
+
+## [2026-12-22] update | Step 8 rest on Windows, rework after review
+Recorded the rework: access file made as the administrators', checked and read through one handle
+with its folder, repaired when others may read it; a budget per path of a job for cut-off oplock waits and the
+cut-off for `open_file`; handed-on rules count for target folders; the marker is believed only in
+folders others cannot write in. Changed: `decisions/0002-roadmap.md`.
+
+## [2026-12-22] update | Step 8 rest: take-over of an old access file, budget for restores
+An installation hands an access file of the single installing user to the administrators; a restore
+shares one budget for cut-off oplock waits across its folders. Changed: `decisions/0002-roadmap.md`.
+

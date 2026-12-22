@@ -14,7 +14,7 @@ use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use tokio::sync::{mpsc, watch, Notify};
 
-use crate::access::{Access, AccessError};
+use crate::access::{Access, AccessError, Readers};
 use crate::api::{Api, ApiError};
 use crate::backup::{self, Order, RunError};
 use crate::control::Control;
@@ -259,7 +259,12 @@ pub async fn run(
     settings: &Settings,
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), ServiceError> {
-    let access = Access::load(&settings.dir)?;
+    // The file is looked at and read through one handle: a server named in a file that others could
+    // change is not to be trusted with the data or the orders.
+    let (access, readers) = Access::load_protected(&settings.dir)?;
+    if readers == Readers::Others {
+        log("the access file can be read by others than the system and the administrators".into());
+    }
     let _lock = lock_folder(&settings.dir)?;
     let timing = settings.timing;
     let origin = access.origin();

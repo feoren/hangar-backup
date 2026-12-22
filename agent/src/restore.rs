@@ -154,6 +154,13 @@ struct Tally {
     strangers: Note,
 }
 
+/// A folder that was there before the restore and that others may change.
+const STRANGERS: &str = if cfg!(windows) {
+    "The folder was there and others than the system, the administrators and the agent's user can change what is in it."
+} else {
+    "The folder was there and belongs to another user, who can change what is in it."
+};
+
 impl Note {
     fn add(&mut self, path: &str) {
         if self.count == 0 {
@@ -197,10 +204,7 @@ impl Tally {
                 std::mem::take(&mut self.specials),
                 "The permission to run as its owner or group was left out for safety.",
             ),
-            (
-                std::mem::take(&mut self.strangers),
-                "The folder was there and belongs to another user, who can change what is in it.",
-            ),
+            (std::mem::take(&mut self.strangers), STRANGERS),
         ];
         // They stand for many, so they must not fall off the end.
         self.warnings.truncate(MAX_WARNINGS - notes.len());
@@ -334,6 +338,8 @@ struct Restorer {
     blocked: Option<String>,
     /// A page was damaged, so folders may be missing from the list.
     gap: bool,
+    /// What waiting for files that other programs hold has cost so far.
+    budget: place::Budget,
 }
 
 impl Restorer {
@@ -353,6 +359,7 @@ impl Restorer {
             last: None,
             blocked: None,
             gap: false,
+            budget: place::Budget::default(),
         }
     }
 
@@ -579,7 +586,7 @@ impl Restorer {
         let original = self.order.target == RestoreTarget::Original;
         let Some((name, above)) = names.split_last() else {
             // A drive, or the folder that was chosen as the target.
-            let resolved = place::resolve(start, !original)?;
+            let resolved = place::resolve(start, !original, &self.budget)?;
             if resolved.strange && !original {
                 self.tally.strangers.add(path);
             }
@@ -591,9 +598,9 @@ impl Restorer {
             let (way, listed) = above.split_at(self.way_to(path).min(above.len()));
             let way = way.iter();
             let way = way.fold(start.clone(), |path, name| paths::join(&path, name));
-            place::resolve(&way, false)?.descend(listed)?
+            place::resolve(&way, false, &self.budget)?.descend(listed)?
         } else {
-            place::resolve(start, !original)?.descend(above)?
+            place::resolve(start, !original, &self.budget)?.descend(above)?
         };
         // At the original place the folders are whose they were.
         if resolved.strange && !original {
@@ -666,7 +673,11 @@ impl Restorer {
             let _ = dir.remove(TEMPORARY);
             // Only the agent's own word counts, not that of somebody who may write here.
             let marker = dir.look(MARKER)?;
+            // On Windows an owner says little, what counts is who may write in the folder: they
+            // could have put the marker there as well.
+            let exposed = cfg!(windows) && dir.is_strange();
             marker.is_some_and(|found| found.kind == Kind::File && found.stranger.is_none())
+                && !exposed
                 && dir.is_unfinished()
         };
         self.stack.push(Frame {
@@ -694,7 +705,8 @@ impl Restorer {
             Some(found) if found.kind == Kind::Folder => {
                 stranger = found
                     .stranger
-                    .is_some_and(|uid| !numbers_mean_the_same || entry.uid != Some(uid));
+                    .is_some_and(|uid| !numbers_mean_the_same || entry.uid != Some(uid))
+                    || found.open_to_others;
                 let same = found.modified_ns == entry.modified_ns;
                 let finish = match overwrites {
                     true => Finish::Everything,

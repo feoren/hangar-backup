@@ -143,7 +143,8 @@ pub async fn install(
         (None, false) => return Err(SystemError::NoInvite),
         (Some(_), true) if !replace => return Err(ConnectError::AlreadyConnected.into()),
         (Some(invite), _) => connect::check(invite, name).map(drop)?,
-        (None, true) => {}
+        // A file that others could have changed names a server nobody chose.
+        (None, true) => keep_access(&layout.data)?,
     }
     os::make_folders(&layout)?;
     if let Some(invite) = invite {
@@ -166,6 +167,18 @@ pub async fn install(
         log(format!("the icon beside the clock: {error}"));
     }
     Ok(layout)
+}
+
+/// Whether the access file of an earlier installation can be kept. One that belongs to the single
+/// user who installed it, as an old installation made it with UAC off or as the built-in
+/// administrator, goes to the administrators first, because the service does not trust that user;
+/// any other owner is refused.
+fn keep_access(dir: &Path) -> Result<(), ConnectError> {
+    if Access::take_over(dir)? {
+        log("the access file of an earlier installation now belongs to the administrators".into());
+    }
+    Access::check_protected(dir)?;
+    Ok(())
 }
 
 /// Stops and removes the service. The connection stays for another installation unless

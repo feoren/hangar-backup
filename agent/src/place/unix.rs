@@ -36,7 +36,7 @@ fn is_own(uid: u32) -> bool {
 }
 
 impl Dir {
-    pub fn start(start: &str) -> io::Result<Self> {
+    pub fn start(start: &str, _budget: &super::Budget) -> io::Result<Self> {
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
         Ok(Self(fs::open(start, flags, Mode::empty())?))
     }
@@ -85,6 +85,7 @@ impl Dir {
                 .saturating_add(stat.st_mtime_nsec as i64),
             size: u64::try_from(stat.st_size).unwrap_or_default(),
             stranger: (!is_own(stat.st_uid)).then_some(stat.st_uid),
+            open_to_others: false,
         }))
     }
 
@@ -312,7 +313,7 @@ mod tests {
         let root = root.join(format!("agent-trusted-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let dir = Dir::start(root.to_str().unwrap()).unwrap();
+        let dir = Dir::start(root.to_str().unwrap(), &super::super::Budget::default()).unwrap();
         dir.link("link", "/elsewhere", true).unwrap();
         for (mode, trusted) in [(0o755, true), (0o775, false), (0o1777, false)] {
             fs::fchmod(&dir.0, Mode::from_raw_mode(mode)).unwrap();
@@ -330,7 +331,7 @@ mod tests {
         let root = root.join(format!("agent-place-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let dir = Dir::start(root.to_str().unwrap()).unwrap();
+        let dir = Dir::start(root.to_str().unwrap(), &super::super::Budget::default()).unwrap();
         std::fs::write(root.join("new"), b"new").unwrap();
         std::fs::write(root.join("taken"), b"precious").unwrap();
         let error = dir.place_by_link("new", "taken").unwrap_err();
