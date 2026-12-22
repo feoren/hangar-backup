@@ -1753,7 +1753,8 @@ dialog[open] {
 
 @container (min-width: 440px) {
   .job {
-    grid-template-columns: minmax(0, 1fr) auto;
+    /* The name and the result stay readable: longer buttons take a second line instead. */
+    grid-template-columns: minmax(92px, 1fr) auto;
   }
 }
 
@@ -2676,7 +2677,7 @@ button.entry:not(:disabled):hover {
 }
 
 .row-action .button,
-.download {
+.entry .download {
   min-height: 36px;
 }
 
@@ -2889,7 +2890,7 @@ button.entry:not(:disabled):hover {
   z-index: 1;
 }
 
-.download {
+.entry .download {
   width: 40px;
   padding: 0;
   background: transparent;
@@ -3166,7 +3167,7 @@ button.entry:not(:disabled):hover {
 
 @media (pointer: coarse) {
   .row-action .button,
-  .download,
+  .entry .download,
   .moment-pick button {
     min-width: 44px;
     min-height: 44px;
