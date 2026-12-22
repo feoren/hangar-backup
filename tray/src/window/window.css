@@ -357,8 +357,9 @@ h2 {
   background: var(--on-accent);
 }
 
-.caption {
+.figures {
   padding-top: 8px;
+  font-weight: 600;
 }
 
 .chart {

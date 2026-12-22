@@ -25,7 +25,8 @@
     "older": "Ältere anzeigen",
     "noteSoon": "Gerade erst gestartet. Versuch es in einer Minute noch einmal.",
     "noteUnknown": "Dieser Auftrag lässt sich gerade nicht starten. Warte kurz und versuch es noch einmal.",
-    "noteFailed": "Der Agent antwortet nicht. Das Backup wurde nicht gestartet."
+    "noteFailed": "Der Agent antwortet nicht. Das Backup wurde nicht gestartet.",
+    "good": "{good} von {all} erfolgreich"
   },
   "en": {
     "last": "Last backup",
@@ -53,7 +54,8 @@
     "older": "Show older ones",
     "noteSoon": "Started only just now. Try again in a minute.",
     "noteUnknown": "This job cannot be started right now. Wait a moment and try again.",
-    "noteFailed": "The agent does not answer. The backup was not started."
+    "noteFailed": "The agent does not answer. The backup was not started.",
+    "good": "{good} of {all} succeeded"
   },
   "el": {
     "last": "Τελευταίο αντίγραφο",
@@ -81,7 +83,8 @@
     "older": "Εμφάνιση παλαιότερων",
     "noteSoon": "Μόλις ξεκίνησε. Δοκιμάστε ξανά σε ένα λεπτό.",
     "noteUnknown": "Αυτή η εργασία δεν μπορεί να ξεκινήσει τώρα. Περιμένετε λίγο και δοκιμάστε ξανά.",
-    "noteFailed": "Ο agent δεν απαντά. Το αντίγραφο δεν ξεκίνησε."
+    "noteFailed": "Ο agent δεν απαντά. Το αντίγραφο δεν ξεκίνησε.",
+    "good": "{good} από {all} επιτυχή"
   },
   "es": {
     "last": "Última copia",
@@ -109,7 +112,8 @@
     "older": "Mostrar anteriores",
     "noteSoon": "Se acaba de iniciar. Inténtalo de nuevo en un minuto.",
     "noteUnknown": "Esta tarea no se puede iniciar ahora. Espera un momento e inténtalo de nuevo.",
-    "noteFailed": "El agente no responde. La copia no se ha iniciado."
+    "noteFailed": "El agente no responde. La copia no se ha iniciado.",
+    "good": "{good} de {all} correctas"
   },
   "fr": {
     "last": "Dernière sauvegarde",
@@ -137,7 +141,8 @@
     "older": "Afficher les précédentes",
     "noteSoon": "Elle vient d'être lancée. Réessaie dans une minute.",
     "noteUnknown": "Cette tâche ne peut pas démarrer pour le moment. Attends un peu et réessaie.",
-    "noteFailed": "L'agent ne répond pas. La sauvegarde n'a pas démarré."
+    "noteFailed": "L'agent ne répond pas. La sauvegarde n'a pas démarré.",
+    "good": "{good} sur {all} réussies"
   },
   "it": {
     "last": "Ultimo backup",
@@ -165,7 +170,8 @@
     "older": "Mostra precedenti",
     "noteSoon": "Appena avviato. Riprova tra un minuto.",
     "noteUnknown": "Questa attività non si può avviare ora. Aspetta un momento e riprova.",
-    "noteFailed": "L'agente non risponde. Il backup non è stato avviato."
+    "noteFailed": "L'agente non risponde. Il backup non è stato avviato.",
+    "good": "{good} su {all} riusciti"
   },
   "ja": {
     "last": "前回のバックアップ",
@@ -193,7 +199,8 @@
     "older": "以前のものを表示",
     "noteSoon": "開始したばかりです。1 分後にもう一度お試しください。",
     "noteUnknown": "このジョブは今は開始できません。少し待ってからもう一度お試しください。",
-    "noteFailed": "エージェントが応答しません。バックアップは開始されませんでした。"
+    "noteFailed": "エージェントが応答しません。バックアップは開始されませんでした。",
+    "good": "{all} 件中 {good} 件成功"
   },
   "pl": {
     "last": "Ostatnia kopia",
@@ -221,7 +228,8 @@
     "older": "Pokaż starsze",
     "noteSoon": "Dopiero co uruchomiono. Spróbuj ponownie za minutę.",
     "noteUnknown": "Tego zadania nie można teraz uruchomić. Poczekaj chwilę i spróbuj ponownie.",
-    "noteFailed": "Agent nie odpowiada. Kopia nie została uruchomiona."
+    "noteFailed": "Agent nie odpowiada. Kopia nie została uruchomiona.",
+    "good": "Udane: {good} z {all}"
   },
   "pt": {
     "last": "Última cópia",
@@ -249,7 +257,8 @@
     "older": "Mostrar anteriores",
     "noteSoon": "Acabou de ser iniciada. Tenta de novo dentro de um minuto.",
     "noteUnknown": "Esta tarefa não pode ser iniciada agora. Espera um pouco e tenta de novo.",
-    "noteFailed": "O agente não responde. A cópia não foi iniciada."
+    "noteFailed": "O agente não responde. A cópia não foi iniciada.",
+    "good": "{good} de {all} bem-sucedidas"
   },
   "ru": {
     "last": "Последняя копия",
@@ -277,7 +286,8 @@
     "older": "Показать более старые",
     "noteSoon": "Копирование только что запускалось. Попробуйте через минуту.",
     "noteUnknown": "Это задание сейчас нельзя запустить. Подождите немного и попробуйте снова.",
-    "noteFailed": "Агент не отвечает. Копирование не запущено."
+    "noteFailed": "Агент не отвечает. Копирование не запущено.",
+    "good": "Успешно: {good} из {all}"
   },
   "tr": {
     "last": "Son yedek",
@@ -305,7 +315,8 @@
     "older": "Daha eskileri göster",
     "noteSoon": "Az önce başlatıldı. Bir dakika sonra yeniden dene.",
     "noteUnknown": "Bu görev şu anda başlatılamıyor. Biraz bekleyip yeniden dene.",
-    "noteFailed": "Ajan yanıt vermiyor. Yedekleme başlatılmadı."
+    "noteFailed": "Ajan yanıt vermiyor. Yedekleme başlatılmadı.",
+    "good": "{all} yedekten {good} tanesi başarılı"
   },
   "zh": {
     "last": "上次备份",
@@ -333,6 +344,7 @@
     "older": "显示更早的备份",
     "noteSoon": "刚刚已启动。请一分钟后再试。",
     "noteUnknown": "现在无法启动此任务。请稍等片刻再试。",
-    "noteFailed": "代理没有响应。备份未启动。"
+    "noteFailed": "代理没有响应。备份未启动。",
+    "good": "{all} 次中 {good} 次成功"
   }
 }

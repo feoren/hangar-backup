@@ -211,6 +211,15 @@ function show(data) {
   $("empty").hidden = runs.length > 0;
   $("runs-card").hidden = runs.length === 0;
   const charted = journal.runs.slice(-30);
+  // A run that somebody cancelled is neither a success nor a failure, so it is not counted.
+  const counted = charted.filter((run) => run.state !== "cancelled");
+  const good = counted.filter((run) => run.state === "succeeded" || run.state === "warnings");
+  const sum = charted.reduce((total, run) => total + run.bytes_uploaded, 0);
+  const figures = [say("new", { size: bytes(sum) })];
+  if (counted.length > 0) {
+    figures.unshift(say("good", { good: good.length, all: counted.length }));
+  }
+  $("figures").textContent = figures.join(", ");
   const most = Math.max(1, ...charted.map((run) => run.bytes_uploaded));
   // A single column says nothing.
   $("chart").hidden = charted.length < 2;

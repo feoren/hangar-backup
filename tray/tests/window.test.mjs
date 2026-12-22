@@ -175,6 +175,25 @@ test("the newest runs are in sight and the older ones unfold", () => {
   assert.equal(document.getElementById("older").hidden, true);
 });
 
+test("the line above the chart counts what it shows, and no cancelled run", () => {
+  const { window, document } = page();
+  const figures = document.getElementById("figures");
+  const states = ["cancelled", "failed", "warnings", "succeeded"];
+  show(
+    window,
+    states.map((state) => run(state, { bytes_uploaded: 1_000_000 })),
+  );
+  assert.match(figures.textContent, /^2 of 3 succeeded, 4\sMB new$/);
+  show(window, [run("cancelled", { bytes_uploaded: 1_000_000 })]);
+  assert.match(figures.textContent, /^1\sMB new$/);
+  // Only the runs of the chart.
+  show(
+    window,
+    Array.from({ length: 40 }, () => run("succeeded", { bytes_uploaded: 1_000_000 })),
+  );
+  assert.match(figures.textContent, /^30 of 30 succeeded, 30\sMB new$/);
+});
+
 test("a cancelled run has its own column and badge", () => {
   const { window, document } = page();
   show(window, [run("cancelled", { ended: 1100 }), run("failed")]);
