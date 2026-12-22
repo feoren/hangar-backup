@@ -14,6 +14,7 @@ mod earlier;
 mod exclude;
 mod fetch;
 mod log;
+mod numbers;
 mod page;
 pub mod paths;
 mod place;
@@ -28,6 +29,8 @@ mod shadow;
 mod shared;
 mod status;
 pub mod system;
+#[cfg(feature = "test-hooks")]
+pub mod testing;
 mod timing;
 mod upload;
 mod walk;

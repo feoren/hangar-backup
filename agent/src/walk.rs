@@ -19,6 +19,7 @@ use hangar_backup_protocol::{compare_paths, is_below, validate_path, ChunkId, En
 use crate::changed;
 use crate::earlier::Earlier;
 use crate::exclude::Excludes;
+use crate::numbers::Numbers;
 use crate::paths;
 use crate::read::{self, describe, Attrs, Failure, FileId, Outcome};
 use crate::restore::is_own_name;
@@ -173,7 +174,19 @@ impl<'a, S: Sink> Walker<'a, S> {
     fn intact(&self, system: &Path, id: Option<FileId>) -> bool {
         self.within()
             .and_then(|within| within.look(system))
-            .is_ok_and(|meta| meta.is_dir() && id.is_none_or(|id| read::file_id(&meta) == Some(id)))
+            .is_ok_and(|meta| {
+                meta.is_dir()
+                    && id.is_none_or(|id| {
+                        read::file_id(&meta, self.numbers(system, &meta)) == Some(id)
+                    })
+            })
+    }
+
+    /// What the file system of `meta` promises about its numbers, asked once per device.
+    fn numbers(&self, system: &Path, meta: &Metadata) -> Numbers {
+        self.within
+            .as_ref()
+            .map_or(Numbers::Lasting, |within| within.numbers_at(system, meta))
     }
 
     fn warn(&self, path: &str, message: &str) {
@@ -399,7 +412,7 @@ impl<'a, S: Sink> Walker<'a, S> {
         let frame = Frame {
             path: path.to_owned(),
             system: system.to_owned(),
-            id: read::file_id(meta),
+            id: read::file_id(meta, self.numbers(system, meta)),
             names: names.into_iter(),
         };
         if listed.is_empty() && error.is_none() {
@@ -411,6 +424,17 @@ impl<'a, S: Sink> Walker<'a, S> {
     }
 
     fn file(&mut self, path: &str, system: &Path, meta: &Metadata) -> Result<Seen, Stopped> {
+        self.file_once_more(path, system, meta, true)
+    }
+
+    /// `again`: a file that proves to be another one when it is opened is looked at once more.
+    fn file_once_more(
+        &mut self,
+        path: &str,
+        system: &Path,
+        meta: &Metadata,
+        again: bool,
+    ) -> Result<Seen, Stopped> {
         #[cfg(windows)]
         {
             use std::os::windows::fs::MetadataExt;
@@ -441,7 +465,7 @@ impl<'a, S: Sink> Walker<'a, S> {
         let Some(within) = &self.within else {
             return Ok(Seen::Failed);
         };
-        let expected = read::file_id(meta);
+        let expected = read::file_id(meta, within.numbers_at(system, meta));
         let mut outcome = read::read_file(
             within,
             system,
@@ -479,6 +503,11 @@ impl<'a, S: Sink> Walker<'a, S> {
                 self.gone(path);
                 Ok(if self.lost { Seen::Failed } else { Seen::Read })
             }
+            Outcome::Swapped if again => self.look_again(path, system),
+            Outcome::Swapped => {
+                self.warn(path, &Failure::Swapped.reason());
+                Ok(Seen::Failed)
+            }
             Outcome::TooManyChunks => {
                 self.warn(path, "The file is too large for one backup.");
                 Ok(Seen::Failed)
@@ -508,6 +537,29 @@ impl<'a, S: Sink> Walker<'a, S> {
                 Shared::add(&self.shared.bytes, read.size);
                 Shared::add(&self.shared.files_read, 1);
                 Ok(Seen::Read)
+            }
+        }
+    }
+}
+
+impl<S: Sink> Walker<'_, S> {
+    /// What lies at `path` now, after it was another file than the one the walk saw. A file is read
+    /// as it is now, once; whatever it has become instead is visited as that. No second look: a
+    /// path that is replaced again and again is a warning, never a loop.
+    fn look_again(&mut self, path: &str, system: &Path) -> Result<Seen, Stopped> {
+        match self.within().and_then(|within| within.look(system)) {
+            Ok(meta) if meta.is_file() => self.file_once_more(path, system, &meta, false),
+            Ok(meta) if meta.is_dir() || meta.file_type().is_symlink() => {
+                self.visit(path, system, &meta)
+            }
+            Ok(_) => Ok(Seen::Special),
+            Err(Failure::Gone) => {
+                self.gone(path);
+                Ok(if self.lost { Seen::Failed } else { Seen::Read })
+            }
+            Err(failure) => {
+                self.warn(path, &failure.reason());
+                Ok(Seen::Failed)
             }
         }
     }

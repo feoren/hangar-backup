@@ -63,7 +63,13 @@ windows-service = "0.8"
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", features = ["Win32_System_IO", "Win32_System_Ioctl"] }
 
+[features]
+# Hooks for the tests (see `src/testing.rs`); never part of a build for use.
+test-hooks = []
+
 [dev-dependencies]
+# The tests of this package switch the hooks on.
+hangar-backup-agent = { path = ".", features = ["test-hooks"] }
 # The real server for the test that backs up and reads back.
 hangar-backup-server = { path = "../server" }
 # A small server that plays the Hangar Backup server in the integration tests.

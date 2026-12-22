@@ -11,6 +11,7 @@ use std::fs::{File, Metadata};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+use crate::numbers::{self, Known, Numbers};
 use crate::read::Failure;
 
 /// Links on the way to the path of a job; more are a circle.
@@ -20,6 +21,8 @@ const MAX_LINKS: u32 = 40;
 pub struct Within {
     root: PathBuf,
     place: system::Place,
+    /// The file systems met on the way, by device.
+    known: Known,
 }
 
 /// What a folder holds. With an error it is not everything.
@@ -31,7 +34,28 @@ impl Within {
         Ok(Self {
             root: root.to_owned(),
             place: system::Place::new(root)?,
+            known: Known::default(),
         })
+    }
+
+    /// What the file system of the entry at `path` (whose `meta` came from [`Within::look`])
+    /// promises about its numbers. Asked once per device.
+    pub fn numbers_at(&self, path: &Path, meta: &Metadata) -> Numbers {
+        self.known
+            .of(numbers::device(meta), || self.place_numbers(path))
+    }
+
+    /// As [`Within::numbers_at`], for a file that is open: asked of the file itself.
+    pub fn numbers_of(&self, file: &File, meta: &Metadata) -> Numbers {
+        self.known
+            .of(numbers::device(meta), || Numbers::of_file(file))
+    }
+
+    fn place_numbers(&self, path: &Path) -> Numbers {
+        match self.below(path) {
+            Ok(below) => self.place.numbers(path, &below),
+            Err(_) => Numbers::Lasting,
+        }
     }
 
     /// What `path` is itself, also when it is a link.
@@ -99,7 +123,10 @@ mod system {
     use rustix::io::Errno;
 
     use super::{stack, Names, MAX_LINKS};
-    use crate::read::{file_id, Failure};
+    use crate::numbers::Numbers;
+    use crate::read::Failure;
+    #[cfg(any(not(target_os = "linux"), test))]
+    use crate::read::{file_id, id_of};
 
     /// On the way somebody needs only the right to pass.
     #[cfg(target_os = "linux")]
@@ -108,6 +135,7 @@ mod system {
     const PASS: OFlags = OFlags::RDONLY;
 
     /// Looks again when something else has the name now, as with editors that replace a file.
+    #[cfg(not(target_os = "linux"))]
     const LOOKS: u32 = 3;
 
     pub struct Place {
@@ -116,6 +144,9 @@ mod system {
         name: Option<OsString>,
         /// The folder of the last look: most of the time the next one is in it too.
         near: RefCell<Option<(PathBuf, Rc<OwnedFd>)>>,
+        /// Without `O_PATH` the look needs the file system of every folder.
+        #[cfg(not(target_os = "linux"))]
+        known: crate::numbers::Known,
     }
 
     impl Place {
@@ -124,6 +155,8 @@ mod system {
                 above: Rc::new(way(root.parent().unwrap_or(root))?),
                 name: root.file_name().map(OsStr::to_owned),
                 near: RefCell::new(None),
+                #[cfg(not(target_os = "linux"))]
+                known: crate::numbers::Known::default(),
             })
         }
 
@@ -147,7 +180,37 @@ mod system {
             Ok((folder, last))
         }
 
-        #[allow(clippy::unnecessary_cast)] // The types of these differ between the systems.
+        /// The entry is opened without following a link and asked through that handle, so what is
+        /// returned is what lies in the folder and not what a path leads to by now.
+        #[cfg(target_os = "linux")]
+        pub fn look(&self, _path: &Path, below: &[&OsStr]) -> Result<Metadata, Failure> {
+            let (folder, name) = self.folder(below)?;
+            let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+            let entry = fs::openat(&*folder, name, flags, Mode::empty()).map_err(failure)?;
+            Ok(File::from(entry).metadata()?)
+        }
+
+        /// The file system that holds the entry, asked through a handle on it.
+        #[cfg(target_os = "linux")]
+        pub fn numbers(&self, _path: &Path, below: &[&OsStr]) -> Numbers {
+            let Ok((folder, name)) = self.folder(below) else {
+                return Numbers::Lasting;
+            };
+            let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+            match fs::openat(&*folder, name, flags, Mode::empty()) {
+                Ok(entry) => Numbers::of_fd(entry),
+                Err(_) => Numbers::Lasting,
+            }
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        pub fn numbers(&self, path: &Path, _below: &[&OsStr]) -> Numbers {
+            Numbers::of_path(path)
+        }
+
+        /// Without `O_PATH` the entry is looked at twice, by name in the folder and by path, and
+        /// the two must agree.
+        #[cfg(not(target_os = "linux"))]
         pub fn look(&self, path: &Path, below: &[&OsStr]) -> Result<Metadata, Failure> {
             let (folder, name) = self.folder(below)?;
             for _ in 0..LOOKS {
@@ -156,7 +219,9 @@ mod system {
                 // The standard library makes its own only from a path. That may lead elsewhere by
                 // now, but not to the same file.
                 let meta = std::fs::symlink_metadata(path)?;
-                if file_id(&meta) == Some((stat.st_dev as u64, stat.st_ino as u64)) {
+                let device = numbers::device(&meta);
+                let numbers = self.known.of(device, || Numbers::of_fd(&*folder));
+                if agrees(&meta, &stat, numbers) {
                     return Ok(meta);
                 }
             }
@@ -242,6 +307,22 @@ mod system {
         Ok(folder)
     }
 
+    /// Whether `meta`, looked up by path, describes what `stat` saw in the folder. Where the file
+    /// system makes its numbers up, the two looks give different ones and only the device is left
+    /// of the identity: then the kind, the permissions and the owner must agree as well, so that a
+    /// path that leads elsewhere by now never lends them to the name.
+    #[allow(clippy::unnecessary_cast)] // The types of these differ between the systems.
+    #[cfg(any(not(target_os = "linux"), test))]
+    fn agrees(meta: &Metadata, stat: &Stat, numbers: Numbers) -> bool {
+        use std::os::unix::fs::MetadataExt as _;
+        let seen = id_of(stat.st_dev as u64, stat.st_ino as u64, numbers);
+        file_id(meta, numbers) == Some(seen)
+            && (numbers == Numbers::Lasting
+                || (meta.mode() == stat.st_mode as u32
+                    && meta.uid() == stat.st_uid as u32
+                    && meta.gid() == stat.st_gid as u32))
+    }
+
     /// Whether nobody else could have put this link into this folder. An agent without the rights of
     /// root reads nothing through it that its user may not.
     fn is_trusted(agent: u32, folder: &Stat, link: &Stat) -> bool {
@@ -262,6 +343,28 @@ mod system {
     mod tests {
         use super::*;
         use crate::testutil::TempDir;
+
+        #[test]
+        fn without_lasting_numbers_another_file_must_still_differ_in_kind_or_rights() {
+            use std::os::unix::fs::PermissionsExt as _;
+            let dir = TempDir::new("within-agrees");
+            let (own, other, folder) = (
+                dir.path().join("own"),
+                dir.path().join("other"),
+                dir.path().join("folder"),
+            );
+            std::fs::write(&own, "own").unwrap();
+            std::fs::write(&other, "other").unwrap();
+            std::fs::create_dir(&folder).unwrap();
+            std::fs::set_permissions(&own, std::fs::Permissions::from_mode(0o644)).unwrap();
+            std::fs::set_permissions(&other, std::fs::Permissions::from_mode(0o600)).unwrap();
+            let meta = std::fs::symlink_metadata(&own).unwrap();
+            for numbers in [Numbers::Lasting, Numbers::Unreliable] {
+                assert!(agrees(&meta, &fs::lstat(&own).unwrap(), numbers));
+                assert!(!agrees(&meta, &fs::lstat(&other).unwrap(), numbers));
+                assert!(!agrees(&meta, &fs::lstat(&folder).unwrap(), numbers));
+            }
+        }
 
         #[test]
         fn root_follows_only_links_nobody_else_could_have_put_there() {
@@ -322,6 +425,11 @@ mod system {
                 true => Ok(Self { root }),
                 false => Err(Failure::Swapped),
             }
+        }
+
+        /// Windows keeps no file numbers that are compared.
+        pub fn numbers(&self, _path: &Path, _below: &[&OsStr]) -> crate::numbers::Numbers {
+            crate::numbers::Numbers::Lasting
         }
 
         fn check(&self, file: &File, below: &[&OsStr]) -> Result<(), Failure> {

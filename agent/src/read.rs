@@ -13,6 +13,7 @@ use hangar_backup_protocol::{
 };
 
 use crate::changed;
+use crate::numbers::Numbers;
 use crate::walk::Stopped;
 use crate::within::Within;
 
@@ -20,19 +21,34 @@ use crate::within::Within;
 const ATTEMPTS: u32 = 3;
 
 /// Device and inode: what tells a file or folder from another one of the same name. Windows has
-/// no such pair without `unsafe`, so there it is `None`.
+/// no such pair without `unsafe`, so there it is `None`. Where the file system makes its numbers up
+/// ([`Numbers::Unreliable`]) the inode is 0 and only the device is left, so that the same file is
+/// never taken for another because it was given a new number.
 pub type FileId = (u64, u64);
 
-pub fn file_id(meta: &Metadata) -> Option<FileId> {
+pub fn file_id(meta: &Metadata, numbers: Numbers) -> Option<FileId> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        Some((meta.dev(), meta.ino()))
+        #[cfg(feature = "test-hooks")]
+        let shift = crate::testing::shift();
+        #[cfg(not(feature = "test-hooks"))]
+        let shift = 0;
+        Some(id_of(meta.dev(), meta.ino().wrapping_add(shift), numbers))
     }
     #[cfg(not(unix))]
     {
-        let _ = meta;
+        let _ = (meta, numbers);
         None
+    }
+}
+
+#[cfg(unix)]
+/// The identity of a device and inode as the file system lets it count.
+pub fn id_of(device: u64, inode: u64, numbers: Numbers) -> FileId {
+    match numbers {
+        Numbers::Lasting => (device, inode),
+        Numbers::Unreliable => (device, 0),
     }
 }
 
@@ -105,11 +121,21 @@ pub struct FileRead {
 /// Where a file is opened from: the disk itself, or a shadow copy of it.
 pub trait Open {
     fn open(&self, path: &Path) -> Result<File, Failure>;
+
+    /// What the file system of an opened file promises about its numbers. Only Unix has any
+    /// file numbers to doubt.
+    fn numbers(&self, _file: &File, _meta: &Metadata) -> Numbers {
+        Numbers::Lasting
+    }
 }
 
 impl Open for Within {
     fn open(&self, path: &Path) -> Result<File, Failure> {
         Within::open(self, path)
+    }
+
+    fn numbers(&self, file: &File, meta: &Metadata) -> Numbers {
+        self.numbers_of(file, meta)
     }
 }
 
@@ -125,6 +151,9 @@ pub enum Outcome {
     /// Not there when it was opened; whether that is a deletion or a lost drive is for the
     /// caller to tell.
     Gone,
+    /// Something else lay at the path when it was opened than when the walk looked at it. The
+    /// caller looks again before it gives up, see [`Failure::Swapped`].
+    Swapped,
     TooManyChunks,
     /// A short English reason.
     Failed(String),
@@ -132,7 +161,9 @@ pub enum Outcome {
 
 /// Cuts `path` with the server's seed. `emit` gets each chunk with its id, in file order;
 /// `on_read` every chunk's length as soon as it is read. `expected` is what the walk saw at the
-/// path: another file there now was swapped in, as was one that `within` does not lead to.
+/// path (see [`Numbers`] for what it is on a file system with no lasting numbers): another file
+/// there now was swapped in, as was one that `within` does not lead to, and the outcome is
+/// [`Outcome::Swapped`].
 pub fn read_file(
     within: &dyn Open,
     path: &Path,
@@ -156,6 +187,7 @@ pub fn read_file(
             Err(Failure::Gone) => {
                 return Ok(Outcome::Failed("Disappeared while being read.".into()))
             }
+            Err(Failure::Swapped) => return Ok(Outcome::Swapped),
             Err(Failure::TooMany) => return Ok(Outcome::TooManyChunks),
             Err(Failure::Io(error)) if is_locked(&error) => {
                 return Ok(Outcome::Locked {
@@ -238,12 +270,14 @@ fn attempt_once(
     halted: &dyn Fn() -> bool,
 ) -> Result<FileRead, Failure> {
     let opened = SystemTime::now();
+    #[cfg(feature = "test-hooks")]
+    crate::testing::before_open(path);
     let file = within.open(path)?;
     let before = file.metadata()?;
     if !before.is_file() {
         return Err(Failure::NotRegular);
     }
-    if expected.is_some() && file_id(&before) != expected {
+    if expected.is_some() && file_id(&before, within.numbers(&file, &before)) != expected {
         return Err(Failure::Swapped);
     }
     let size = before.len();
@@ -530,6 +564,7 @@ mod tests {
         with_timeout(move || {
             match read_alone(&path, expected, 0, &mut |_, _| Ok(()), &|_| (), &|| false) {
                 Ok(Outcome::Failed(message)) => message,
+                Ok(Outcome::Swapped) => Failure::Swapped.reason(),
                 _ => "not a failure".to_owned(),
             }
         })
@@ -570,7 +605,10 @@ mod tests {
         let dir = TempDir::new("read-swap");
         let file = dir.path().join("f");
         std::fs::write(&file, b"one").unwrap();
-        let seen = file_id(&std::fs::symlink_metadata(&file).unwrap());
+        let seen = file_id(
+            &std::fs::symlink_metadata(&file).unwrap(),
+            Numbers::of_path(&file),
+        );
         assert!(seen.is_some());
         let other = dir.path().join("g");
         std::fs::write(&other, b"two").unwrap();
@@ -579,9 +617,30 @@ mod tests {
             failed(file.clone(), seen),
             "Replaced by something else while it was opened."
         );
-        let now = file_id(&std::fs::symlink_metadata(&file).unwrap());
+        let now = file_id(
+            &std::fs::symlink_metadata(&file).unwrap(),
+            Numbers::of_path(&file),
+        );
         let ok = read_alone(&file, now, 0, &mut |_, _| Ok(()), &|_| (), &|| false);
         assert!(matches!(ok, Ok(Outcome::Read(_))));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn without_lasting_numbers_only_the_device_tells_where_a_file_lies() {
+        let dir = TempDir::new("read-numbers");
+        let (one, two) = (dir.path().join("one"), dir.path().join("two"));
+        std::fs::write(&one, b"1").unwrap();
+        std::fs::write(&two, b"2").unwrap();
+        let id = |path: &Path, numbers| file_id(&std::fs::symlink_metadata(path).unwrap(), numbers);
+        assert_ne!(id(&one, Numbers::Lasting), id(&two, Numbers::Lasting));
+        let (first, second) = (id(&one, Numbers::Unreliable), id(&two, Numbers::Unreliable));
+        assert_eq!(first, second);
+        assert_eq!(first.map(|(_, inode)| inode), Some(0));
+        assert_eq!(
+            first.map(|(device, _)| device),
+            id(&one, Numbers::Lasting).map(|i| i.0)
+        );
     }
 
     #[test]
