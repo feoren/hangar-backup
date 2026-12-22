@@ -66,9 +66,13 @@ it to slow down password guessing. It believes the header only from the addresse
 `HANGAR_BACKUP_TRUSTED_PROXIES`, a list of networks such as `172.16.0.0/12, 192.168.1.10`, or `none`.
 The default, loopback, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `fc00::/7`, covers a
 proxy on the same machine or in Docker's networks. Anybody else in those networks who reaches the
-port directly could name any address there, so narrow the list to the proxy's address where you
-can, and keep the port to the proxy with `HANGAR_BACKUP_HOST_BIND=127.0.0.1`: through Docker's port
-mapping every client may arrive from Docker's own gateway address.
+port directly could name any address there and so get around the limits on sign-in attempts.
+**Set `HANGAR_BACKUP_TRUSTED_PROXIES` to the proxy's address**, for example
+`HANGAR_BACKUP_TRUSTED_PROXIES=172.18.0.2` for a proxy container with a fixed address; the server
+warns at every start while it is left at the default with `HANGAR_BACKUP_TLS=off`. Write IPv4
+addresses as such: the `::ffff:` form is refused. Also keep the port to the proxy with
+`HANGAR_BACKUP_HOST_BIND=127.0.0.1`: through Docker's port mapping every client may arrive from
+Docker's own gateway address.
 
 Allow request bodies of a few megabytes and requests of up to 10 minutes on the proxy: an agent
 sends chunks of about 4 MiB at most, which takes time on a slow line, and a device's request for
