@@ -404,7 +404,7 @@ impl Api {
         decode(&self.post(path, body, tries, control).await?)
     }
 
-    /// Sends the request, again after a network error, a timeout, 5xx or 429, until `tries` runs
+    /// Sends the request, again after a network error, a timeout, 408, 5xx or 429, until `tries` runs
     /// out. Every route accepts the same request twice.
     async fn exchange(
         &self,
@@ -537,7 +537,8 @@ fn verdict(reply: &Reply) -> Verdict {
         }
         426 => Verdict::Fail(ApiError::Protocol),
         507 => Verdict::Fail(ApiError::DiskFull),
-        429 | 500..=599 => Verdict::Retry(status_error(reply)),
+        // The server gave up on a client below its minimum rate; a later try may be faster.
+        408 | 429 | 500..=599 => Verdict::Retry(status_error(reply)),
         _ => Verdict::Fail(status_error(reply)),
     }
 }
@@ -634,6 +635,66 @@ mod tests {
         let page = api.earlier_files(1, 2, 0, &Control::idle()).await.unwrap();
         assert!(page.entries.is_empty());
         server.await.unwrap();
+    }
+
+    /// Answers each request on its own connection with the next of `answers` and counts them.
+    async fn serve(answers: Vec<String>) -> (String, tokio::task::JoinHandle<usize>) {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let mut served = 0;
+            for answer in answers {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let mut request = [0; 4096];
+                assert!(stream.read(&mut request).await.unwrap() > 0);
+                stream.write_all(answer.as_bytes()).await.unwrap();
+                served += 1;
+            }
+            served
+        });
+        (address, server)
+    }
+
+    fn answer(status: &str, body: &str) -> String {
+        let length = body.len();
+        format!("HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}")
+    }
+
+    fn quick() -> Timing {
+        Timing {
+            retry_first: Duration::from_millis(5),
+            ..Timing::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_client_that_was_too_slow_is_asked_again_with_a_pause() {
+        let slow = answer(
+            "408 Request Timeout",
+            r#"{"code":"too_slow","message":"x"}"#,
+        );
+        let page = answer("200 OK", r#"{"page":0,"entries":[],"next_page":null}"#);
+        let (address, server) = serve(vec![slow.clone(), slow, page]).await;
+        let api = Api::new(&address, None, None, quick()).unwrap();
+        let page = api.earlier_files(1, 2, 0, &Control::idle()).await.unwrap();
+        assert!(page.entries.is_empty());
+        assert_eq!(server.await.unwrap(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_full_disk_of_the_server_is_an_error_at_once() {
+        let full = answer(
+            "507 Insufficient Storage",
+            r#"{"code":"disk_full","message":"x"}"#,
+        );
+        // A second answer waits in case the agent asks again, which it must not.
+        let (address, server) = serve(vec![full.clone(), full]).await;
+        let api = Api::new(&address, None, None, quick()).unwrap();
+        let error = api.earlier_files(1, 2, 0, &Control::idle()).await;
+        assert!(matches!(error, Err(ApiError::DiskFull)));
+        assert!(!server.is_finished(), "asked again");
+        server.abort();
     }
 
     #[test]
