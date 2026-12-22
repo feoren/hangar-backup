@@ -6,7 +6,11 @@ an error carries `ErrorBody` with a stable `code`. Requests without a body of th
 none. No answer may be cached.
 
 The server speaks TLS 1.3 with a certificate it makes itself. `HANGAR_BACKUP_TLS=off` turns that
-off behind a reverse proxy; the last address in `X-Forwarded-For` then counts as the client.
+off behind a reverse proxy; the last address in `X-Forwarded-For` then counts as the client, but only
+when the connection comes from an address in `HANGAR_BACKUP_TRUSTED_PROXIES` (default: loopback,
+10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16 and fc00::/7; `none` trusts nobody). Every answer carries
+`Strict-Transport-Security: max-age=31536000` when the server has TLS of its own or its public
+address begins with `https://`.
 
 Setting up, signing in, every other question for the password and enrolling share a limit: after
 10 wrong attempts from one address (IPv6: one /64), or 200 from everywhere, within 10 minutes the
@@ -65,7 +69,10 @@ The agent keeps the schedules of its jobs itself, by the clock of the device, an
 with the trigger `schedule`. The server looks every half minute for what `Retention` no longer keeps and deletes
 it, so a lower number takes effect right after it was saved. The space comes back with a sweep, never
 while a backup runs. With `keep_last` and `keep_days` a snapshot stays when one of them keeps it; the days count back
-from the newest snapshot. After the server found its database older than the backups, or made anew,
+from the newest snapshot. `keep_last` never lets a snapshot go that started less than 14 days ago: a device decides
+how often it runs. Retention goes by the files the server counted on a snapshot's pages, never by `stats.files`; a
+snapshot without files pushes no snapshot with files out. Pages from before the server counted, or taken in from a
+manifest, are counted first, and the job keeps everything until then. After the server found its database older than the backups, or made anew,
 `retention_held` is set and nothing is deleted this way until the admin has looked at the rules.
 
 A restore with `existing: keep_both` carries `copy_suffix` (`restored 2026-12-17`), fixed by the server when it

@@ -7,6 +7,7 @@ use std::time::Duration;
 use hangar_backup_protocol::Fingerprint;
 use hangar_backup_server::admin::{SESSION_IDLE_MS, SESSION_LIFE_MS};
 use hangar_backup_server::devices::INVITE_LIFE_MS;
+use hangar_backup_server::proxies::TrustedProxies;
 use hangar_backup_server::serve::MAX_PER_ADDRESS;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -412,7 +413,26 @@ async fn every_answer_keeps_search_engines_and_other_sites_away() {
         }
         let policy = answer.header("content-security-policy").unwrap();
         assert!(policy.contains("default-src 'self'"), "{path}");
+        let hsts = answer.header("strict-transport-security");
+        assert_eq!(hsts, Some("max-age=31536000"), "{path}");
     }
+}
+
+/// Browsers keep to HTTPS once they have seen it, unless the server is reached without.
+#[tokio::test]
+async fn https_is_kept_to_when_the_server_or_its_proxy_has_it() {
+    async fn hsts(server: &Server) -> Option<String> {
+        let answer = server.raw("GET", "/api/v1/health", "", "").await;
+        answer
+            .header("strict-transport-security")
+            .map(str::to_owned)
+    }
+    let plain = Server::start_in(&root("hsts-plain"), false, Duration::ZERO).await;
+    assert_eq!(hsts(&plain).await, None);
+    plain.stop().await;
+    let url = Some("https://backup.example.org");
+    let proxied = Server::start_with(&root("hsts-proxy"), false, url, Duration::ZERO).await;
+    assert_eq!(hsts(&proxied).await.as_deref(), Some("max-age=31536000"));
 }
 
 #[tokio::test]
@@ -545,6 +565,38 @@ async fn behind_a_proxy_the_clients_address_counts() {
     }
     assert_eq!(guess("1.1.1.1", PASSWORD).await.status, 429);
     assert_eq!(guess("2.2.2.2", PASSWORD).await.status, 204);
+}
+
+/// Somebody who reaches the port without going through the proxy names any address he likes.
+#[tokio::test]
+async fn only_a_trusted_proxy_names_the_clients_address() {
+    let root = root("untrusted-proxy");
+    let server = Server::start_fully(&root, false, None, Duration::ZERO, |app| {
+        app.trusted_proxies = TrustedProxies::parse("203.0.113.0/24").unwrap();
+    })
+    .await;
+    let code = server.app.admin.setup_code().unwrap().to_string();
+    let body = json!({ "setup_code": code, "password": PASSWORD }).to_string();
+    let headers = "x-hangar-backup: 1\r\nContent-Type: application/json\r\n";
+    assert_eq!(
+        server
+            .raw("POST", "/api/v1/setup", headers, &body)
+            .await
+            .status,
+        204
+    );
+    let guess = |from: &str, password: &str| {
+        let headers = format!("{headers}X-Forwarded-For: {from}\r\n");
+        let body = json!({ "password": password }).to_string();
+        let server = &server;
+        async move { server.raw("POST", "/api/v1/login", &headers, &body).await }
+    };
+    for round in 0..10 {
+        let from = format!("1.1.1.{round}");
+        assert_eq!(guess(&from, "wrong password").await.status, 403);
+    }
+    // Each guess came from 127.0.0.1, whatever the header said.
+    assert_eq!(guess("2.2.2.2", PASSWORD).await.status, 429);
 }
 
 #[tokio::test]

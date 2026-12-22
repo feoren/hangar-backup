@@ -16,6 +16,7 @@ pub mod http;
 pub mod jobs;
 mod limits;
 mod names;
+pub mod proxies;
 pub mod restores;
 mod secret;
 pub mod serve;

@@ -13,6 +13,7 @@ use std::time::Duration;
 use hangar_backup_protocol::{Fingerprint, Invite};
 use hangar_backup_server::app::App;
 use hangar_backup_server::config::Config;
+use hangar_backup_server::proxies::TrustedProxies;
 use hangar_backup_server::serve;
 use hangar_backup_server::store::Store;
 use hangar_backup_server::tls::Identity;
@@ -109,6 +110,7 @@ impl Server {
             public_url: public_url.map(str::to_owned),
             // Empty until a test puts programs there.
             agents: Some(root.join("agents")),
+            trusted_proxies: TrustedProxies::default(),
         };
         let store = Store::open(&config.data, &config.config).await.unwrap();
         let identity = Identity::load_or_make(&config.config).unwrap();

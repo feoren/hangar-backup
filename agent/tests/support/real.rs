@@ -40,6 +40,7 @@ impl Server {
             tls: true,
             public_url: None,
             agents: None,
+            trusted_proxies: Default::default(),
         };
         let store = Store::open(&config.data, &config.config).await.unwrap();
         let identity = Identity::load_or_make(&config.config).unwrap();

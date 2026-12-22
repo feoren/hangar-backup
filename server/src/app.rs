@@ -19,6 +19,7 @@ use crate::config::Config;
 use crate::devices::Devices;
 use crate::jobs::{Jobs, JobsError};
 pub use crate::limits::Paces;
+use crate::proxies::TrustedProxies;
 use crate::restores::Restores;
 use crate::store::{RunOf, Store, StoreError, Sweep};
 use crate::tls::Identity;
@@ -41,6 +42,8 @@ pub struct App {
     pub attempts: Attempts,
     pub tls: bool,
     pub public_url: Option<String>,
+    /// Whose `X-Forwarded-For` counts when the server has no TLS of its own.
+    pub trusted_proxies: TrustedProxies,
     /// Of the server's own certificate, when it has one.
     pub fingerprint: Option<Fingerprint>,
     /// Of the public key of that certificate, for `curl --pinnedpubkey`.
@@ -190,6 +193,7 @@ impl App {
             attempts: Attempts::default(),
             tls: config.tls,
             public_url: config.public_url.clone(),
+            trusted_proxies: config.trusted_proxies.clone(),
             fingerprint: identity.map(Identity::fingerprint),
             pin: identity.map(|own| own.pin().to_owned()),
             agents: Agents::new(config.agents.clone()),

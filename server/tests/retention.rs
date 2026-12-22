@@ -7,6 +7,7 @@ use hangar_backup_protocol::agent::FinishRun;
 use hangar_backup_protocol::{RunState, RunStats};
 use hangar_backup_server::app::App;
 use hangar_backup_server::config::Config;
+use hangar_backup_server::proxies::TrustedProxies;
 use hangar_backup_server::store::{NewRun, StoreError};
 
 mod common;
@@ -20,6 +21,7 @@ async fn app(folders: &Folders) -> Arc<App> {
         tls: false,
         public_url: None,
         agents: None,
+        trusted_proxies: TrustedProxies::default(),
     };
     let store = folders.open().await.unwrap();
     Arc::new(App::new(store, &config, None).await.unwrap())
@@ -36,22 +38,40 @@ async fn keep_last(app: &App, job: i64, count: u32) {
     .unwrap();
 }
 
-/// A backup with one file that says how many files it has.
+/// A backup of `files` files with the same content, which also says that it has that many.
 async fn back_up_files(app: &App, job: NewRun, content: &[u8], files: u64) -> i64 {
+    back_up_claiming(app, job, content, files, files).await
+}
+
+/// A backup of `files` files that says it has `claimed`.
+async fn back_up_claiming(app: &App, job: NewRun, content: &[u8], files: u64, claimed: u64) -> i64 {
     let run = start(&app.store, job).await;
     put(&app.store, run, content).await.unwrap();
     let mut entries = home();
-    entries.push(file("/home/me/file", &[content]));
+    for index in 0..files {
+        entries.push(file(&format!("/home/me/{index:05}"), &[content]));
+    }
     app.store.put_page(run, 0, entries).await.unwrap();
     let finish = FinishRun {
         stats: RunStats {
-            files,
+            files: claimed,
             ..RunStats::default()
         },
         ..end(RunState::Succeeded, 1)
     };
     app.store.finish_run(run, finish).await.unwrap();
     run.run
+}
+
+/// Moves every run of the job back by `days`: `keep_last` lets nothing go that is younger than
+/// two weeks.
+async fn age(app: &App, job: i64, days: i64) {
+    sqlx::query("UPDATE runs SET started_ms = started_ms - ? WHERE job_id = ?")
+        .bind(days * 24 * 60 * 60 * 1000)
+        .bind(job)
+        .execute(&app.store.pool())
+        .await
+        .unwrap();
 }
 
 async fn left(app: &App) -> Vec<i64> {
@@ -81,6 +101,7 @@ async fn old_backups_go_with_their_chunks_and_an_empty_one_pushes_none_out() {
     let failed = end(RunState::Failed, 0);
     app.store.finish_run(run, failed).await.unwrap();
 
+    age(&app, job.job, 30).await;
     app.clean().await;
     assert_eq!(left(&app).await, ids[1..]);
     while folders.files("chunks").len() > 2 {
@@ -88,7 +109,7 @@ async fn old_backups_go_with_their_chunks_and_an_empty_one_pushes_none_out() {
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     for id in &ids[1..] {
-        assert_eq!(read_back(&app.store, *id).await.len(), 1);
+        assert_eq!(read_back(&app.store, *id).await.len(), 5);
     }
     assert_eq!(app.sweep_blocked(), None);
 
@@ -145,6 +166,11 @@ async fn an_older_copy_of_the_database_deletes_nothing_by_its_old_rules() {
     app.clean().await;
     assert_eq!(left(&app).await, ids);
     assert!(app.store.retention_held().await.unwrap());
+    // Those taken in from their manifests are counted before anything goes.
+    let uncounted = "SELECT COUNT(*) FROM run_pages WHERE files IS NULL";
+    let uncounted = sqlx::query_scalar::<_, i64>(uncounted);
+    assert_eq!(uncounted.fetch_one(&app.store.pool()).await.unwrap(), 3);
+    age(&app, job.job, 30).await;
     app.store.resume_retention().await.unwrap();
     app.clean().await;
     assert_eq!(left(&app).await, ids[3..]);
@@ -160,9 +186,10 @@ async fn no_device_stops_the_retention_of_the_others() {
     for one in [hostile, job] {
         keep_last(&app, one.job, 1).await;
     }
-    let bad = back_up_files(&app, hostile, b"x", u64::MAX).await;
+    let bad = back_up_claiming(&app, hostile, b"x", 1, u64::MAX).await;
     back_up_files(&app, job, b"1", 5).await;
     let newest = back_up_files(&app, job, b"2", 5).await;
+    age(&app, job.job, 30).await;
     app.clean().await;
     assert_eq!(left(&app).await, [bad, newest]);
     // Also one that is in the database since before there was a limit.
@@ -170,8 +197,80 @@ async fn no_device_stops_the_retention_of_the_others() {
     let changed = sqlx::query(stats).bind(bad);
     changed.execute(&app.store.pool()).await.unwrap();
     let last = back_up_files(&app, job, b"3", 5).await;
+    age(&app, job.job, 30).await;
     app.clean().await;
     assert_eq!(left(&app).await, [bad, last]);
+}
+
+/// A device that was taken over says it backed up a billion files, again and again, and sends
+/// none. Retention goes by what the server counted.
+#[tokio::test]
+async fn empty_runs_that_claim_many_files_push_out_no_real_backup() {
+    let folders = Folders::new("retention-claims");
+    let app = app(&folders).await;
+    let job = add_job(&app.store, 1).await;
+    keep_last(&app, job.job, 3).await;
+    let mut real = Vec::new();
+    for content in [b"1", b"2", b"3"] {
+        real.push(back_up_files(&app, job, content, 5).await);
+    }
+    // Beyond the two weeks that `keep_last` keeps in any case.
+    age(&app, job.job, 30).await;
+    let claimed = 1_000_000_000;
+    for round in 0..20 {
+        let run = start(&app.store, job).await;
+        // Half of them without a page, the others with folders alone.
+        let pages = if round % 2 == 0 {
+            0
+        } else {
+            app.store.put_page(run, 0, home()).await.unwrap();
+            1
+        };
+        let finish = FinishRun {
+            stats: RunStats {
+                files: claimed,
+                ..RunStats::default()
+            },
+            ..end(RunState::Succeeded, pages)
+        };
+        app.store.finish_run(run, finish).await.unwrap();
+        app.clean().await;
+    }
+    assert_eq!(
+        left(&app).await.len(),
+        23,
+        "nothing goes while the empty ones are young"
+    );
+    age(&app, job.job, 30).await;
+    app.clean().await;
+    let kept = left(&app).await;
+    for id in &real {
+        assert!(kept.contains(id), "real backup {id} was deleted");
+        assert_eq!(read_back(&app.store, *id).await.len(), 5);
+    }
+    // The three newest empty ones, by the rule; the good ones beside them.
+    assert_eq!(kept.len(), 6);
+}
+
+/// A device that was taken over makes small real backups one after the other.
+#[tokio::test]
+async fn many_quick_backups_push_out_nothing_younger_than_two_weeks() {
+    let folders = Folders::new("retention-floor");
+    let app = app(&folders).await;
+    let job = add_job(&app.store, 1).await;
+    keep_last(&app, job.job, 1).await;
+    let good = back_up_files(&app, job, b"good", 5).await;
+    age(&app, job.job, 13).await;
+    let mut all = vec![good];
+    for round in 0..10_u8 {
+        all.push(back_up_files(&app, job, &[round], 1).await);
+        app.clean().await;
+    }
+    assert_eq!(left(&app).await, all);
+    age(&app, job.job, 15).await;
+    app.clean().await;
+    // All beyond two weeks now: the rule keeps the newest, which is a full one.
+    assert_eq!(left(&app).await, [all[10]]);
 }
 
 /// A backup that starts stops the sweep; the rest must not wait for a day.

@@ -32,6 +32,8 @@ services:
     environment:
       HANGAR_BACKUP_TLS: "${HANGAR_BACKUP_TLS:-on}"
       HANGAR_BACKUP_PUBLIC_URL: "${HANGAR_BACKUP_PUBLIC_URL:-}"
+      # Empty: loopback and the private networks.
+      HANGAR_BACKUP_TRUSTED_PROXIES: "${HANGAR_BACKUP_TRUSTED_PROXIES:-}"
     read_only: true
     cap_drop: [ALL]
     security_opt:

@@ -409,14 +409,27 @@ async fn a_device_learns_nothing_about_the_chunks_of_another_one() {
         store.put_page(run, 0, page()).await,
         Err(StoreError::ChunksMissing)
     ));
-    // Sent by itself, it is stored once all the same.
+    // Sent by itself, it is stored once all the same. But written anew, as if it had not been
+    // there: how long the answer takes must not tell that another device has the file.
+    let path = &folders.files("chunks")[0];
+    let before = fs::read(path).unwrap();
+    assert_eq!(
+        put(&store, run, b"known to one").await.unwrap(),
+        Stored::New
+    );
+    assert_ne!(fs::read(path).unwrap(), before, "not written anew");
+    assert_eq!(store.missing_chunks(run, vec![id]).await.unwrap(), []);
+    store.put_page(run, 0, page()).await.unwrap();
+    assert_eq!(folders.files("chunks").len(), 1);
+    // The device's own chunk again is only looked at.
+    let written = fs::read(path).unwrap();
     assert_eq!(
         put(&store, run, b"known to one").await.unwrap(),
         Stored::Known
     );
-    assert_eq!(store.missing_chunks(run, vec![id]).await.unwrap(), []);
-    store.put_page(run, 0, page()).await.unwrap();
-    assert_eq!(folders.files("chunks").len(), 1);
+    assert_eq!(fs::read(path).unwrap(), written);
+    let tidy = fs::read_dir(folders.data().join("chunks/tmp")).unwrap();
+    assert_eq!(tidy.count(), 0, "a temporary file was left");
 
     let foreign = RunOf {
         device: one.device,

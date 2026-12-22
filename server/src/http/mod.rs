@@ -44,10 +44,25 @@ pub fn router(app: Arc<App>) -> Router {
         )
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .route("/downloads/{file}", get(setup::program));
+    let hsts = strict_transport(&app);
     api.fallback(web::serve)
-        .layer(map_response(protect))
+        .layer(map_response(move |response| protect(response, hsts)))
         .with_state(app)
 }
+
+/// Whether browsers reach the server only by HTTPS: with its own certificate, or by the address of
+/// a proxy that has one. A browser ignores the header on a connection whose certificate it does
+/// not trust, so a certificate the server made itself does not lock anybody out.
+fn strict_transport(app: &App) -> bool {
+    app.tls
+        || app
+            .public_url
+            .as_deref()
+            .is_some_and(|url| url.starts_with("https://"))
+}
+
+/// A year; not for subdomains, which may be other servers.
+const STRICT_TRANSPORT: &str = "max-age=31536000";
 
 /// On every answer. Only the server's own files run in the page, and no other site may frame it.
 /// What an answer sets itself stays.
@@ -78,12 +93,17 @@ const PROTECTION: [(HeaderName, &str); 7] = [
     ),
 ];
 
-async fn protect(mut response: Response) -> Response {
+async fn protect(mut response: Response, hsts: bool) -> Response {
     let headers = response.headers_mut();
     for (name, value) in PROTECTION {
         headers
             .entry(name)
             .or_insert(HeaderValue::from_static(value));
+    }
+    if hsts {
+        headers
+            .entry(header::STRICT_TRANSPORT_SECURITY)
+            .or_insert(HeaderValue::from_static(STRICT_TRANSPORT));
     }
     response
 }

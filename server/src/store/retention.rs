@@ -5,13 +5,22 @@ use std::collections::{BTreeMap, HashSet};
 use hangar_backup_protocol::Retention;
 use sqlx::SqliteConnection;
 
-use super::runs::forget_snapshot;
+use super::runs::{forget_snapshot, object_name};
 use super::{Store, StoreError};
 
 /// Set while no snapshot goes by itself, see [`Store::retention_held`].
 const HELD: &str = "retention_held";
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+
+/// What `keep_last` keeps in any case, counted back from now. Runs are started by the device: one
+/// that was taken over could otherwise start as many as it likes and so push out every good
+/// snapshot within minutes.
+const KEEP_LAST_FLOOR_MS: i64 = 14 * DAY_MS;
+
+/// Pages without a count that are read in one round, so that a large old store does not hold up
+/// the server.
+const COUNT_AT_ONCE: i64 = 64;
 
 /// What decides whether a snapshot stays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -20,6 +29,7 @@ struct Snapshot {
     full: bool,
     /// It ended without a warning.
     complete: bool,
+    /// As the server counted them on its pages, never as the device said.
     files: i64,
     started_ms: i64,
 }
@@ -33,6 +43,8 @@ struct Row {
     full: bool,
     complete: bool,
     files: i64,
+    /// A page whose files the server has not counted yet.
+    uncounted: bool,
     started_ms: i64,
 }
 
@@ -43,6 +55,7 @@ impl Store {
         if self.retention_held().await? {
             return Ok(());
         }
+        self.count_files().await?;
         let mut connection = self.db.pool.acquire().await?;
         if surplus(&mut connection, now_ms).await?.is_empty() {
             return Ok(());
@@ -71,6 +84,33 @@ impl Store {
         )
     }
 
+    /// Counts the files on pages that came without a count: from before the server counted them,
+    /// or taken in from a manifest. Until all pages of a job are counted, its retention waits.
+    async fn count_files(&self) -> Result<(), StoreError> {
+        let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
+            "SELECT run_id, object FROM run_pages JOIN runs ON runs.id = run_id
+             WHERE files IS NULL AND has_snapshot = 1 GROUP BY object LIMIT ?",
+        )
+        .bind(COUNT_AT_ONCE)
+        .fetch_all(&self.db.pool)
+        .await?;
+        for (run, object) in rows {
+            let name = object_name(object)?;
+            let files = match self.read_page(run, name).await {
+                Ok(entries) => super::count_files(&entries),
+                // The sweep names a damaged list; its job keeps everything meanwhile.
+                Err(StoreError::FileList { .. }) => continue,
+                Err(error) => return Err(error),
+            };
+            sqlx::query("UPDATE run_pages SET files = ? WHERE object = ? AND files IS NULL")
+                .bind(files)
+                .bind(name.as_bytes().as_slice())
+                .execute(&self.db.pool)
+                .await?;
+        }
+        Ok(())
+    }
+
     pub async fn resume_retention(&self) -> Result<(), StoreError> {
         sqlx::query("DELETE FROM meta WHERE key = ?")
             .bind(HELD)
@@ -95,8 +135,10 @@ async fn surplus(connection: &mut SqliteConnection, now_ms: i64) -> Result<Vec<i
         "SELECT job_id, json_extract(settings, '$.retention.keep_last') AS keep_last,
                 json_extract(settings, '$.retention.keep_days') AS keep_days,
                 runs.id, kind = 'full' AS full, state = 'succeeded' AS complete,
-                CAST(MIN(COALESCE(json_extract(stats, '$.files'), 0), 9007199254740992) AS INTEGER)
-                  AS files, started_ms
+                (SELECT COALESCE(SUM(files), 0) FROM run_pages WHERE run_id = runs.id) AS files,
+                EXISTS (SELECT 1 FROM run_pages WHERE run_id = runs.id AND files IS NULL)
+                  AS uncounted,
+                started_ms
          FROM runs JOIN jobs ON jobs.id = job_id
          WHERE has_snapshot = 1
            AND COALESCE(json_extract(settings, '$.retention.keep_last'),
@@ -108,7 +150,12 @@ async fn surplus(connection: &mut SqliteConnection, now_ms: i64) -> Result<Vec<i
     .fetch_all(connection)
     .await?;
     let mut jobs: BTreeMap<i64, (Retention, Vec<Snapshot>)> = BTreeMap::new();
+    // Which snapshot is poor is not known yet.
+    let mut uncounted = HashSet::new();
     for row in rows {
+        if row.uncounted {
+            uncounted.insert(row.job_id);
+        }
         let retention = Retention {
             keep_last: row.keep_last,
             keep_days: row.keep_days,
@@ -124,6 +171,7 @@ async fn surplus(connection: &mut SqliteConnection, now_ms: i64) -> Result<Vec<i
             started_ms: row.started_ms,
         });
     }
+    jobs.retain(|job, _| !uncounted.contains(job));
     Ok(jobs
         .into_values()
         .flat_map(|(retention, snapshots)| not_kept(&retention, &snapshots, now_ms))
@@ -134,7 +182,8 @@ async fn surplus(connection: &mut SqliteConnection, now_ms: i64) -> Result<Vec<i
 ///
 /// A snapshot of an empty folder or of a drive that was gone must not push out those that still
 /// have the files. So each rule is applied twice: to all snapshots, and to the sound ones alone.
-/// A poor one may take up room for a while, but it never costs a sound one.
+/// A poor one may take up room for a while, but it never costs a sound one. And `keep_last` never
+/// lets one go that is younger than [`KEEP_LAST_FLOOR_MS`]: a device decides how often it runs.
 fn not_kept(retention: &Retention, snapshots: &[Snapshot], now_ms: i64) -> Vec<i64> {
     if *retention == Retention::default() {
         return Vec::new();
@@ -146,6 +195,12 @@ fn not_kept(retention: &Retention, snapshots: &[Snapshot], now_ms: i64) -> Vec<i
     let all: Vec<&Snapshot> = snapshots.iter().collect();
     let sound: Vec<&Snapshot> = snapshots.iter().filter(|one| sound(one)).collect();
     let mut kept = HashSet::new();
+    if retention.keep_last.is_some() {
+        // By the server's clock, which also set when each run started.
+        let floor = now_ms.saturating_sub(KEEP_LAST_FLOOR_MS);
+        let young = all.iter().filter(|one| one.started_ms >= floor);
+        kept.extend(young.map(|one| one.id));
+    }
     for group in [&all, &sound] {
         // The newest, and the newest full one: differential backups build upon that.
         let newest = [group.first(), group.iter().find(|one| one.full)];
@@ -216,6 +271,41 @@ mod tests {
         assert_eq!(kept(Some(100), Some(1), &all).len(), 20);
         assert_eq!(kept(Some(1), Some(100_000), &all).len(), 20);
         assert!(kept(Some(1), None, &[]).is_empty());
+    }
+
+    /// A device that was taken over starts one run after the other.
+    #[test]
+    fn keep_last_lets_nothing_go_that_is_younger_than_two_weeks() {
+        let now = 1000 * DAY_MS;
+        let hour = DAY_MS / 24;
+        // One an hour for four weeks, the newest now.
+        let all: Vec<Snapshot> = (0..24 * 28)
+            .map(|age| Snapshot {
+                id: 1000 - age,
+                full: age == 24 * 28 - 1,
+                complete: true,
+                files: 100,
+                started_ms: now - age * hour,
+            })
+            .collect();
+        let retention = Retention {
+            keep_last: Some(1),
+            keep_days: None,
+        };
+        let gone = not_kept(&retention, &all, now);
+        let young = |id: &i64| {
+            all.iter()
+                .any(|one| one.id == *id && now - one.started_ms <= KEEP_LAST_FLOOR_MS)
+        };
+        assert_eq!(
+            gone.len(),
+            24 * 14 - 2,
+            "only those beyond two weeks go, but the full one"
+        );
+        assert!(!gone.iter().any(young));
+        // Two weeks later the rule alone decides again.
+        let later = not_kept(&retention, &all, now + KEEP_LAST_FLOOR_MS + DAY_MS);
+        assert_eq!(later.len(), all.len() - 2);
     }
 
     #[test]

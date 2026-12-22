@@ -239,21 +239,25 @@ impl Db {
             .ok_or(StoreError::NotRunning(run))
     }
 
-    /// The same page again is fine, another one under its number is not.
+    /// The same page again is fine, another one under its number is not. `files` is how many
+    /// files the server counted on it.
     pub async fn insert_page(
         &self,
         of: RunOf,
         page: u32,
         object: &ObjectName,
+        files: u32,
     ) -> Result<(), StoreError> {
         let inserted = sqlx::query(
-            "INSERT INTO run_pages (run_id, page, object)
-             SELECT id, ?, ? FROM runs WHERE id = ? AND device_id = ? AND state = 'running'
-             ON CONFLICT (run_id, page) DO UPDATE SET object = excluded.object
+            "INSERT INTO run_pages (run_id, page, object, files)
+             SELECT id, ?, ?, ? FROM runs WHERE id = ? AND device_id = ? AND state = 'running'
+             ON CONFLICT (run_id, page) DO UPDATE SET object = excluded.object,
+               files = excluded.files
              WHERE object = excluded.object",
         )
         .bind(page)
         .bind(object.as_bytes().as_slice())
+        .bind(files)
         .bind(of.run)
         .bind(of.device)
         .execute(&self.pool)

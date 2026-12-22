@@ -114,6 +114,15 @@ pub enum Stored {
     Known,
 }
 
+/// Whether whoever sends an object has sent it before.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Sent {
+    /// It may know that the object is there.
+    Before,
+    /// It must not learn whether the object is there: another device may have sent it.
+    First,
+}
+
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Removed {
     pub objects: u64,
@@ -215,13 +224,14 @@ impl Objects {
     }
 
     /// Stores `plain`, whose id must be `id`. On success it is on the disk for good. An object
-    /// that is there but damaged is replaced. Nothing new is stored unless `reserve` bytes stay
-    /// free.
+    /// that is there but damaged is replaced, and so is every one the sender sends for the
+    /// [`Sent::First`] time. Nothing new is stored unless `reserve` bytes stay free.
     pub fn put(
         &self,
         id: &ChunkId,
         plain: &[u8],
         reserve: u64,
+        sent: Sent,
     ) -> Result<(ObjectName, Stored), ObjectError> {
         if plain.len() > self.max_bytes {
             return Err(ObjectError::TooLarge {
@@ -233,6 +243,12 @@ impl Objects {
             return Err(ObjectError::Mismatch);
         }
         let name = self.name_of(id);
+        if sent == Sent::First {
+            // Written whether it is there or not, over the one there in one step: reading it
+            // instead would answer sooner, and tell a device that another one has the same file.
+            self.write(&name, plain, reserve)?;
+            return Ok((name, Stored::New));
+        }
         // Missing, damaged or on a bad sector: written anew in any case.
         if self.check(&name, reserve).is_ok() {
             // Whoever wrote it may not have come this far yet.
@@ -441,7 +457,7 @@ mod tests {
     }
 
     fn put(objects: &Objects, plain: &[u8]) -> Result<(ObjectName, Stored), ObjectError> {
-        objects.put(&ChunkId::of(plain), plain, 0)
+        objects.put(&ChunkId::of(plain), plain, 0, Sent::Before)
     }
 
     /// Bytes that do not compress.
@@ -465,7 +481,7 @@ mod tests {
             Err(ObjectError::TooLarge { .. })
         ));
         assert!(matches!(
-            objects.put(&ChunkId::of(b"one"), b"two", 0),
+            objects.put(&ChunkId::of(b"one"), b"two", 0, Sent::Before),
             Err(ObjectError::Mismatch)
         ));
     }
@@ -530,7 +546,10 @@ mod tests {
         let id = ChunkId::of(b"x");
         let path = objects.path(&objects.name_of(&id));
         fs::create_dir_all(path.join("in the way")).unwrap();
-        assert!(matches!(objects.put(&id, b"x", 0), Err(ObjectError::Io(_))));
+        assert!(matches!(
+            objects.put(&id, b"x", 0, Sent::Before),
+            Err(ObjectError::Io(_))
+        ));
         assert_eq!(left(), 0, "after a failure");
         fs::write(temporary.join("half"), b"x").unwrap();
         Objects::remove_half_written(&objects.root).unwrap();
@@ -638,12 +657,12 @@ mod tests {
     fn a_full_disk_takes_nothing_new() {
         let objects = open("full");
         let id = ChunkId::of(b"x");
-        let refused = objects.put(&id, b"x", u64::MAX);
+        let refused = objects.put(&id, b"x", u64::MAX, Sent::Before);
         assert!(matches!(refused, Err(ObjectError::Full(_))));
         assert!(!objects.contains(&objects.name_of(&id)).unwrap());
-        objects.put(&id, b"x", 0).unwrap();
+        objects.put(&id, b"x", 0, Sent::Before).unwrap();
         // What is there already needs no space.
-        assert!(objects.put(&id, b"x", u64::MAX).is_ok());
+        assert!(objects.put(&id, b"x", u64::MAX, Sent::Before).is_ok());
     }
 
     #[test]

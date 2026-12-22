@@ -55,7 +55,7 @@ pub use sweep::{Sweep, Swept};
 use db::Db;
 use key::MasterKey;
 use manifest::Manifests;
-use objects::Objects;
+use objects::{Objects, Sent};
 
 const DATABASE_FILE: &str = "hangar-backup.db";
 const LOCK_FILE: &str = "hangar-backup.lock";
@@ -545,11 +545,17 @@ impl Store {
             return Err(StoreError::EmptyChunk);
         }
         self.db.running(of).await?;
+        // Only what the device has sent itself may it find there.
+        let short = self.chunks.name_of(&id).short();
+        let sent = match self.db.known_chunks(of.device, &[short]).await?[..] {
+            [Some(_)] => Sent::Before,
+            _ => Sent::First,
+        };
         let (chunks, reserve) = (self.chunks.clone(), self.reserve);
         let turn = self.turn(of.device).await?;
         let (name, stored) = blocking(move || {
             let _turn = turn;
-            Ok(chunks.put(&id, &plain, reserve)?)
+            Ok(chunks.put(&id, &plain, reserve, sent)?)
         })
         .await?;
         self.db
@@ -621,6 +627,8 @@ impl Store {
                 refs.extend(chunks);
             }
         }
+        // Retention goes by this, never by what the device says it has.
+        let files = count_files(&entries);
         if entries.len() > MAX_PAGE_ENTRIES || (entries.len() > 1 && refs.len() > MAX_PAGE_CHUNKS) {
             return Err(StoreError::PageLimits);
         }
@@ -640,7 +648,7 @@ impl Store {
             put_json(&pages, &entries, reserve)
         })
         .await?;
-        self.db.insert_page(of, page, &name).await?;
+        self.db.insert_page(of, page, &name, files).await?;
         if let Some(list) = self.lists().get_mut(&of.run) {
             if list.next_page == page {
                 list.next_page += 1;
@@ -824,6 +832,14 @@ fn is_database_full(error: &sqlx::Error) -> bool {
     }
 }
 
+/// The files of a page, which retention goes by. Folders and links do not count.
+fn count_files(entries: &[Entry]) -> u32 {
+    let files = entries
+        .iter()
+        .filter(|entry| matches!(entry.kind, EntryKind::File { .. }));
+    u32::try_from(files.count()).unwrap_or(u32::MAX)
+}
+
 fn read_page(pages: &Objects, snapshot: i64, name: ObjectName) -> Result<Vec<Entry>, StoreError> {
     let read = || {
         let plain = pages.get(&name)?;
@@ -838,7 +854,10 @@ fn put_json(
     reserve: u64,
 ) -> Result<ObjectName, StoreError> {
     let plain = serde_json::to_vec(value).map_err(|error| ObjectError::Io(error.into()))?;
-    Ok(pages.put(&ChunkId::of(&plain), &plain, reserve)?.0)
+    // Looked at when there: nobody guesses a whole page of another device, as one could a file.
+    Ok(pages
+        .put(&ChunkId::of(&plain), &plain, reserve, Sent::Before)?
+        .0)
 }
 
 /// Counts a waiting run, also when its request is dropped while it waits.

@@ -80,11 +80,13 @@ pub async fn serve(
         let stream = WriteDeadline::new(stream, pace);
         let (router, acceptor, alive) = (router.clone(), acceptor.clone(), alive.clone());
         let stopping = app.stopping.subscribe();
+        // Anybody else could name any address and so get around the limits per address.
+        let forwarded = app.trusted_proxies.contains(peer);
         tokio::spawn(async move {
             let (_slot, _place, _alive) = (slot, place, alive);
             match acceptor {
-                // Only the proxy reaches this port, and it appends to the header.
-                None => connection(stream, router, peer, true, stopping).await,
+                // A proxy reaches this port, and it appends to the header.
+                None => connection(stream, router, peer, forwarded, stopping).await,
                 Some(acceptor) => {
                     let handshake =
                         tokio::time::timeout(HANDSHAKE_TIMEOUT, acceptor.accept(stream));
@@ -111,12 +113,12 @@ async fn connection(
     stream: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
     router: Router,
     peer: IpAddr,
-    behind_proxy: bool,
+    trust_forwarded: bool,
     mut stopping: watch::Receiver<bool>,
 ) {
     let service = tower::service_fn(move |request: axum::http::Request<Incoming>| {
         let mut request: Request = request.map(axum::body::Body::new);
-        let forwarded = behind_proxy
+        let forwarded = trust_forwarded
             .then(|| forwarded_for(request.headers()))
             .flatten();
         request

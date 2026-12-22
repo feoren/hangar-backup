@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use hangar_backup_protocol::{validate_address, InviteError};
 
+use crate::proxies::{ProxiesError, TrustedProxies};
+
 const DEFAULT_PORT: u16 = 8080;
 
 #[derive(Debug, thiserror::Error)]
@@ -19,6 +21,8 @@ pub enum ConfigError {
     NoProxy,
     #[error("HANGAR_BACKUP_PUBLIC_URL: {0}")]
     PublicUrl(#[from] InviteError),
+    #[error(transparent)]
+    TrustedProxies(#[from] ProxiesError),
 }
 
 #[derive(Debug, Clone)]
@@ -33,6 +37,9 @@ pub struct Config {
     pub public_url: Option<String>,
     /// The folder with the agent programs the server hands out (ADR 0004). Without it there are none.
     pub agents: Option<PathBuf>,
+    /// Whose `X-Forwarded-For` counts without TLS of the server's own. By default loopback and the
+    /// private networks.
+    pub trusted_proxies: TrustedProxies,
 }
 
 impl Config {
@@ -63,6 +70,10 @@ impl Config {
             }
             None => None,
         };
+        let trusted_proxies = match get("HANGAR_BACKUP_TRUSTED_PROXIES") {
+            Some(text) => TrustedProxies::parse(&text)?,
+            None => TrustedProxies::default(),
+        };
         if !tls && public_url.is_none() && !bind.is_loopback() {
             return Err(ConfigError::NoProxy);
         }
@@ -75,6 +86,7 @@ impl Config {
             tls,
             public_url,
             agents: get("HANGAR_BACKUP_AGENTS").map(PathBuf::from),
+            trusted_proxies,
         })
     }
 }
@@ -131,5 +143,22 @@ mod tests {
         ));
         let config = read(&[("HANGAR_BACKUP_PUBLIC_URL", "https://nas/")]).unwrap();
         assert_eq!(config.public_url.as_deref(), Some("https://nas"));
+        assert!(matches!(
+            read(&[("HANGAR_BACKUP_TRUSTED_PROXIES", "10.0.0.0/33")]),
+            Err(ConfigError::TrustedProxies(_))
+        ));
+    }
+
+    #[test]
+    fn trusted_proxies_are_the_private_networks_unless_set() {
+        assert_eq!(
+            read(&[]).unwrap().trusted_proxies,
+            TrustedProxies::default()
+        );
+        let none = read(&[("HANGAR_BACKUP_TRUSTED_PROXIES", "none")]).unwrap();
+        assert_eq!(none.trusted_proxies, TrustedProxies::none());
+        let one = read(&[("HANGAR_BACKUP_TRUSTED_PROXIES", "203.0.113.7")]).unwrap();
+        assert!(one.trusted_proxies.contains("203.0.113.7".parse().unwrap()));
+        assert!(!one.trusted_proxies.contains("10.0.0.1".parse().unwrap()));
     }
 }

@@ -35,13 +35,14 @@ loss. The short version is in the [README](../README.md#try-the-skeleton).
 
 All settings go into `.env` (in Portainer: the environment variables of the stack).
 
-| Setting                    | Default                         | Meaning                                                                         |
-| -------------------------- | ------------------------------- | ------------------------------------------------------------------------------- |
-| `HANGAR_BACKUP_VERSION`    | the one in `docker-compose.yml` | version of the published image                                                  |
-| `HANGAR_BACKUP_HOST_PORT`  | `8480`                          | port of the web interface on the machine                                        |
-| `HANGAR_BACKUP_HOST_BIND`  | `0.0.0.0`                       | address of the machine the port is open on; `127.0.0.1` keeps it to the machine |
-| `HANGAR_BACKUP_PUBLIC_URL` | none                            | address the devices reach the server under, for invites                         |
-| `HANGAR_BACKUP_TLS`        | `on`                            | `off` only behind a reverse proxy with a certificate of its own                 |
+| Setting                         | Default                         | Meaning                                                                         |
+| ------------------------------- | ------------------------------- | ------------------------------------------------------------------------------- |
+| `HANGAR_BACKUP_VERSION`         | the one in `docker-compose.yml` | version of the published image                                                  |
+| `HANGAR_BACKUP_HOST_PORT`       | `8480`                          | port of the web interface on the machine                                        |
+| `HANGAR_BACKUP_HOST_BIND`       | `0.0.0.0`                       | address of the machine the port is open on; `127.0.0.1` keeps it to the machine |
+| `HANGAR_BACKUP_PUBLIC_URL`      | none                            | address the devices reach the server under, for invites                         |
+| `HANGAR_BACKUP_TLS`             | `on`                            | `off` only behind a reverse proxy with a certificate of its own                 |
+| `HANGAR_BACKUP_TRUSTED_PROXIES` | loopback and private networks   | whose `X-Forwarded-For` counts with `HANGAR_BACKUP_TLS=off`; see below          |
 
 On a rented server "every address" is the whole internet, and Docker usually goes past a firewall
 like ufw. Either bind the port to `127.0.0.1` and put a reverse proxy in front, or make sure the
@@ -61,9 +62,17 @@ The server refuses to start with `HANGAR_BACKUP_TLS=off` without `HANGAR_BACKUP_
 because passwords and backups would then cross the network unencrypted. In the container this holds
 also with `HANGAR_BACKUP_HOST_BIND=127.0.0.1`: the server itself always listens on every interface
 of the container. The proxy must append the client's address to `X-Forwarded-For`; the server uses
-it to slow down password guessing. Allow request bodies of a few megabytes and requests of up to 10
-minutes on the proxy: an agent sends chunks of about 4 MiB at most, which takes time on a slow
-line, and a device's request for work is held open for 25 seconds.
+it to slow down password guessing. It believes the header only from the addresses in
+`HANGAR_BACKUP_TRUSTED_PROXIES`, a list of networks such as `172.16.0.0/12, 192.168.1.10`, or `none`.
+The default, loopback, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `fc00::/7`, covers a
+proxy on the same machine or in Docker's networks. Anybody else in those networks who reaches the
+port directly could name any address there, so narrow the list to the proxy's address where you
+can, and keep the port to the proxy with `HANGAR_BACKUP_HOST_BIND=127.0.0.1`: through Docker's port
+mapping every client may arrive from Docker's own gateway address.
+
+Allow request bodies of a few megabytes and requests of up to 10 minutes on the proxy: an agent
+sends chunks of about 4 MiB at most, which takes time on a slow line, and a device's request for
+work is held open for 25 seconds.
 
 ## The two volumes
 
