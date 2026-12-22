@@ -1099,8 +1099,74 @@ mod tests {
         assert!(exposure_at(dir.path(), true).unwrap().is_some());
     }
 
+    /// Calls `work` on a thread of its own, which has given up the privilege to restore files. The
+    /// other tests of this process keep it.
+    fn without_restore_privilege<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+        use windows_sys::Win32::Security::{
+            AdjustTokenPrivileges, ImpersonateSelf, LookupPrivilegeValueW, SecurityImpersonation,
+            LUID_AND_ATTRIBUTES, SE_PRIVILEGE_REMOVED, SE_RESTORE_NAME, TOKEN_ADJUST_PRIVILEGES,
+            TOKEN_PRIVILEGES,
+        };
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, OpenThreadToken};
+
+        let give_up = || {
+            // SAFETY: gives this thread a copy of the token of the process.
+            assert_ne!(unsafe { ImpersonateSelf(SecurityImpersonation) }, 0);
+            let mut token = ptr::null_mut();
+            // SAFETY: the pseudo handle needs no closing, and `token` outlives the call.
+            let opened = unsafe {
+                OpenThreadToken(
+                    GetCurrentThread(),
+                    TOKEN_ADJUST_PRIVILEGES,
+                    1,
+                    &raw mut token,
+                )
+            };
+            assert_ne!(opened, 0);
+            // SAFETY: the handle is new and owned by nobody else.
+            let token = unsafe { OwnedHandle::from_raw_handle(token) };
+            let mut wanted = TOKEN_PRIVILEGES {
+                PrivilegeCount: 1,
+                Privileges: [LUID_AND_ATTRIBUTES {
+                    Attributes: SE_PRIVILEGE_REMOVED,
+                    ..Default::default()
+                }],
+            };
+            // SAFETY: the name ends with a zero, and the place for the number outlives the call.
+            let found = unsafe {
+                LookupPrivilegeValueW(
+                    ptr::null(),
+                    SE_RESTORE_NAME,
+                    &raw mut wanted.Privileges[0].Luid,
+                )
+            };
+            assert_ne!(found, 0);
+            // SAFETY: the token is open for this, and the structure holds the one entry it names.
+            // It also succeeds where the token never had the privilege.
+            let removed = unsafe {
+                AdjustTokenPrivileges(
+                    token.as_raw_handle(),
+                    0,
+                    &raw const wanted,
+                    0,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                )
+            };
+            assert_ne!(removed, 0);
+        };
+        std::thread::scope(|scope| {
+            let thread = scope.spawn(|| {
+                give_up();
+                work()
+            });
+            thread.join().unwrap()
+        })
+    }
+
     /// What the backup relies on: nobody can give a file of somebody else a second name in a folder
-    /// of their own, because a name needs the right to write the file's attributes.
+    /// of their own, because a name needs the right to write the file's attributes. Only the
+    /// privilege to restore files goes past that, and whoever holds it may write every file anyway.
     #[test]
     fn a_file_whose_attributes_somebody_may_not_write_gets_no_second_name_from_them() {
         let dir = TempDir::new("real-names-denied");
@@ -1112,7 +1178,9 @@ mod tests {
             .output()
             .unwrap();
         assert!(denied.status.success());
-        let error = std::fs::hard_link(&one, &two).unwrap_err();
+        // An administrator may hold it, and Git Bash switches it on for whatever it starts: so it
+        // is on the CI runner.
+        let error = without_restore_privilege(|| std::fs::hard_link(&one, &two)).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error:?}");
         let allowed = std::process::Command::new("icacls")
             .arg(&one)
