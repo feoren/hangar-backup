@@ -121,6 +121,10 @@ impl From<JobsError> for ApiError {
             JobsError::Settings(_) => (StatusCode::UNPROCESSABLE_ENTITY, "job"),
             JobsError::Unknown => (StatusCode::NOT_FOUND, "not_found"),
             JobsError::Method => (StatusCode::CONFLICT, "method"),
+            JobsError::Content => (StatusCode::CONFLICT, "content"),
+            JobsError::IsImage => (StatusCode::CONFLICT, "image"),
+            JobsError::NotImage => (StatusCode::CONFLICT, "not_image"),
+            JobsError::InUse => (StatusCode::CONFLICT, "in_use"),
             JobsError::Running => (StatusCode::CONFLICT, "already_running"),
             JobsError::Paths => (StatusCode::UNPROCESSABLE_ENTITY, "paths"),
             JobsError::Target => (StatusCode::UNPROCESSABLE_ENTITY, "target"),
@@ -146,6 +150,9 @@ impl From<RestoreError> for ApiError {
             RestoreError::Store(error) => error.into(),
             RestoreError::NotIncluded => {
                 Self::new(StatusCode::FORBIDDEN, "not_included", error.to_string())
+            }
+            RestoreError::NoPage => {
+                Self::new(StatusCode::NOT_FOUND, "not_found", error.to_string())
             }
         }
     }
@@ -179,6 +186,9 @@ impl From<StoreError> for ApiError {
             StoreError::NotListed => (StatusCode::NOT_FOUND, "not_found"),
             StoreError::Restoring(_) => (StatusCode::CONFLICT, "restoring"),
             StoreError::Order => (StatusCode::UNPROCESSABLE_ENTITY, "order"),
+            StoreError::Image(_) => (StatusCode::UNPROCESSABLE_ENTITY, "image"),
+            StoreError::WrongList => (StatusCode::CONFLICT, "wrong_list"),
+            StoreError::ImageSnapshot(_) => (StatusCode::CONFLICT, "image"),
             StoreError::NoJob(_) => (StatusCode::NOT_FOUND, "not_found"),
             StoreError::NotRunning(_) => (StatusCode::CONFLICT, "not_running"),
             StoreError::Cancelled => (StatusCode::CONFLICT, "cancelled"),

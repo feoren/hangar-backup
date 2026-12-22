@@ -12,7 +12,8 @@ use std::ptr;
 
 use windows_sys::Wdk::System::SystemServices::RtlGetVersion;
 use windows_sys::Win32::Foundation::{
-    LocalFree, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, GENERIC_ALL, GENERIC_WRITE,
+    LocalFree, ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_FILES, GENERIC_ALL, GENERIC_READ, GENERIC_WRITE,
+    INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, GetSecurityInfo,
@@ -27,12 +28,13 @@ use windows_sys::Win32::Security::{
     SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateDirectoryW, FileFullDirectoryInfo, FileFullDirectoryRestartInfo,
-    GetFileInformationByHandleEx, GetFinalPathNameByHandleW, DELETE, FILE_APPEND_DATA,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_FULL_DIR_INFO,
-    FILE_NAME_NORMALIZED, FILE_NAME_OPENED, FILE_READ_ATTRIBUTES, FILE_WRITE_ATTRIBUTES,
-    FILE_WRITE_DATA, FILE_WRITE_EA, MAXIMUM_REPARSE_DATA_BUFFER_SIZE, READ_CONTROL,
-    VOLUME_NAME_DOS, VOLUME_NAME_NT, WRITE_DAC, WRITE_OWNER,
+    CreateDirectoryW, CreateFileW, FileFullDirectoryInfo, FileFullDirectoryRestartInfo,
+    GetFileInformationByHandleEx, GetFinalPathNameByHandleW, CREATE_NEW, DELETE, FILE_APPEND_DATA,
+    FILE_ATTRIBUTE_NORMAL, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+    FILE_FULL_DIR_INFO, FILE_NAME_NORMALIZED, FILE_NAME_OPENED, FILE_READ_ATTRIBUTES,
+    FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, FILE_WRITE_EA,
+    MAXIMUM_REPARSE_DATA_BUFFER_SIZE, READ_CONTROL, VOLUME_NAME_DOS, VOLUME_NAME_NT, WRITE_DAC,
+    WRITE_OWNER,
 };
 use windows_sys::Win32::System::Ioctl::FSCTL_GET_REPARSE_POINT;
 use windows_sys::Win32::System::LibraryLoader::{
@@ -450,6 +452,36 @@ pub fn make_folder(path: &Path, rules: &str) -> io::Result<()> {
         0 => Err(io::Error::last_os_error()),
         _ => Ok(()),
     }
+}
+
+/// Makes a new file, for reading and writing, with these rules (SDDL) from the first moment on:
+/// nobody else can open it in between, and it is shared neither for deleting nor for renaming.
+/// Fails when the name is taken, and never follows a link.
+pub fn create_file(path: &Path, rules: &str) -> io::Result<File> {
+    let rules = Rules::parse(rules)?;
+    let attributes = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        lpSecurityDescriptor: rules.0,
+        bInheritHandle: 0,
+    };
+    let path = wide(path.as_os_str());
+    // SAFETY: the path ends with a zero, and the attributes and their descriptor outlive the call.
+    let handle = unsafe {
+        CreateFileW(
+            path.as_ptr(),
+            GENERIC_READ | GENERIC_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            &raw const attributes,
+            CREATE_NEW,
+            FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT,
+            ptr::null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the handle is new, valid and owned by nobody else.
+    Ok(File::from(unsafe { OwnedHandle::from_raw_handle(handle) }))
 }
 
 /// As [`make_folder`], for a folder that is there already, and for what it hands on to everything in

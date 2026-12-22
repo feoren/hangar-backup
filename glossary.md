@@ -45,3 +45,7 @@ One English term per German domain term. Code, comments and documentation use th
 | Nachholen | catch up | one backup for all the times that passed while the device was off |
 | Hauptschlüssel | master key | in `/config`, opens the backups |
 | Wiederherstellungsschlüssel | recovery key | the master key as the admin saves it |
+| Abbild | image | a file or disk read as one run of bytes and backed up block by block (ADR 0005); a job has one or files, never both |
+| Abbildblock | block | a piece of an image of fixed size, 1 MiB, the last of a part shorter; it is a chunk of the store or zeros. Not the German "Block" of a file, which is a chunk |
+| Abbildteil | part | a run of bytes of an image that has a length of its own: one source now, later one partition each |
+| Blockliste | block list | what a file list is to files: the blocks of an image in pages |

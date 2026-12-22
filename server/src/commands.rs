@@ -4,12 +4,16 @@
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use hangar_backup_protocol::admin::{CommandStatus, Restore, RestoreRequest, WaitingRun};
+use hangar_backup_protocol::admin::{
+    CommandStatus, ImageRestoreRequest, Restore, RestoreRequest, WaitingRun,
+};
 use hangar_backup_protocol::agent::{
-    Action, BrowseEntry, Command, CommandResult, Existing, Platform, RestoreOrder, RestoreTarget,
-    FEATURE_KEEP_BOTH, MAX_BROWSE_ENTRIES, MAX_RESTORE_PATHS,
+    Action, BrowseEntry, Command, CommandResult, Existing, ImageRestoreOrder, Platform,
+    RestoreOrder, RestoreTarget, FEATURE_IMAGE, FEATURE_KEEP_BOTH, MAX_BROWSE_ENTRIES,
+    MAX_RESTORE_PATHS,
 };
 use hangar_backup_protocol::copy::{copy_suffix, is_copy_label, is_copy_suffix};
+use hangar_backup_protocol::image::validate_image_path;
 use hangar_backup_protocol::{validate_path, BackupKind, RunState};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -40,6 +44,12 @@ const MAX_LISTED_RESTORES: u32 = 20;
 const DEFAULT_COPY_LABEL: &str = "restored";
 /// How far a clock may be from UTC.
 const MAX_OFFSET_MINUTES: i32 = 14 * 60;
+
+/// The restore a device was asked for.
+pub enum Opened {
+    Files(RestoreOrder),
+    Image(ImageRestoreOrder),
+}
 
 pub struct Commands {
     pool: SqlitePool,
@@ -144,7 +154,7 @@ impl Commands {
     ) -> Result<CommandStatus, JobsError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let (device, settings) = current(&mut tx, job).await?;
-        if !settings.method.allows(kind) {
+        if !settings.method.allows(kind) || (settings.image.is_some() && kind != BackupKind::Full) {
             return Err(JobsError::Method);
         }
         let running: bool = sqlx::query_scalar(
@@ -176,14 +186,18 @@ impl Commands {
             validate_path(path).map_err(|_| JobsError::Paths)?;
         }
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let source: Option<(i64, String)> = sqlx::query_as(
-            "SELECT device_id, platform FROM runs JOIN devices ON devices.id = device_id
+        let source: Option<(i64, String, bool)> = sqlx::query_as(
+            "SELECT runs.device_id, platform, json_type(settings, '$.image') IS NOT NULL
+             FROM runs JOIN devices ON devices.id = runs.device_id JOIN jobs ON jobs.id = job_id
              WHERE runs.id = ? AND has_snapshot = 1",
         )
         .bind(snapshot)
         .fetch_optional(&mut *tx)
         .await?;
-        let (source, platform) = source.ok_or(JobsError::Unknown)?;
+        let (source, platform, image) = source.ok_or(JobsError::Unknown)?;
+        if image {
+            return Err(JobsError::IsImage);
+        }
         let platform: Platform = parse(&platform)?;
         let device = request.device_id.unwrap_or(source);
         let target: Option<(String, String)> =
@@ -221,6 +235,72 @@ impl Commands {
             platform,
             same_device: device == source,
             copy_suffix,
+        });
+        let status = self.order(&mut tx, device, &action, now_ms).await?;
+        tx.commit().await?;
+        Ok(status)
+    }
+
+    /// Orders the image of a snapshot to be written to a file or a device, on the device it came
+    /// from or on another one. The target is the admin's choice and goes to the agent as it is; the
+    /// agent decides what it may write there.
+    pub async fn order_image_restore(
+        &self,
+        snapshot: i64,
+        request: ImageRestoreRequest,
+        now_ms: i64,
+    ) -> Result<CommandStatus, JobsError> {
+        if !validate_image_path(&request.target) {
+            return Err(JobsError::Target);
+        }
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let source: Option<(i64, bool)> = sqlx::query_as(
+            "SELECT runs.device_id, json_type(settings, '$.image') IS NOT NULL
+             FROM runs JOIN jobs ON jobs.id = job_id
+             WHERE runs.id = ? AND has_snapshot = 1",
+        )
+        .bind(snapshot)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let (source, image) = source.ok_or(JobsError::Unknown)?;
+        if !image {
+            return Err(JobsError::NotImage);
+        }
+        let device = request.device_id.unwrap_or(source);
+        let device_row: Option<(String, String)> =
+            sqlx::query_as("SELECT platform, features FROM devices WHERE id = ?")
+                .bind(device)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let (platform, features) = device_row.ok_or(JobsError::Unknown)?;
+        if !has_feature(&features, FEATURE_IMAGE) {
+            return Err(JobsError::Unsupported);
+        }
+        // Writing to what a backup reads at this moment would destroy that backup. The agent checks
+        // by what the name leads to; this is for the names alone, and on Windows letters and
+        // slashes do not tell names apart.
+        let sources: Vec<String> = sqlx::query_scalar(
+            "SELECT json_extract(settings, '$.image.source')
+             FROM runs JOIN jobs ON jobs.id = job_id
+             WHERE runs.device_id = ? AND state = 'running'
+               AND json_type(settings, '$.image') IS NOT NULL",
+        )
+        .bind(device)
+        .fetch_all(&mut *tx)
+        .await?;
+        let windows = platform == "windows";
+        let same = |path: &str| match windows {
+            true => path.replace('\\', "/").to_lowercase(),
+            false => path.to_owned(),
+        };
+        let wanted = same(&request.target);
+        if sources.iter().any(|source| same(source) == wanted) {
+            return Err(JobsError::InUse);
+        }
+        let action = Action::RestoreImage(ImageRestoreOrder {
+            snapshot_id: snapshot,
+            target: request.target,
+            overwrite: request.overwrite,
         });
         let status = self.order(&mut tx, device, &action, now_ms).await?;
         tx.commit().await?;
@@ -304,7 +384,7 @@ impl Commands {
                         kind,
                         taken,
                     }),
-                    Action::Restore(_) | Action::Browse { .. } => None,
+                    Action::Restore(_) | Action::RestoreImage(_) | Action::Browse { .. } => None,
                 }
             })
             .collect())
@@ -380,11 +460,14 @@ impl Commands {
         }
         let snapshot = match action {
             Action::Restore(order) => Some(order.snapshot_id),
+            Action::RestoreImage(order) => Some(order.snapshot_id),
             _ => None,
         };
         let restores = open
             .iter()
-            .filter(|command| matches!(command.action, Action::Restore(_)))
+            .filter(|command| {
+                matches!(command.action, Action::Restore(_) | Action::RestoreImage(_))
+            })
             .count();
         if snapshot.is_some() && restores >= MAX_RESTORES {
             return Err(JobsError::TooMany);
@@ -451,13 +534,14 @@ impl Commands {
                 .bind(device)
                 .fetch_optional(&mut *connection)
                 .await?;
-        if !features.is_some_and(|features| has_feature(&features, FEATURE_KEEP_BOTH)) {
-            let (refused, rest): (Vec<_>, Vec<_>) = commands.into_iter().partition(wants_both);
-            commands = rest;
-            let text =
-                failed("the agent cannot keep both versions; update it and give the order again");
-            for command in refused {
-                self.close(command.id, &text, now_ms()).await?;
+        let features = features.unwrap_or_default();
+        let (refused, rest): (Vec<_>, Vec<_>) = commands
+            .into_iter()
+            .partition(|command| lacks_feature(command, &features).is_some());
+        commands = rest;
+        for command in refused {
+            if let Some(reason) = lacks_feature(&command, &features) {
+                self.close(command.id, &failed(reason), now_ms()).await?;
             }
         }
         let browses = self.browses();
@@ -491,6 +575,26 @@ impl Commands {
 
     /// The restore a device was asked for, until it has answered: what it may read of a snapshot.
     pub async fn restore(&self, device: i64, command: i64) -> Result<RestoreOrder, JobsError> {
+        match self.opened(device, command).await? {
+            Opened::Files(order) => Ok(order),
+            Opened::Image(_) => Err(JobsError::Over),
+        }
+    }
+
+    /// The restore of an image a device was asked for, until it has answered.
+    pub async fn image_restore(
+        &self,
+        device: i64,
+        command: i64,
+    ) -> Result<ImageRestoreOrder, JobsError> {
+        match self.opened(device, command).await? {
+            Opened::Image(order) => Ok(order),
+            Opened::Files(_) => Err(JobsError::Over),
+        }
+    }
+
+    /// Whichever restore the device was asked for with this command, until it has answered.
+    pub async fn opened(&self, device: i64, command: i64) -> Result<Opened, JobsError> {
         let action: Option<Vec<u8>> = sqlx::query_scalar(
             "SELECT action FROM commands WHERE id = ? AND device_id = ? AND result IS NULL",
         )
@@ -499,7 +603,8 @@ impl Commands {
         .fetch_optional(&self.pool)
         .await?;
         match self.unlock(Part::Action, command, &action.ok_or(JobsError::Over)?)? {
-            Action::Restore(order) => Ok(order),
+            Action::Restore(order) => Ok(Opened::Files(order)),
+            Action::RestoreImage(order) => Ok(Opened::Image(order)),
             Action::RunJob { .. } | Action::Browse { .. } => Err(JobsError::Over),
         }
     }
@@ -612,9 +717,21 @@ impl Commands {
     }
 }
 
-/// Whether a command is a restore that keeps both versions, which only newer agents can read.
-fn wants_both(command: &Command) -> bool {
-    matches!(&command.action, Action::Restore(order) if order.existing == Existing::KeepBoth)
+/// Why an agent with these features cannot be given the command: it would not read it, and then
+/// no poll at all. Such a command ends instead of being handed out.
+fn lacks_feature(command: &Command, features: &str) -> Option<&'static str> {
+    match &command.action {
+        Action::Restore(order)
+            if order.existing == Existing::KeepBoth
+                && !has_feature(features, FEATURE_KEEP_BOTH) =>
+        {
+            Some("the agent cannot keep both versions; update it and give the order again")
+        }
+        Action::RestoreImage(_) if !has_feature(features, FEATURE_IMAGE) => {
+            Some("the agent cannot restore an image; update it and give the order again")
+        }
+        _ => None,
+    }
 }
 
 fn failed(message: &str) -> CommandResult {
@@ -628,7 +745,9 @@ fn failed(message: &str) -> CommandResult {
 fn answers(result: &CommandResult, action: &Action) -> bool {
     match result {
         CommandResult::Done => matches!(action, Action::RunJob { .. }),
-        CommandResult::Restored { .. } => matches!(action, Action::Restore(_)),
+        CommandResult::Restored { .. } => {
+            matches!(action, Action::Restore(_) | Action::RestoreImage(_))
+        }
         // Never in the database.
         CommandResult::Browsed { .. } => false,
         CommandResult::Failed { .. } => true,

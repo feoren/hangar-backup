@@ -6,7 +6,9 @@ use std::future::Future;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use hangar_backup_protocol::agent::{Action, Command, CommandResult, RestoreOrder};
+use hangar_backup_protocol::agent::{
+    Action, Command, CommandResult, ImageRestoreOrder, RestoreOrder,
+};
 use hangar_backup_protocol::{BackupKind, Job, RunState, Trigger};
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
@@ -18,7 +20,7 @@ use crate::backup::{self, Order, RunError};
 use crate::control::Control;
 use crate::schedule::{thoroughness, Clock};
 use crate::status::{Board, Outcome};
-use crate::{browse, log, restore, Settings};
+use crate::{browse, image_restore, log, restore, Settings};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
@@ -55,7 +57,7 @@ struct State {
     /// Each with the command that waits for it to begin.
     queue: VecDeque<(Option<i64>, Order)>,
     /// Before any backup: somebody waits for their files.
-    restores: VecDeque<(i64, RestoreOrder)>,
+    restores: VecDeque<(i64, Restoring)>,
     /// The backups that wait, the restores that wait or run, and the folders being listed. The
     /// server is told, so it does not hand them out again.
     working: Vec<i64>,
@@ -71,9 +73,15 @@ const MAX_TAKEN: usize = 1000;
 /// quarter of an hour and goes on where the last one was.
 const MAX_RUNS: u32 = 5;
 
+/// What a restore writes: files, or the image of a source.
+enum Restoring {
+    Files(RestoreOrder),
+    Image(ImageRestoreOrder),
+}
+
 enum Task {
     Backup(Option<i64>, Job, Order),
-    Restore(i64, RestoreOrder),
+    Restore(i64, Restoring),
 }
 
 struct Shared {
@@ -178,7 +186,7 @@ impl Shared {
     }
 
     /// The result when there already is one that got lost on the way.
-    fn enqueue_restore(&self, command: i64, order: RestoreOrder) -> Option<CommandResult> {
+    fn enqueue_restore(&self, command: i64, order: Restoring) -> Option<CommandResult> {
         let mut state = self.state();
         if let Some(result) = state.undelivered.get(&command) {
             return Some(result.clone());
@@ -377,7 +385,8 @@ async fn answer(
 ) {
     let result = match command.action {
         Action::RunJob { job_id, kind } => shared.enqueue(command.id, job_id, kind),
-        Action::Restore(order) => shared.enqueue_restore(command.id, order),
+        Action::Restore(order) => shared.enqueue_restore(command.id, Restoring::Files(order)),
+        Action::RestoreImage(order) => shared.enqueue_restore(command.id, Restoring::Image(order)),
         Action::Browse { path } => {
             // On its own: a slow drive must not keep the agent from asking the server.
             let mut state = shared.state();
@@ -447,11 +456,15 @@ async fn run_restore(
     shutdown: &watch::Receiver<bool>,
     fatal: &mpsc::UnboundedSender<ApiError>,
     command: i64,
-    order: RestoreOrder,
+    order: Restoring,
 ) {
     log(format!("restore {command} starts"));
     let control = Control::new(shutdown.clone());
-    match restore::execute(api, command, order, control).await {
+    let ended = match order {
+        Restoring::Files(order) => restore::execute(api, command, order, control).await,
+        Restoring::Image(order) => image_restore::execute(api, command, order, control).await,
+    };
+    match ended {
         Ok(Some(result)) => {
             log(match &result {
                 CommandResult::Restored {
@@ -642,6 +655,7 @@ mod tests {
                     minute: 0,
                 }],
                 retention: Retention::default(),
+                image: None,
             },
         }
     }

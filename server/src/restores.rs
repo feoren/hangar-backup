@@ -6,9 +6,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hangar_backup_protocol::admin::RestoreProgress;
 use hangar_backup_protocol::agent::{select, EntryPageResponse, RestoreCount, RestoreOrder};
+use hangar_backup_protocol::image::ImagePage;
 use hangar_backup_protocol::{ChunkId, Entry, EntryKind};
 
-use crate::commands::{Commands, COMMAND_LIFE_MS};
+use crate::commands::{Commands, Opened, COMMAND_LIFE_MS};
 use crate::jobs::JobsError;
 use crate::store::{Store, StoreError};
 
@@ -24,6 +25,8 @@ pub enum RestoreError {
     Store(#[from] StoreError),
     #[error("the order does not include this")]
     NotIncluded,
+    #[error("the image has no such page")]
+    NoPage,
 }
 
 /// The chunks of the page a device is at. A device goes through one page after the other, so one
@@ -104,6 +107,25 @@ impl Restores {
         Ok(nothing(next - 1, Some(next)))
     }
 
+    /// One page of the block list of the image an open order names. The device goes through the
+    /// pages one after the other, and fetches the chunks of the page it holds.
+    pub async fn image_page(
+        &self,
+        store: &Store,
+        commands: &Commands,
+        device: i64,
+        command: i64,
+        page: u32,
+    ) -> Result<ImagePage, RestoreError> {
+        let order = commands.image_restore(device, command).await?;
+        let image = store
+            .image_page_for(device, order.snapshot_id, page)
+            .await?
+            .ok_or(RestoreError::NoPage)?;
+        self.allow_chunks(device, command, page, chunks_of_image(&image));
+        Ok(image)
+    }
+
     fn allow(
         &self,
         device: i64,
@@ -120,6 +142,16 @@ impl Restores {
             .flatten()
             .map(|chunk| chunk.id)
             .collect();
+        self.allow_chunks(device, command, page, chunks)
+    }
+
+    fn allow_chunks(
+        &self,
+        device: i64,
+        command: i64,
+        page: u32,
+        chunks: HashSet<ChunkId>,
+    ) -> Arc<HashSet<ChunkId>> {
         let chunks = Arc::new(chunks);
         let allowed = Allowed {
             command,
@@ -141,18 +173,25 @@ impl Restores {
         id: ChunkId,
     ) -> Result<Vec<u8>, RestoreError> {
         // Asked every time: an answered or withdrawn order ends the access at once.
-        let order = commands.restore(device, command).await?;
+        let opened = commands.opened(device, command).await?;
         let known = self
             .allowed()
             .get(&device)
             .filter(|allowed| allowed.command == command && allowed.page == page)
             .map(|allowed| allowed.chunks.clone());
-        let chunks = match known {
-            Some(chunks) => chunks,
-            None => {
+        let chunks = match (known, opened) {
+            (Some(chunks), _) => chunks,
+            (None, Opened::Files(order)) => {
                 let entries = store.page_for(device, order.snapshot_id, page).await?;
                 let entries = needed(&order, entries.ok_or(RestoreError::NotIncluded)?);
                 self.allow(device, command, page, &entries)
+            }
+            (None, Opened::Image(order)) => {
+                let image = store
+                    .image_page_for(device, order.snapshot_id, page)
+                    .await?;
+                let image = image.ok_or(RestoreError::NotIncluded)?;
+                self.allow_chunks(device, command, page, chunks_of_image(&image))
             }
         };
         if !chunks.contains(&id) {
@@ -258,6 +297,13 @@ impl Restores {
             held.totals = totals;
         }
     }
+}
+
+fn chunks_of_image(page: &ImagePage) -> HashSet<ChunkId> {
+    page.chunk_refs()
+        .into_iter()
+        .map(|chunk| chunk.id)
+        .collect()
 }
 
 fn needed(order: &RestoreOrder, mut entries: Vec<Entry>) -> Vec<Entry> {

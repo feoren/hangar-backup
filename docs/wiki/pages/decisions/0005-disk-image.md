@@ -78,6 +78,72 @@ image byte for byte, in a virtual disk under `tests/.tmp/` or a VM, never on a r
 7. **Later:** used clusters only, a journal to read less, a smaller target disk, other hardware with
    drivers added, WLAN on the stick, VHDX export, Linux images, other disks.
 
+### Slice 1: block image of one source (built 2026-12-22)
+Backs up and writes back the image of one file or device, byte for byte checked. No shadow copy, no
+partition table, no stick, no interface yet.
+
+- **An image is the content of a job, not a run kind.** `JobSettings.image: Option<ImageSettings
+  { source }>` is fixed for the job's life like the method (changing it is 409 `content`). Reason: the
+  kind of a run (full, incremental, differential) says what it builds upon, and an image never builds
+  upon anything, since every run reads everything again; a run kind would leave two meaningless
+  values and let a schedule ask for them. An image job has no `paths` or `excludes`, only full
+  schedules, and its runs are always `Full` without baseline or resumes. Runs and snapshots tell
+  themselves apart by their job (`Run.image`).
+- **Block list.** `ImagePage { page, parts, first, blocks }`: parts have a byte length, blocks are
+  1 MiB (the last of each part shorter, so lengths are implied), each a chunk id or zeros (`null`).
+  A page holds at most 16384 blocks (16 GiB), so 1 TiB is 64 pages; at most 128 parts and 2^26
+  blocks (64 TiB). Every page carries the parts and its `first` block, so sweep, adopt, rebuild and
+  restore read any page alone.
+- **Storage.** Pages are sealed JSON in the same page store and `run_pages` table as file lists,
+  told apart by the first byte (`[` files, `{` image). No migration, manifests unchanged;
+  `run_pages.files` counts blocks, so retention's soundness check works as it is. The store reads
+  both through `Listing`; sweep, retention, adopt and rebuild name the chunks of an image via
+  `refs()`, so nothing an image names is swept.
+- **Checks on upload.** Same parts on every page, `first` equal to the next expected block, page
+  numbers without gaps, no block past the image, only chunks this device sent with the length of the
+  block, and no snapshot until every block is covered. File and image page routes do not mix (409
+  `wrong_list`).
+- **Agent.** `image::read` reads the source in 1 MiB blocks, zero blocks get no chunk, the rest go
+  through the existing uploader (`missing_chunks`), repeated data in a short window is sent once.
+  A regular file or block device is accepted; the Windows device length uses
+  `IOCTL_DISK_GET_LENGTH_INFO`. [UNVERIFIED] on a real device: only files are tested.
+- **Restore.** `Action::RestoreImage` and `POST /snapshots/{id}/restore-image` with an explicit
+  absolute target. **Only files are written in this slice; a device (`\\.\...`, `/dev/...`, any
+  special file) is refused by the agent** (`TargetError::Device`), because writing to one without a
+  lock, a mount check and protection of the system disk could destroy the running system. An
+  existing target needs `overwrite`, must be a regular file at least as large as the image, may not be
+  a link (not followed), and may not be a source being read (agent registry by what the name leads
+  to, case-insensitive on Windows; server by name, 409 `in_use`).
+  - The folder is opened with `place::resolve` like a file restore (links only where nobody else
+    could have put them) and held open; every name is used inside it. The image is written to
+    `<name>.hangar-backup-image.tmp` in that folder, always, also over an existing file; it is created
+    for the agent's user alone (Unix mode 0600, Windows protected DACL for SYSTEM, administrators and
+    the owner, given at creation by `CreateFileW` and shared neither for deleting nor renaming),
+    synced, read back block by block against the list through the held folder, and only then moved: a new file with no-replace (`RENAME_NOREPLACE` or link, `MoveFileExW` without
+    replacing), an existing one only if it is still the file that was looked at (same key). A larger
+    existing file keeps the bytes behind the image (they are copied into the new file). Any
+    difference or failure removes the temporary file and leaves what was there. No folder is made.
+  - Read-back goes through the page cache of the OS, so it proves what the OS returns, not what the
+    hardware stored. [UNVERIFIED] on Linux and macOS (Unix branches written to the same pattern as
+    the file restore, tested on Windows only unless noted in the report).
+- **Source.** The folder is resolved the same way and the file opened by its name without following a
+  link (Unix `O_NOFOLLOW`, Windows reparse points refused); names under `/dev/` and `\\.\` are
+  devices and opened as given (non-blocking, no controlling terminal; on Unix only a block device is
+  accepted there), since `/dev/disk/by-id/...` are links by design. Pipes and other special files
+  under a plain name are refused without being waited for. The owner of the
+  parent folder is not checked: with the last name never followed, a link put there cannot lead the
+  agent anywhere.
+- **What a later slice needs for devices as target:** lock and dismount the volumes on Windows
+  (`FSCTL_LOCK_VOLUME`, `FSCTL_DISMOUNT_VOLUME`) and open the disk exclusively on Linux (`O_EXCL` on
+  a block device) after checking `/proc/self/mountinfo`; refuse the disk that holds the running
+  system always; compare the identity of the disk with what the admin chose, an `expect { len,
+  serial }` in the order, instead of a path that may name another disk after a reboot; and identity
+  comparison of "target is source" by device id and inode or volume serial and file index instead
+  of by name.
+- **Compatibility.** Feature `image` in `AGENT_FEATURES`; an agent without it is not given image
+  jobs or orders, and creating such a job for it is 409 `unsupported`.
+- **Left for later slices:** partition table, VSS, stick, interface, browsing files out of an image.
+
 ## Consequences
 - An image run reads the whole disk every time: a few minutes for a fast NVMe disk, much longer for
   a hard disk; the job's schedule has to allow for that, and the interface shows the progress.

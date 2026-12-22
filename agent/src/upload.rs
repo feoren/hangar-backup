@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use hangar_backup_protocol::agent::{EntryPage, MAX_CHUNK_QUERY};
+use hangar_backup_protocol::image::ImagePage;
 use hangar_backup_protocol::{ChunkId, Entry};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::error::TryRecvError;
@@ -36,6 +37,8 @@ pub enum Item {
         _permit: OwnedSemaphorePermit,
     },
     Entry(Entry),
+    /// A page of the block list of an image, after the chunks of its blocks. The uploader numbers it.
+    Blocks(ImagePage),
 }
 
 /// The reading thread's end of the queue.
@@ -44,6 +47,16 @@ pub struct ChannelSink {
     pub budget: Arc<Semaphore>,
     pub handle: Handle,
     pub control: Arc<Control>,
+}
+
+impl ChannelSink {
+    /// The block list of an image goes through the same queue as its chunks, so a page is sent only
+    /// once every chunk it names is on the server.
+    pub fn blocks(&mut self, page: ImagePage) -> Result<(), Stopped> {
+        self.tx
+            .blocking_send(Item::Blocks(page))
+            .map_err(|_| Stopped)
+    }
 }
 
 impl Sink for ChannelSink {
@@ -140,6 +153,7 @@ impl Uploader {
                         self.send_page(page).await?;
                     }
                 }
+                Some(Item::Blocks(page)) => self.send_blocks(page).await?,
             }
         }
         if let Some(page) = self.page.finish() {
@@ -200,11 +214,27 @@ impl Uploader {
         Ok(())
     }
 
-    async fn send_page(&mut self, entries: Vec<Entry>) -> Result<(), ApiError> {
+    async fn send_blocks(&mut self, mut page: ImagePage) -> Result<(), ApiError> {
+        self.settle().await?;
+        page.page = self.pages;
+        self.api
+            .put_image_page(self.run_id, &page, &self.control)
+            .await?;
+        self.pages += 1;
+        Ok(())
+    }
+
+    /// Every chunk asked about is on the server.
+    async fn settle(&mut self) -> Result<(), ApiError> {
         self.resolve().await?;
         while let Some(joined) = self.uploads.join_next().await {
             check(joined)?;
         }
+        Ok(())
+    }
+
+    async fn send_page(&mut self, entries: Vec<Entry>) -> Result<(), ApiError> {
+        self.settle().await?;
         let page = EntryPage {
             page: self.pages,
             entries,

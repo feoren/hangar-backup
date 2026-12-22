@@ -13,6 +13,8 @@ mod device;
 mod earlier;
 mod exclude;
 mod fetch;
+mod image;
+mod image_restore;
 mod log;
 mod numbers;
 mod page;

@@ -114,6 +114,23 @@ impl Dir {
         Ok(fs::openat(&self.0, name, flags, NEW_FILE)?.into())
     }
 
+    /// As [`Dir::create`]: there are no rights to take away on Unix beyond the mode.
+    pub fn create_private(&self, name: &str) -> io::Result<File> {
+        self.create(name)
+    }
+
+    /// A file that is there, for reading. Fails for a link.
+    pub fn open_file(&self, name: &str) -> io::Result<File> {
+        // Not blocking and without a terminal: a pipe under the name must not hold the agent up.
+        let flags =
+            OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY;
+        let fd = fs::openat(&self.0, name, flags, Mode::empty())?;
+        match FileType::from_raw_mode(fs::fstat(&fd)?.st_mode) {
+            FileType::RegularFile => Ok(fd.into()),
+            _ => Err(io::ErrorKind::InvalidInput.into()),
+        }
+    }
+
     /// A file or link, never a folder.
     pub fn remove(&self, name: &str) -> io::Result<()> {
         Ok(fs::unlinkat(&self.0, name, AtFlags::empty())?)

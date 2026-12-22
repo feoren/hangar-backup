@@ -277,6 +277,12 @@ export interface Retention {
   keepDays: number | null;
 }
 
+/** What a job backs up when it is the image of a source (ADR 0005), instead of files. */
+export interface ImageSettings {
+  /** A file or a device of the device, in its own form: `\\.\PhysicalDrive1`, `/dev/sdb`. */
+  source: string;
+}
+
 export interface JobSettings {
   name: string;
   /** Whether the schedule counts; by hand a job always starts. */
@@ -286,6 +292,11 @@ export interface JobSettings {
   excludes: string[];
   schedules: Schedule[];
   retention: Retention;
+  /**
+   * Set for a job that backs up an image: `paths` and `excludes` are empty, every backup is a full
+   * one, and a snapshot goes back with `restoreImage`. Fixed for as long as the job exists.
+   */
+  image?: ImageSettings;
 }
 
 export interface Job extends JobSettings {
@@ -318,6 +329,10 @@ const retention: Check<Retention> = (value) => ({
   keepDays: field(value, "keep_days", optional(number)),
 });
 
+const imageSettings: Check<ImageSettings> = (value) => ({
+  source: field(value, "source", text),
+});
+
 const job: Check<Job> = (value) => ({
   id: field(value, "id", number),
   deviceId: field(value, "device_id", number),
@@ -328,7 +343,14 @@ const job: Check<Job> = (value) => ({
   method: field(value, "method", oneOf(METHODS)),
   schedules: field(value, "schedules", list(schedule)),
   retention: field(value, "retention", retention),
+  ...imageOf(value),
 });
+
+/** Only a job with an image has the field. */
+const imageOf = (value: unknown): { image?: ImageSettings } => {
+  const image = field(value, "image", optional(imageSettings));
+  return image === null ? {} : { image };
+};
 
 const jobBody = ({ retention, ...settings }: JobSettings) => ({
   name: settings.name,
@@ -338,6 +360,7 @@ const jobBody = ({ retention, ...settings }: JobSettings) => ({
   excludes: settings.excludes,
   schedules: settings.schedules,
   retention: { keep_last: retention.keepLast, keep_days: retention.keepDays },
+  ...(settings.image ? { image: { source: settings.image.source } } : {}),
 });
 
 export const fetchJobs = () => get("/jobs", list(job));
@@ -379,6 +402,8 @@ export interface Run {
   currentPath: string | null;
   message: string | null;
   restorable: boolean;
+  /** The snapshot is an image: it has blocks and no files, and goes back with `restoreImage`. */
+  image?: boolean;
 }
 
 const stats: Check<RunStats> = (value) => ({
@@ -405,6 +430,7 @@ const run: Check<Run> = (value) => ({
   currentPath: field(value, "current_path", optional(text)),
   message: field(value, "message", optional(text)),
   restorable: field(value, "restorable", flag),
+  ...(field(value, "image", optional(flag)) ? { image: true } : {}),
 });
 
 export interface Warning {
@@ -758,5 +784,27 @@ export const restore = (snapshot: number, request: RestoreRequest) =>
           }
         : {}),
     },
+    commandStatus,
+  );
+
+export interface ImageRestoreRequest {
+  /** The device that writes the image, which needs an agent that can; the one it came from if null. */
+  deviceId: number | null;
+  /** An absolute file name of that device, in its own form; devices are refused for now. The admin chose it; nothing else is written. */
+  target: string;
+  /** Whether a file that is there already may be replaced. */
+  overwrite: boolean;
+}
+
+/**
+ * Writes the image of a snapshot back, byte for byte, and checks every block. 409 `not_image` for a
+ * snapshot of files, `unsupported` for an agent that cannot, `in_use` for a source that is being
+ * read right now. The agent says how it went with the command's result.
+ */
+export const restoreImage = (snapshot: number, request: ImageRestoreRequest) =>
+  send(
+    "POST",
+    `/snapshots/${String(snapshot)}/restore-image`,
+    { device_id: request.deviceId, target: request.target, overwrite: request.overwrite },
     commandStatus,
   );

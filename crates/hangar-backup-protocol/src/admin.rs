@@ -119,6 +119,10 @@ pub struct Run {
     pub message: Option<String>,
     /// Whether its snapshot is still there (retention or the admin may have deleted it).
     pub restorable: bool,
+    /// Whether the job backs up an image: its snapshot has blocks and no files, so there is
+    /// nothing to browse, and it goes back with `restore-image`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub image: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -202,6 +206,20 @@ pub struct RestoreRequest {
     /// copy's name. At most 14 hours either way.
     #[serde(default)]
     pub offset_minutes: i32,
+}
+
+/// `POST /api/v1/snapshots/{id}/restore-image`: writes the image of a snapshot to a file or device
+/// of a device. The target is what the admin chose and nothing else is ever written.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImageRestoreRequest {
+    /// The device that writes the image; by default the one it came from.
+    pub device_id: Option<i64>,
+    /// A file or device in the form of that device, see [`crate::image::validate_image_path`].
+    pub target: String,
+    /// Whether a target that is there already may be written over. A new file needs no yes.
+    #[serde(default)]
+    pub overwrite: bool,
 }
 
 /// `POST /api/v1/jobs/{id}/run`.

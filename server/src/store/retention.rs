@@ -108,8 +108,8 @@ impl Store {
         };
         for (run, object) in rows {
             let name = object_name(object)?;
-            let files = match self.read_page(run, name).await {
-                Ok(entries) => super::count_files(&entries),
+            let files = match self.read_listing(run, name).await {
+                Ok(listing) => listing.count(),
                 // The sweep names a damaged list; its job keeps everything meanwhile.
                 Err(StoreError::FileList { .. }) => continue,
                 Err(error) => return Err(error),

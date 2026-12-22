@@ -1,7 +1,17 @@
 import { afterEach, expect, it, vi } from "vitest";
 
-import { fetchSession, onSignedOut, parseErrorCode, renameDevice } from "./api";
-import { problem, serve } from "./testing";
+import {
+  createJob,
+  fetchJobs,
+  fetchRuns,
+  fetchSession,
+  NEW_JOB,
+  onSignedOut,
+  parseErrorCode,
+  renameDevice,
+  restoreImage,
+} from "./api";
+import { problem, sent, serve } from "./testing";
 
 afterEach(() => {
   onSignedOut(() => undefined);
@@ -42,4 +52,80 @@ it("knows its codes and calls every other one `other`", () => {
   for (const value of [null, {}, { code: "internal" }]) {
     expect(parseErrorCode(value)).toBe("other");
   }
+});
+
+const imageJob = {
+  id: 4,
+  device_id: 1,
+  name: "Disk",
+  enabled: true,
+  method: "incremental",
+  paths: [],
+  excludes: [],
+  schedules: [],
+  retention: { keep_last: 3, keep_days: null },
+  image: { source: "/dev/sdb" },
+};
+
+it("reads a job with an image, and a job without one has none", async () => {
+  const files = { ...imageJob, id: 5, paths: ["/home"], image: undefined };
+  serve(() => Response.json([imageJob, files]));
+  const answer = await fetchJobs();
+  if (!answer.ok) throw new Error("not read");
+  expect(answer.value[0]?.image).toEqual({ source: "/dev/sdb" });
+  expect(answer.value[1]).not.toHaveProperty("image");
+});
+
+it("sends the image of a job only when it has one", async () => {
+  serve(() => Response.json(imageJob));
+  await createJob(1, { ...NEW_JOB, name: "Disk", image: { source: "/dev/sdb" } });
+  await createJob(1, { ...NEW_JOB, name: "Files", paths: ["/home"] });
+  expect(sent[0]?.body).toMatchObject({ image: { source: "/dev/sdb" } });
+  expect(sent[1]?.body).not.toHaveProperty("image");
+});
+
+it("knows the runs that are images", async () => {
+  const run = {
+    id: 1,
+    job_id: 4,
+    job_name: "Disk",
+    device_id: 1,
+    device_name: "d",
+    kind: "full",
+    state: "succeeded",
+    started_at: 1,
+    finished_at: 2,
+    stats: {
+      files: 1,
+      folders: 0,
+      bytes: 9,
+      files_read: 1,
+      bytes_read: 9,
+      bytes_uploaded: 9,
+      files_skipped: 0,
+    },
+    current_path: null,
+    message: null,
+    restorable: true,
+  };
+  serve(() =>
+    Response.json([
+      { ...run, image: true },
+      { ...run, id: 2 },
+    ]),
+  );
+  const answer = await fetchRuns({ job: null, before: null });
+  if (!answer.ok) throw new Error("not read");
+  expect(answer.value.map((one) => one.image === true)).toEqual([true, false]);
+});
+
+it("asks for the image of a snapshot to be written to a target of the admin's choice", async () => {
+  serve(() => Response.json({ id: 8, result: null }));
+  const answer = await restoreImage(3, { deviceId: null, target: "/dev/sdc", overwrite: true });
+  expect(answer.ok).toBe(true);
+  expect(sent[0]).toEqual({
+    path: "/snapshots/3/restore-image",
+    header: "1",
+    body: { device_id: null, target: "/dev/sdc", overwrite: true },
+  });
 });

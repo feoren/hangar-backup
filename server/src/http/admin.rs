@@ -12,9 +12,10 @@ use axum::routing::{delete, get, patch, post, put};
 use axum::{Json, Router};
 use hangar_backup_protocol::admin::{
     BrowseRequest, BrowseResponse, CommandStatus, DayFigures, Device, DeviceName, Enrollment,
-    Overview, PasswordChange, PasswordRequest, RecoveryKey, Restore, RestoreRequest, Run,
-    RunDetails, RunJobRequest, SessionInfo, SessionState, SetupRequest, SnapshotEntry,
-    SnapshotFolder, SnapshotSearch, DEFAULT_SEARCH_ENTRIES, MAX_SEARCH_CHARS, MAX_SEARCH_ENTRIES,
+    ImageRestoreRequest, Overview, PasswordChange, PasswordRequest, RecoveryKey, Restore,
+    RestoreRequest, Run, RunDetails, RunJobRequest, SessionInfo, SessionState, SetupRequest,
+    SnapshotEntry, SnapshotFolder, SnapshotSearch, DEFAULT_SEARCH_ENTRIES, MAX_SEARCH_CHARS,
+    MAX_SEARCH_ENTRIES,
 };
 use hangar_backup_protocol::{
     validate_address, Invite, Job, JobSettings, RunState, PROTOCOL_VERSION,
@@ -69,6 +70,7 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/snapshots/{id}/search", get(search))
         .route("/snapshots/{id}/file", get(file))
         .route("/snapshots/{id}/restore", post(restore))
+        .route("/snapshots/{id}/restore-image", post(restore_image))
         .route("/restores", get(restores))
         .route("/restores/{id}", get(restore_status))
         .route("/commands/{id}", get(command))
@@ -607,6 +609,19 @@ async fn restore(
     let status = app
         .commands
         .order_restore(path?.0, request, now_ms())
+        .await?;
+    app.changes.send_replace(());
+    Ok(Json(status))
+}
+
+async fn restore_image(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    Body(request): Body<ImageRestoreRequest>,
+) -> ApiResult<Json<CommandStatus>> {
+    let status = app
+        .commands
+        .order_image_restore(path?.0, request, now_ms())
         .await?;
     app.changes.send_replace(());
     Ok(Json(status))

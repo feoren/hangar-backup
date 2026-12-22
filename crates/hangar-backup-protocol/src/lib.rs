@@ -8,6 +8,7 @@ mod chunk;
 pub mod copy;
 mod entry;
 mod hex;
+pub mod image;
 mod invite;
 mod job;
 mod setup;
@@ -20,8 +21,8 @@ pub use entry::{
 };
 pub use invite::{validate_address, Fingerprint, Invite, InviteError};
 pub use job::{
-    BackupKind, Job, JobError, JobSettings, Method, Retention, RunState, RunStats, Schedule,
-    Trigger, Warning, MAX_MESSAGE_CHARS, MAX_WARNINGS,
+    BackupKind, ImageSettings, Job, JobError, JobSettings, Method, Retention, RunState, RunStats,
+    Schedule, Trigger, Warning, MAX_MESSAGE_CHARS, MAX_WARNINGS,
 };
 
 pub use setup::{

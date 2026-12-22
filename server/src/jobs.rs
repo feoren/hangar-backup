@@ -3,11 +3,12 @@
 use hangar_backup_protocol::admin::{
     DayFigures, Overview, PastRun, Run, HISTORY_DAYS, MAX_STATISTICS_DAYS,
 };
-use hangar_backup_protocol::agent::{AgentConfig, Command};
+use hangar_backup_protocol::agent::{AgentConfig, Command, FEATURE_IMAGE};
 use hangar_backup_protocol::{BackupKind, Job, JobError, JobSettings};
 use sqlx::SqlitePool;
 
 use crate::commands::Commands;
+use crate::devices::has_feature;
 use crate::names::{from_json, parse, to_json};
 use crate::store::SealError;
 
@@ -20,7 +21,8 @@ macro_rules! run_columns {
     () => {
         "SELECT runs.id, job_id, json_extract(settings, '$.name') AS job_name,
             runs.device_id, devices.name AS device_name, kind, started_by, state,
-            started_ms, finished_ms, stats, has_snapshot
+            started_ms, finished_ms, stats, has_snapshot,
+            json_type(settings, '$.image') IS NOT NULL AS image
      FROM runs JOIN jobs ON jobs.id = job_id JOIN devices ON devices.id = runs.device_id"
     };
 }
@@ -33,6 +35,14 @@ pub enum JobsError {
     Unknown,
     #[error("a job keeps to the incremental or the differential backups it was made with")]
     Method,
+    #[error("a job backs up files or an image, as it was made")]
+    Content,
+    #[error("this is the snapshot of an image; it goes back with an image restore")]
+    IsImage,
+    #[error("this is not the snapshot of an image")]
+    NotImage,
+    #[error("an image of that file or device is being read on the device right now")]
+    InUse,
     #[error("the job is already running")]
     Running,
     #[error("a restore takes at most 1000 valid paths")]
@@ -89,6 +99,7 @@ struct RunRow {
     finished_ms: Option<i64>,
     stats: String,
     has_snapshot: bool,
+    image: bool,
 }
 
 impl Jobs {
@@ -107,6 +118,18 @@ impl Jobs {
     pub async fn create(&self, device: i64, settings: JobSettings) -> Result<Job, JobsError> {
         settings.validate()?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if settings.image.is_some() {
+            // An agent that does not know images could not read the job.
+            let features: Option<String> =
+                sqlx::query_scalar("SELECT features FROM devices WHERE id = ?")
+                    .bind(device)
+                    .fetch_optional(&mut *tx)
+                    .await?;
+            let features = features.ok_or(JobsError::Unknown)?;
+            if !has_feature(&features, FEATURE_IMAGE) {
+                return Err(JobsError::Unsupported);
+            }
+        }
         if !raise_revision(&mut tx, device).await? {
             return Err(JobsError::Unknown);
         }
@@ -129,7 +152,12 @@ impl Jobs {
     /// cost a backup.
     pub async fn kind_of_run(&self, id: i64, asked: BackupKind) -> Result<BackupKind, JobsError> {
         let mut connection = self.pool.acquire().await?;
-        let method = current(&mut connection, id).await?.1.method;
+        let settings = current(&mut connection, id).await?.1;
+        // Every run of an image reads the whole source.
+        if settings.image.is_some() {
+            return Ok(BackupKind::Full);
+        }
+        let method = settings.method;
         Ok(match method.allows(asked) {
             true => asked,
             false => method.kind(),
@@ -139,8 +167,12 @@ impl Jobs {
     pub async fn change(&self, id: i64, settings: &JobSettings) -> Result<(), JobsError> {
         settings.validate()?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        if current(&mut tx, id).await?.1.method != settings.method {
+        let before = current(&mut tx, id).await?.1;
+        if before.method != settings.method {
             return Err(JobsError::Method);
+        }
+        if before.image.is_some() != settings.image.is_some() {
+            return Err(JobsError::Content);
         }
         let device: i64 =
             sqlx::query_scalar("UPDATE jobs SET settings = ? WHERE id = ? RETURNING device_id")
@@ -188,12 +220,12 @@ impl Jobs {
     ) -> Result<Option<(Option<AgentConfig>, Vec<Command>)>, JobsError> {
         // One transaction, so revision and jobs belong together.
         let mut tx = self.pool.begin().await?;
-        let current: Option<i64> =
-            sqlx::query_scalar("SELECT config_revision FROM devices WHERE id = ?")
+        let current: Option<(i64, String)> =
+            sqlx::query_as("SELECT config_revision, features FROM devices WHERE id = ?")
                 .bind(device)
                 .fetch_optional(&mut *tx)
                 .await?;
-        let Some(current) = current else {
+        let Some((current, features)) = current else {
             return Ok(None);
         };
         let config = if current == revision {
@@ -205,9 +237,14 @@ impl Jobs {
             .bind(device)
             .fetch_all(&mut *tx)
             .await?;
+            let mut jobs = rows.into_iter().map(job).collect::<Result<Vec<_>, _>>()?;
+            // Older agents would not read a job with an image, and then no poll at all.
+            if !has_feature(&features, FEATURE_IMAGE) {
+                jobs.retain(|job| job.settings.image.is_none());
+            }
             Some(AgentConfig {
                 revision: current,
-                jobs: rows.into_iter().map(job).collect::<Result<_, _>>()?,
+                jobs,
             })
         };
         let commands = commands.for_device(&mut tx, device, working).await?;
@@ -397,6 +434,7 @@ impl RunRow {
             current_path: None,
             message: None,
             restorable: self.has_snapshot,
+            image: self.image,
         })
     }
 }

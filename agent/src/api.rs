@@ -11,6 +11,7 @@ use hangar_backup_protocol::agent::{
     EntryPageResponse, FinishRun, MissingChunks, PollResponse, Progress, ProgressResponse,
     RestoreCount, StartRun, StartedRun, AGENT_FEATURES, MAX_PAGE_BYTES,
 };
+use hangar_backup_protocol::image::ImagePage;
 use hangar_backup_protocol::{
     validate_address, ChunkId, Fingerprint, InviteError, PROTOCOL_HEADER, PROTOCOL_VERSION, VERSION,
 };
@@ -216,6 +217,20 @@ impl Api {
         decode(&self.exchange(&spec, self.retry(), control).await?)
     }
 
+    /// One page of the block list of the image a restore writes back.
+    pub async fn restore_image_page(
+        &self,
+        command: i64,
+        page: u32,
+        control: &Control,
+    ) -> Result<ImagePage, ApiError> {
+        let spec = empty(
+            Method::GET,
+            format!("/commands/{command}/image?page={page}"),
+        );
+        decode(&self.exchange(&spec, self.retry(), control).await?)
+    }
+
     /// Tells the server how far a restore is. 409 when the order is answered or withdrawn.
     pub async fn restore_progress(
         &self,
@@ -305,6 +320,17 @@ impl Api {
         control: &Control,
     ) -> Result<(), ApiError> {
         let path = format!("/runs/{run_id}/entries");
+        self.post(path, page, self.retry(), control).await.map(drop)
+    }
+
+    /// A page of the block list of an image, once every chunk it names is on the server.
+    pub async fn put_image_page(
+        &self,
+        run_id: i64,
+        page: &ImagePage,
+        control: &Control,
+    ) -> Result<(), ApiError> {
+        let path = format!("/runs/{run_id}/blocks");
         self.post(path, page, self.retry(), control).await.map(drop)
     }
 

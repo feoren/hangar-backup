@@ -7,13 +7,16 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use hangar_backup_protocol::admin::{RestoreRequest, Run};
+use hangar_backup_protocol::admin::{ImageRestoreRequest, RestoreRequest, Run};
 use hangar_backup_protocol::agent::CommandResult;
+use hangar_backup_protocol::image::Block;
 use hangar_backup_protocol::{
-    BackupKind, EntryKind, Invite, JobSettings, Method, Retention, RunState, Schedule,
+    BackupKind, EntryKind, ImageSettings, Invite, JobSettings, Method, Retention, RunState,
+    Schedule,
 };
 use hangar_backup_server::app::App;
 use hangar_backup_server::config::Config;
+use hangar_backup_server::jobs::JobsError;
 use hangar_backup_server::serve;
 use hangar_backup_server::store::Store;
 use hangar_backup_server::tls::Identity;
@@ -116,10 +119,72 @@ impl Server {
             excludes,
             schedules: Vec::new(),
             retention: Retention::default(),
+            image: None,
         };
         let job = self.app.jobs.create(device, settings).await.unwrap().id;
         self.app.changes.send_replace(());
         job
+    }
+
+    /// A job that backs up the image of `source`. The server gives it only to a device whose agent
+    /// has said that it can read one, which it does with its first poll.
+    pub async fn image_job(&self, source: &str) -> i64 {
+        let device = self.app.devices.list(0).await.unwrap()[0].id;
+        let settings = JobSettings {
+            name: "Image".into(),
+            enabled: true,
+            method: Method::Incremental,
+            paths: Vec::new(),
+            excludes: Vec::new(),
+            schedules: Vec::new(),
+            retention: Retention::default(),
+            image: Some(ImageSettings {
+                source: source.into(),
+            }),
+        };
+        for _ in 0..200 {
+            match self.app.jobs.create(device, settings.clone()).await {
+                Ok(job) => {
+                    self.app.changes.send_replace(());
+                    return job.id;
+                }
+                Err(JobsError::Unsupported) => tokio::time::sleep(Duration::from_millis(50)).await,
+                Err(error) => panic!("{error}"),
+            }
+        }
+        panic!("the agent never said that it can read images");
+    }
+
+    /// Has the agent write the image of a snapshot to `target`.
+    pub async fn order_image_restore(&self, snapshot: i64, target: &str, overwrite: bool) -> i64 {
+        let request = ImageRestoreRequest {
+            device_id: None,
+            target: target.into(),
+            overwrite,
+        };
+        let ordered = self
+            .app
+            .commands
+            .order_image_restore(snapshot, request, now_ms());
+        let id = ordered.await.unwrap().id;
+        self.app.changes.send_replace(());
+        id
+    }
+
+    /// The image of a snapshot, put together from the server's own blocks.
+    pub async fn read_image(&self, snapshot: i64) -> Vec<u8> {
+        let mut image = Vec::new();
+        let mut page = 0;
+        while let Some(listed) = self.app.store.image_page(snapshot, page).await.unwrap() {
+            for (block, len) in listed.blocks.iter().zip(listed.lengths()) {
+                match block {
+                    Block::Zero => image.resize(image.len() + len as usize, 0),
+                    Block::Chunk(id) => image.extend(self.app.store.chunk(*id).await.unwrap()),
+                }
+            }
+            page += 1;
+        }
+        image
     }
 
     /// Every day at midnight by the clock of this computer.

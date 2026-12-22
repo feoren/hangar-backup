@@ -2,7 +2,7 @@
 
 use hangar_backup_protocol::admin::Device;
 use hangar_backup_protocol::agent::{
-    DeviceToken, EnrollRequest, EnrollResponse, FEATURE_KEEP_BOTH,
+    DeviceToken, EnrollRequest, EnrollResponse, FEATURE_IMAGE, FEATURE_KEEP_BOTH,
 };
 use sqlx::SqlitePool;
 use zeroize::Zeroizing;
@@ -136,8 +136,13 @@ impl Devices {
             .split(',')
             .filter(|feature| KNOWN_FEATURES.contains(feature))
             .collect();
+        // An agent that gains the feature must be told of the jobs it was not given before.
         sqlx::query(
-            "UPDATE devices SET last_seen_ms = ?, agent_version = ?, features = ? WHERE id = ?",
+            "UPDATE devices SET last_seen_ms = ?1, agent_version = ?2, features = ?3,
+               config_revision = config_revision + (features <> ?3 AND EXISTS
+                 (SELECT 1 FROM jobs WHERE device_id = devices.id
+                  AND json_type(settings, '$.image') IS NOT NULL))
+             WHERE id = ?4",
         )
         .bind(now_ms)
         .bind(agent_version)
@@ -211,7 +216,7 @@ impl Row {
 }
 
 /// What a poll may name; the rest is not kept.
-const KNOWN_FEATURES: [&str; 1] = [FEATURE_KEEP_BOTH];
+const KNOWN_FEATURES: [&str; 2] = [FEATURE_KEEP_BOTH, FEATURE_IMAGE];
 
 /// Whether `features`, as stored, names `feature`.
 pub fn has_feature(features: &str, feature: &str) -> bool {

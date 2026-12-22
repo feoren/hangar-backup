@@ -15,9 +15,10 @@ use crate::api::{Api, ApiError};
 use crate::control::{Control, Halt};
 use crate::earlier::{Earlier, Failure, Remote};
 use crate::exclude::{ExcludeError, Excludes};
+use crate::image::{self, ReadError, Reading, Source};
 use crate::shared::Shared;
 use crate::upload::{ChannelSink, Uploader, BUDGET_KIB, QUEUE_ITEMS};
-use crate::walk::{Summary, Walker};
+use crate::walk::{Stopped, Summary, Walker};
 
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
@@ -55,6 +56,13 @@ pub struct Finished {
     pub run_id: i64,
     pub state: RunState,
     pub stats: RunStats,
+}
+
+/// How the reading of a run ended, when it was not stopped.
+enum Walked {
+    Files(Summary),
+    /// The source of an image was read to its end, or this is why it was not.
+    Image(Result<(), String>),
 }
 
 /// What a run ends with, before the server is told.
@@ -163,6 +171,11 @@ pub async fn execute(
     let reader = {
         let (shared, control) = (shared.clone(), control.clone());
         let paths = job.settings.paths.clone();
+        let image_source = job
+            .settings
+            .image
+            .as_ref()
+            .map(|image| image.source.clone());
         let sink = ChannelSink {
             tx,
             budget: Arc::new(Semaphore::new(BUDGET_KIB)),
@@ -172,12 +185,16 @@ pub async fn execute(
         tokio::task::spawn_blocking(move || {
             let mut sink = sink;
             let halted = || control.halted().is_some();
+            if let Some(source) = image_source {
+                return read_image(&mut sink, &source, &shared, &halted);
+            }
             let seed = started.chunk_seed;
             let settle = timing.settle;
             Walker::new(
                 &mut sink, &shared, &excludes, earlier, seed, settle, &halted,
             )
             .run(&paths)
+            .map(Walked::Files)
         })
     };
     let uploader = Uploader::new(api.clone(), run_id, shared.clone(), control.clone());
@@ -205,8 +222,12 @@ pub async fn execute(
     let mut broken = None;
     let end = match piped {
         Ok(pages) => match walked {
-            Ok(Ok(Ok(summary))) => {
-                let (state, message) = judge(summary, &shared);
+            Ok(Ok(Ok(walked))) => {
+                let (state, message) = match walked {
+                    Walked::Files(summary) => judge(summary, &shared),
+                    Walked::Image(Ok(())) => (RunState::Succeeded, None),
+                    Walked::Image(Err(message)) => (RunState::Failed, Some(message)),
+                };
                 if control.halted() == Some(Halt::Cancelled) {
                     End {
                         state: RunState::Cancelled,
@@ -278,6 +299,27 @@ pub async fn execute(
                 false => error.into(),
             })
         }
+    }
+}
+
+/// Reads the source of an image into the queue. A source that cannot be read to its end fails the
+/// run, and says why without naming the source.
+fn read_image(
+    sink: &mut ChannelSink,
+    source: &str,
+    shared: &Shared,
+    halted: &dyn Fn() -> bool,
+) -> Result<Walked, Stopped> {
+    let _reading = Reading::begin(source);
+    let read = Source::open(source)
+        .map_err(ReadError::from)
+        .and_then(|mut source| image::read(sink, &mut source, shared, halted));
+    match read {
+        Ok(_) => Ok(Walked::Image(Ok(()))),
+        Err(ReadError::Stopped) => Err(Stopped),
+        Err(ReadError::Source(error)) => Ok(Walked::Image(Err(format!(
+            "The image could not be read: {error}."
+        )))),
     }
 }
 

@@ -207,6 +207,35 @@ impl Dir {
             .open(self.path.join(name))
     }
 
+    /// A new file that only the system, the administrators and the agent's user may open, which is
+    /// set before anything is written to it. Below `C:/` Windows hands every user of the computer
+    /// what is made in a folder.
+    pub fn create_private(&self, name: &str) -> io::Result<File> {
+        self.guard()?;
+        let path = self.path.join(name);
+        if path.as_os_str().to_string_lossy().starts_with(r"\\?\UNC\") {
+            // The other computer says who may do what there.
+            return self.create(name);
+        }
+        // With the rules from the first moment: no program can open it before they are set.
+        real::create_file(&path, PRIVATE)
+    }
+
+    /// A file that is there, for reading. Fails for a link.
+    pub fn open_file(&self, name: &str) -> io::Result<File> {
+        const REPARSE_POINT: u32 = 0x400;
+        let file = OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(self.path.join(name))?;
+        let meta = file.metadata()?;
+        if !meta.is_file() || meta.file_attributes() & REPARSE_POINT != 0 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        Ok(file)
+    }
+
     /// A file or link, never a folder.
     pub fn remove(&self, name: &str) -> io::Result<()> {
         let path = self.path.join(name);

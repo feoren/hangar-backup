@@ -3,8 +3,6 @@
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
 
-use hangar_backup_protocol::EntryKind;
-
 use super::{blocking, Removed, Store, StoreError};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -47,20 +45,18 @@ impl Store {
                 return Ok(Sweep::Interrupted(Swept::default()));
             }
             pages_in_use.insert(page.short());
-            let entries = match self.read_page(run, page).await {
+            let listing = match self.read_listing(run, page).await {
                 // Whoever goes on with a run that broke off reads these files again.
                 Err(StoreError::FileList { .. }) if !is_snapshot => continue,
                 read => read?,
             };
-            for entry in entries {
-                if let EntryKind::File { chunks, .. } = entry.kind {
-                    chunks_in_use.extend(
-                        chunks
-                            .iter()
-                            .map(|chunk| self.chunks.name_of(&chunk.id).short()),
-                    );
-                }
-            }
+            // The blocks of an image count like the chunks of files: whatever a page names stays.
+            chunks_in_use.extend(
+                listing
+                    .refs()
+                    .iter()
+                    .map(|chunk| self.chunks.name_of(&chunk.id).short()),
+            );
         }
         for report in self.db.reports_in_use().await? {
             pages_in_use.insert(report.short());

@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::image::validate_image_path;
 use crate::{validate_path, PathError};
 
 /// Every snapshot lists all files, so each one restores on its own. The kind decides which files
@@ -60,6 +61,15 @@ pub struct Retention {
     pub keep_days: Option<u32>,
 }
 
+/// What a job that backs up an image reads instead of files (ADR 0005).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ImageSettings {
+    /// A file or a device of the device, in its own form: `\\.\PhysicalDrive1`, `/dev/sdb`,
+    /// `C:\images\disk.img`. See [`validate_image_path`].
+    pub source: String,
+}
+
 /// What the admin sets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "GivenSettings")]
@@ -74,6 +84,11 @@ pub struct JobSettings {
     pub excludes: Vec<String>,
     pub schedules: Vec<Schedule>,
     pub retention: Retention,
+    /// What a job backs up is either files or an image, for as long as the job exists: with an image
+    /// `paths` and `excludes` are empty and every backup is a full one, because every run reads the
+    /// whole source again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<ImageSettings>,
 }
 
 /// [`JobSettings`] as they are read: those from before there was a method have none.
@@ -87,6 +102,8 @@ struct GivenSettings {
     excludes: Vec<String>,
     schedules: Vec<Schedule>,
     retention: Retention,
+    #[serde(default)]
+    image: Option<ImageSettings>,
 }
 
 impl From<GivenSettings> for JobSettings {
@@ -113,6 +130,7 @@ impl From<GivenSettings> for JobSettings {
             excludes: given.excludes,
             schedules,
             retention: given.retention,
+            image: given.image,
         }
     }
 }
@@ -141,6 +159,8 @@ pub enum JobError {
     Method,
     #[error("retention values must be 1 to 100000")]
     Retention,
+    #[error("an image job names one source, no paths or patterns, and makes full backups only")]
+    Image,
 }
 
 impl JobSettings {
@@ -149,10 +169,21 @@ impl JobSettings {
         if !(1..=100).contains(&length) || self.name.chars().any(char::is_control) {
             return Err(JobError::Name);
         }
-        if !(1..=200).contains(&self.paths.len()) {
-            return Err(JobError::Paths);
+        match &self.image {
+            Some(image) => {
+                let schedules_full = self.schedules.iter().all(|s| s.kind == BackupKind::Full);
+                let plain = self.paths.is_empty() && self.excludes.is_empty() && schedules_full;
+                if !plain || !validate_image_path(&image.source) {
+                    return Err(JobError::Image);
+                }
+            }
+            None => {
+                if !(1..=200).contains(&self.paths.len()) {
+                    return Err(JobError::Paths);
+                }
+                self.paths.iter().try_for_each(|path| validate_path(path))?;
+            }
         }
-        self.paths.iter().try_for_each(|path| validate_path(path))?;
         let pattern_ok = |text: &String| (1..=1000).contains(&text.chars().count());
         if self.excludes.len() > 500 || !self.excludes.iter().all(pattern_ok) {
             return Err(JobError::Excludes);
@@ -274,6 +305,7 @@ mod tests {
                 keep_last: Some(10),
                 keep_days: None,
             },
+            image: None,
         }
     }
 
@@ -312,6 +344,42 @@ mod tests {
             broken(|s| s.retention.keep_last = Some(0)),
             JobError::Retention
         );
+    }
+
+    #[test]
+    fn an_image_job_names_a_source_and_nothing_else() {
+        let image = |source: &str| JobSettings {
+            paths: Vec::new(),
+            excludes: Vec::new(),
+            image: Some(ImageSettings {
+                source: source.into(),
+            }),
+            ..settings()
+        };
+        assert_eq!(image("/dev/sdb").validate(), Ok(()));
+        let broken = |change: fn(&mut JobSettings)| {
+            let mut settings = image("/dev/sdb");
+            change(&mut settings);
+            settings.validate().unwrap_err()
+        };
+        assert_eq!(image("").validate(), Err(JobError::Image));
+        assert_eq!(broken(|s| s.paths = vec!["/a".into()]), JobError::Image);
+        assert_eq!(broken(|s| s.excludes = vec!["a".into()]), JobError::Image);
+        assert_eq!(
+            broken(|s| s.schedules[0].kind = BackupKind::Incremental),
+            JobError::Image
+        );
+        // Files need paths, as before.
+        let mut files = settings();
+        files.paths.clear();
+        assert_eq!(files.validate(), Err(JobError::Paths));
+        // On the wire the field is only there when there is an image.
+        let json = serde_json::to_value(image("/dev/sdb")).unwrap();
+        assert_eq!(json["image"]["source"], "/dev/sdb");
+        assert!(serde_json::to_value(settings())
+            .unwrap()
+            .get("image")
+            .is_none());
     }
 
     #[test]

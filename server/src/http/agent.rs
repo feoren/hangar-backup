@@ -18,6 +18,7 @@ use hangar_backup_protocol::agent::{
     PollResponse, Progress, ProgressResponse, RestoreCount, StartRun, StartedRun, MAX_CHUNK_QUERY,
     MAX_PAGE_BYTES,
 };
+use hangar_backup_protocol::image::ImagePage;
 use hangar_backup_protocol::{ChunkId, MAX_CHUNK_BYTES, PROTOCOL_HEADER, PROTOCOL_VERSION};
 use hyper::body::{Frame, SizeHint};
 use serde::de::DeserializeOwned;
@@ -29,6 +30,7 @@ use super::{Body, Client};
 use crate::app::App;
 use crate::attempts::Guesser;
 use crate::clock::now_ms;
+use crate::commands::Opened;
 use crate::devices::DeviceError;
 use crate::limits::{Pace, LARGE_BODY_BYTES};
 use crate::store::{NewRun, RunOf};
@@ -59,6 +61,8 @@ pub fn uploads(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/runs/{id}/earlier/{run}", get(earlier_files))
         .route("/runs/{id}/finish", post(finish))
         .route("/commands/{id}/entries", get(restore_entries))
+        .route("/commands/{id}/image", get(restore_image_page))
+        .route("/runs/{id}/blocks", post(put_image_page))
         .route("/commands/{id}/chunks/{chunk}", get(restore_chunk))
         .route("/commands/{id}/result", post(command_result))
         .route_layer(from_fn_with_state(app.clone(), require_token))
@@ -231,9 +235,24 @@ async fn earlier_files(
     page_answer(&app, answer, place).await
 }
 
-async fn page_answer(
+/// One page of the block list of the image a restore writes back.
+async fn restore_image_page(
+    State(app): State<Arc<App>>,
+    Extension(device): Extension<DeviceId>,
+    path: Result<Path<i64>, PathRejection>,
+    query: Result<Query<PageQuery>, QueryRejection>,
+) -> ApiResult<Response> {
+    let (id, page) = (path?.0, query?.0.page);
+    let place = app.bodies.place(device.0).await.ok_or_else(stopping)?;
+    let answer = app
+        .restores
+        .image_page(&app.store, &app.commands, device.0, id, page);
+    page_answer(&app, answer.await?, place).await
+}
+
+async fn page_answer<T: serde::Serialize + Send + 'static>(
     app: &App,
-    answer: EntryPageResponse,
+    answer: T,
     place: impl Send + 'static,
 ) -> ApiResult<Response> {
     // Not on the async threads: a large page takes a while.
@@ -360,14 +379,15 @@ async fn restore_progress(
     Body(count): Body<RestoreCount>,
 ) -> ApiResult<StatusCode> {
     let id = path?.0;
-    let order = app.commands.restore(device.0, id).await?;
+    let opened = app.commands.opened(device.0, id).await?;
     let counting = app.restores.note(device.0, id, count, now_ms());
     // Withdrawn or answered while this was noted: nothing of it may stay in memory.
-    if let Err(error) = app.commands.restore(device.0, id).await {
+    if let Err(error) = app.commands.opened(device.0, id).await {
         app.restores.forget_command(id);
         return Err(error.into());
     }
-    if counting {
+    // The size of an image is its own, and the agent says how far it is in bytes.
+    if let (true, Opened::Files(order)) = (counting, opened) {
         tokio::spawn(async move { app.restores.count(&app.store, id, &order).await });
     }
     Ok(StatusCode::NO_CONTENT)
@@ -425,6 +445,21 @@ async fn put_page(
     let (bytes, _place) = upload(&app, device, request, MAX_PAGE_BYTES).await?;
     let page: EntryPage = parse(bytes).await?;
     app.store.put_page(of, page.page, page.entries).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// A page of the block list of an image, after the chunks it names.
+async fn put_image_page(
+    State(app): State<Arc<App>>,
+    Extension(device): Extension<DeviceId>,
+    path: Result<Path<i64>, PathRejection>,
+    request: Request,
+) -> ApiResult<StatusCode> {
+    let of = run_of(device, path)?;
+    app.store.check_running(of).await?;
+    let (bytes, _place) = upload(&app, device, request, MAX_PAGE_BYTES).await?;
+    let page: ImagePage = parse(bytes).await?;
+    app.store.put_image_page(of, page).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

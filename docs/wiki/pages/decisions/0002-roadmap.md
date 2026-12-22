@@ -98,6 +98,8 @@ Thin slices, in this order:
     system, connects to the server and writes the disk back; and single drives, folders and files
     out of the image while the system runs. Needs the service with system rights (step 8) and shadow
     copies (step 9). Format, platforms and how the stick is made: [[0005-disk-image]], proposed 2026-12-22.
+    **Slice 1 built 2026-12-22:** block image of one file or device, back up and write back with
+    byte-for-byte check, retention and sweep aware; no VSS, partition table, stick or interface yet.
 
 ## Consequences
 Server, agent and web can be worked on in parallel once the wire types are fixed for a slice. A

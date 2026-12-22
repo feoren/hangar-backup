@@ -122,3 +122,8 @@ Own measurements of the agent against the real server (100,000 small files, 2 Gi
 incremental runs, list size, restore, memory, dedup) filed as [[source-measurements-0.1.0]]. Test:
 `agent/tests/measure.rs` (ignored). Changed: `raw/2026-12-22-measurements-0.1.0.md`,
 `sources/source-measurements-0.1.0.md`, `index.md`.
+
+## [2026-12-22] update | ADR 0005 slice 1 built
+Recorded the first slice of the image: image as job content, block list pages, storage next to file
+lists, upload checks, restore rules. Changed: `decisions/0005-disk-image.md`,
+`decisions/0002-roadmap.md`.

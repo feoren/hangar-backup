@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use hangar_backup_protocol::agent::MAX_PAGE_BYTES;
-use hangar_backup_protocol::{EntryKind, MAX_CHUNK_BYTES};
+use hangar_backup_protocol::MAX_CHUNK_BYTES;
 
 use super::db::Db;
 use super::key::{KeyError, MasterKey, KEY_FILE};
@@ -16,7 +16,7 @@ use super::manifest::{self, describe, Manifest, Manifests};
 use super::objects::{ObjectError, ObjectName, Objects};
 use super::retention::hold;
 use super::{
-    blocking, files, folder_error, lock, read_page, Store, StoreError, CHUNKS, DATABASE_FILE,
+    blocking, files, folder_error, lock, read_listing, Store, StoreError, CHUNKS, DATABASE_FILE,
     MANIFESTS, PAGES,
 };
 use crate::clock::now_ms;
@@ -165,18 +165,13 @@ impl Store {
             if self.waiting_runs.load(Ordering::SeqCst) > 0 {
                 return Ok(false);
             }
-            let entries = self.read_page(snapshot, *page).await?;
+            let refs = self.read_listing(snapshot, *page).await?.refs();
             let chunks = self.chunks.clone();
             blocking(move || {
-                for entry in &entries {
-                    let EntryKind::File { chunks: refs, .. } = &entry.kind else {
-                        continue;
-                    };
-                    for chunk in refs {
-                        let name = chunks.name_of(&chunk.id);
-                        if !chunks.contains(&name).map_err(ObjectError::Io)? {
-                            return Err(StoreError::Incomplete(snapshot));
-                        }
+                for chunk in &refs {
+                    let name = chunks.name_of(&chunk.id);
+                    if !chunks.contains(&name).map_err(ObjectError::Io)? {
+                        return Err(StoreError::Incomplete(snapshot));
                     }
                 }
                 Ok(())
@@ -427,26 +422,21 @@ impl Db {
         pages: &Objects,
         chunks: &Objects,
     ) -> Result<bool, StoreError> {
-        let Ok(entries) = read_page(pages, manifest.run.id, page) else {
+        let Ok(listing) = read_listing(pages, manifest.run.id, page) else {
             return Ok(false);
         };
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        for entry in entries {
-            let EntryKind::File { chunks: refs, .. } = entry.kind else {
-                continue;
-            };
-            for chunk in refs {
-                let name = chunks.name_of(&chunk.id);
-                sqlx::query(
-                    "INSERT INTO device_chunks (device_id, chunk, masked_len) VALUES (?, ?, ?)
-                     ON CONFLICT DO NOTHING",
-                )
-                .bind(manifest.device.id)
-                .bind(name.short().to_be_bytes().as_slice())
-                .bind(chunks.mask(&name, chunk.len))
-                .execute(&mut *tx)
-                .await?;
-            }
+        for chunk in listing.refs() {
+            let name = chunks.name_of(&chunk.id);
+            sqlx::query(
+                "INSERT INTO device_chunks (device_id, chunk, masked_len) VALUES (?, ?, ?)
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(manifest.device.id)
+            .bind(name.short().to_be_bytes().as_slice())
+            .bind(chunks.mask(&name, chunk.len))
+            .execute(&mut *tx)
+            .await?;
         }
         tx.commit().await?;
         Ok(true)

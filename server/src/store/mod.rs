@@ -35,6 +35,7 @@ use std::sync::{Arc, PoisonError};
 use hangar_backup_protocol::agent::{
     FinishRun, StartedRun, MAX_PAGE_BYTES, MAX_PAGE_CHUNKS, MAX_PAGE_ENTRIES,
 };
+use hangar_backup_protocol::image::{total_blocks, ImageError, ImagePage, ImagePart};
 use hangar_backup_protocol::{
     compare_paths, is_below, BackupKind, ChunkId, ChunkRef, Entry, EntryKind, PathError, RunState,
     RunStats, Warning, MAX_CHUNK_BYTES, MAX_MESSAGE_CHARS, MAX_PATH_BYTES, MAX_WARNINGS,
@@ -122,6 +123,12 @@ pub enum StoreError {
     PageLimits,
     #[error("a chunk is never empty")]
     EmptyChunk,
+    #[error("a page of the block list of an image is invalid: {0}")]
+    Image(#[from] ImageError),
+    #[error("this run lists files, not the blocks of an image, or the other way round")]
+    WrongList,
+    #[error("snapshot {0} is the image of a source and has no files to look into")]
+    ImageSnapshot(i64),
     #[error("an entry of the file list is invalid: {0}")]
     Entry(#[from] PathError),
     #[error("a run ends as succeeded, warnings, failed or cancelled")]
@@ -205,6 +212,38 @@ pub struct Store {
     locks: Arc<[fs::File; 2]>,
 }
 
+/// The block list of a running image so far: the parts the first page named, and where the next
+/// page has to begin.
+#[derive(Default)]
+struct ImageList {
+    parts: Option<Vec<ImagePart>>,
+    next_block: u64,
+}
+
+impl ImageList {
+    /// Every page names the same parts, and a new one begins where the last one ended. One that
+    /// comes again was checked the first time.
+    fn check(&self, page: &ImagePage, new: bool) -> Result<(), StoreError> {
+        if self
+            .parts
+            .as_ref()
+            .is_some_and(|parts| *parts != page.parts)
+        {
+            return Err(StoreError::Order);
+        }
+        if new && page.first != self.next_block {
+            return Err(StoreError::Order);
+        }
+        Ok(())
+    }
+
+    /// Whether the pages cover the whole image.
+    fn complete(&self) -> bool {
+        let total = self.parts.as_deref().and_then(total_blocks);
+        total == Some(self.next_block)
+    }
+}
+
 /// The file list of a running run so far. Whoever restores relies on its order: a folder comes
 /// before what is in it, and nothing twice.
 struct RunList {
@@ -213,6 +252,8 @@ struct RunList {
     paths: Vec<String>,
     next_page: u32,
     last: Option<Listed>,
+    /// Set when the job backs up an image: its pages are block lists.
+    image: Option<ImageList>,
 }
 
 #[derive(Clone)]
@@ -483,6 +524,7 @@ impl Store {
                 .collect(),
             next_page: 0,
             last: None,
+            image: run.image.then(ImageList::default),
         };
         let mut lists = self.lists();
         // One run per job: an earlier one is over.
@@ -620,6 +662,9 @@ impl Store {
         let last = {
             let lists = self.lists();
             let list = lists.get(&of.run).ok_or(StoreError::NotRunning(of.run))?;
+            if list.image.is_some() {
+                return Err(StoreError::WrongList);
+            }
             if page > list.next_page {
                 return Err(StoreError::PagesMissing(of.run));
             }
@@ -657,6 +702,61 @@ impl Store {
             if list.next_page == page {
                 list.next_page += 1;
                 list.last = last;
+            }
+        }
+        Ok(())
+    }
+
+    /// Stores one page of the block list of a running image, one after the other. Every chunk it
+    /// names must be there, sent by this device, and have the length of its block.
+    pub async fn put_image_page(&self, of: RunOf, page: ImagePage) -> Result<(), StoreError> {
+        self.db.running(of).await?;
+        page.validate()?;
+        if page.page >= MAX_PAGES {
+            return Err(StoreError::PageLimits);
+        }
+        {
+            let lists = self.lists();
+            let list = lists.get(&of.run).ok_or(StoreError::NotRunning(of.run))?;
+            let image = list.image.as_ref().ok_or(StoreError::WrongList)?;
+            if page.page > list.next_page {
+                return Err(StoreError::PagesMissing(of.run));
+            }
+            image.check(&page, page.page == list.next_page)?;
+        }
+        let refs = page.chunk_refs();
+        let turn = self.turn(of.device).await?;
+        let (names, sent) = self.sent(of.device, &refs).await?;
+        if sent.contains(&false) {
+            return Err(StoreError::ChunksMissing);
+        }
+        let (chunks, pages, reserve) = (self.chunks.clone(), self.pages.clone(), self.reserve);
+        let (number, blocks) = (
+            page.page,
+            u32::try_from(page.blocks.len()).unwrap_or(u32::MAX),
+        );
+        let (first, count) = (page.first, page.blocks.len() as u64);
+        let parts = page.parts.clone();
+        let name = blocking(move || {
+            let _turn = turn;
+            for name in &names {
+                if !chunks.contains(name).map_err(ObjectError::Io)? {
+                    return Err(StoreError::ChunksMissing);
+                }
+            }
+            put_json(&pages, &page, reserve)
+        })
+        .await?;
+        // Retention counts the blocks as it counts the files of a file list.
+        self.db.insert_page(of, number, &name, blocks).await?;
+        let mut lists = self.lists();
+        if let Some(list) = lists.get_mut(&of.run) {
+            if list.next_page == number {
+                list.next_page += 1;
+                if let Some(image) = list.image.as_mut() {
+                    image.parts.get_or_insert(parts);
+                    image.next_block = first + count;
+                }
             }
         }
         Ok(())
@@ -711,9 +811,54 @@ impl Store {
         .await
     }
 
+    /// One page of the block list of an image snapshot, `None` after the last one.
+    pub async fn image_page(
+        &self,
+        snapshot: i64,
+        page: u32,
+    ) -> Result<Option<ImagePage>, StoreError> {
+        let Some(name) = self.db.page(snapshot, page).await? else {
+            return Ok(None);
+        };
+        match self.read_listing(snapshot, name).await? {
+            Listing::Image(page) => Ok(Some(page)),
+            Listing::Files(_) => Err(StoreError::WrongList),
+        }
+    }
+
+    /// As [`Store::image_page`], for a device in its turn.
+    pub async fn image_page_for(
+        &self,
+        device: i64,
+        snapshot: i64,
+        page: u32,
+    ) -> Result<Option<ImagePage>, StoreError> {
+        let turn = self.turn(device).await?;
+        let Some(name) = self.db.page(snapshot, page).await? else {
+            return Ok(None);
+        };
+        let pages = self.pages.clone();
+        let listing = blocking(move || {
+            let _turn = turn;
+            read_listing(&pages, snapshot, name)
+        })
+        .await?;
+        match listing {
+            Listing::Image(page) => Ok(Some(page)),
+            Listing::Files(_) => Err(StoreError::WrongList),
+        }
+    }
+
     async fn read_page(&self, snapshot: i64, name: ObjectName) -> Result<Vec<Entry>, StoreError> {
         let pages = self.pages.clone();
         self.work(move || read_page(&pages, snapshot, name)).await
+    }
+
+    /// A page of either kind, for what only needs the chunks it names.
+    async fn read_listing(&self, snapshot: i64, name: ObjectName) -> Result<Listing, StoreError> {
+        let pages = self.pages.clone();
+        self.work(move || read_listing(&pages, snapshot, name))
+            .await
     }
 
     /// Ends a run. A snapshot must have all its pages. The same end again is fine.
@@ -723,6 +868,15 @@ impl Store {
             return Err(StoreError::NotAnEnd);
         }
         self.db.ending(of, end.state).await?;
+        // A snapshot of an image names every block of it.
+        let gaps = self
+            .lists()
+            .get(&of.run)
+            .and_then(|list| list.image.as_ref())
+            .is_some_and(|image| !image.complete());
+        if gaps && end.state.has_snapshot() {
+            return Err(StoreError::PagesMissing(of.run));
+        }
         // Never a success that hides something.
         let hides = !end.warnings.is_empty() || end.stats.files_skipped > 0;
         if end.state == RunState::Succeeded && hides {
@@ -844,12 +998,59 @@ fn count_files(entries: &[Entry]) -> u32 {
     u32::try_from(files.count()).unwrap_or(u32::MAX)
 }
 
-fn read_page(pages: &Objects, snapshot: i64, name: ObjectName) -> Result<Vec<Entry>, StoreError> {
+/// A stored page: the entries of a file list, or the blocks of an image.
+enum Listing {
+    Files(Vec<Entry>),
+    Image(ImagePage),
+}
+
+impl Listing {
+    /// The chunks it names, each with its length.
+    fn refs(self) -> Vec<ChunkRef> {
+        match self {
+            Self::Files(entries) => entries
+                .into_iter()
+                .filter_map(|entry| match entry.kind {
+                    EntryKind::File { chunks, .. } => Some(chunks),
+                    EntryKind::Directory | EntryKind::Symlink { .. } => None,
+                })
+                .flatten()
+                .collect(),
+            Self::Image(page) => page.chunk_refs(),
+        }
+    }
+
+    /// What retention counts: files, or the blocks of an image.
+    fn count(&self) -> u32 {
+        match self {
+            Self::Files(entries) => count_files(entries),
+            Self::Image(page) => u32::try_from(page.blocks.len()).unwrap_or(u32::MAX),
+        }
+    }
+}
+
+fn read_listing(pages: &Objects, snapshot: i64, name: ObjectName) -> Result<Listing, StoreError> {
     let read = || {
         let plain = pages.get(&name)?;
-        serde_json::from_slice(&plain).map_err(|_| ObjectError::Damaged(name))
+        // A file list is a JSON array and a block list an object: look before parsing, so that
+        // neither is first read into a form of its own.
+        let first = plain.iter().find(|byte| !byte.is_ascii_whitespace());
+        let listing = match first {
+            Some(b'[') => serde_json::from_slice(&plain).map(Listing::Files),
+            Some(b'{') => serde_json::from_slice(&plain).map(Listing::Image),
+            _ => return Err(ObjectError::Damaged(name)),
+        };
+        listing.map_err(|_| ObjectError::Damaged(name))
     };
     read().map_err(|source| StoreError::FileList { snapshot, source })
+}
+
+/// The entries of a file list. An image has none.
+fn read_page(pages: &Objects, snapshot: i64, name: ObjectName) -> Result<Vec<Entry>, StoreError> {
+    match read_listing(pages, snapshot, name)? {
+        Listing::Files(entries) => Ok(entries),
+        Listing::Image(_) => Err(StoreError::ImageSnapshot(snapshot)),
+    }
 }
 
 fn put_json(

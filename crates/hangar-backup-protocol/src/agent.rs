@@ -4,6 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::image::ImagePage;
 use crate::{
     is_below, BackupKind, ChunkId, Entry, EntryKind, Job, RunState, RunStats, Trigger, Warning,
 };
@@ -83,6 +84,22 @@ pub enum Action {
         path: Option<String>,
     },
     Restore(RestoreOrder),
+    /// Writes an image back, byte for byte. Only agents that report [`FEATURE_IMAGE`] are given it.
+    RestoreImage(ImageRestoreOrder),
+}
+
+/// Writes the image of a snapshot to a file or a device and reads it back to check every block.
+/// What goes wrong is answered as [`CommandResult::Failed`], what went right as
+/// [`CommandResult::Restored`] with the parts as `files` and the bytes written.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImageRestoreOrder {
+    pub snapshot_id: i64,
+    /// The file or device that receives the image, in its own form; the admin chose it. See
+    /// [`crate::image::validate_image_path`].
+    pub target: String,
+    /// Whether the target may be there already and be written over. Without it the agent refuses a
+    /// target that exists. A device always exists, so it is written only when the admin said so.
+    pub overwrite: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,8 +125,11 @@ pub struct RestoreOrder {
 /// What an agent can do that older ones cannot, named in the poll's `features`, separated by
 /// commas. The server offers nothing to an agent that does not name it.
 pub const FEATURE_KEEP_BOTH: &str = "keep_both";
+/// Backs up the image of a source and writes it back (ADR 0005). Jobs with an image and restores of
+/// one are offered to no other agent: it could not read them.
+pub const FEATURE_IMAGE: &str = "image";
 /// Everything this version of the agent knows, as the poll names it.
-pub const AGENT_FEATURES: &str = FEATURE_KEEP_BOTH;
+pub const AGENT_FEATURES: &str = "keep_both,image";
 
 pub const MAX_RESTORE_PATHS: usize = 1000;
 
@@ -200,6 +220,10 @@ pub struct RestoreCount {
 }
 
 pub const MAX_BROWSE_ENTRIES: usize = 5000;
+
+/// Answer to `GET /agent/v1/commands/{id}/image?page=<n>`: one page of the block list of the image
+/// an open [`ImageRestoreOrder`] names. 404 once past the last page.
+pub type ImagePageResponse = ImagePage;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BrowseEntry {
@@ -401,6 +425,30 @@ mod tests {
         assert_eq!(select(&paths, &folder("/")), Some(Selection::OnTheWay));
         assert_eq!(select(&paths, &link("/a")), None);
         assert_eq!(select(&paths, &folder("/a/bc")), None);
+    }
+
+    #[test]
+    fn the_agent_names_every_feature_it_has() {
+        let named: Vec<_> = AGENT_FEATURES.split(',').collect();
+        assert_eq!(named, [FEATURE_KEEP_BOTH, FEATURE_IMAGE]);
+    }
+
+    #[test]
+    fn an_image_restore_is_a_flat_command() {
+        let command = Command {
+            id: 9,
+            action: Action::RestoreImage(ImageRestoreOrder {
+                snapshot_id: 4,
+                target: "/dev/sdb".into(),
+                overwrite: true,
+            }),
+        };
+        let json = serde_json::json!({
+            "id": 9, "action": "restore_image", "snapshot_id": 4, "target": "/dev/sdb",
+            "overwrite": true
+        });
+        assert_eq!(serde_json::to_value(&command).unwrap(), json);
+        assert_eq!(serde_json::from_value::<Command>(json).unwrap(), command);
     }
 
     #[test]

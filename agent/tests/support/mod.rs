@@ -500,6 +500,7 @@ pub fn job(id: i64, paths: Vec<String>, excludes: &[&str]) -> Job {
             excludes: excludes.iter().map(|e| (*e).to_owned()).collect(),
             schedules: Vec::new(),
             retention: Retention::default(),
+            image: None,
         },
     }
 }

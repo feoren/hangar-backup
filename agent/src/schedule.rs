@@ -240,6 +240,7 @@ mod tests {
                 excludes: Vec::new(),
                 schedules,
                 retention: Retention::default(),
+                image: None,
             },
         }
     }

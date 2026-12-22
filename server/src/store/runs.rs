@@ -33,6 +33,8 @@ pub struct Registered {
     pub resumes: Option<i64>,
     /// The paths of the job, which the file list has to keep to.
     pub paths: Vec<String>,
+    /// The job backs up an image: its pages are block lists, and it always reads everything.
+    pub image: bool,
 }
 
 /// A run and the device it belongs to: no device touches the runs of another one.
@@ -84,7 +86,20 @@ impl Db {
             tx.commit().await?;
             return Err(StoreError::Cancelled);
         }
-        let baseline = baseline(&mut tx, new).await?;
+        // Every run of an image reads the source again, so there is nothing to build upon.
+        let image: bool = sqlx::query_scalar(
+            "SELECT json_type(settings, '$.image') IS NOT NULL FROM jobs
+             WHERE id = ? AND device_id = ?",
+        )
+        .bind(new.job)
+        .bind(new.device)
+        .fetch_optional(&mut *tx)
+        .await?
+        .unwrap_or(false);
+        let baseline = match image {
+            true => None,
+            false => baseline(&mut tx, new).await?,
+        };
         let kind = match baseline {
             Some(_) => new.kind,
             None => BackupKind::Full,
@@ -94,7 +109,7 @@ impl Db {
         // within one order if a full one was asked for: whoever does wants every file read again.
         let resumes: Option<i64> = sqlx::query_scalar(
             "SELECT run_id FROM run_pages JOIN runs ON runs.id = run_id
-             WHERE job_id = ?1 AND state = 'failed' AND kind = ?2
+             WHERE job_id = ?1 AND state = 'failed' AND kind = ?2 AND NOT ?5
                AND (NOT ?3 OR ?4 IN (runs.id, first_try))
              GROUP BY run_id ORDER BY COUNT(*) DESC, run_id DESC LIMIT 1",
         )
@@ -102,6 +117,7 @@ impl Db {
         .bind(name(kind)?)
         .bind(new.kind == BackupKind::Full)
         .bind(first_try)
+        .bind(image)
         .fetch_optional(&mut *tx)
         .await?;
         let run: Option<i64> = sqlx::query_scalar(
@@ -122,7 +138,7 @@ impl Db {
         .fetch_optional(&mut *tx)
         .await?;
         let run = run.ok_or(StoreError::NoJob(new.job))?;
-        let paths: String =
+        let paths: Option<String> =
             sqlx::query_scalar("SELECT json_extract(settings, '$.paths') FROM jobs WHERE id = ?")
                 .bind(new.job)
                 .fetch_one(&mut *tx)
@@ -133,7 +149,11 @@ impl Db {
             kind,
             baseline,
             resumes,
-            paths: from_json(&paths)?,
+            paths: paths
+                .map(|paths| from_json(&paths))
+                .transpose()?
+                .unwrap_or_default(),
+            image,
         })
     }
 
