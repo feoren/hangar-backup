@@ -100,6 +100,8 @@ Thin slices, in this order:
     copies (step 9). Format, platforms and how the stick is made: [[0005-disk-image]], proposed 2026-12-22.
     **Slice 1 built 2026-12-22:** block image of one file or device, back up and write back with
     byte-for-byte check, retention and sweep aware; no VSS, partition table, stick or interface yet.
+    **Slice 2a built 2026-12-22:** partition table read from the bytes, plan of the disk, free
+    clusters left unread, bitmap call (Windows); shadow copy and virtual-disk tests planned as 2b.
 
 ## Consequences
 Server, agent and web can be worked on in parallel once the wire types are fixed for a slice. A

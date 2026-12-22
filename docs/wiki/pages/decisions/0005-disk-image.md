@@ -142,7 +142,69 @@ partition table, no stick, no interface yet.
   of by name.
 - **Compatibility.** Feature `image` in `AGENT_FEATURES`; an agent without it is not given image
   jobs or orders, and creating such a job for it is 409 `unsupported`.
-- **Left for later slices:** partition table, VSS, stick, interface, browsing files out of an image.
+- **Left for later slices:** VSS, stick, interface, browsing files out of an image (see slice 2).
+
+### Slice 2: the disk with its partitions (2a built 2026-12-22, 2b planned)
+Slice 2 splits where the machine in use decides: what needs no operating system call and no
+administrator is built and tested (2a); what needs a shadow copy and a real or virtual disk is
+planned (2b) and marked [UNVERIFIED] until it has run on a machine that may do it. The machine the
+slice was built on has no administrator rights, a stopped shadow copy service and no Hyper-V module,
+so no virtual disk could be attached here: nothing of 2b ran.
+
+**Decision: the image of a disk stays every byte of the disk in order** (one part, blocks of 1 MiB,
+slice 1). The partition table, the EFI system partition, the reserved partition, the gaps and the
+backup table at the end are bytes of that disk; reading them raw and restoring the whole disk brings
+the table back with the blocks, so no second place keeps the layout and nothing can disagree with
+it. What slice 2 changes is **where the bytes of a block are read from**, not the format or the wire.
+
+2a, built (`agent/src/disk.rs`, unit tests with synthetic disks, no wire change):
+- **Partition table from the bytes**, not from `IOCTL_DISK_GET_DRIVE_LAYOUT_EX`: the same on every
+  system, testable on a file, and checked as a restore would depend on it. GPT (sector 512 or 4096):
+  signature, both checksums (CRC-32), the header at sector 1, usable sectors inside the disk, list
+  size limits, record, header and list outside the usable sectors, every partition inside the
+  usable sectors, no overlap. MBR: no overlap, inside the disk and after the record, `0xEE` without
+  a GPT is an error. Limits of 2a: an MBR is read in sectors of 512 bytes, and the logical
+  partitions inside an extended partition are not followed (the extended partition is read from
+  the disk as it is); 2b has to settle both before a run uses the plan. A first sector that is the boot sector of a volume, or data,
+  has no table and is read as it is. A table that is there and wrong is an error, never a guess; the
+  caller decides whether to read raw instead.
+- **Plan** (`plan`): the disk cut into stretches that cover all of it; only an NTFS partition (type
+  basic data and `NTFS    ` in its first sector) is read from a volume, EFI, reserved, other file
+  systems and gaps from the disk.
+- **`Blocks`**: what an image is read from (`Source` and the following). `Composite` reads each
+  stretch from its source: a volume that is shorter than its partition gives the rest from the disk;
+  a read error is an error. `Used` leaves free clusters unread: `is_free` makes `image::read` store
+  zeros for a block that holds only free clusters, without reading it. A cluster the map does not
+  know is read. The restored volume then has zeros where the free space was, which is the same file
+  system, not the same bytes: slice 2 compares the used clusters and the whole disk outside
+  volumes byte for byte.
+- `volume_clusters` (Windows): `FSCTL_GET_NTFS_VOLUME_DATA` and `FSCTL_GET_VOLUME_BITMAP` read into
+  `Clusters`. Not measured here: opening a volume for reading needs an administrator.
+  > [!question] Unverified
+  > Whether `FSCTL_GET_VOLUME_BITMAP` works on the device of a shadow copy (the open question
+  > above). If it does not, a volume is read whole; a bitmap of the live volume is never used for a
+  > shadow copy, since it is out of date as soon as the volume is written to.
+
+2b, planned, in this order, each with the test that decides it:
+1. **Which volume is which partition:** `FindFirstVolumeW` and `IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS`
+   (disk number, starting offset equals the partition's offset, length equals). A partition without a
+   volume (not mounted, BitLocker locked: first sector `-FVE-FS-` is already told by the sniff) ends
+   the run with an error that names the partition number, never a raw copy that looks like success.
+2. **One shadow set** for all NTFS volumes of the disk, through `agent/src/shadow/windows.rs`: a
+   `Snapshot` made from volume roots that gives the device path of each, released when the run ends.
+3. **Opening** `\\?\GLOBALROOT\Device\HarddiskVolumeShadowCopyN` for reading, size by
+   `IOCTL_DISK_GET_LENGTH_INFO`, then `Used` with the bitmap of that device, or the volume whole
+   where the bitmap is refused.
+4. **The job:** a field on `ImageSettings` (for example `disk`), validation (disk sources only),
+   a feature in `AGENT_FEATURES`, `docs/http-api.md`, `web/src/api.ts`.
+5. **Tests on a virtual disk** under `tests/.tmp/` only: `CreateVirtualDisk` and `AttachVirtualDisk`
+   (administrator), partition and format with `diskpart` run from an argv array, write files, back up,
+   write the image to a second virtual disk (needs the device target of a later slice) and compare
+   the disk outside volumes byte for byte and the volumes by `chkdsk` and by the files. Without
+   administrator rights these tests are skipped and say so; `HANGAR_REQUIRE_VSS` makes a skip a
+   failure on the runner.
+6. **Measurements to file as a source:** the bitmap on a shadow copy, the time of a shadow copy for a
+   used disk, how many blocks the bitmap saves on a typical system disk.
 
 ## Consequences
 - An image run reads the whole disk every time: a few minutes for a fast NVMe disk, much longer for

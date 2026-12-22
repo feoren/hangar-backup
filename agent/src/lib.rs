@@ -10,6 +10,12 @@ mod changed;
 mod connect;
 mod control;
 mod device;
+// Built and tested, not yet part of a run: slice 2b of ADR 0005 uses it, and then this goes.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "used by a run from slice 2b of ADR 0005 on")
+)]
+mod disk;
 mod earlier;
 mod exclude;
 mod fetch;

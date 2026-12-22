@@ -127,3 +127,8 @@ incremental runs, list size, restore, memory, dedup) filed as [[source-measureme
 Recorded the first slice of the image: image as job content, block list pages, storage next to file
 lists, upload checks, restore rules. Changed: `decisions/0005-disk-image.md`,
 `decisions/0002-roadmap.md`.
+
+## [2026-12-22] update | ADR 0005 slice 2a
+Recorded the disk plan (partition table from the bytes, volumes from a second source, free clusters
+unread) and the plan of 2b with what could not run on a machine without administrator rights.
+Changed: `decisions/0005-disk-image.md`, `decisions/0002-roadmap.md`.
