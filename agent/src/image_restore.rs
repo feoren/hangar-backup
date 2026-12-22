@@ -639,7 +639,15 @@ mod tests {
     #[test]
     fn a_device_a_link_or_a_folder_is_no_target() {
         let dir = TempDir::new("image-bad-target");
-        for device in [r"\\.\PhysicalDrive0", r"\\.\C:", "/dev/sda", "/dev/null"] {
+        for device in [
+            r"\\.\PhysicalDrive0",
+            r"\\.\C:",
+            "//./PhysicalDrive0",
+            r"\\?\Volume{01234567-89ab-cdef-0123-456789abcdef}",
+            "/dev/sda",
+            "/dev/null",
+            "//dev//null",
+        ] {
             assert!(
                 matches!(Target::prepare(device, true, 1), Err(TargetError::Device)),
                 "{device}"

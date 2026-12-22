@@ -65,6 +65,34 @@ pub struct Source {
     len: u64,
 }
 
+/// Where the bytes of an image come from: a size, the bytes at a place, and optionally a way to
+/// know that a range holds nothing that is in use, so that it need not be read (ADR 0005).
+pub trait Blocks {
+    fn len(&self) -> u64;
+
+    fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The `len` bytes at `at`, all of them or an error.
+    fn read_at(&mut self, at: u64, len: u32) -> Result<Vec<u8>, SourceError>;
+
+    /// Whether the range is only free clusters of a volume: it is stored as zeros and not read.
+    fn is_free(&mut self, _at: u64, _len: u32) -> bool {
+        false
+    }
+}
+
+impl Blocks for Source {
+    fn len(&self) -> u64 {
+        self.len
+    }
+
+    fn read_at(&mut self, at: u64, len: u32) -> Result<Vec<u8>, SourceError> {
+        Source::read_at(self, at, len)
+    }
+}
+
 impl Source {
     /// A regular file or a block device. Never a folder, a pipe or a device that has no end, which
     /// would be read for ever.
@@ -80,14 +108,6 @@ impl Source {
         let meta = file.metadata().map_err(SourceError::Open)?;
         let len = size_of_block_source(path, &file, &meta)?;
         Ok(Self { file, len })
-    }
-
-    pub fn len(&self) -> u64 {
-        self.len
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.len == 0
     }
 
     /// The `len` bytes at `at`, all of them or an error.
@@ -135,7 +155,7 @@ fn size_of_block_source(_: &str, file: &File, meta: &Metadata) -> Result<u64, So
 #[cfg(windows)]
 fn size_of_block_source(path: &str, file: &File, meta: &Metadata) -> Result<u64, SourceError> {
     // `\\.\PhysicalDrive1`, `\\.\C:` and the like: the only place a device has a name on Windows.
-    if path.starts_with(r"\\.\") && !meta.is_dir() {
+    if is_device_path(path) && !meta.is_dir() {
         device_len(file).map_err(SourceError::Size)
     } else if meta.is_file() {
         Ok(meta.len())
@@ -179,6 +199,12 @@ fn open_device(path: &str) -> Result<File, SourceError> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::{FileTypeExt as _, OpenOptionsExt as _};
+        // Looked at before it is opened: opening some devices has an effect (`/dev/watchdog`
+        // arms a timer that restarts the computer when it is not fed).
+        let meta = std::fs::metadata(path).map_err(SourceError::Open)?;
+        if !meta.file_type().is_block_device() {
+            return Err(SourceError::Kind);
+        }
         // Not blocking and without a terminal: a pipe must not hold the agent up before it is seen.
         let flags = rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::NOCTTY;
         let file = std::fs::OpenOptions::new()
@@ -186,6 +212,7 @@ fn open_device(path: &str) -> Result<File, SourceError> {
             .custom_flags(flags.bits().cast_signed())
             .open(path)
             .map_err(SourceError::Open)?;
+        // Once more on what was opened: the name may have led elsewhere by now.
         let meta = file.metadata().map_err(SourceError::Open)?;
         match meta.file_type().is_block_device() {
             true => Ok(file),
@@ -198,9 +225,31 @@ fn open_device(path: &str) -> Result<File, SourceError> {
     }
 }
 
-/// Whether a path names a device, which has its own name and may be a link (`/dev/disk/by-id/...`).
+/// Whether a path names a device, which has its own name and may be a link (`/dev/disk/by-id/...`):
+/// `\\.\PhysicalDrive1`, `//./C:`, `\\?\C:`, `\\?\Volume{...}` (but not `\\?\C:\file` or `\\?\UNC\...`, which
+/// are only longer ways to write a path) and everything below `/dev/`.
 pub fn is_device_path(path: &str) -> bool {
-    path.starts_with(r"\\.\") || path.starts_with("/dev/")
+    let slashes = path.replace('\\', "/");
+    if slashes.starts_with("//./") {
+        return true;
+    }
+    if let Some(rest) = slashes.strip_prefix("//?/") {
+        let bytes = rest.as_bytes();
+        // `\\?\C:\file` is a path; `\\?\C:` alone is the volume itself.
+        let drive = bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && bytes[2] == b'/';
+        let share = rest
+            .get(..4)
+            .is_some_and(|start| start.eq_ignore_ascii_case("unc/"));
+        return !drive && !share;
+    }
+    // `//dev//sda` and `/dev/./sda` are the same names as `/dev/sda`.
+    let mut names = slashes
+        .split('/')
+        .filter(|name| !name.is_empty() && *name != ".");
+    slashes.starts_with('/') && names.next() == Some("dev") && names.next().is_some()
 }
 
 /// The folder of a file the admin named, held open, and the name in it: the file itself is then
@@ -276,7 +325,7 @@ const RECENT_BLOCKS: usize = 64 * 1024;
 /// Reads the source block by block into the queue of a run. Returns the number of parts.
 pub fn read(
     sink: &mut ChannelSink,
-    source: &mut Source,
+    source: &mut (impl Blocks + ?Sized),
     shared: &Shared,
     halted: &dyn Fn() -> bool,
 ) -> Result<u64, ReadError> {
@@ -297,17 +346,23 @@ pub fn read(
         }
         let at = index * block_bytes;
         let len = u32::try_from((source.len() - at).min(block_bytes)).unwrap_or(IMAGE_BLOCK_BYTES);
-        let bytes = source.read_at(at, len)?;
-        Shared::add(&shared.bytes_read, u64::from(len));
-        let block = Block::of(&bytes);
-        if let Block::Chunk(id) = block {
-            if recent.len() >= RECENT_BLOCKS {
-                recent.clear();
+        // Only free clusters: zeros, and nothing to read.
+        let block = if source.is_free(at, len) {
+            Block::Zero
+        } else {
+            let bytes = source.read_at(at, len)?;
+            Shared::add(&shared.bytes_read, u64::from(len));
+            let block = Block::of(&bytes);
+            if let Block::Chunk(id) = block {
+                if recent.len() >= RECENT_BLOCKS {
+                    recent.clear();
+                }
+                if recent.insert(id) {
+                    sink.chunk(id, bytes)?;
+                }
             }
-            if recent.insert(id) {
-                sink.chunk(id, bytes)?;
-            }
-        }
+            block
+        };
         listed.push(block);
         if listed.len() == MAX_IMAGE_PAGE_BLOCKS || index + 1 == blocks {
             let count = listed.len() as u64;
@@ -433,6 +488,37 @@ mod tests {
         let made = std::process::Command::new("mkfifo").arg(&fifo).status();
         if made.is_ok_and(|status| status.success()) {
             assert!(Source::open(fifo.to_str().unwrap()).is_err());
+        }
+    }
+
+    #[test]
+    fn the_names_of_a_device_are_known_in_every_spelling() {
+        for device in [
+            r"\\.\PhysicalDrive0",
+            "//./PhysicalDrive0",
+            r"\\.\C:",
+            r"\\?\PhysicalDrive0",
+            r"\\?\C:",
+            "//?/c:",
+            "//?/Volume{01234567-89ab-cdef-0123-456789abcdef}/",
+            r"\\?\GLOBALROOT\Device\Harddisk0\Partition1",
+            "/dev/sda",
+            "//dev//sda",
+            "/dev/./sda",
+            "/dev/disk/by-id/x",
+        ] {
+            assert!(is_device_path(device), "{device}");
+        }
+        for file in [
+            "/home/me/disk.img",
+            r"C:\images\disk.img",
+            r"\\?\C:\images\disk.img",
+            r"\\?\UNC\nas\share\disk.img",
+            r"\\nas\share\disk.img",
+            "/devices/disk.img",
+            "/dev",
+        ] {
+            assert!(!is_device_path(file), "{file}");
         }
     }
 }
