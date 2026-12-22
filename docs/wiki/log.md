@@ -116,3 +116,9 @@ blocks read again on every run, Debian live boot stick, files through the `ntfs`
 ## [2026-12-22] update | Step 10 hardening and security review
 Recorded what step 10 built and the new retention rules (server counts files, `keep_last` keeps 14
 days). Changed: `decisions/0001-foundation.md`, `decisions/0002-roadmap.md`.
+
+## [2026-12-22] ingest | Measurements for 0.1.0
+Own measurements of the agent against the real server (100,000 small files, 2 GiB in large files,
+incremental runs, list size, restore, memory, dedup) filed as [[source-measurements-0.1.0]]. Test:
+`agent/tests/measure.rs` (ignored). Changed: `raw/2026-12-22-measurements-0.1.0.md`,
+`sources/source-measurements-0.1.0.md`, `index.md`.

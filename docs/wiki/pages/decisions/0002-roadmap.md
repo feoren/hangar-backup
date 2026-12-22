@@ -89,7 +89,9 @@ Thin slices, in this order:
     kept across the end of a session, a security review with its fixes (retention counted by the
     server, `keep_last` keeps 14 days, trusted proxies, chunks written anew on first sending, HSTS)
     and the [self-hosting guide](../../../self-hosting.md) with a tested backup of the server itself.
-    Still open: measurements, signed packages (needs a code signing certificate), and vfat and sshfs
+    Measured 2026-12-22 ([[source-measurements-0.1.0]]): about 600 small files a second backed
+    up and 440 restored, 390 MiB/s for large ones, an unchanged incremental run of 100 000 files in
+    12 s; the cost is per file. Still open: signed packages (needs a code signing certificate), and vfat and sshfs
     measured on a real device.
 11. **Image of a whole disk (owner, 2026-12-15):** a full backup as an image, later ones with the
     changed blocks only, and two ways back: from a boot stick that starts without the operating

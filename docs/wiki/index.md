@@ -15,3 +15,4 @@ Catalog of all wiki pages. Updated on every ingest.
 ## Sources
 - [[llm-wiki-pattern]]: Karpathy's LLM Wiki idea file, the pattern this wiki follows (sources: 0, updated: 2026-11-26)
 - [[source-mapped-file-times]]: own measurement, writes that change no time of a file (sources: 0, updated: 2026-12-14)
+- [[source-measurements-0.1.0]]: own measurement, backup, incremental run, file list, restore, memory and dedup on 100,000 small and 2 GiB large files (sources: 0, updated: 2026-12-22)
