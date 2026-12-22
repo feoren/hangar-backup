@@ -1,7 +1,7 @@
 # Security Policy
 
-Hangar Backup will hold copies of everything on your computers, so security reports are taken
-seriously, also before the first release.
+Hangar Backup holds copies of everything on your computers, so security reports are taken
+seriously.
 
 ## Reporting a vulnerability
 

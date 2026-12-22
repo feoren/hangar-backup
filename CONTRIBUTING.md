@@ -38,11 +38,15 @@ cd web && pnpm format:check && pnpm lint && pnpm test && pnpm build && cd ..
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
+python -B -m unittest discover tools
 ```
 
 A change to the server should also pass `docker build -f server/Dockerfile .` After a change of the
 server's or the web interface's dependencies run `python tools/licenses.py`: the image carries the
 license texts of everything in it.
+
+After a visible change, build the web interface and run `pnpm readme:shots` in `web/`: it renders the
+screenshots of the README into `docs/images/` with invented data, in a headless Edge or Chrome.
 
 ## Guidelines
 

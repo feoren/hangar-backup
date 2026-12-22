@@ -1,0 +1,333 @@
+// Renders the README screenshots into docs/images: the built web interface (web/dist) and the
+// status window of the icon beside the clock, with invented data, in a headless Chromium based
+// browser. One image per scene and color scheme, e.g. hangar-backup-dark.png (the overview) and
+// hangar-backup-restore-light.png. Modeled on the readme-shots tools of Hangar and Hangar Drive
+// (MIT, same owner).
+//
+// Usage, in web/: pnpm readme:shots [--scene <name>]... [--out <dir>]   (default: every scene)
+//
+// The interface is the one that was built last, so run `pnpm build` after a change of it. The clock
+// stands still (data.mjs), so the same interface gives the same images. Never touches a running
+// Hangar Backup: it starts a server of its own on a free port of 127.0.0.1. Temporary files (the
+// browser's profile) are under tests/.tmp/readme-shots, which it removes at the end; a scene that
+// gets stuck leaves the page as it stood in tests/.tmp/readme-shots-failed-<scene>.png.
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+
+import { findBrowser, launchBrowser, sleep, waitFor } from "./browser.mjs";
+import { NOW, OPENED, OPENED_FOLDER, trayState } from "./data.mjs";
+import { optimizePng, pngSize } from "./png.mjs";
+import { startServer } from "./server.mjs";
+
+const REPO = path.resolve(import.meta.dirname, "../..");
+const WORK = path.join(REPO, "tests/.tmp/readme-shots");
+const OUT_DIR = path.join(REPO, "docs/images");
+
+/** The window in CSS pixels; more device pixels than that keep the text sharp on any screen. */
+const WIDTH = 1296;
+const HEIGHT = 839;
+const SCALE = 1.5;
+const KB = 1024;
+const MAX_BYTES = 300 * KB;
+const SCHEMES = ["dark", "light"];
+
+/** The same browser on every machine: "Add computer" offers its system first. */
+const USER_AGENT =
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+
+/** The first element matching `selector` whose text starts with `label`, as an expression. */
+const find = (selector, label = "") =>
+  `[...document.querySelectorAll(${JSON.stringify(selector)})]` +
+  `.find((element) => element.textContent.trim().startsWith(${JSON.stringify(label)}))`;
+
+const shows = (selector, label) => `Boolean(${find(selector, label)})`;
+
+/** Calls the element's own click(): no pointer moves, not even in the headless browser. */
+const click = (selector, label) => `(() => {
+  const target = ${find(selector, label)};
+  if (!target) throw new Error(${JSON.stringify(`Nothing to click: ${selector} ${label ?? ""}`)});
+  target.click();
+})()`;
+
+/** Chooses the row of the folder picker or the file list named `name`. */
+const tick = (row, name) => `(() => {
+  const target = ${find(row, name)}?.querySelector("input[type=checkbox]");
+  if (!target) throw new Error(${JSON.stringify(`Nothing to choose: ${name}`)});
+  target.click();
+})()`;
+
+/**
+ * The scenes, in README order. `file`: the image name without scheme; `address`: the page;
+ * `ready`: what must be true once it is there; `steps`: what to run then, each with what must be
+ * true before the next; `top`: the element the page is scrolled to; `width` and `height`: the
+ * window, if not the usual one.
+ */
+const SCENES = [
+  {
+    // The hero: what needs a look, then four computers with their last 30 days.
+    name: "overview",
+    file: "hangar-backup",
+    address: "/",
+    ready: `document.querySelectorAll(".job .strip").length === 5`,
+    height: 752,
+  },
+  {
+    // A folder of a backup with a few things chosen, ready to go back.
+    name: "restore",
+    file: "hangar-backup-restore",
+    address: `/backups/${OPENED}?${new URLSearchParams({ path: OPENED_FOLDER })}`,
+    ready: shows(".entries li", "Contracts"),
+    height: 848,
+    steps: [
+      { run: tick(".entries li", "Contracts") },
+      { run: tick(".entries li", "Budget 2027") },
+      {
+        run: tick(".entries li", "Project plan"),
+        ready: shows(".chosen-bar button", "Restore"),
+      },
+    ],
+  },
+  {
+    // A new job: two folders chosen on the computer, then the plan.
+    name: "job",
+    file: "hangar-backup-job",
+    height: 828,
+    address: "/devices/1/new-job",
+    ready: shows(".job-form button", "Choose"),
+    steps: [
+      {
+        run: click(".job-form button", "Choose"),
+        ready: shows(".listing .entry", "D:"),
+      },
+      {
+        run: click(".listing .entry", "D:"),
+        ready: shows(".listing .entry", "Videos"),
+      },
+      { run: tick(".listing li", "Music") },
+      {
+        run: tick(".listing li", "Videos"),
+        ready: shows("dialog .paths li", "D:\\Videos"),
+      },
+      {
+        run: click("dialog .actions button:last-child"),
+        ready: `!document.querySelector("dialog")`,
+      },
+    ],
+  },
+  {
+    // An invite made: one line for the terminal on Linux, with the installer for Windows beside it.
+    name: "add-computer",
+    file: "hangar-backup-add-computer",
+    address: "/",
+    ready: shows(".page-title button", "Add computer"),
+    steps: [
+      {
+        run: click(".page-title button", "Add computer"),
+        ready: shows("dialog .segments button"),
+      },
+      {
+        run: click("dialog .segments button", "Linux"),
+        ready: shows("dialog pre", "cd "),
+      },
+    ],
+  },
+  {
+    // Every backup by day, with its result, and a restore above them.
+    name: "history",
+    file: "hangar-backup-history",
+    address: "/runs",
+    ready: `${shows(".restores li")} && ${shows(".day h3", "Yesterday")}`,
+    height: 804,
+  },
+  {
+    // The figures and charts of the last 30 days.
+    name: "statistics",
+    file: "hangar-backup-statistics",
+    address: "/",
+    ready: `document.querySelectorAll(".charts .chart").length === 3`,
+    top: ".statistics",
+    height: 884,
+  },
+  {
+    // The window of the icon beside the clock, as wide as the icon opens it.
+    name: "tray",
+    file: "hangar-backup-tray",
+    address: "/tray/index.html",
+    ready: `typeof window.show === "function"`,
+    steps: [{ run: showTray(), ready: shows("#runs li") }],
+    width: 380,
+    height: 664,
+    scale: 2,
+  },
+];
+
+/** What the icon does every two seconds. */
+function showTray() {
+  const texts = JSON.parse(readFileSync(path.join(REPO, "tray/src/window/texts.json"), "utf8"));
+  return `window.show(${JSON.stringify(trayState(texts))})`;
+}
+
+/** Runs before the page's own scripts: the clock stands still, and the colors are chosen. */
+const prelude = (scheme) => `(() => {
+  const now = ${NOW * 1000};
+  globalThis.Date = class extends Date {
+    constructor(...parts) {
+      if (parts.length === 0) super(now);
+      else super(...parts);
+    }
+    static now() {
+      return now;
+    }
+  };
+  // The status window tells the icon that it is ready.
+  globalThis.ipc = { postMessage: () => undefined };
+  // Nothing left from the scene before, such as the draft of a job.
+  sessionStorage.clear();
+  localStorage.setItem("hangar-backup-theme", ${JSON.stringify(scheme)});
+})()`;
+
+/** Ends every animation, stops endless ones on a fixed frame and takes the focus ring away. */
+const CALM = `(() => {
+  document.activeElement?.blur();
+  for (const animation of document.getAnimations()) {
+    if (animation.effect?.getComputedTiming().iterations !== Infinity) {
+      animation.finish();
+      continue;
+    }
+    animation.pause();
+    animation.currentTime = 0;
+  }
+})()`;
+
+/** What does not fit: the page must not scroll sideways, whatever the text. */
+const TOO_WIDE = `document.documentElement.scrollWidth > document.documentElement.clientWidth`;
+
+async function render(page, url, scene, scheme) {
+  await page.send("Emulation.setDeviceMetricsOverride", {
+    width: scene.width ?? WIDTH,
+    height: scene.height ?? HEIGHT,
+    deviceScaleFactor: scene.scale ?? SCALE,
+    mobile: false,
+  });
+  await page.send("Emulation.setUserAgentOverride", {
+    userAgent: USER_AGENT,
+    acceptLanguage: "en-US",
+  });
+  await page.send("Emulation.setTimezoneOverride", { timezoneId: "UTC" });
+  await page.send("Emulation.setLocaleOverride", { locale: "en-US" });
+  await page.send("Emulation.setEmulatedMedia", {
+    features: [{ name: "prefers-color-scheme", value: scheme }],
+  });
+  const { identifier } = await page.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: prelude(scheme),
+  });
+  try {
+    await page.goto(`${url}${scene.address}`);
+    const steps = [{ ready: scene.ready }, ...(scene.steps ?? [])];
+    for (const [index, { run, ready }] of steps.entries()) {
+      if (run) await page.evaluate(run);
+      await waitFor(() => page.evaluate(ready ?? "true"), {
+        what: `step ${index} of the scene ${scene.name}`,
+      });
+    }
+    await page.evaluate(`document.fonts.ready.then(() => true)`);
+    if (scene.top) {
+      await page.evaluate(
+        `document.querySelector(${JSON.stringify(scene.top)}).scrollIntoView({ block: "start", behavior: "instant" })`,
+      );
+    }
+    await sleep(400);
+    await page.evaluate(CALM);
+    await sleep(200);
+    if (await page.evaluate(TOO_WIDE)) throw new Error(`${scene.name}: wider than the window.`);
+    return await page.screenshot();
+  } finally {
+    await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  }
+}
+
+/** The scenes from `--scene a --scene b` or `--scene a,b` and the folder from `--out`. */
+function readArguments(argv) {
+  const names = [];
+  let out = OUT_DIR;
+  for (let index = 0; index < argv.length; index += 2) {
+    const [option, value] = [argv[index], argv[index + 1]];
+    if (option === "--scene" && value) names.push(...value.split(","));
+    else if (option === "--out" && value) out = path.resolve(value);
+    else throw new Error("Usage: pnpm readme:shots [--scene <name>]... [--out <dir>]");
+  }
+  const unknown = names.filter((name) => !SCENES.some((scene) => scene.name === name));
+  if (unknown.length > 0) {
+    const known = SCENES.map((scene) => scene.name).join(", ");
+    throw new Error(`Unknown scene ${unknown.join(", ")}. Known: ${known}.`);
+  }
+  const scenes = SCENES.filter((scene) => names.length === 0 || names.includes(scene.name));
+  return { scenes, out };
+}
+
+/** Checks the size of a finished image and writes it. */
+function save(raw, scene, scheme, out) {
+  const image = optimizePng(raw);
+  const { width, height } = pngSize(image);
+  const name = `${scene.file}-${scheme}.png`;
+  const scale = scene.scale ?? SCALE;
+  const wanted = [scene.width ?? WIDTH, scene.height ?? HEIGHT].map((side) => side * scale);
+  if (Math.abs(width - wanted[0]) > 1 || Math.abs(height - wanted[1]) > 1) {
+    throw new Error(`${name}: got ${width} x ${height}, expected ${wanted.join(" x ")}.`);
+  }
+  if (image.length > MAX_BYTES) {
+    throw new Error(`${name}: ${Math.round(image.length / KB)} KB, more than 300 KB.`);
+  }
+  writeFileSync(path.join(out, name), image);
+  console.log(`${name}: ${width} x ${height}, ${Math.round(image.length / KB)} KB`);
+}
+
+const removeWork = () =>
+  rmSync(WORK, {
+    recursive: true,
+    force: true,
+    maxRetries: 10,
+    retryDelay: 300,
+  });
+
+async function main() {
+  const { scenes, out } = readArguments(process.argv.slice(2));
+  const { version } = JSON.parse(readFileSync(path.join(REPO, "web/package.json"), "utf8"));
+  const browser = findBrowser();
+  const server = await startServer(REPO, version);
+  let page = null;
+  try {
+    removeWork();
+    mkdirSync(WORK, { recursive: true });
+    mkdirSync(out, { recursive: true });
+    page = await launchBrowser(browser, path.join(WORK, "profile"));
+    for (const scene of scenes) {
+      for (const scheme of SCHEMES) {
+        try {
+          save(await render(page, server.url, scene, scheme), scene, scheme, out);
+        } catch (error) {
+          const failed = path.join(REPO, `tests/.tmp/readme-shots-failed-${scene.name}.png`);
+          await page.screenshot().then(
+            (shot) => writeFileSync(failed, shot),
+            () => undefined,
+          );
+          throw error;
+        }
+      }
+    }
+    const problems = [
+      ...page.logs.filter((line) => /^(error|exception)/i.test(line)),
+      ...server.unknown.map((request) => `no answer for ${request}`),
+    ];
+    if (problems.length > 0) throw new Error(`The pages reported:\n  ${problems.join("\n  ")}`);
+  } finally {
+    await page?.close().catch(() => undefined);
+    await server.close();
+    removeWork();
+  }
+}
+
+main().catch((error) => {
+  console.error(`readme-shots: ${error instanceof Error ? error.message : String(error)}`);
+  process.exitCode = 1;
+});

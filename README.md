@@ -8,8 +8,8 @@
 
 <p align="center">
   <a href="https://hangar.feoren.com">Website</a> ·
-  <a href="#planned-features">Planned features</a> ·
-  <a href="#try-the-skeleton">Try the skeleton</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#get-started">Get started</a> ·
   <a href="#security-and-privacy">Security and privacy</a> ·
   <a href="#faq">FAQ</a> ·
   <a href="CONTRIBUTING.md">Contributing</a>
@@ -23,24 +23,27 @@
 </p>
 
 Most people have more than one computer and a backup of none of them, or one that nobody has ever
-tried to restore. **Hangar Backup is meant to be the one place that takes care of all of them.**
+tried to restore. **Hangar Backup is the one place that takes care of all of them.**
 
 A server in Docker stores the backups encrypted, a web interface manages and controls everything,
 and a small agent on each Windows, Linux or macOS computer does the work. It runs on your own
 hardware and is open source under the MIT license.
 
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-light.png">
+  <img alt="The overview of Hangar Backup in the browser. At the top it says Jobs you should look at: 1, Family files on Family laptop, The last backup is missing files. Below it four computers: Office PC with the jobs Documents and Photos, Family laptop, offline and last seen 2 hours ago, MacBook Air and Home server. Each job shows its folder, a bar for each of the last 30 days, tall for a full backup, when the last backup ran and how it ended, and the buttons Get files back and Back up now" src="docs/images/hangar-backup-dark.png">
+</picture>
+
 <a id="status"></a>
 
 > [!WARNING]
-> **Hangar Backup has just been started.** You can connect computers, back them up and restore
-> files in the web interface, by hand or on a schedule, but you still build the agent yourself. Do not
-> rely on it for your data.
+> **Hangar Backup is in early development.** Backing up and restoring work and are tested, but do not
+> rely on it for your only copy yet. The agent for macOS is built but untested, and the programs are
+> not signed, so Windows warns before it starts the agent.
 
-## Planned features
+## Features
 
-There is no ready-made agent to download yet. This is the goal for version
-0.1.0; the
-[order of work](docs/wiki/pages/decisions/0002-roadmap.md) is in the wiki.
+What comes next is in the [order of work](docs/wiki/pages/decisions/0002-roadmap.md).
 
 ### Backing up
 
@@ -59,11 +62,26 @@ There is no ready-made agent to download yet. This is the goal for version
   once, so another full backup costs reading time but hardly any disk space.
 - **Honest results.** A file that could not be read is a warning with its path, never a silent gap.
 
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-job-light.png">
+  <img alt="The page New backup job for Office PC. Step 1, What is backed up: Files and folders is chosen instead of Image, with the folders D:\Music and D:\Videos. Step 2, When to back up: Every day is chosen, Monday to Saturday what changed and Sunday everything, at 12:00 PM; the other choices are Once a week, Only by hand and Own plan" src="docs/images/hangar-backup-job-dark.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-history-light.png">
+  <img alt="The history: a completed restore of Projects on MacBook Air at the top, then the backups of today and yesterday with their time, job, computer, kind and size. All are complete except Family files on Family laptop, which is marked With gaps. Each has the button Get files back" src="docs/images/hangar-backup-history-dark.png">
+</picture>
+
 ### Restoring
 
 - **Browse and download.** Look through any backup in the web interface and download a single file.
 - **Back to a computer.** Restore folders to their original place or to another folder. Existing
   files are overwritten only if you choose that.
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-restore-light.png">
+  <img alt="The backup Documents of Office PC as of today, 12:00 PM, opened at the folder Office, with a search field and arrows to older and newer backups. The folder Contracts and the files Budget 2027.xlsx and Project plan.docx are ticked; every file has a download button. The bar at the bottom says 3 selected and has the buttons Clear selection and Restore; Restore everything is at the top" src="docs/images/hangar-backup-restore-dark.png">
+</picture>
 
 ### Server and agents
 
@@ -79,7 +97,22 @@ There is no ready-made agent to download yet. This is the goal for version
   (launchd), without a window. An icon beside the clock shows how the backups stand and starts one
   on a click.
 
-### Not part of the first version
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-statistics-light.png">
+  <img alt="The statistics of the last 30 days: 352 GB of storage used and 2.7 TB free, 347 backups kept, 98% of the space saved because equal data is stored only once, and 135 of 137 backups successful. Below them a line chart of the new data per day compared with the 30 days before, columns of the backups per day by result, and the new data of each of the four computers" src="docs/images/hangar-backup-statistics-dark.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-add-computer-light.png">
+  <img alt="The dialog Add computer with the tabs Windows, Linux and macOS. Linux is chosen and shows one line for the terminal that downloads the agent from backup.example.org and installs it with the invite, a Copy button, the note that the invite works once until 3:05 PM, and Waiting for the computer" src="docs/images/hangar-backup-add-computer-dark.png">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-tray-light.png">
+  <img alt="The window of the icon beside the clock: Everything is backed up, last backup 2 hours ago, and the button Back up now. Below it the jobs Documents and Photos, each complete and with a start button of its own, then the history with 30 of 30 succeeded, 12.1 GB new, a chart of the new data and the last four backups" width="380" src="docs/images/hangar-backup-tray-dark.png">
+</picture>
+
+### Not part of it yet
 
 Images of whole disks, databases and mail servers, several admins, and copies to cloud storage.
 Access lists, extended attributes and alternate data streams are not kept either.
@@ -93,10 +126,10 @@ Access lists, extended attributes and alternate data streams are not kept either
 | **Agent** | reads, sends and restores files on one computer | Windows, Linux, macOS |
 
 The reasons behind the design are in the
-[foundation decision](docs/wiki/pages/decisions/0001-foundation.md), the planned interface between
+[foundation decision](docs/wiki/pages/decisions/0001-foundation.md), the interface between
 the parts in the [HTTP API](docs/http-api.md).
 
-## Try the skeleton
+## Get started
 
 You need Docker with Compose, on a 64 bit Intel, AMD or ARM machine. Put
 [`docker-compose.yml`](docker-compose.yml) into a folder and run:
@@ -106,7 +139,8 @@ docker compose up -d
 ```
 
 In Portainer paste the file as a stack instead. Nothing else is needed: the image comes from
-`ghcr.io/feoren/hangar-backup-server`. It is a development version and changes without notice.
+`ghcr.io/feoren/hangar-backup-server`. It brings the agents along: for Windows, macOS, and Linux on the
+same kind of processor as the server.
 
 The log shows the fingerprint of the server's certificate and a setup code for the first visit:
 
@@ -118,6 +152,10 @@ Then open <https://localhost:8480>, or the server's address from another compute
 because the server made its certificate itself. **From another computer, compare the certificate's
 SHA-256 fingerprint with the one in the log before you enter the code.** The warning looks the same
 when somebody in your network pretends to be the server.
+
+To back up a computer, open the web interface with the server's network address and choose **Add
+computer**: an invite made on `localhost` works on no other computer. Windows gets an installer to
+download, Linux and macOS one line for the terminal. Then make a job for it.
 
 Settings, reverse proxies, backing up the server itself and updates are in the
 [self-hosting guide](docs/self-hosting.md).
@@ -168,12 +206,12 @@ Please report security issues privately as described in [SECURITY.md](SECURITY.m
 ## FAQ
 
 **Can I use it already?**
-Not for data you care about. Backing up and restoring work, but there is no ready-made agent to
-download yet. Please use another backup program until the first release.
+Yes, to try it and as an additional copy. It is young, so keep another backup of whatever you cannot
+lose, and restore something now and then to see that it works.
 
 **What is the difference to Hangar Drive?**
-Hangar Drive keeps folders the same on all your computers, end-to-end encrypted. Hangar Backup will
-keep earlier states of a computer, so that you can go back to them, and its server can read them.
+Hangar Drive keeps folders the same on all your computers, end-to-end encrypted. Hangar Backup
+keeps earlier states of a computer, so that you can go back to them, and its server can read them.
 
 **What will it cost?**
 Nothing. Server, agent and web interface are open source under the MIT license.

@@ -1,7 +1,7 @@
 # Self-hosting guide
 
 How to run the Hangar Backup server on your own machine, keep it safe and bring it back after a
-loss. The short version is in the [README](../README.md#try-the-skeleton).
+loss. The short version is in the [README](../README.md#get-started).
 
 ## What you need
 
@@ -196,9 +196,13 @@ old entry once nothing of it is needed.
 
 A wrong or missing `master.key` keeps the server from starting, with a message in the log that
 says so. A missing database is rebuilt from the manifests with `rebuild-database`, see the
-[README](../README.md#try-the-skeleton).
+[README](../README.md#get-started).
 
 ## Updating
+
+The compose file names one exact version, and there is no `latest`. So first name the new one, from the
+[releases](https://github.com/feoren/hangar-backup/releases): as `HANGAR_BACKUP_VERSION` in `.env`, or by
+taking the new `docker-compose.yml`. Then:
 
 ```sh
 docker compose pull
@@ -218,7 +222,7 @@ the admin out of a browser they used before. After 200 wrong passwords in 10 min
 addresses together, only such browsers are let in until the time is over. A new password makes the
 server forget every browser it knew.
 
-Lost the password: see the [README](../README.md#try-the-skeleton) for `reset-password`.
+Lost the password: see the [README](../README.md#get-started) for `reset-password`.
 
 ## Removing
 
