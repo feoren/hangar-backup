@@ -177,3 +177,6 @@ Created: `decisions/0006-watching-over-backups.md`.
 ## [2026-12-23] decision | ADR 0007
 Seventeen more features in four slices, after those of ADR 0006. An update of the agents needs a release key
 that lies on no server. Created: `decisions/0007-restoring-with-ease.md`.
+
+## [2026-12-23] decision | Pausing
+Pausing backups per computer added to slice C on the wish of the owner. Changed: `decisions/0007-restoring-with-ease.md`.

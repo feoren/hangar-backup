@@ -59,3 +59,4 @@ One English term per German domain term. Code, comments and documentation use th
 | Programm vor oder nach dem Backup | hook | lies in the hook folder of the device, only named in the job |
 | Rücksicht | limits | upload rate, waiting on battery or a metered connection |
 | Frühere Version | version | one state of a file over all backups of a device |
+| Pause | pause | a computer makes no backups for a while; a running one is held and goes on later |

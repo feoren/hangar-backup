@@ -44,6 +44,12 @@ Four slices, each tested and reviewed on its own.
 **C. Running it**
 - **Limit per computer:** a notice at 80 %, no new backups above it. Nothing is ever deleted for it.
 - **Waking the computer** for the schedule, and sleep again only when the agent woke it and nobody used it.
+- **Pausing** (owner's wish of 2026-12-23), in the web interface and at the icon, for one computer: for
+  an hour, until tomorrow or until somebody goes on. A running backup stops reading and sending, stays
+  alive on the server and goes on where it was; the schedule starts nothing and makes up for one missed
+  time afterwards. A restore is never held up. Both places show the pause and until when; a pause
+  without an end is a notice once backups are overdue, so that nobody forgets it. A pause survives a
+  restart of the agent.
 - **Weekly report** through the channels of the notices.
 - **Update of the agents from the web interface.** Only programs signed with a release key that never
   lies on a server: a server that was taken over must not run its own code on every device (the reason
