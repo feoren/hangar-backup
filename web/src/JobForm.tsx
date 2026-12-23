@@ -8,6 +8,7 @@ import {
   NEW_JOB,
   type Answer,
   type Device,
+  type Job,
   type JobSettings,
 } from "./api";
 import {
@@ -54,7 +55,7 @@ export function NewJob({ deviceId }: { deviceId: number }) {
 }
 
 interface Editable {
-  settings: JobSettings;
+  settings: Job;
   device: Device;
 }
 
@@ -77,6 +78,7 @@ export function EditJob({ id }: { id: number }) {
       title={text("job.edit")}
       device={value.device}
       settings={value.settings}
+      turnsOn={value.settings.held === "restoring"}
       place={draftOfJob(id)}
       back={page}
       save={async (settings) => {
@@ -96,6 +98,8 @@ interface JobFormProps {
   place: string;
   /** Only then can the method be chosen. */
   isNew?: boolean;
+  /** The server turns the job on once the files of a move are there, whatever is saved here. */
+  turnsOn?: boolean;
   back: string;
   save: (settings: JobSettings) => Promise<Answer<unknown>>;
 }
@@ -126,7 +130,7 @@ interface JobFieldsProps extends JobFormProps {
 }
 
 function JobFields(props: JobFieldsProps) {
-  const { title, device, settings, place, isNew, back, save, restored, discard } = props;
+  const { title, device, settings, place, isNew, turnsOn, back, save, restored, discard } = props;
   // The name follows the first folder until somebody types one of their own.
   const [start] = useState(() => draftOf(settings, isNew ? "" : null));
   const first = fitting(restored, start, isNew === true) ?? start;
@@ -351,6 +355,7 @@ function JobFields(props: JobFieldsProps) {
               {text("schedule.active")}
             </label>
           )}
+          {turnsOn && <p className="muted">{text("job.turns_on")}</p>}
         </section>
         <section className="card step" aria-labelledby="step-name">
           <h2 id="step-name">

@@ -2,6 +2,7 @@ import { useState, type SubmitEvent } from "react";
 
 import { removeDevice, renameDevice, type Device } from "./api";
 import { Alarms } from "./Alarms";
+import { SearchForm } from "./DeviceSearchPage";
 import { DeviceLimitsForm } from "./DeviceLimits";
 import { date } from "./format";
 import { Icon } from "./Icon";
@@ -42,6 +43,12 @@ export function DevicePage({ id }: { id: number }) {
         </header>
         <JobList device={device} all={value} reload={reload} />
       </section>
+      {hasJobs && (
+        <section className="card" aria-labelledby="search">
+          <h2 id="search">{text("search")}</h2>
+          <SearchForm device={id} query="" />
+        </section>
+      )}
       <section className="card about" aria-labelledby="about">
         <h2 id="about">{text("device.about")}</h2>
         <dl className="facts">
@@ -68,6 +75,11 @@ export function DevicePage({ id }: { id: number }) {
           >
             {text("rename")}
           </button>
+          {hasJobs && (
+            <Link to={`/devices/${String(id)}/move`} className="button quiet">
+              {text("move")}
+            </Link>
+          )}
           <button
             type="button"
             className="quiet danger-text"

@@ -1,6 +1,7 @@
 import { useCallback, useState } from "react";
 
 import {
+  changeJob,
   fetchDevices,
   fetchRestores,
   fetchRun,
@@ -8,7 +9,9 @@ import {
   removeJob,
   RUNS_PER_PAGE,
   type Answer,
+  type Device,
   type ErrorCode,
+  type Job,
   type Platform,
   type Restore,
   type Run,
@@ -23,14 +26,16 @@ import { bytes, count, dateTime, duration } from "./format";
 import { HooksText } from "./HookFields";
 import { Icon } from "./Icon";
 import { JobRow, Progress } from "./JobRow";
-import { fetchEverything, REFRESH_MS } from "./Overview";
+import { fetchEverything, REFRESH_MS, type Everything } from "./Overview";
 import { plain, shownPath } from "./paths";
 import { Link, navigate, snapshotAddress } from "./router";
-import { RunFacts, shownState, StateMark, Warnings } from "./RunParts";
+import { DamagedBackup, RunFacts, shownState, StateMark, Warnings } from "./RunParts";
 import { ScheduleText } from "./Schedule";
 import { text } from "./text";
-import { Confirm, Done, ErrorText, MoreMenu, PageTitle, Waiting } from "./ui";
+import { Trial } from "./Trials";
+import { Confirm, Done, ErrorText, MoreMenu, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
+import { fetchDamage, type Damage } from "./watch";
 
 export function History() {
   return (
@@ -95,9 +100,13 @@ function Restores() {
 }
 
 /** With the time of the answer, which says what "today" is. */
-async function fetchRunsNow(job: number | null): Promise<Answer<{ runs: Run[]; nowMs: number }>> {
-  const runs = await fetchRuns({ job, before: null });
-  return runs.ok ? { ok: true, value: { runs: runs.value, nowMs: serverNow() } } : runs;
+async function fetchRunsNow(
+  job: number | null,
+): Promise<Answer<{ runs: Run[]; damage: Damage; nowMs: number }>> {
+  const [runs, damage] = await Promise.all([fetchRuns({ job, before: null }), fetchDamage()]);
+  if (!runs.ok) return runs;
+  if (!damage.ok) return damage;
+  return { ok: true, value: { runs: runs.value, damage: damage.value, nowMs: serverNow() } };
 }
 
 /** The newest runs stay current; older ones are added on request. Of all jobs there is one group
@@ -113,7 +122,7 @@ function RunList({ job }: { job: number | null }) {
   const [deleting, setDeleting] = useState(false);
   const [deleted, setDeleted] = useState({ amount: 0, turn: 0 });
   if (!loaded) return <Waiting error={error} />;
-  const { runs: value, nowMs } = loaded;
+  const { runs: value, damage, nowMs } = loaded;
   const last = value.at(-1);
   // New runs push others off the first page; none may show up twice.
   const runs = [...value, ...older.filter((run) => !last || run.id < last.id)];
@@ -156,6 +165,7 @@ function RunList({ job }: { job: number | null }) {
       run={run}
       time={time}
       withJob={job === null}
+      damaged={damage.backups}
       chosen={picked.includes(run)}
       choose={(on) => {
         choose([run.id], on);
@@ -269,13 +279,14 @@ interface RunRowProps {
   /** When it began, as the list around it needs it. */
   time: string;
   withJob: boolean;
+  damaged: ReadonlySet<number>;
   chosen: boolean;
   choose: (on: boolean) => void;
   changed: (changes: Change[]) => void;
 }
 
-function RunRow({ run, time, withJob, chosen, choose, changed }: RunRowProps) {
-  const state = shownState(run);
+function RunRow({ run, time, withJob, damaged, chosen, choose, changed }: RunRowProps) {
+  const state = shownState(run, damaged);
   return (
     <li className="row" data-chosen={chosen || undefined}>
       <span className="row-pick">
@@ -326,6 +337,97 @@ function RunRow({ run, time, withJob, chosen, choose, changed }: RunRowProps) {
   );
 }
 
+interface HeldProps {
+  job: Job;
+  device: Device;
+  why: NonNullable<Job["held"]>;
+  reload: () => Promise<void>;
+}
+
+/** A job that is off since a move, with the way to turn it on. */
+function Held({ job, device, why, reload }: HeldProps) {
+  const { value: restores } = useLoaded(fetchRestores, REFRESH_MS);
+  const here = restores?.filter((restore) => restore.deviceName === device.name) ?? [];
+  // The job may have another name by now.
+  const own = here.filter((restore) => restore.jobName === job.name);
+  const { sending, error, send } = useSending();
+  const turnOn = async () => {
+    const answer = await send(() => changeJob(job.id, { ...job, enabled: true }));
+    if (answer?.ok) await reload();
+  };
+  return (
+    <div className={why === "restoring" ? "notice banner calm" : "notice banner"}>
+      <div className="held-text">
+        <p role="status">{text(`held.${why}`)}</p>
+        {here.length > 0 && (
+          <>
+            <p>{text("held.restores")}</p>
+            <ul>
+              {(own.length > 0 ? own : here).map((restore) => (
+                <li key={restore.id}>
+                  <Link to={`/restores/${String(restore.id)}`}>
+                    {text("restore.source", {
+                      job: restore.jobName,
+                      when: dateTime(restore.snapshotAt * 1000),
+                    })}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </div>
+      {/* While the files come it turns on by itself, and too early it would back up gaps. */}
+      {why === "restore_failed" && (
+        <button type="button" className="quiet" disabled={sending} onClick={() => void turnOn()}>
+          {text("held.on")}
+        </button>
+      )}
+      <div role="alert">
+        <ErrorText error={error} />
+      </div>
+    </div>
+  );
+}
+
+/** The damaged backups of a job of the last weeks, each with its time. */
+function damagedOf(job: Job, { overview, damage }: Everything): ReadonlyMap<number, number> {
+  const known = [...overview.latest, ...overview.history].filter(
+    ({ id, jobId }) => jobId === job.id && damage.backups.has(id),
+  );
+  return new Map(known.map((run) => [run.id, run.startedAt]));
+}
+
+interface DamagedBackupsProps {
+  damaged: ReadonlyMap<number, number>;
+  nowMs: number;
+}
+
+/** Names the damaged backups of a job, with what to do. */
+function DamagedBackups({ damaged, nowMs }: DamagedBackupsProps) {
+  if (damaged.size === 0) return null;
+  return (
+    <div className="notice damaged">
+      <p>
+        <strong>{text("damaged.job")}</strong>
+      </p>
+      <ul>
+        {[...damaged].slice(0, DAMAGED_SHOWN).map(([id, startedAt]) => (
+          <li key={id}>
+            <Link to={`/runs/${String(id)}`}>{moment(startedAt * 1000, nowMs)}</Link>
+          </li>
+        ))}
+      </ul>
+      {damaged.size > DAMAGED_SHOWN && (
+        <p>{text("warnings.more", { count: count(damaged.size - DAMAGED_SHOWN) })}</p>
+      )}
+      <p>{text("damaged.next")}</p>
+    </div>
+  );
+}
+
+const DAMAGED_SHOWN = 5;
+
 export function JobPage({ id }: { id: number }) {
   const { value, error, reload } = useLoaded(fetchEverything, REFRESH_MS);
   const [removing, setRemoving] = useState(false);
@@ -333,6 +435,7 @@ export function JobPage({ id }: { id: number }) {
   const job = value.jobs.find((known) => known.id === id);
   const device = value.devices.find((known) => known.id === job?.deviceId);
   if (!job || !device) return <Waiting error="not_found" />;
+  const damaged = damagedOf(job, value);
   return (
     <>
       <PageTitle title={job.name}>
@@ -357,6 +460,8 @@ export function JobPage({ id }: { id: number }) {
       </p>
       {error && <Waiting error={error} />}
       <Alarms all={value} reload={reload} jobs={[job]} />
+      {job.held && <Held job={job} device={device} why={job.held} reload={reload} />}
+      <DamagedBackups damaged={damaged} nowMs={value.nowMs} />
       <div className="card job-facts">
         <ul className="jobs">
           <JobRow job={job} device={device} all={value} reload={reload} alone />
@@ -380,6 +485,14 @@ export function JobPage({ id }: { id: number }) {
         {job.hooks && <HooksText hooks={job.hooks} />}
         <p className="muted">{text(job.image ? "image.hint" : "kind.hint")}</p>
       </div>
+      {!job.image && (
+        <Trial
+          job={job}
+          device={device}
+          hasBackup={value.overview.latest.some((run) => run.jobId === id)}
+          damage={damaged.size > 0 ? value.damage : null}
+        />
+      )}
       <h2 className="runs-title">{text("backups")}</h2>
       <RunList job={id} />
       {removing && (
@@ -403,16 +516,18 @@ export function JobPage({ id }: { id: number }) {
 
 interface RunAndPlatform {
   run: RunDetails;
+  damage: Damage;
   platform: Platform;
 }
 
 async function fetchRunAndPlatform(id: number): Promise<Answer<RunAndPlatform>> {
-  const [run, devices] = await Promise.all([fetchRun(id), fetchDevices()]);
+  const [run, devices, damage] = await Promise.all([fetchRun(id), fetchDevices(), fetchDamage()]);
   if (!run.ok) return run;
   if (!devices.ok) return devices;
+  if (!damage.ok) return damage;
   const device = devices.value.find((known) => known.id === run.value.deviceId);
   return device
-    ? { ok: true, value: { run: run.value, platform: device.platform } }
+    ? { ok: true, value: { run: run.value, damage: damage.value, platform: device.platform } }
     : { ok: false, error: "not_found" };
 }
 
@@ -421,7 +536,8 @@ export function RunPage({ id }: { id: number }) {
   const { value, error, reload } = useLoaded(load, REFRESH_MS);
   const [deleted, setDeleted] = useState(false);
   if (!value) return <Waiting error={error} />;
-  const { run, platform } = value;
+  const { run, damage, platform } = value;
+  const state = shownState(run, damage.backups);
   const unnamed = run.stats.filesSkipped - run.warnings.length;
   return (
     <>
@@ -445,9 +561,10 @@ export function RunPage({ id }: { id: number }) {
       {deleted && <Deleted amount={1} />}
       {error && <Waiting error={error} />}
       <p className="subtitle">
-        <StateMark state={shownState(run)} />
+        <StateMark state={state} />
         {run.kept !== undefined && run.restorable && <KeptMark label={run.kept} />}
       </p>
+      {state === "damaged" && <DamagedBackup />}
       {run.message !== null && <p className="notice">{plain(run.message)}</p>}
       {run.state === "running" && <Progress run={run} platform={platform} reload={reload} />}
       <section className="card run-facts">

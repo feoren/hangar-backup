@@ -6,6 +6,7 @@ import { vi } from "vitest";
 
 import { createBackend, type BackendOptions } from "../demo/backend.mjs";
 import { forgetServerClock } from "./calendar";
+import { text } from "./text";
 
 export interface Request {
   method: string;
@@ -59,6 +60,10 @@ export function serveInvented(
     const address = new URL(`/api/v1${request.path}`, "http://localhost");
     const answered = backend.answer(request.method, address, request.body);
     if (!answered) throw new Error(`not invented: ${request.method} ${request.path}`);
+    if (answered.file) {
+      const { type, text = "" } = answered.file;
+      return new Response(text, { headers: { "content-type": type } });
+    }
     return answered.body === undefined || answered.body === null
       ? new Response(null, { status: 204 })
       : Response.json(answered.body, { status: answered.status });
@@ -95,6 +100,17 @@ export async function click(label: string) {
   if (!found) throw new Error(`nothing to click: ${label}`);
   act(() => {
     found.click();
+  });
+  await settle();
+}
+
+/** Ticks the box before a file or a folder. */
+export async function pick(name: string) {
+  const boxes = [...document.querySelectorAll<HTMLInputElement>(".pick input")];
+  const box = boxes.find((one) => one.getAttribute("aria-label") === text("choose", { name }));
+  if (!box) throw new Error(`nothing to pick: ${name}`);
+  act(() => {
+    box.click();
   });
   await settle();
 }

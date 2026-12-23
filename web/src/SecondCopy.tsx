@@ -9,6 +9,7 @@ import { Choice, Confirm, Dialog, ErrorText, Field, useSending, Waiting } from "
 import { useLoaded } from "./useLoaded";
 import {
   fetchCopy,
+  isLookingAtCopy,
   prepareCopy,
   saveCopy,
   SECRET_KEPT,
@@ -26,6 +27,7 @@ export function SecondCopy() {
   const { sending, error: failed, send } = useSending();
   if (error === "not_found") return null;
   const target = value?.settings.target ?? null;
+  const looking = value !== undefined && isLookingAtCopy(value);
   const close = () => {
     setOpen(null);
   };
@@ -51,7 +53,10 @@ export function SecondCopy() {
         <>
           <State status={value} />
           {value.running && (
-            <StoreProgress progress={value.running} label={text("copy2.running")} />
+            <StoreProgress
+              progress={value.running}
+              label={text(looking ? "copy2.looking" : "copy2.running")}
+            />
           )}
           <div className="actions at-start">
             {value.error === "not_prepared" ? (
@@ -72,14 +77,17 @@ export function SecondCopy() {
                 {text("copy2.take_over")}
               </button>
             ) : (
-              <button
-                type="button"
-                className="quiet"
-                disabled={sending || value.running !== null}
-                onClick={() => void send(startCopy).then(reload)}
-              >
-                {text("copy2.start")}
-              </button>
+              // What can be done there is not known before the server has looked.
+              (!looking || value.completeAt !== null) && (
+                <button
+                  type="button"
+                  className="quiet"
+                  disabled={sending || value.running !== null}
+                  onClick={() => void send(startCopy).then(reload)}
+                >
+                  {text("copy2.start")}
+                </button>
+              )
             )}
             <button type="button" className="quiet" onClick={change}>
               {text("edit")}
@@ -144,9 +152,10 @@ export function SecondCopy() {
 function State({ status }: { status: CopyStatus }) {
   const { error, completeAt, snapshots, settings } = status;
   const target = settings.target;
+  const looking = isLookingAtCopy(status) && completeAt === null;
   const held =
     completeAt === null
-      ? text("copy2.never")
+      ? text(looking ? "copy2.looking" : "copy2.never")
       : text("copy2.facts", { when: ago(completeAt, serverNow()), count: snapshots });
   const place =
     target?.type === "s3" ? `${target.bucket}, ${target.endpoint}` : text("copy2.folder");
@@ -164,7 +173,12 @@ function State({ status }: { status: CopyStatus }) {
         </p>
       )}
       {error === null && completeAt !== null && <p className="ok-line">{text("copy2.good")}</p>}
-      <p className="muted">{held}</p>
+      {/* While it runs, its bar says so. */}
+      {!(looking && status.running) && (
+        <p className="muted" role={looking ? "status" : undefined}>
+          {held}
+        </p>
+      )}
       <p className="muted break">{place}</p>
     </div>
   );

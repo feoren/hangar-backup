@@ -111,7 +111,7 @@ export function VersionsPage({ id, path }: { id: number; path: string }) {
                       onClick={() => void take(version)}
                     >
                       <FileIcon name="restore" />
-                      {text("versions.restore")}
+                      {text("restore")}
                     </button>
                   </span>
                 </li>

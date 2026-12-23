@@ -1,6 +1,8 @@
 export interface Answered {
   status: number;
   body: unknown;
+  /** What a preview sends instead: its type and, of a text, what is in it. */
+  file?: { type: string; text?: string };
 }
 
 export interface BackendOptions {

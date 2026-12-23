@@ -6,7 +6,7 @@ import * as data from "./data.mjs";
 const MB = 1e6;
 const GB = 1e9;
 /** How long something started by hand takes here, in seconds. */
-const TAKES = { run: 12, restore: 6, check: 14, copy: 14 };
+const TAKES = { run: 12, restore: 6, check: 14, copy: 14, trial: 5 };
 
 const ok = (body = null) => ({ status: 200, body });
 const refused = (status, code) => ({ status, body: { code } });
@@ -34,7 +34,7 @@ const CODES = [
 
 /**
  * `clock` gives the seconds since 1970, `alarms` whether a backup looks wrong at the start.
- * `answer` returns `undefined` for a request this server does not know.
+ * `answer` returns `undefined` for a request this server does not know; `file` stands for bytes.
  */
 export function createBackend({ clock, offsetMinutes = 0, version, alarms = false }) {
   const made = data.makeData({ now: clock(), offsetMinutes, version });
@@ -70,6 +70,7 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
       "store_damaged",
       "copy_failed",
       "disk_low",
+      "trial_failed",
     ],
     overdue_days: 3,
     language: "en",
@@ -95,6 +96,7 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
     snapshots: kept().length,
     error: null,
   };
+  const trials = { settings: { every_days: 7 }, jobs: made.trials };
   const factor = { enabled: false, recovery_codes_left: 0 };
 
   /** Where a password is asked for, the second factor is as well. */
@@ -209,6 +211,10 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
     commands.set(restore.id, null);
     const entry = begin("restore", {
       snapshot: run.id,
+      command: restore.id,
+      stop: () => {
+        Object.assign(restore, { state: "cancelled", progress: null });
+      },
       progress: () => {
         restore.progress = { ...amount(share(entry)), total_files: files, total_bytes: bytes };
       },
@@ -218,6 +224,64 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
       },
     });
     return ok({ id: restore.id, result: null });
+  }
+
+  function tryRestore(job) {
+    const newest = runs.find((run) => run.job_id === job.id && run.restorable);
+    if (!newest) return refused(409, "no_backup");
+    const command = (nextId += 1);
+    commands.set(command, null);
+    begin("trial", {
+      command,
+      done: () => {
+        const result = { files: 5, bytes: 43 * MB, failed: 0 };
+        commands.set(command, { result: "restored", ...result, kept: 0, warnings: [] });
+        trials.jobs = [
+          ...trials.jobs.filter((one) => one.job_id !== job.id),
+          {
+            job_id: job.id,
+            snapshot_id: newest.id,
+            finished_at: clock(),
+            ...result,
+            message: null,
+          },
+        ];
+      },
+    });
+    return ok({ id: command, result: null });
+  }
+
+  /** New jobs on another device, off until the files of the newest backups are there. */
+  function move(from, { to_device: to, jobs: moved, folder, restore }) {
+    const old = moved.map(jobOf);
+    const fits = deviceOf(to)?.platform === deviceOf(from).platform && to !== from;
+    if (!fits || old.some((job) => job?.device_id !== from)) return refused(422, "move");
+    const there = (path) =>
+      folder && (path === folder.from || path.startsWith(`${folder.from}/`))
+        ? folder.to + path.slice(folder.from.length)
+        : path;
+    const answered = { jobs: [], restores: [] };
+    for (const job of old) {
+      const id = (nextId += 1);
+      const newest = restore && runs.find((run) => run.job_id === job.id && run.restorable);
+      const copied = { ...structuredClone(job), id, device_id: to, paths: job.paths.map(there) };
+      if (newest) {
+        const order = restoreFrom(newest, { device_id: to }).body.id;
+        const entry = going.find(({ command }) => command === order);
+        const { done } = entry;
+        copied.enabled = false;
+        copied.held = "restoring";
+        entry.done = () => {
+          done();
+          copied.enabled = job.enabled;
+          delete copied.held;
+        };
+        answered.restores.push(order);
+      }
+      jobs.push(copied);
+      answered.jobs.push(id);
+    }
+    return ok(answered);
   }
 
   function remove(ids) {
@@ -312,6 +376,10 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
         return found(data.browse(body.path));
       case "GET /devices/#/versions":
         return ok(data.versionsOf(runs, id, query.get("path") ?? ""));
+      case "GET /devices/#/search":
+        return ok(data.searchDevice(runs, id, query.get("q"), query.get("cursor")));
+      case "POST /devices/#/move":
+        return move(id, body);
       case "POST /enrollments":
         return ok(data.enrollment(clock()));
       case "GET /downloads":
@@ -332,16 +400,28 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
         runs = runs.filter((run) => run.job_id !== id);
         return ok();
       case "POST /jobs/#/run": {
+        if (jobOf(id).held === "restoring") return refused(409, "restoring_files");
         const entry = backUp(jobOf(id), body.kind);
         entry.command = nextId += 1;
         commands.set(entry.command, null);
         return ok({ id: entry.command, result: null });
       }
+      case "POST /jobs/#/trial":
+        return tryRestore(jobOf(id));
+      case "GET /trials":
+        return ok(trials);
+      case "PUT /trials":
+        trials.settings = body;
+        return ok();
       case "GET /commands/#":
         return commands.has(id) ? ok({ id, result: commands.get(id) }) : NOT_FOUND;
       case "POST /commands/#/cancel":
       case "POST /runs/#/cancel":
-        going = going.filter((one) => one.run?.id !== id && one.command !== id);
+        for (const one of going.filter((one) => one.run?.id === id || one.command === id)) {
+          one.stop?.();
+          commands.set(one.command, { result: "cancelled" });
+          going.splice(going.indexOf(one), 1);
+        }
         return ok();
 
       case "GET /overview":
@@ -371,6 +451,16 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
         return found(
           runOf(id) && data.searchSnapshot(runOf(id), query.get("q"), query.get("path")),
         );
+      case "GET /snapshots/#/changes": {
+        const older = runOf(Number(query.get("since")));
+        const changes =
+          runOf(id) && data.changesOf(runOf(id), older, made.alarm, query.get("cursor"));
+        return changes ? ok(changes) : refused(422, "snapshots");
+      }
+      case "GET /snapshots/#/preview": {
+        const file = data.previewOf(query.get("path"));
+        return file ? { status: 200, body: null, file } : refused(415, "no_preview");
+      }
       case "POST /snapshots/delete":
         return remove(body.ids);
       case "PUT /snapshots/#/keep":

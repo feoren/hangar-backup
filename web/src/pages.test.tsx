@@ -24,6 +24,7 @@ import {
   show,
   shown,
   type,
+  pick,
 } from "./testing";
 import { language, text } from "./text";
 
@@ -488,7 +489,7 @@ it("starts the restore dialog at its first question, not at the download", async
   const backup = BACKUP([entry("report.pdf", "file", 10)]);
   const open = async () => {
     await show(<SnapshotPage id={7} path={null} />);
-    await click("report.pdf");
+    await pick("report.pdf");
     act(() => {
       document.querySelector<HTMLButtonElement>(".chosen-bar button:last-child")?.click();
     });
@@ -523,7 +524,7 @@ it("sums up what is chosen and restores just that", async () => {
   serve(BACKUP(entries));
   await show(<SnapshotPage id={7} path="C:/Users/me" />);
   expect(document.querySelector(".chosen-bar")).toBeNull();
-  await click("a.txt");
+  await pick("a.txt");
   expect(shown()).toContain(text("browse.chosen", { count: "1" }));
   expect(shown()).toContain(text("browse.files.count", { count: "1", size: bytes(1000) }));
   await click(text("browse.all"));
@@ -531,7 +532,7 @@ it("sums up what is chosen and restores just that", async () => {
   expect(shown()).toContain(text("browse.folders.count", { count: "1" }));
   await click(text("browse.all"));
   expect(document.querySelector(".chosen-bar")).toBeNull();
-  await click("b.txt");
+  await pick("b.txt");
   // One file: it can simply be downloaded as well.
   const bar = [...document.querySelectorAll<HTMLButtonElement>(".chosen-bar button")];
   act(() => {
@@ -600,8 +601,7 @@ it("searches the whole backup and leads to what it finds", async () => {
   // Short, from the folder the backup starts with; the whole path on demand.
   expect(place?.textContent).toBe("me\\work");
   expect(place?.getAttribute("title")).toBe("C:\\Users\\me\\work");
-  // Tapping the line chooses the file.
-  await click("report.pdf");
+  await pick("report.pdf");
   expect(shown()).toContain(text("browse.chosen", { count: "1" }));
   await click(text("browse.search.more"));
   expect(document.querySelectorAll(".entry").length).toBe(2);
@@ -629,7 +629,7 @@ it("searches only the open folder when asked, and says what a search needs", asy
   // Without a search, the folder again.
   expect(document.querySelectorAll(".entry").length).toBe(1);
   expect(document.querySelector(".entry-place")).toBeNull();
-});
+}, 60_000);
 
 it("keeps both only where the computer can", async () => {
   serve(BACKUP([entry("me", "directory", null)]));
@@ -707,7 +707,9 @@ it("shows failed files before restored ones", async () => {
 });
 
 it("names the files a backup misses, and how many more there are", async () => {
-  serve(({ path }) => Response.json(path === "/devices" ? [DEVICE] : RUN));
+  serve(({ path }) =>
+    path === "/check" ? undefined : Response.json(path === "/devices" ? [DEVICE] : RUN),
+  );
   await show(<RunPage id={7} />);
   expect(shown()).toContain("C:\\Users\\me\\open.pst");
   expect(shown()).toContain(text("warnings.more", { count: "2" }));

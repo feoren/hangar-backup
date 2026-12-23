@@ -27,11 +27,32 @@ function lastDue(schedules: Schedule[], beforeMs: number): number | null {
 }
 
 /** Why somebody should look at a job. */
-export type Reason = "never" | "failed" | "unfinished" | "gaps" | "removed" | "late";
+export type Reason =
+  | "never"
+  | "failed"
+  | "unfinished"
+  | "gaps"
+  | "removed"
+  | "late"
+  | "held"
+  /** The check of the store found one of its backups damaged. */
+  | "damaged"
+  /** Files did not come back right in the last trial. */
+  | "trial";
 
 /** What is wrong with a job: it has no backup, the last one went wrong or has gaps, or one is
- * missing for more than a day. `null` when nothing is. */
-export function lookReason(job: Job, latest: Run | undefined, nowMs: number): Reason | null {
+ * missing for more than a day. `null` when nothing is. `found` is what was found wrong with backups
+ * that ended well. */
+export function lookReason(
+  job: Job,
+  latest: Run | undefined,
+  nowMs: number,
+  found: "damaged" | "trial" | null = null,
+): Reason | null {
+  if (job.held === "restore_failed") return "held";
+  // Its files are still on their way to the new computer.
+  if (job.held === "restoring") return null;
+  if (found !== null) return found;
   if (latest === undefined) return "never";
   const shown = shownState(latest);
   if (shown === "warnings") return "gaps";
@@ -56,23 +77,30 @@ const MARKS: Record<State, string> = {
 
 const restorable = (run: Run | PastRun) => run.restorable;
 
-export function Health({ jobs, devices, overview, nowMs }: Everything) {
-  // A job that runs right now is already being taken care of.
+export function Health({ jobs, devices, overview, damage, untrusted, nowMs }: Everything) {
+  const known = [...overview.latest, ...overview.history];
+  const damaged = new Set(
+    known.filter(({ id }) => damage.backups.has(id)).map(({ jobId }) => jobId),
+  );
+  const foundIn = (id: number) =>
+    damaged.has(id) ? "damaged" : untrusted.has(id) ? "trial" : null;
   const look = jobs.flatMap((job) => {
-    if (overview.running.some((run) => run.jobId === job.id)) return [];
+    const found = foundIn(job.id);
+    // A job that runs right now is already being taken care of; damage stays until it is healed.
+    if (found === null && overview.running.some((run) => run.jobId === job.id)) return [];
     const latest = overview.latest.find((run) => run.jobId === job.id);
-    const reason = lookReason(job, latest, nowMs);
+    const reason = lookReason(job, latest, nowMs, found);
     return reason === null ? [] : [{ job, reason }];
   });
   const state: State =
     jobs.length === 0
       ? "none"
-      : look.length > 0
+      : look.length > 0 || damage.parts > 0
         ? "look"
         : overview.running.length > 0
           ? "running"
           : "good";
-  const backups = [...overview.latest, ...overview.history].filter(restorable);
+  const backups = known.filter(restorable);
   const last = Math.max(0, ...backups.map(({ startedAt }) => startedAt));
   // The name of the computer only helps when there is more than one.
   const several = devices.length > 1;
@@ -83,9 +111,19 @@ export function Health({ jobs, devices, overview, nowMs }: Everything) {
       </svg>
       <div className="health-text">
         <h2 id="health-line" className="health-line">
-          {state === "look" ? text("health.look", { count: look.length }) : text(`health.${state}`)}
+          {state !== "look"
+            ? text(`health.${state}`)
+            : look.length > 0
+              ? text("health.look", { count: look.length })
+              : text("notices.event.store_damaged")}
         </h2>
         {last > 0 && <p className="muted">{text("health.last", { when: ago(last, nowMs) })}</p>}
+        {damage.parts > 0 && (
+          <p>
+            {look.length > 0 && `${text("notices.event.store_damaged")}. `}
+            {text("check.damaged.next")} <Link to="/settings">{text("nav.settings")}</Link>
+          </p>
+        )}
         {state === "none" && devices.length > 0 && (
           <p className="muted">{text("health.none.next")}</p>
         )}

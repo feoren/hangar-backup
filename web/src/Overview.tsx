@@ -13,6 +13,7 @@ import {
 import { AddDevice } from "./AddDevice";
 import { Alarms } from "./Alarms";
 import { serverNow } from "./calendar";
+import { fetchTrials, wrongTrials } from "./ease";
 import { ago, bytes } from "./format";
 import { Health } from "./Health";
 import { Icon } from "./Icon";
@@ -21,39 +22,49 @@ import { Link } from "./router";
 import { text } from "./text";
 import { ErrorText, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
-import { fetchCheck, fetchCopy } from "./watch";
+import { fetchCopy, fetchDamage, type Damage } from "./watch";
 
 export interface Everything {
   devices: Device[];
   jobs: Job[];
   overview: OverviewData;
+  damage: Damage;
+  /** Jobs whose files did not come back right in their last trial. */
+  untrusted: ReadonlySet<number>;
   /** By the server's clock: a browser whose clock is wrong sees the same as any other. */
   nowMs: number;
 }
 
 /** Devices, jobs and how they stand, as one answer. */
 export async function fetchEverything(): Promise<Answer<Everything>> {
-  const [devices, jobs, overview] = await Promise.all([
+  const [devices, jobs, overview, damage, trials] = await Promise.all([
     fetchDevices(),
     fetchJobs(),
     fetchOverview(),
+    fetchDamage(),
+    fetchTrials(),
   ]);
   if (!devices.ok) return devices;
   if (!jobs.ok) return jobs;
   if (!overview.ok) return overview;
+  if (!damage.ok) return damage;
+  // An older server knows no trials.
+  if (!trials.ok && trials.error !== "not_found") return trials;
   return {
     ok: true,
     value: {
       devices: devices.value,
       jobs: jobs.value,
       overview: overview.value,
+      damage: damage.value,
+      untrusted: new Set(wrongTrials(trials.ok ? trials.value : undefined).map((one) => one.jobId)),
       nowMs: serverNow(),
     },
   };
 }
 
 export const REFRESH_MS = 3000;
-/** Damage and a broken copy last until somebody does something. */
+/** A broken copy lasts until somebody does something. */
 const TROUBLE_REFRESH_MS = 30_000;
 
 export function Overview() {
@@ -83,7 +94,7 @@ export function Overview() {
       ) : (
         <>
           <Alarms all={value} reload={reload} />
-          <StoreTrouble />
+          <CopyTrouble />
           <Health {...value} />
           <Notices overview={overview} reload={reload} />
           <section className="devices" aria-labelledby="devices">
@@ -205,21 +216,15 @@ export function JobList({ device, all, reload }: JobListProps) {
   );
 }
 
-/** What is wrong with the stored backups themselves: without it the page would say all is well. */
-function StoreTrouble() {
-  const { value: check } = useLoaded(fetchCheck, TROUBLE_REFRESH_MS);
+/** The backups themselves are fine then, so it stands beside the answer and not in it. */
+function CopyTrouble() {
   const { value: copy } = useLoaded(fetchCopy, TROUBLE_REFRESH_MS);
-  const damaged = (check?.last?.damaged ?? 0) > 0;
-  const copyBroken = copy !== undefined && copy.settings.target !== null && copy.error !== null;
-  const troubles = [
-    ...(damaged ? (["notices.event.store_damaged"] as const) : []),
-    ...(copyBroken ? (["notices.event.copy_failed"] as const) : []),
-  ];
-  return troubles.map((trouble) => (
-    <p key={trouble} className="notice">
-      {text(trouble)}. <Link to="/settings">{text("nav.settings")}</Link>
+  if (!copy || copy.settings.target === null || copy.error === null) return null;
+  return (
+    <p className="notice">
+      {text("notices.event.copy_failed")}. <Link to="/settings">{text("nav.settings")}</Link>
     </p>
-  ));
+  );
 }
 
 interface NoticesProps {

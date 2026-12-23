@@ -7,7 +7,14 @@ export type Route =
   | { page: "device" | "new_job" | "job" | "edit_job" | "run" | "restore"; id: number }
   | { page: "snapshot"; id: number; path: string | null }
   /** The earlier states of one file of a device. */
-  | { page: "versions"; id: number; path: string };
+  | { page: "versions"; id: number; path: string }
+  /** What is different in a backup from an older one, by default from the one before. */
+  | { page: "changes"; id: number; since: number | null }
+  /** A search through all backups of a device. */
+  | { page: "search"; id: number; query: string }
+  /** Moving the jobs of a device to a new one, and how that goes on the new one. */
+  | { page: "move"; id: number }
+  | { page: "moved"; id: number; jobs: number[]; restores: number[] };
 
 const PATTERNS = [
   ["device", /^\/devices\/(\d{1,15})$/],
@@ -18,7 +25,14 @@ const PATTERNS = [
   ["restore", /^\/restores\/(\d{1,15})$/],
   ["snapshot", /^\/backups\/(\d{1,15})$/],
   ["versions", /^\/devices\/(\d{1,15})\/versions$/],
+  ["changes", /^\/backups\/(\d{1,15})\/changes$/],
+  ["search", /^\/devices\/(\d{1,15})\/search$/],
+  ["move", /^\/devices\/(\d{1,15})\/move$/],
+  ["moved", /^\/devices\/(\d{1,15})\/moved$/],
 ] as const;
+
+const isId = (said: string) => /^\d{1,15}$/.test(said);
+const ids = (said: string | null) => (said ?? "").split(",").filter(isId).map(Number);
 
 export function parseRoute(address: string): Route {
   const [pathname = "", search] = address.split("?");
@@ -30,10 +44,22 @@ export function parseRoute(address: string): Route {
     const found = pattern.exec(pathname)?.[1];
     if (found === undefined) continue;
     const id = Number(found);
-    const path = new URLSearchParams(search).get("path");
-    if (page === "snapshot") return { page, id, path };
-    if (page !== "versions") return { page, id };
-    return path === null ? { page: "missing" } : { page, id, path };
+    const values = new URLSearchParams(search);
+    const path = values.get("path");
+    switch (page) {
+      case "snapshot":
+        return { page, id, path };
+      case "versions":
+        return path === null ? { page: "missing" } : { page, id, path };
+      case "changes":
+        return { page, id, since: ids(values.get("since"))[0] ?? null };
+      case "search":
+        return { page, id, query: values.get("q")?.trim() ?? "" };
+      case "moved":
+        return { page, id, jobs: ids(values.get("jobs")), restores: ids(values.get("restores")) };
+      default:
+        return { page, id };
+    }
   }
   return { page: "missing" };
 }
@@ -43,6 +69,17 @@ export const snapshotAddress = (id: number, path: string | null) =>
 
 export const versionsAddress = (device: number, path: string) =>
   `/devices/${String(device)}/versions?${new URLSearchParams({ path }).toString()}`;
+
+export const changesAddress = (id: number, since: number | null) =>
+  `/backups/${String(id)}/changes${since === null ? "" : `?since=${String(since)}`}`;
+
+export const searchAddress = (device: number, query: string) =>
+  `/devices/${String(device)}/search${
+    query === "" ? "" : `?${new URLSearchParams({ q: query }).toString()}`
+  }`;
+
+export const movedAddress = (device: number, jobs: number[], restores: number[]) =>
+  `/devices/${String(device)}/moved?jobs=${jobs.join()}&restores=${restores.join()}`;
 
 /** Where in the address bar the page stands. */
 export interface Way {

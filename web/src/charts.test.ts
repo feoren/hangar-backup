@@ -56,6 +56,9 @@ it("notices a job without a good backup or with a missing one", () => {
   expect(needsLook(daily, hoursAgo(27), noon)).toBe(true);
   expect(needsLook({ ...daily, enabled: false }, hoursAgo(900), noon)).toBe(false);
   const weekly = { ...JOB, schedules: [{ ...TEN, weekdays: [5] }] };
+  const moved = { ...daily, enabled: false };
+  expect(needsLook({ ...moved, held: "restoring" }, undefined, noon)).toBe(false);
+  expect(needsLook({ ...moved, held: "restore_failed" }, undefined, noon)).toBe(true);
   expect(needsLook(weekly, hoursAgo(50), noon)).toBe(false);
   expect(needsLook(weekly, hoursAgo(51), noon)).toBe(true);
 });

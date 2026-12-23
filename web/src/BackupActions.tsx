@@ -13,6 +13,7 @@ import {
 } from "./api";
 import { count, dateTime } from "./format";
 import { Icon } from "./Icon";
+import { changesAddress, navigate } from "./router";
 import { whatIsLeft, type Left } from "./remaining";
 import { text } from "./text";
 import { Confirm, Dialog, ErrorText, Field, MoreMenu, useSending } from "./ui";
@@ -46,6 +47,17 @@ export function BackupMenu({ run, changed }: BackupMenuProps) {
   return (
     <>
       <MoreMenu label={text("backup.more", { when })}>
+        {!run.image && (
+          <button
+            type="button"
+            className="plain"
+            onClick={() => {
+              navigate(changesAddress(run.id, null));
+            }}
+          >
+            {text("changes.open")}
+          </button>
+        )}
         <button
           type="button"
           className="plain"

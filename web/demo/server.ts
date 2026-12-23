@@ -1,4 +1,8 @@
+import { setPreviewSource } from "../src/ease";
 import { createBackend } from "./backend.mjs";
+import day from "./samples/day.webp";
+import paper from "./samples/document.pdf?url";
+import evening from "./samples/evening.webp";
 
 const API = "/api/v1/";
 
@@ -13,6 +17,11 @@ export function installServer(version: string) {
     alarms: true,
   });
 
+  // Without a server there is no address for a picture of a backup: these stand in for all.
+  setPreviewSource((_, path) =>
+    path.endsWith(".pdf") ? paper : path.length % 2 === 0 ? day : evening,
+  );
+
   globalThis.fetch = async (input, init) => {
     // A moment, so that waiting looks as it does with a server.
     await new Promise((resolve) => setTimeout(resolve, 90));
@@ -23,6 +32,10 @@ export function installServer(version: string) {
     }
     const sent: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : null;
     const answered = backend.answer(init?.method ?? "GET", address, sent);
+    if (answered?.file) {
+      const { type, text = "" } = answered.file;
+      return new Response(text, { headers: { "content-type": type } });
+    }
     return new Response(JSON.stringify(answered?.body ?? { code: "not_found" }), {
       status: answered?.status ?? 404,
       headers,

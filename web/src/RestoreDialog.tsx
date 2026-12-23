@@ -28,16 +28,19 @@ interface RestoreDialogProps {
   devices: Device[];
   /** Empty means everything. */
   chosen: Picked[];
+  /** Whether some of it is known to be there still, in another state. */
+  changed?: boolean;
   close: () => void;
 }
 
 /** Where to and what happens to files that are there already, said in plain words before anything
  * is sent. The safe way is chosen at the start: nothing that exists is replaced. */
-export function RestoreDialog({ run, source, devices, chosen, close }: RestoreDialogProps) {
+export function RestoreDialog(props: RestoreDialogProps) {
+  const { run, source, devices, chosen, changed = false, close } = props;
   const [device, setDevice] = useState(source);
   const [original, setOriginal] = useState(true);
   const [folder, setFolder] = useState<string | null>(null);
-  const [existing, setExisting] = useState<Existing>("keep");
+  const [existing, setExisting] = useState<Existing>(changed ? "keep_both" : "keep");
   const [day] = useState(today);
   const [picking, setPicking] = useState(false);
   const form = useRef<HTMLFormElement>(null);
@@ -190,6 +193,9 @@ export function RestoreDialog({ run, source, devices, chosen, close }: RestoreDi
           </fieldset>
           <div className="restore-plan" aria-live="polite">
             <p>{plan}</p>
+            {changed && toOriginal && chosenWay === "keep" && (
+              <p className="notice">{text("restore.keep.stays")}</p>
+            )}
             {overwrite && <p className="notice">{text("restore.overwrite.lost")}</p>}
             {!device.online && <p className="notice">{text("run.waits")}</p>}
           </div>

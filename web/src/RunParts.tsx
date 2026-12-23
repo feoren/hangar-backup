@@ -7,8 +7,14 @@ import { plain } from "./paths";
 import { text } from "./text";
 
 /** A backup that ended well and was deleted since is none any more. */
-type ShownState = RunState | "removed";
-export function shownState(run: { state: RunState; restorable: boolean }): ShownState {
+type ShownState = RunState | "removed" | "damaged";
+
+/** `damaged` are the backups the check of the store found damaged. */
+export function shownState(
+  run: { id: number; state: RunState; restorable: boolean },
+  damaged?: ReadonlySet<number>,
+): ShownState {
+  if (run.restorable && damaged?.has(run.id)) return "damaged";
   const ended = run.state === "succeeded" || run.state === "warnings";
   return ended && !run.restorable ? "removed" : run.state;
 }
@@ -21,6 +27,7 @@ const MARKS: Record<ShownState, string> = {
   failed: "M4 4l8 8M12 4l-8 8",
   cancelled: "M3 8h10",
   removed: "M3 8h10",
+  damaged: "M8 2 15 14H1ZM8 6.5v3.5M8 12v.5",
 };
 
 /** The sign alone; whatever stands beside it has to name the state. */
@@ -39,6 +46,18 @@ export function StateMark({ state, label }: { state: ShownState; label?: string 
       <StateIcon state={state} />
       {label ?? text(`state.${state}`)}
     </span>
+  );
+}
+
+/** What it means that a backup is damaged, and what to do. */
+export function DamagedBackup() {
+  return (
+    <div className="notice damaged">
+      <p>
+        <strong>{text("damaged.backup")}</strong>
+      </p>
+      <p>{text("damaged.next")}</p>
+    </div>
   );
 }
 
@@ -101,13 +120,15 @@ const RANK: Record<ShownState, number> = {
   removed: 1,
   cancelled: 1,
   failed: 2,
-  warnings: 3,
-  succeeded: 4,
+  damaged: 3,
+  warnings: 4,
+  succeeded: 5,
 };
-const worth = (run: PastRun) => RANK[shownState(run)] * 2 + (run.kind === "full" ? 1 : 0);
+const worth = (run: PastRun, damaged?: ReadonlySet<number>) =>
+  RANK[shownState(run, damaged)] * 2 + (run.kind === "full" ? 1 : 0);
 
 /** The last days, oldest first. */
-export function lastDays(history: PastRun[], nowMs: number): Day[] {
+export function lastDays(history: PastRun[], nowMs: number, damaged?: ReadonlySet<number>): Day[] {
   const now = new Date(nowMs);
   const start = (ago: number) =>
     new Date(now.getFullYear(), now.getMonth(), now.getDate() - ago).getTime();
@@ -117,17 +138,23 @@ export function lastDays(history: PastRun[], nowMs: number): Day[] {
     const best = history
       .filter((run) => run.startedAt * 1000 >= from && run.startedAt * 1000 < to)
       .reduce<PastRun | null>(
-        (best, run) => (best && worth(best) >= worth(run) ? best : run),
+        (best, run) => (best && worth(best, damaged) >= worth(run, damaged) ? best : run),
         null,
       );
     return { startMs: from, run: best };
   });
 }
 
+interface DayStripProps {
+  history: PastRun[];
+  nowMs: number;
+  damaged: ReadonlySet<number>;
+}
+
 /** One bar a day: full backups are tall, the others short, a day without one stays a dot. */
-export function DayStrip({ history, nowMs }: { history: PastRun[]; nowMs: number }) {
-  const days = lastDays(history, nowMs);
-  const covered = days.filter(({ run }) => run?.restorable).length;
+export function DayStrip({ history, nowMs, damaged }: DayStripProps) {
+  const days = lastDays(history, nowMs, damaged);
+  const covered = days.filter(({ run }) => run?.restorable && !damaged.has(run.id)).length;
   return (
     <div
       className="strip"
@@ -137,11 +164,11 @@ export function DayStrip({ history, nowMs }: { history: PastRun[]; nowMs: number
       {days.map(({ startMs, run }) => (
         <span
           key={startMs}
-          data-state={run ? shownState(run) : undefined}
+          data-state={run ? shownState(run, damaged) : undefined}
           data-kind={run?.kind}
           title={
             run
-              ? `${date(startMs)}: ${text(`kind.${run.kind}`)}, ${text(`state.${shownState(run)}`)}`
+              ? `${date(startMs)}: ${text(`kind.${run.kind}`)}, ${text(`state.${shownState(run, damaged)}`)}`
               : `${date(startMs)}: ${text("strip.none")}`
           }
         />

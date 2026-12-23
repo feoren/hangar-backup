@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { fetchSession, logOut, onSignedOut, type SessionInfo } from "./api";
+import { ChangesPage } from "./ChangesPage";
 import { DevicePage } from "./DevicePage";
+import { DeviceSearchPage } from "./DeviceSearchPage";
 import { forgetDrafts, keepDrafts, releaseDrafts } from "./draft";
 import { EditJob, NewJob } from "./JobForm";
 import type { MessageKey } from "./i18n";
 import { Icon, type IconName } from "./Icon";
+import { MovedPage, MovePage } from "./MovePage";
 import { Overview } from "./Overview";
 import { RestorePage } from "./RestorePage";
 import { Link, parseRoute, useAddress, type Route } from "./router";
@@ -93,13 +96,13 @@ const NAVIGATION: { to: string; icon: IconName; name: MessageKey; pages: Route["
     to: "/",
     icon: "overview",
     name: "nav.overview",
-    pages: ["overview", "device", "new_job", "job", "edit_job"],
+    pages: ["overview", "device", "new_job", "job", "edit_job", "search", "move", "moved"],
   },
   {
     to: "/runs",
     icon: "runs",
     name: "nav.runs",
-    pages: ["runs", "run", "snapshot", "restore", "versions"],
+    pages: ["runs", "run", "snapshot", "restore", "versions", "changes"],
   },
   { to: "/statistics", icon: "statistics", name: "statistics", pages: ["statistics"] },
   { to: "/settings", icon: "settings", name: "nav.settings", pages: ["settings"] },
@@ -211,6 +214,27 @@ function Page({ route, session, refresh }: SignedInProps & { route: Route }) {
     case "versions":
       return (
         <VersionsPage key={`${String(route.id)} ${route.path}`} id={route.id} path={route.path} />
+      );
+    case "changes":
+      return (
+        <ChangesPage
+          key={`${String(route.id)} ${String(route.since)}`}
+          id={route.id}
+          since={route.since}
+        />
+      );
+    case "search":
+      return <DeviceSearchPage key={route.id} id={route.id} query={route.query} />;
+    case "move":
+      return <MovePage key={route.id} id={route.id} />;
+    case "moved":
+      return (
+        <MovedPage
+          key={`${route.jobs.join()} ${route.restores.join()}`}
+          id={route.id}
+          jobs={route.jobs}
+          restores={route.restores}
+        />
       );
     case "missing":
       return <Waiting error="not_found" />;

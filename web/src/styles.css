@@ -252,7 +252,8 @@ button:not(:disabled):hover,
   overflow-wrap: anywhere;
 }
 
-button:disabled {
+button:disabled,
+button[aria-disabled="true"] {
   cursor: default;
   opacity: 0.55;
 }
@@ -1633,6 +1634,10 @@ meter::-moz-meter-bar {
   background: var(--mark-warn);
 }
 
+.strip span[data-state="damaged"] {
+  background: var(--mark-fail);
+}
+
 /* Hollow: nothing can be restored from these. */
 .strip span[data-state="failed"],
 .strip span[data-state="cancelled"],
@@ -1670,7 +1675,7 @@ meter::-moz-meter-bar {
   stroke: var(--warn);
 }
 
-.state[data-state="failed"] svg {
+.state:is([data-state="failed"], [data-state="damaged"]) svg {
   stroke: var(--error);
 }
 
@@ -2677,7 +2682,7 @@ button.entry:not(:disabled):hover {
   flex: 1 1 260px;
 }
 
-.notice.banner .button {
+.notice.banner :is(button, .button) {
   margin: 0;
 }
 
@@ -3157,25 +3162,25 @@ button.entry:not(:disabled):hover {
   text-decoration: none;
 }
 
-.entry-name > label {
+.entry-name > .entry-open {
   cursor: pointer;
 }
 
-/* The whole line opens a folder or chooses a file; the box and the download stay their own
+/* The whole line opens a folder or shows a file; the box and the download stay their own
    targets above it. */
 .entry-name > a::after,
-.entry-name > label::after {
+.entry-name > .entry-open::after {
   position: absolute;
   inset: 0;
   border-radius: inherit;
   content: "";
 }
 
-.entry-name > a:focus-visible {
+.entry-name > :is(a, .entry-open):focus-visible {
   outline: none;
 }
 
-.entry-name > a:focus-visible::after {
+.entry-name > :is(a, .entry-open):focus-visible::after {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -3408,16 +3413,16 @@ button.entry:not(:disabled):hover {
 
 /* The lines share their columns: one without buttons has its result below the others. */
 @container lists (min-width: 800.02px) {
-  .rows:not(.restores, .versions) {
+  .rows:not(.restores, .versions, .moved) {
     grid-template-columns: 18px var(--clock, 56px) minmax(0, 1fr) 150px minmax(240px, auto);
     column-gap: 16px;
   }
 
-  .rows.by-moment:not(.restores, .versions) {
+  .rows.by-moment:not(.restores, .versions, .moved) {
     grid-template-columns: 18px 170px minmax(0, 1fr) 150px minmax(240px, auto);
   }
 
-  .rows:not(.restores, .versions) > .row {
+  .rows:not(.restores, .versions, .moved) > .row {
     grid-template-columns: subgrid;
     grid-column: 1 / -1;
   }
@@ -3843,5 +3848,436 @@ button.entry:not(:disabled):hover {
 
   .storage .button {
     margin-top: 8px;
+  }
+}
+
+/* A file as a button that looks like the name it is. */
+.entry .entry-open {
+  justify-self: start;
+  min-height: 0;
+  padding: 0;
+  color: var(--text);
+  font-weight: 500;
+  text-align: start;
+  /* A button keeps its text in one line; a name may be longer than the screen is wide. */
+  white-space: normal;
+  background: none;
+  border: 0;
+  overflow-wrap: anywhere;
+}
+
+.entry .entry-open:hover {
+  filter: none;
+}
+
+.entry .entry-open:active {
+  transform: none;
+}
+
+.entry.unpicked {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+
+/* Holds the place of a box where nothing can be chosen. */
+.entry span.pick {
+  width: 18px;
+}
+
+.entry .take {
+  min-height: 36px;
+}
+
+/* What became of a file: a word, with a color for those who see it. */
+.change-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: fit-content;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.change-kind::before {
+  width: 8px;
+  height: 8px;
+  background: var(--field);
+  border-radius: 50%;
+  content: "";
+}
+
+.change-kind[data-what="added"]::before,
+.change-kind[data-what="there"]::before {
+  background: var(--ok);
+}
+
+.change-kind[data-what="changed"]::before {
+  background: var(--warn);
+}
+
+.change-kind[data-what="removed"] {
+  color: var(--text);
+}
+
+.change-kind[data-what="removed"]::before {
+  background: var(--error);
+}
+
+.with-sign {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* The two backups that are compared. */
+.pair {
+  display: grid;
+  grid-template-columns: minmax(0, 320px) auto minmax(0, 320px);
+  justify-content: start;
+  align-items: end;
+  gap: 10px;
+}
+
+.pair > .icon {
+  height: 40px;
+  color: var(--muted);
+}
+
+/* On a card the pill needs a ground of its own. */
+.folder-tools .segments {
+  flex-wrap: wrap;
+  background: var(--bg);
+}
+
+.folder-tools .segments button[aria-pressed="true"] {
+  background: var(--panel);
+}
+
+.folder-tools .segments small {
+  margin-inline-start: 6px;
+  font-variant-numeric: tabular-nums;
+}
+
+.browse > .more {
+  justify-self: start;
+}
+
+/* A file, looked at: the dialog takes the room there is, and the buttons stay where they are. */
+dialog.large {
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 12px;
+  width: min(1040px, calc(100vw - 32px));
+  height: min(860px, calc(100dvh - 32px));
+}
+
+dialog.large > h2 {
+  overflow-wrap: anywhere;
+}
+
+.preview-facts {
+  margin-top: -8px;
+}
+
+.preview {
+  display: grid;
+  align-items: center;
+  justify-items: center;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--bg);
+  border-radius: var(--radius-control);
+}
+
+.preview > img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+}
+
+.preview > iframe {
+  width: 100%;
+  height: 100%;
+  background: #ffffff;
+  border: 0;
+}
+
+.preview-text {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.preview-text > .notice {
+  margin: 12px 12px 0;
+}
+
+.preview-text > pre {
+  grid-row: 2;
+  margin: 0;
+  padding: 16px 18px;
+  overflow: auto;
+  font-family: var(--mono);
+  font-size: 13.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+
+.preview-text > pre:focus-visible {
+  outline-offset: -3px;
+}
+
+.no-preview {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  max-width: 460px;
+  padding: 24px;
+  text-align: center;
+}
+
+.no-preview .icon {
+  color: var(--muted);
+}
+
+.preview-end {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.preview-end > .actions {
+  margin-inline-start: auto;
+}
+
+.preview-turn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.preview-turn button {
+  width: 40px;
+  padding: 0;
+}
+
+/* The search through all backups of a computer. */
+.search-form {
+  display: grid;
+  gap: 12px;
+  max-width: 720px;
+}
+
+.search-line {
+  display: flex;
+  gap: 8px;
+}
+
+.search-line .search {
+  flex: 1 1 auto;
+}
+
+.search-state {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 44px;
+}
+
+.search-state small {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Whether files come back. */
+.trial {
+  display: grid;
+  gap: 12px;
+}
+
+.trial > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.trial h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 17px;
+}
+
+.trial h2 .icon {
+  color: var(--muted);
+}
+
+.trial .notice {
+  display: grid;
+  gap: 6px;
+}
+
+.trial-running {
+  display: grid;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+/* Moving to a new computer. */
+.notice.calm {
+  background: color-mix(in srgb, var(--ok) 10%, var(--panel));
+}
+
+.move-found {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+
+.lost {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+
+.damaged {
+  display: grid;
+  gap: 6px;
+}
+
+.notice.banner > .held-text {
+  display: grid;
+  flex: 1 1 260px;
+  gap: 6px;
+}
+
+.move-jobs {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+}
+
+.move-folder {
+  display: grid;
+  justify-items: start;
+  gap: 16px;
+  width: 100%;
+  max-width: 560px;
+}
+
+.move-folder .field {
+  width: 100%;
+}
+
+.choice:has(input:disabled) {
+  color: var(--muted);
+  cursor: default;
+}
+
+.move-summary {
+  display: grid;
+  gap: 8px;
+  padding-inline-start: 20px;
+  list-style: disc;
+  overflow-wrap: anywhere;
+}
+
+.moved .row {
+  grid-template-columns: minmax(0, 1fr) minmax(150px, auto);
+  grid-template-areas: "what state";
+}
+
+.moved .row-what {
+  display: grid;
+  gap: 4px;
+}
+
+@container lists (max-width: 540px) {
+  .moved .row {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "what"
+      "state";
+  }
+}
+
+@media (max-width: 760px) {
+  /* The buttons below the name, so it keeps its room. */
+  .entry:has(.take) {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .entry:has(.take) .entry-actions {
+    grid-column: 2;
+    margin-inline-start: -12px;
+  }
+
+  .pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* All four at a glance: two by two, where one line has no room for them. */
+  .folder-tools .segments {
+    display: grid;
+    flex: 1 1 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    border-radius: calc(var(--radius-control) + 3px);
+  }
+
+  .folder-tools .segments button {
+    border-radius: var(--radius-control);
+  }
+
+  .pair > .icon {
+    display: none;
+  }
+
+  dialog.large {
+    width: 100vw;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    padding: 16px;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom));
+    border: 0;
+    border-radius: 0;
+  }
+
+  .preview-turn {
+    justify-content: space-between;
+    width: 100%;
+  }
+
+  .preview-end > .actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    width: 100%;
+  }
+}
+
+/* On a small phone even two of the longer words do not fit beside each other. */
+@media (max-width: 400px) {
+  .preview-end > .actions {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (pointer: coarse) {
+  .entry span.pick {
+    width: 44px;
+  }
+
+  .entry .take,
+  .preview-turn button {
+    min-width: 44px;
+    min-height: 44px;
   }
 }

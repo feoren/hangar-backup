@@ -40,7 +40,7 @@ const PLANS = [
     ends: {},
   },
   {
-    job: job(3, 2, "Family files", ["D:/Family"], 19 * 60),
+    job: job(3, 2, "Family files", ["C:/Users/Family/Documents"], 19 * 60),
     source: {
       files: 18_260,
       size: 64.3 * GB,
@@ -151,18 +151,18 @@ const FOLDERS = {
     ],
   },
   3: {
-    "": [folder("Family", 1, "18:05", "D:/Family")],
-    "D:/Family": [
+    "": [folder("Documents", 1, "18:05", "C:/Users/Family/Documents")],
+    "C:/Users/Family/Documents": [
       folder("Recipes", 12, "12:40"),
       folder("School", 1, "18:05"),
       file("Address list.xlsx", 42_100, 30, "20:12"),
       file("Holiday plan.docx", 61_700, 2, "21:03"),
     ],
-    "D:/Family/Recipes": [
+    "C:/Users/Family/Documents/Recipes": [
       file("Apple pie.docx", 38_200, 12, "12:40"),
       file("Pumpkin soup.docx", 35_900, 51, "17:15"),
     ],
-    "D:/Family/School": [file("Timetable.pdf", 120_400, 1, "18:05")],
+    "C:/Users/Family/Documents/School": [file("Timetable.pdf", 120_400, 1, "18:05")],
   },
   4: {
     "": [folder("studio", 0, "12:20", "/Users/studio")],
@@ -195,6 +195,32 @@ const FOLDERS = {
   },
 };
 
+/** Files that were deleted: in the backups made at least that many days before the newest one. */
+const GONE = {
+  1: { "D:/Office": [{ ...file("Price list 2025.xlsx", 74_600, 120, "13:20"), gone: 1 }] },
+  2: { "D:/Photos/Birthday": [{ ...file("Balloons.jpg", 4_050_000, 19, "19:12"), gone: 6 }] },
+  3: {
+    "C:/Users/Family/Documents": [
+      { ...file("Rental contract.pdf", 512_000, 260, "10:44"), gone: 9 },
+    ],
+  },
+  4: { "/Users/studio": [{ ...file("Sketches.pdf", 7_300_000, 21, "16:31"), gone: 1 }] },
+};
+/** How many days before the newest one a backup was made; none for those made since. */
+const AGES = new WeakMap();
+
+/** Files that came when they were changed last; every other one was there before. */
+const NEW = new Set([
+  "2026-1041.pdf",
+  "2026-1042.pdf",
+  "2026-1043.pdf",
+  "Boat.jpg",
+  "Sunset.jpg",
+  "Cake.jpg",
+  "Everyone.jpg",
+  "Timetable.pdf",
+]);
+
 function folder(name, daysBefore, time, path) {
   return { name, type: "directory", size: null, daysBefore, time, path };
 }
@@ -222,6 +248,7 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0" } = {
     can_image: true,
     can_limit: true,
     can_hooks: true,
+    can_try: true,
   };
 
   const devices = [
@@ -330,6 +357,12 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0" } = {
 
   // Every backup with its warnings, newest first.
   const runs = backUpEverything();
+  for (const { job } of PLANS) {
+    const own = runs.filter((run) => run.job_id === job.id);
+    for (const run of own) {
+      AGES.set(run, Math.round((own[0].started_at - run.started_at) / DAY));
+    }
+  }
   const latestOf = (jobId) => runs.find((run) => run.job_id === jobId);
   const keep = runs.find(
     (run) => run.job_id === 1 && run.kind === "full" && run.started_at < now - 20 * DAY,
@@ -363,7 +396,22 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0" } = {
       .id,
   };
 
+  // Every job proved a few days ago that its files come back.
+  const trials = PLANS.map(({ job }, index) => {
+    const tried = runs.find((run) => run.job_id === job.id && run.started_at < now - 2 * DAY);
+    return {
+      job_id: job.id,
+      snapshot_id: tried.id,
+      finished_at: now - (2 * DAY + index * 47 * MINUTE),
+      files: 5,
+      bytes: Math.round((31 + index * 17) * MB),
+      failed: 0,
+      message: null,
+    };
+  });
+
   return {
+    trials,
     devices,
     jobs: structuredClone(PLANS.map((plan) => plan.job)),
     runs,
@@ -442,14 +490,18 @@ export function storage(runs, jobs, now, days, offsetMinutes) {
 /** The entries of a folder in the backup `run`, or `null` for one that is not there. */
 function entriesOf(run, path) {
   const found = FOLDERS[run.job_id]?.[path ?? ""];
+  const age = AGES.get(run) ?? -1;
+  const gone = (GONE[run.job_id]?.[path ?? ""] ?? []).filter((one) => age >= one.gone);
   return (
-    found?.map(({ daysBefore, time, ...entry }) => {
+    found?.concat(gone).map(({ name, type, size, daysBefore, time, path: whole }) => {
       const [hours, minutes] = time.split(":").map(Number);
       const day = Math.floor(run.started_at / DAY) - daysBefore;
       const modified = day * DAY + (hours * 60 + minutes) * MINUTE;
       return {
-        ...entry,
-        path: entry.path ?? `${path}/${entry.name}`,
+        name,
+        type,
+        size,
+        path: whole ?? `${path}/${name}`,
         modified_ns: Math.min(modified, run.started_at - 10 * MINUTE) * 1e9,
       };
     }) ?? null
@@ -469,6 +521,105 @@ export function searchSnapshot(run, wanted, below) {
     .flatMap((path) => entriesOf(run, path))
     .filter((entry) => entry.name.toLowerCase().includes(wanted.toLowerCase()));
   return { entries, next: null };
+}
+
+/** Where whole paths are listed, no name stands beside them. */
+const unnamed = (entry) =>
+  Object.fromEntries(Object.entries(entry).filter(([key]) => key !== "name"));
+
+/** Every file of a backup. */
+const filesOf = (run) =>
+  Object.keys(FOLDERS[run.job_id] ?? {})
+    .flatMap((path) => entriesOf(run, path))
+    .filter(({ type }) => type === "file");
+
+/** What a computer turned upside down looks like: far more than anybody changes in a day. */
+function flood({ changed, removed }) {
+  const one = (what) => (_, index) => ({
+    what,
+    path: `/Users/studio/Archive/Scan ${String(index + 1).padStart(5, "0")}.${what === "changed" ? "tif" : "jpg"}`,
+    type: "file",
+    size: 1_840_000 + ((index * 7_919) % 900_000),
+    size_before: what === "changed" ? 1_790_000 + ((index * 6_151) % 900_000) : null,
+    modified_ns: 0,
+  });
+  return [
+    ...Array.from({ length: changed }, one("changed")),
+    ...Array.from({ length: removed }, one("removed")),
+  ];
+}
+
+const CHANGES_PER_PAGE = 500;
+/** `GET /snapshots/{id}/changes`; `null` when `older` is none of the same job from before. */
+export function changesOf(newer, older, alarm, cursor) {
+  if (older?.job_id !== newer.job_id || older.started_at >= newer.started_at) return null;
+  const now = filesOf(newer);
+  const there = new Set(now.map(({ path }) => path));
+  const all = [
+    ...now
+      .filter((entry) => entry.modified_ns > older.started_at * 1e9)
+      .map((entry) =>
+        NEW.has(entry.name)
+          ? { ...entry, what: "added", size_before: null }
+          : { ...entry, what: "changed", size_before: Math.round(entry.size * 0.957) },
+      ),
+    ...filesOf(older)
+      .filter(({ path }) => !there.has(path))
+      .map((entry) => ({ ...entry, what: "removed", size_before: null })),
+    ...(alarm && newer.id === alarm.id
+      ? flood(alarm).map((one) => ({ ...one, modified_ns: (newer.started_at - 3_600) * 1e9 }))
+      : []),
+  ].map(unnamed);
+  const from = Number(cursor ?? 0);
+  const to = from + CHANGES_PER_PAGE;
+  return { changes: all.slice(from, to), next: to < all.length ? String(to) : null };
+}
+
+const RUNS_PER_SEARCH = 12;
+/** `GET /devices/{id}/search`: newest first, a path only where it is met first. */
+export function searchDevice(runs, deviceId, wanted, cursor) {
+  const own = runs.filter((run) => run.device_id === deviceId && run.restorable);
+  const from = Number(cursor ?? 0);
+  const to = Math.min(own.length, from + RUNS_PER_SEARCH);
+  const known = new Map();
+  own.slice(0, to).forEach((run, index) => {
+    for (const entry of searchSnapshot(run, wanted, null).entries.map(unnamed)) {
+      if (known.has(entry.path)) continue;
+      known.set(entry.path, {
+        index,
+        found: {
+          ...entry,
+          snapshot_id: run.id,
+          job_id: run.job_id,
+          backed_up_at: run.started_at,
+          in_newest: run === own.find((other) => other.job_id === run.job_id),
+        },
+      });
+    }
+  });
+  return {
+    found: [...known.values()].filter(({ index }) => index >= from).map(({ found }) => found),
+    next: to < own.length ? String(to) : null,
+    searched: to,
+    total: own.length,
+    incomplete: false,
+  };
+}
+
+const TEXTS = {
+  md: "# Weekly\n\n- Offers: two sent, one answered\n- The printer is repaired\n- Next meeting on Thursday at 10:00\n",
+  txt: "Ideas\n\nA calmer start page\nFewer colors, more space\nAsk Robin about the pictures\n",
+  php: "<?php\n\nreturn [\n    'name' => 'Example shop',\n    'currency' => 'EUR',\n];\n",
+  html: '<!doctype html>\n<html lang="en">\n  <head>\n    <title>Example</title>\n  </head>\n  <body>\n    <h1>Example</h1>\n  </body>\n</html>\n',
+};
+
+/** `GET /snapshots/{id}/preview`: its type and, of a text, what is in it; `null` for none. */
+export function previewOf(path) {
+  const ending = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
+  if (["jpg", "png", "tif"].includes(ending)) return { type: "image/webp" };
+  if (ending === "pdf") return { type: "application/pdf" };
+  const text = TEXTS[ending];
+  return text === undefined ? null : { type: "text/plain; charset=utf-8", text };
 }
 
 /** `GET /devices/{id}/versions`: every backup in which the file was another one than before. */
@@ -496,6 +647,9 @@ export function versionsOf(runs, deviceId, path) {
 /** What the folder picker sees on the Office PC. */
 const DRIVES = {
   "": ["C:", "D:"],
+  "C:": ["Program Files", "Users"],
+  "C:/Users": ["Alex", "Default", "Public"],
+  "C:/Users/Alex": ["Desktop", "Documents", "Pictures"],
   "D:": ["Music", "Office", "Photos", "Videos"],
 };
 

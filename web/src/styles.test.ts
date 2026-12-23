@@ -32,6 +32,10 @@ it("gives a finger 44 px for the period and for the three dots in a list", () =>
   expect(touch).toMatch(/\.rows \.more-menu > summary[^{]*\{\s*width: 44px;\s*height: 44px/);
 });
 
+it("lets the name of a file that opens something break, as it is a button", () => {
+  expect(blocks(".entry .entry-open {").join("\n")).toMatch(/white-space: normal/);
+});
+
 it("holds no rules for a heading that is gone", () => {
   expect(css).not.toContain(".section-head");
 });

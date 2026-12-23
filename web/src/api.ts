@@ -21,6 +21,7 @@ export const ERROR_CODES = [
   "already_running",
   "not_running",
   "restoring",
+  "restoring_files",
   "too_many_restores",
   "over",
   "not_listed",
@@ -47,6 +48,12 @@ export const ERROR_CODES = [
   "not_begun",
   "label",
   "too_many",
+  "no_backup",
+  "trials",
+  "snapshots",
+  "no_preview",
+  "too_large",
+  "move",
   "check",
   "busy",
   "copy_place",
@@ -60,6 +67,9 @@ export const ERROR_CODES = [
 export type ErrorCode = (typeof ERROR_CODES)[number] | "unreachable" | "other";
 
 export type Answer<T> = { ok: true; value: T } | { ok: false; error: ErrorCode };
+
+/** Whether an answer may still come: the question got lost on the way, not the order. */
+export const isLostOnTheWay = (error: ErrorCode) => error === "unreachable" || error === "timeout";
 
 export function parseErrorCode(value: unknown): ErrorCode {
   if (typeof value !== "object" || value === null || !("code" in value)) return "other";
@@ -81,7 +91,8 @@ const json =
     return check(body);
   };
 
-async function ask<T>(
+/** Sends a request and reads a good answer with `read`. */
+export async function ask<T>(
   path: string,
   init: RequestInit,
   read: (response: Response) => Promise<T>,
@@ -193,6 +204,8 @@ export interface Device {
   /** Whether its agent keeps to limits, and whether it can run hooks; both known likewise. */
   canLimit: boolean;
   canHooks: boolean;
+  /** Whether its agent can try out a restore; known likewise. */
+  canTry: boolean;
   limits: DeviceLimits;
 }
 
@@ -228,6 +241,7 @@ const device: Check<Device> = (value) => ({
   canImage: field(value, "can_image", optional(flag)) ?? false,
   canLimit: field(value, "can_limit", optional(flag)) ?? false,
   canHooks: field(value, "can_hooks", optional(flag)) ?? false,
+  canTry: field(value, "can_try", optional(flag)) ?? false,
   limits: field(value, "limits", optional(deviceLimits)) ?? NO_LIMITS,
 });
 
@@ -393,9 +407,13 @@ export interface JobSettings {
   hooks?: Hooks;
 }
 
+const HELD = ["restoring", "restore_failed"] as const;
+
 export interface Job extends JobSettings {
   id: number;
   deviceId: number;
+  /** Off since a move: until its files are there, or because not all of them came. */
+  held?: (typeof HELD)[number];
 }
 
 export const NEW_JOB: JobSettings = {
@@ -439,12 +457,18 @@ const job: Check<Job> = (value) => ({
   retention: field(value, "retention", retention),
   ...imageOf(value),
   ...hooksOf(value),
+  ...heldOf(value),
 });
 
 /** Only a job with an image has the field. */
 const imageOf = (value: unknown): { image?: ImageSettings } => {
   const image = field(value, "image", optional(imageSettings));
   return image === null ? {} : { image };
+};
+
+const heldOf = (value: unknown): Pick<Job, "held"> => {
+  const held = field(value, "held", optional(oneOf(HELD)));
+  return held === null ? {} : { held };
 };
 
 const hooks: Check<Hooks> = (value) => ({
@@ -859,7 +883,7 @@ const commandResult: Check<CommandResult> = (value) => {
   }
 };
 
-const commandStatus: Check<CommandStatus> = (value) => ({
+export const commandStatus: Check<CommandStatus> = (value) => ({
   id: field(value, "id", number),
   result: field(value, "result", optional(commandResult)),
 });
@@ -875,6 +899,7 @@ export const cancelCommand = (id: number) =>
 // Snapshots
 
 const ENTRY_TYPES = ["file", "directory", "symlink"] as const;
+export const entryType = oneOf(ENTRY_TYPES);
 
 export interface SnapshotEntry {
   path: string;
@@ -897,7 +922,7 @@ const snapshotFolder: Check<SnapshotFolder> = (value) => ({
     list((entry) => ({
       path: field(entry, "path", text),
       name: field(entry, "name", text),
-      type: field(entry, "type", oneOf(ENTRY_TYPES)),
+      type: field(entry, "type", entryType),
       size: field(entry, "size", optional(number)),
       modifiedMs: field(entry, "modified_ns", number) / 1e6,
     })),
@@ -1002,6 +1027,9 @@ export const fetchVersions = (deviceId: number, path: string) =>
     ),
     more: field(value, "more", flag),
   }));
+
+/** At most this many paths in one restore. */
+export const MAX_RESTORE_PATHS = 1000;
 
 export interface RestoreRequest {
   deviceId: number;

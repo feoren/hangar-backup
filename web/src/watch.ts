@@ -1,7 +1,7 @@
 // Everything that watches over the backups (ADR 0006, crates/hangar-backup-protocol/src/watch.rs):
 // notices, the check of the store, the second copy and the second factor. Names are the server's.
 
-import { get, nothing, send } from "./api";
+import { get, nothing, send, type Answer } from "./api";
 import { field, flag, list, number, oneOf, optional, text, type Check } from "./check";
 
 /** What the server shows instead of a secret; sent back unchanged it keeps the one it has. */
@@ -17,6 +17,7 @@ export const NOTICE_EVENTS = [
   "store_damaged",
   "copy_failed",
   "disk_low",
+  "trial_failed",
 ] as const;
 export type NoticeEvent = (typeof NOTICE_EVENTS)[number];
 
@@ -164,6 +165,35 @@ export const fetchCheck = () =>
     ),
   }));
 
+/** What the last check found damaged and nothing has healed since. */
+export interface Damage {
+  parts: number;
+  /** The backups that miss something; at most the newest 100. */
+  backups: ReadonlySet<number>;
+  /** When the check that found it ended; `null` without damage. */
+  foundAt: number | null;
+}
+
+const NO_DAMAGE: Damage = { parts: 0, backups: new Set(), foundAt: null };
+
+export async function fetchDamage(): Promise<Answer<Damage>> {
+  const check = await fetchCheck();
+  if (!check.ok) {
+    // A server that knows no check has found nothing.
+    return check.error === "not_found" ? { ok: true, value: NO_DAMAGE } : check;
+  }
+  const { last } = check.value;
+  if (last === null || last.damaged === 0) return { ok: true, value: NO_DAMAGE };
+  return {
+    ok: true,
+    value: {
+      parts: last.damaged,
+      backups: new Set(last.snapshots),
+      foundAt: last.finishedAt,
+    },
+  };
+}
+
 export const saveCheck = (everyDays: number | null) =>
   send("PUT", "/check", { every_days: everyDays }, nothing);
 
@@ -259,6 +289,11 @@ export const saveCopy = ({ target, keepDeletedDays }: CopySettings) =>
     },
     nothing,
   );
+
+/** Whether the server has yet to say what it found at the place: just after the place was chosen, and
+ * at the beginning of each copying. */
+export const isLookingAtCopy = ({ error, running, completeAt }: CopyStatus) =>
+  error === null && (running === null ? completeAt === null : running.total === 0);
 
 /** Marks an empty place as the one of this server; without the mark nothing is ever written. */
 export const prepareCopy = () => send("POST", "/copy/prepare", {}, nothing);

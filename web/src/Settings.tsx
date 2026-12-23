@@ -7,6 +7,7 @@ import { SecondCopy } from "./SecondCopy";
 import { SecondFactorCard, useCode } from "./SecondFactor";
 import { MIN_PASSWORD_CHARS } from "./SignIn";
 import { StoreCheck } from "./StoreCheck";
+import { TrialPlan } from "./Trials";
 import { text } from "./text";
 import { CopyButton, Done, ErrorText, Field, PageTitle, useSending } from "./ui";
 
@@ -25,6 +26,7 @@ export function Settings({ session, refresh }: SettingsProps) {
       <Group id="safe" title={text("settings.safe")} hint={text("settings.safe.hint")}>
         <RecoveryKey saved={session.recoveryKeySaved} refresh={refresh} />
         <StoreCheck />
+        <TrialPlan />
         <SecondCopy />
       </Group>
       <Group id="access" title={text("settings.access")} hint={text("settings.access.hint")}>

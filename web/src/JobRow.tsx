@@ -4,6 +4,7 @@ import {
   cancelCommand,
   cancelRun,
   fetchCommand,
+  isLostOnTheWay,
   runJob,
   type Device,
   type Job,
@@ -32,7 +33,7 @@ interface JobRowProps {
 
 /** One job with its last days, what it is doing and the button to start it. */
 export function JobRow({ job, device, all, reload, alone }: JobRowProps) {
-  const { overview, nowMs } = all;
+  const { overview, damage, nowMs } = all;
   const running = overview.running.find((run) => run.jobId === job.id);
   const waiting = overview.waiting.find((order) => order.jobId === job.id);
   const busy = overview.running.some((run) => run.deviceId === device.id);
@@ -51,11 +52,11 @@ export function JobRow({ job, device, all, reload, alone }: JobRowProps) {
           </small>
         </div>
       )}
-      <DayStrip history={history} nowMs={nowMs} />
+      <DayStrip history={history} nowMs={nowMs} damaged={damage.backups} />
       <div className="job-last">
         {latest ? (
           <>
-            <StateMark state={shownState(latest)} />
+            <StateMark state={shownState(latest, damage.backups)} />
             <small>{ago(latest.finishedAt ?? latest.startedAt, nowMs)}</small>
           </>
         ) : (
@@ -160,7 +161,7 @@ export function StartButton(props: StartButtonProps) {
     const ask = async () => {
       const status = await fetchCommand(order);
       if (!current) return;
-      const waits = status.ok ? status.value.result === null : status.error === "unreachable";
+      const waits = status.ok ? status.value.result === null : isLostOnTheWay(status.error);
       if (waits) {
         timer = setTimeout(() => void ask(), ASK_AGAIN_MS);
         return;
@@ -196,7 +197,10 @@ export function StartButton(props: StartButtonProps) {
 
   return (
     <div className="start-run">
-      {open === null ? (
+      {open === null && job.held === "restoring" ? (
+        // A backup now would miss what is still on its way.
+        <small>{text("moved.off")}</small>
+      ) : open === null ? (
         <>
           {/* Calm beside every job; the page keeps one main button. The job's own kind, or a full
               one before there is any backup to build on. An image is always read whole. */}

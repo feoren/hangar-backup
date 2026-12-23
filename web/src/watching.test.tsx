@@ -4,7 +4,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { MAX_DELETIONS } from "./api";
+import { fetchRuns, MAX_DELETIONS } from "./api";
 import { DevicePage } from "./DevicePage";
 import { EditJob } from "./JobForm";
 import { Overview } from "./Overview";
@@ -282,7 +282,7 @@ it("shows the earlier versions of a file, each to download and to get back", asy
   expect(lines.length).toBeGreaterThan(1);
   const file = lines[0]?.querySelector<HTMLAnchorElement>("a[download]");
   expect(file?.getAttribute("href")).toMatch(/^\/api\/v1\/snapshots\/\d+\/file\?path=/);
-  await click(text("versions.restore"));
+  await click(text("restore"));
   expect(dialog()).toBeTruthy();
 });
 
@@ -732,6 +732,76 @@ it("tells on the overview when stored data is damaged or the copy is broken", as
   await show(<Overview />);
   expect(shown()).not.toContain(text("notices.event.store_damaged"));
   expect(shown()).not.toContain(text("notices.event.copy_failed"));
+});
+
+/** The last check found these backups damaged. */
+const damaged = (...snapshots: number[]) => {
+  serveInvented({}, ({ path }) =>
+    path === "/check"
+      ? Response.json({
+          settings: { every_days: 30 },
+          running: null,
+          last: {
+            started_at: 1,
+            finished_at: 2,
+            checked: 9,
+            bytes: 9,
+            repaired: 0,
+            damaged: 1,
+            snapshots,
+          },
+        })
+      : undefined,
+  );
+};
+
+it("never says that all is well while stored data is damaged", async () => {
+  damaged();
+  await show(<Overview />);
+  const health = document.querySelector(".health");
+  expect(health?.getAttribute("data-state")).toBe("look");
+  expect(health?.textContent).not.toContain(text("health.good"));
+  expect(health?.textContent).toContain(text("check.damaged.next"));
+});
+
+it("shows the damage at the backup and at its job, with what to do", async () => {
+  serveInvented();
+  const runs = await fetchRuns({ job: 1, before: null });
+  const newest = runs.ok ? runs.value.find((run) => run.restorable)?.id : undefined;
+  if (newest === undefined) throw new Error("no backup");
+  damaged(newest);
+  await show(<Overview />);
+  expect(document.querySelector(".health")?.textContent).toContain(text("health.why.damaged"));
+  expect(document.querySelector('.state[data-state="damaged"]')).not.toBeNull();
+  for (const page of [
+    <JobPage key="job" id={1} />,
+    <RunPage key="run" id={newest} />,
+    <SnapshotPage key="backup" id={newest} path={null} />,
+  ]) {
+    clear();
+    damaged(newest);
+    await show(page);
+    expect(document.querySelector(".notice.damaged")?.textContent).toContain(text("damaged.next"));
+  }
+  clear();
+  damaged(newest);
+  await show(<History />);
+  expect(document.querySelectorAll('.state[data-state="damaged"]')).toHaveLength(1);
+});
+
+it.each([
+  ["just after the place was chosen", null, null],
+  ["while the round begins", { started_at: 1, checked: 0, total: 0 }, null],
+])("only says that it is looking at a new place %s", async (_, running, complete_at) => {
+  serveInvented({}, ({ path }) =>
+    path === "/copy" ? Response.json({ ...COPY, running, complete_at }) : undefined,
+  );
+  await show(<Settings {...SESSION} />);
+  const card = document.querySelector("#copy, [aria-labelledby='copy']")?.closest(".card");
+  expect(card?.textContent).toContain(text("copy2.looking"));
+  expect(card?.textContent).not.toContain(text("copy2.running"));
+  expect(card?.textContent).not.toContain(text("copy2.never"));
+  expect(buttonIn("copy", text("copy2.start"))).toBeUndefined();
 });
 
 it("asks for the key of a bucket again when it is another bucket", async () => {

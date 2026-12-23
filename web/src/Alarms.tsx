@@ -2,7 +2,7 @@ import { dismissAlarm, type Alarm, type Job } from "./api";
 import { count, dateTime } from "./format";
 import { Icon } from "./Icon";
 import type { Everything } from "./Overview";
-import { Link, snapshotAddress } from "./router";
+import { changesAddress, Link, snapshotAddress } from "./router";
 import { text } from "./text";
 import { ErrorText, useSending } from "./ui";
 
@@ -55,9 +55,14 @@ function OneAlarm({ alarm, names, reload }: OneAlarmProps) {
               {text("run.details")}
             </Link>
           ) : (
-            <Link to={snapshotAddress(alarm.before, null)} className="button">
-              {text("alarm.before")}
-            </Link>
+            <>
+              <Link to={snapshotAddress(alarm.before, null)} className="button">
+                {text("alarm.before")}
+              </Link>
+              <Link to={changesAddress(alarm.id, alarm.before)} className="button quiet">
+                {text("alarm.changes")}
+              </Link>
+            </>
           )}
           <button
             type="button"

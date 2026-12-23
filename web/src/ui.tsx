@@ -218,11 +218,13 @@ interface DialogProps {
   /** Without it only what the dialog holds closes it: for something that is shown just once. */
   close?: () => void;
   wide?: boolean;
+  /** As much of the window as there is, to look at something. */
+  large?: boolean;
   children: ReactNode;
 }
 
 /** Keeps the focus inside and gives it back, as the browser does for a modal dialog. */
-export function Dialog({ title, close, wide, children }: DialogProps) {
+export function Dialog({ title, close, wide, large, children }: DialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
   const over = useRef(false);
@@ -239,7 +241,7 @@ export function Dialog({ title, close, wide, children }: DialogProps) {
   return (
     <dialog
       ref={dialog}
-      className={wide ? "wide" : undefined}
+      className={large ? "large" : wide ? "wide" : undefined}
       aria-labelledby={id}
       onCancel={(event) => {
         // React decides when it goes.
