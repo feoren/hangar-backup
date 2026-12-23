@@ -400,7 +400,7 @@ impl Db {
 
     /// No new run takes a number up to this one. A file anybody could have named must not use up the
     /// numbers, so this goes only so far at once; what was taken in counts anyway.
-    async fn skip_run_ids(&self, last: i64) -> Result<(), StoreError> {
+    pub(super) async fn skip_run_ids(&self, last: i64) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query(
             "INSERT INTO sqlite_sequence (name, seq)

@@ -10,7 +10,7 @@ use hangar_backup_protocol::watch::{CopyError, CopySettings, CopyStatus};
 use hangar_backup_protocol::RunState;
 use hangar_backup_server::app::App;
 use hangar_backup_server::copy::CopyingError;
-use hangar_backup_server::store::{Store, Sweep};
+use hangar_backup_server::store::{NewRun, Store, Sweep};
 use serde_json::{json, Value};
 
 mod common;
@@ -94,13 +94,8 @@ fn copied_files(folders: &Folders) -> BTreeSet<String> {
     files.filter(|path| path != MARKER).collect()
 }
 
-/// The folders of a new server with the same key, its database made from `files`.
-async fn rebuilt(
-    test: &str,
-    files: BTreeMap<String, Vec<u8>>,
-    recovery_key: &str,
-    snapshots: usize,
-) -> Folders {
+/// The folders of a new server with the same key and these files, still without a database.
+fn unpacked(test: &str, files: BTreeMap<String, Vec<u8>>, recovery_key: &str) -> Folders {
     let fresh = Folders::new(test);
     fs::create_dir_all(fresh.config()).unwrap();
     for (path, bytes) in files {
@@ -109,6 +104,17 @@ async fn rebuilt(
         fs::write(target, bytes).unwrap();
     }
     fs::write(fresh.key_file(), format!("{recovery_key}\n")).unwrap();
+    fresh
+}
+
+/// The same with the database made from the files.
+async fn rebuilt(
+    test: &str,
+    files: BTreeMap<String, Vec<u8>>,
+    recovery_key: &str,
+    snapshots: usize,
+) -> Folders {
+    let fresh = unpacked(test, files, recovery_key);
     let rebuilt = Store::rebuild(&fresh.data(), &fresh.config())
         .await
         .unwrap();
@@ -190,6 +196,159 @@ async fn a_new_server_comes_out_of_the_copy() {
     // It goes on as a server.
     let third = back_up(&app.store, job, &[b"three"]).await;
     assert!(third > second);
+}
+
+/// The server after it lost its database, which it makes anew, with the copy set but not prepared.
+async fn without_its_database(folders: &Folders, app: Arc<App>, target: Value) -> Arc<App> {
+    close(app).await;
+    fs::remove_file(folders.data().join(DATABASE)).unwrap();
+    Store::rebuild(&folders.data(), &folders.config())
+        .await
+        .unwrap();
+    let app = app_with_copy(folders, Some(folders.copy())).await;
+    app.copy.save(settings(target, 30)).await.unwrap();
+    app
+}
+
+/// Two backups, of which only the copy still has the second one.
+async fn deleted_but_copied(app: &App) -> ([i64; 2], NewRun) {
+    prepare(app).await.unwrap();
+    let job = add_job(&app.store, 1).await;
+    let first = back_up(&app.store, job, &[b"first"]).await;
+    let second = back_up(&app.store, job, &[b"both", b"deleted"]).await;
+    copy(app).await;
+    app.store.delete_snapshot(second).await.unwrap();
+    assert_eq!(done(app.store.sweep().await.unwrap()), (2, 1));
+    copy(app).await;
+    ([first, second], job)
+}
+
+/// The database that knew the number of the deleted backup is lost, and the server makes a new
+/// backup before it looks at the copy. `copied` reads all files of the copy but the marker.
+async fn a_deleted_backup_stays_readable(
+    test: &str,
+    (folders, app): (Folders, Arc<App>),
+    target: Value,
+    copied: impl Fn() -> BTreeMap<String, Vec<u8>>,
+) {
+    let ([first, second], job) = deleted_but_copied(&app).await;
+    let before = copied();
+    let app = without_its_database(&folders, app, target).await;
+    let new = back_up(&app.store, job, &[b"both", b"new"]).await;
+    assert!(new > second, "{new} after {second}");
+    prepare(&app).await.unwrap();
+    let status = copy(&app).await;
+    assert_eq!((status.error, status.snapshots), (None, 3));
+    let after = copied();
+    for (path, bytes) in &before {
+        assert!(after.get(path) == Some(bytes), "{path}");
+    }
+
+    let fresh = rebuilt(test, after, &app.store.recovery_key(), 3).await;
+    let restored = self::app(&fresh).await;
+    // In the order they were made, which is what the retention goes by.
+    assert_eq!(left(&restored).await, [first, second, new]);
+    let mut started = i64::MIN;
+    for (id, contents) in [
+        (first, vec![&b"first"[..]]),
+        (second, vec![b"both", b"deleted"]),
+        (new, vec![b"both", b"new"]),
+    ] {
+        assert_eq!(read_back(&restored.store, id).await, contents);
+        // Names, times and rights as well.
+        let entries = restored.store.page(id, 0).await.unwrap().unwrap();
+        assert_eq!(entries[3], file("/home/me/00000.txt", &contents[..1]));
+        let run = restored.jobs.run(id).await.unwrap();
+        assert!(run.started_at >= started);
+        started = run.started_at;
+    }
+
+    // It goes when its days are over.
+    days_later(&app).await;
+    assert_eq!(look(&app).await.snapshots, 2);
+    let there: BTreeSet<String> = copied().into_keys().collect();
+    assert_eq!(there, own_files(&folders));
+}
+
+#[tokio::test]
+async fn a_deleted_backup_stays_in_the_folder_when_the_database_is_lost() {
+    let test = "copy-number";
+    let server = with_folder(test).await;
+    let folder = server.0.copy();
+    let copied = || without_marker(&folder);
+    let target = json!({ "type": "folder" });
+    a_deleted_backup_stays_readable("copy-number-new", server, target, copied).await;
+}
+
+#[tokio::test]
+async fn a_deleted_backup_stays_in_the_bucket_when_the_database_is_lost() {
+    let s3 = S3::start().await;
+    let folders = Folders::new("copy-number-s3");
+    let app = app(&folders).await;
+    app.copy.save(settings(bucket(&s3), 30)).await.unwrap();
+    let copied = || {
+        let objects = s3.objects.lock().unwrap();
+        let files = objects.iter().filter_map(|(path, bytes)| {
+            let path = path.strip_prefix("nas/one/")?;
+            (path != MARKER).then(|| (path.to_owned(), bytes.clone()))
+        });
+        files.collect()
+    };
+    let server = (folders, app);
+    a_deleted_backup_stays_readable("copy-number-s3-new", server, bucket(&s3), copied).await;
+}
+
+/// The clock of the server was wrong at its start, so that did not skip the numbers.
+#[tokio::test]
+async fn no_new_backup_takes_a_number_the_copy_has() {
+    let (folders, app) = with_folder("copy-number-clock").await;
+    let ([first, second], job) = deleted_but_copied(&app).await;
+    let before = without_marker(&folders.copy());
+    let app = without_its_database(&folders, app, json!({ "type": "folder" })).await;
+    sqlx::query("UPDATE sqlite_sequence SET seq = ? WHERE name = 'runs'")
+        .bind(first)
+        .execute(&app.store.pool())
+        .await
+        .unwrap();
+    prepare(&app).await.unwrap();
+    copy(&app).await;
+    let new = back_up(&app.store, job, &[b"new"]).await;
+    assert!(new > second, "{new} after {second}");
+    assert_eq!(copy(&app).await.error, None);
+    let after = without_marker(&folders.copy());
+    for (path, bytes) in before {
+        assert!(after.get(&path) == Some(&bytes), "{path}");
+    }
+}
+
+/// The numbers of devices are given anew. What was deleted must not be in the way of the device
+/// that has the number now.
+#[tokio::test]
+async fn a_deleted_backup_of_a_removed_device_does_not_keep_another_one_out() {
+    let (folders, app) = with_folder("copy-number-device").await;
+    prepare(&app).await.unwrap();
+    let job = add_job(&app.store, 1).await;
+    back_up(&app.store, job, &[b"first"]).await;
+    let removed = add_job(&app.store, 2).await;
+    let second = back_up(&app.store, removed, &[b"deleted"]).await;
+    copy(&app).await;
+    app.store.delete_snapshot(second).await.unwrap();
+    done(app.store.sweep().await.unwrap());
+    let app = without_its_database(&folders, app, json!({ "type": "folder" })).await;
+    let other = add_job(&app.store, 3).await;
+    assert_eq!(other.device, removed.device);
+    let new = back_up(&app.store, other, &[b"new"]).await;
+    prepare(&app).await.unwrap();
+    assert_eq!(copy(&app).await.error, None);
+
+    let copied = without_marker(&folders.copy());
+    let fresh = unpacked("copy-number-device-new", copied, &app.store.recovery_key());
+    let rebuilt = Store::rebuild(&fresh.data(), &fresh.config())
+        .await
+        .unwrap();
+    assert_eq!((rebuilt.snapshots, rebuilt.lost), (2, vec![second]));
+    let restored = fresh.open().await.unwrap();
+    assert_eq!(read_back(&restored, new).await, [b"new"]);
 }
 
 #[tokio::test]
@@ -480,10 +639,10 @@ async fn only_one_of_two_servers_with_the_same_key_makes_the_copy() {
     let new = app_with_copy(&fresh, Some(folders.copy())).await;
     new.copy.save(folder_target(30)).await.unwrap();
 
-    // Both go on with a backup under the same number.
+    // Both go on with a backup of their own.
     let only_old = back_up(&old.store, job, &[b"both", b"only old"]).await;
     let only_new = back_up(&new.store, job, &[b"both", b"only new"]).await;
-    assert_eq!(only_old, only_new);
+    assert_ne!(only_old, only_new);
     assert_eq!(copy(&old).await.error, None);
     let half = folders.copy().join("chunks/tmp").join("5".repeat(32));
     fs::write(&half, b"x").unwrap();
@@ -497,10 +656,13 @@ async fn only_one_of_two_servers_with_the_same_key_makes_the_copy() {
 
     prepare(&new).await.unwrap();
     let status = look(&new).await;
-    assert_eq!((status.error, status.snapshots), (None, 2));
+    // The one of the old server stays as well.
+    assert_eq!((status.error, status.snapshots), (None, 3));
     assert!(status.complete_at.is_some());
     let manifest = format!("manifests/{only_new}.manifest");
     let there = tree(&folders.copy());
+    let olds = format!("manifests/{only_old}.manifest");
+    assert_eq!(there[&olds], before[&olds]);
     assert_eq!(
         there[&manifest],
         tree(&fresh.data().join("manifests"))[&format!("{only_new}.manifest")]

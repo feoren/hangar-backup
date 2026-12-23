@@ -564,6 +564,11 @@ impl Store {
             }
             self.look_through_again().await?;
         }
+        // A lost database no longer knows that these numbers were taken. The start skips them as
+        // well, unless the clock was wrong then.
+        if let Some(last) = listing.manifests.last() {
+            self.db.skip_run_ids(*last).await?;
+        }
         let mut more = false;
         for (kind, there) in [
             (ObjectKind::Chunk, listing.chunks),

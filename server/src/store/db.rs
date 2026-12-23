@@ -54,24 +54,29 @@ impl Db {
         Ok(())
     }
 
-    /// No new command takes a number from before this start. An agent that stays on knows the last
-    /// ones by their number and answers one it knows without doing anything, so after the database
-    /// was made anew or an older one put back a backup would count as done that never ran. Nobody
-    /// knows how far the lost database had counted, but no server gives a thousand commands a second.
-    /// Restores have their number from here as well.
-    pub async fn skip_command_ids(&self, now_ms: i64) -> Result<(), StoreError> {
+    /// No new run or command takes a number from before this start. The database may have been made
+    /// anew or be an older one, and nobody knows how far the lost one had counted, but no server
+    /// gives a thousand numbers a second. An agent that stays on knows the last commands, restores
+    /// among them, by their number and answers one it knows without doing anything: a backup would
+    /// count as done that never ran. And the second copy may still have a deleted backup under the
+    /// number of a run.
+    pub async fn skip_used_ids(&self, now_ms: i64) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        sqlx::query(
-            "INSERT INTO sqlite_sequence (name, seq) SELECT 'commands', 0
-             WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'commands')",
-        )
-        .execute(&mut *tx)
-        .await?;
-        // Never back, whatever the clock says.
-        sqlx::query("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'commands'")
-            .bind(now_ms)
+        for table in ["runs", "commands"] {
+            sqlx::query(
+                "INSERT INTO sqlite_sequence (name, seq) SELECT ?1, 0
+                 WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = ?1)",
+            )
+            .bind(table)
             .execute(&mut *tx)
             .await?;
+            // Never back, whatever the clock says.
+            sqlx::query("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = ?")
+                .bind(now_ms)
+                .bind(table)
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
         Ok(())
     }

@@ -95,7 +95,8 @@ async fn a_server_that_restarts_during_a_run_costs_only_that_run() {
     let second = server.ended(2).await;
     assert_eq!(second.state, RunState::Succeeded);
     assert!(second.stats.bytes_uploaded < second.stats.bytes);
-    let first = server.app.jobs.run(1).await.unwrap();
+    let runs = server.app.jobs.runs(Default::default()).await.unwrap();
+    let first = runs.last().unwrap();
     assert_eq!((first.state, second.kind), (RunState::Failed, first.kind));
     let mut expected = BTreeMap::new();
     on_disk(&source, &path, &mut expected);
@@ -229,7 +230,8 @@ async fn a_missed_time_is_caught_up_once() {
         tokio::time::sleep(Duration::from_millis(300)).await;
         agent.stop().await.unwrap();
     }
-    assert_eq!(server.read_back(1).await.len(), 2);
+    let only = server.ended(1).await.id;
+    assert_eq!(server.read_back(only).await.len(), 2);
     server.stop().await;
 }
 

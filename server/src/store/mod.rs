@@ -170,7 +170,7 @@ impl Store {
         }
         // Cut off by the end of the last server.
         db.fail_runs(i64::MAX).await?;
-        db.skip_command_ids(now_ms()).await?;
+        db.skip_used_ids(now_ms()).await?;
         let [chunks, pages] = roots;
         let chunks = Objects::open(chunks, &key, "chunk", MAX_CHUNK_BYTES as usize)
             .map_err(folder_error(data))?;
