@@ -45,8 +45,8 @@ target/release/hangar-backup-agent install "https://your-server:8480/invite#..."
 ```
 
 Run it from a folder that only you can write to. `install` without an invite updates the agent to this
-version, `uninstall` removes it. The icon, `hangar-backup-tray`, is installed too when it lies beside the
-agent. On Windows everything lies in `C:\Program Files\Hangar Backup`, on Linux it needs systemd. The
+version, `uninstall` removes it. The icon, `hangar-backup-tray`, is installed too: the one
+beside the agent, otherwise the server's. On Windows everything lies in `C:\Program Files\Hangar Backup`, on Linux it needs systemd. The
 installation is untested on Linux so far, and on macOS the whole agent is.
 
 ## Run it by hand

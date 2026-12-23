@@ -77,7 +77,8 @@ needed: the image comes from `ghcr.io/feoren/hangar-backup-server`.
 
 1. Choose **Add computer**. Windows gets an installer to download, Linux and macOS one line for the
    terminal. Open the web interface with the server's network address for this: an invite made on
-   `localhost` works on no other computer.
+   `localhost` works on no other computer. The server brings the Linux agent only for its own kind of
+   processor.
 2. Make a job: pick the folders and when they are backed up.
 3. Restore a file now and then. Only then do you know that your backup works.
 
@@ -202,7 +203,8 @@ Your backups stay on your own hardware, encrypted on the way and on the disk.
 - **A stolen backup disk is useless** without the key, which lives in a volume of its own. Backups
   are encrypted with AES-256-GCM.
 - **A computer reaches only its own backups** and cannot delete any.
-- **The agent trusts one server only**, the one whose certificate its invite named.
+- **With the server's own certificate, the agent trusts that one only**; the invite names it. Behind
+  a reverse proxy, the certificates the system trusts count.
 - **Password guessing is slowed down.** After 10 wrong passwords the server takes no more from that
   address for up to 10 minutes.
 
@@ -233,7 +235,7 @@ keeps earlier states of a computer, so that you can go back to them, and its ser
 **Why does Windows warn about the installer?**
 It is not code-signed yet, so Windows does not know it. The programs of each release are also on the
 [release page](https://github.com/feoren/hangar-backup/releases/latest) with their checksums in
-`SHA256SUMS`.
+`SHA256SUMS`. The installer from the web interface carries your invite, so its own checksum differs.
 
 **I lost the admin password. What now?**
 Access to the server itself helps:
