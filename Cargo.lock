@@ -1354,7 +1354,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-backup-agent"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -1385,7 +1385,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-backup-protocol"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1395,7 +1395,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-backup-server"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -1430,7 +1430,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-backup-tls"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "hangar-backup-protocol",
  "rustls",
@@ -1439,7 +1439,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-backup-tray"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "hangar-backup-agent",
