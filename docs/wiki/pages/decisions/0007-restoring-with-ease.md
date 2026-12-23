@@ -1,0 +1,65 @@
+---
+title: "ADR 0007: Proof by restoring, easy setup and several users"
+type: decision
+status: accepted
+superseded_by:
+tags: [restore, web, agent, retention, users, update]
+sources: []
+created: 2026-12-23
+updated: 2026-12-23
+---
+
+# ADR 0007: Proof by restoring, easy setup and several users
+
+## Context
+Second part of the owner's request of 2026-12-23: seventeen more features. They build upon
+[[0006-watching-over-backups]] and begin once that is reviewed, because they change the same files.
+
+## Decision
+Four slices, each tested and reviewed on its own.
+
+**A. Getting files back**
+- **Trial restore:** once a week, per job, the device restores a few random files (at most 5 and
+  200 MiB) into its own protected folder, compares them with the list, deletes them and reports. The
+  result stands beside the job; a failure is a notice.
+- **Compare two backups** of a job on the server, page by page, with the code of the alarm.
+- **Preview** of pictures, PDF and text. Files are untrusted: a fixed list of types told by their first
+  bytes, `nosniff`, a policy that runs nothing, a size limit. HTML and SVG are shown as text.
+- **Folder as ZIP**, streamed without a temporary file, ZIP64, names checked, damage breaks it off.
+- **Search over all backups** of a device, each list page read once, in bounded steps.
+- **Move to a new computer:** copies the jobs of the old device to the new one and orders the
+  restores, with a mapping for a user folder of another name. The old device stays as it is.
+
+**B. Setting up**
+- **Templates** for jobs from the folders the agent finds (documents, pictures, desktop, browser
+  profiles, saved games); nothing is chosen that is not there.
+- **Large folders** from the file list of the last backup, with one click to exclude them.
+- **Unprotected folders:** the agent names drives and usual user folders, the server says which no
+  job covers. Each hint can be hidden for good.
+- **Backup when a drive is connected**, known by the id of its volume and not by its letter; at most
+  once in a set number of hours.
+- **Databases and Docker volumes** through hooks: templates for PostgreSQL, MariaDB, SQLite and for
+  stopping a container, which somebody with administrator rights installs at the device with one command.
+
+**C. Running it**
+- **Limit per computer:** a notice at 80 %, no new backups above it. Nothing is ever deleted for it.
+- **Waking the computer** for the schedule, and sleep again only when the agent woke it and nobody used it.
+- **Weekly report** through the channels of the notices.
+- **Update of the agents from the web interface.** Only programs signed with a release key that never
+  lies on a server: a server that was taken over must not run its own code on every device (the reason
+  for named hooks in ADR 0006). The agent takes no older version. The key itself is made only after
+  the owner's yes; without it the feature is not offered.
+
+**D. Who may do what**
+- **Lock period:** for so many days nobody deletes a backup, not by hand, not with its job or device,
+  not by a rule. Raising it works at once; lowering it only after the present period has passed. It
+  does not guard against somebody with access to the disk.
+- **Several users:** the admin and members. A member sees, restores and downloads only from the devices
+  given to them, and only onto those. Settings, deleting, invites, keys and hooks stay with the
+  admin. Every route is closed to members unless it is opened by name.
+
+## Consequences
+D changes every route, so it comes last and gets its own security review.
+
+## Evidence
+[[0001-foundation]], [[0006-watching-over-backups]].
