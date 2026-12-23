@@ -227,7 +227,7 @@ mod system {
                 // The standard library makes its own only from a path. That may lead elsewhere by
                 // now, but not to the same file.
                 let meta = std::fs::symlink_metadata(path)?;
-                let device = numbers::device(&meta);
+                let device = crate::numbers::device(&meta);
                 let numbers = self.known.of(device, || Numbers::of_fd(&*folder));
                 if agrees(&meta, &stat, numbers) {
                     return Ok(meta);
