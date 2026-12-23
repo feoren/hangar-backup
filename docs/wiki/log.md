@@ -162,3 +162,9 @@ out until tested on real ones. Changed: `decisions/0002-roadmap.md`, `decisions/
 New design in the colors of the logo, and a channel from the icon to the agent that takes the number
 of a job. Such runs carry the trigger `local` and push nothing out of `keep_last`. Changed:
 `decisions/0001-foundation.md`.
+
+## [2026-12-23] update | Release 0.1.0
+Published with programs for Windows and macOS and the image for two architectures. The first try failed:
+a line only macOS compiles did not name its module in full, and CI builds macOS only weekly. Such code can
+be checked elsewhere with `cargo clippy --target aarch64-apple-darwin` and zig as the C compiler.
+Changed: `decisions/0002-roadmap.md`.

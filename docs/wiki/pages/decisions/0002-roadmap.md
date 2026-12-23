@@ -165,6 +165,8 @@ Thin slices, in this order:
     memory (`sessionStorage`, which is kept per port) and sends as a header, so the cookie alone
     opens nothing; needs a change of the wire types, `docs/http-api.md` and `web/src/api.ts`
     together, and costs the session on a new tab.
+    **0.1.0 published 2026-12-23** (`v0.1.0`, build 82): programs for Windows and macOS and the image
+    for amd64 and arm64. The arm64 half took most of an hour under QEMU.
 11. **Image of a whole disk (owner, 2026-12-15):** a full backup as an image, later ones with the
     changed blocks only, and two ways back: from a boot stick that starts without the operating
     system, connects to the server and writes the disk back; and single drives, folders and files
