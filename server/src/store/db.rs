@@ -54,6 +54,28 @@ impl Db {
         Ok(())
     }
 
+    /// No new command takes a number from before this start. An agent that stays on knows the last
+    /// ones by their number and answers one it knows without doing anything, so after the database
+    /// was made anew or an older one put back a backup would count as done that never ran. Nobody
+    /// knows how far the lost database had counted, but no server gives a thousand commands a second.
+    /// Restores have their number from here as well.
+    pub async fn skip_command_ids(&self, now_ms: i64) -> Result<(), StoreError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query(
+            "INSERT INTO sqlite_sequence (name, seq) SELECT 'commands', 0
+             WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'commands')",
+        )
+        .execute(&mut *tx)
+        .await?;
+        // Never back, whatever the clock says.
+        sqlx::query("UPDATE sqlite_sequence SET seq = MAX(seq, ?) WHERE name = 'commands'")
+            .bind(now_ms)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     pub async fn close(&self) {
         self.quick.close().await;
         self.pool.close().await;

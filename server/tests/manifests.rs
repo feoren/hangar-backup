@@ -3,7 +3,8 @@
 use std::fs;
 use std::path::PathBuf;
 
-use hangar_backup_protocol::{RunState, Trigger};
+use hangar_backup_protocol::{BackupKind, RunState, Trigger};
+use hangar_backup_server::app::App;
 use hangar_backup_server::store::{KeyError, NewRun, Store, StoreError};
 
 mod common;
@@ -159,6 +160,60 @@ async fn a_lost_database_is_made_anew() {
     let ids = [b"one", b"two"].map(|content| hangar_backup_protocol::ChunkId::of(content));
     let missing = store.missing_chunks(run, ids.to_vec()).await.unwrap();
     assert!(missing.is_empty());
+}
+
+/// An agent that stays on knows the last commands by their number and takes a new one under an old
+/// number for done.
+#[tokio::test]
+async fn no_command_gets_a_number_from_before_the_database_was_lost_or_put_back() {
+    let folders = Folders::new("manifest-commands");
+    let order = async |app: &App, job: NewRun| {
+        let ordered = app.commands.order_run(job.job, BackupKind::Full, 0);
+        let id = ordered.await.unwrap().id;
+        // Over, so the next one is not the same.
+        sqlx::query("DELETE FROM commands")
+            .execute(&app.store.pool())
+            .await
+            .unwrap();
+        id
+    };
+    let server = app(&folders).await;
+    let job = add_job(&server.store, 1).await;
+    back_up(&server.store, job, &[b"one"]).await;
+    close(server).await;
+    let copy = fs::read(folders.database()).unwrap();
+
+    let server = app(&folders).await;
+    let mut last = 0;
+    for _ in 0..3 {
+        let id = order(&server, job).await;
+        assert!(id > last, "{id} after {last}");
+        last = id;
+    }
+    close(server).await;
+    fs::write(folders.database(), copy).unwrap();
+    let server = app(&folders).await;
+    let id = order(&server, job).await;
+    assert!(id > last, "{id} after {last} with the older database");
+    last = id;
+    close(server).await;
+
+    fs::remove_file(folders.database()).unwrap();
+    folders.rebuild().await.unwrap();
+    let server = app(&folders).await;
+    let id = order(&server, job).await;
+    assert!(id > last, "{id} after {last} with the new database");
+    // A clock that goes wrong does not take the numbers back.
+    let ahead = id + 1_000_000_000;
+    sqlx::query("UPDATE sqlite_sequence SET seq = ? WHERE name = 'commands'")
+        .bind(ahead)
+        .execute(&server.store.pool())
+        .await
+        .unwrap();
+    close(server).await;
+    let server = app(&folders).await;
+    assert_eq!(order(&server, job).await, ahead + 1);
+    close(server).await;
 }
 
 #[tokio::test]

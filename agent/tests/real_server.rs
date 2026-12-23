@@ -6,8 +6,11 @@ use std::fs;
 use std::time::{Duration, SystemTime};
 
 use hangar_backup_agent::{ask_for_backup, read_journal, read_status, Asked, Status};
+use hangar_backup_protocol::admin::RestoreRequest;
+use hangar_backup_protocol::agent::{CommandResult, Existing, RestoreTarget};
 use hangar_backup_protocol::{BackupKind, RunState, Trigger};
 use hangar_backup_server::app::Browsed;
+use hangar_backup_server::store::Store;
 
 mod support;
 use support::real::*;
@@ -97,6 +100,63 @@ async fn a_server_that_restarts_during_a_run_costs_only_that_run() {
     let mut expected = BTreeMap::new();
     on_disk(&source, &path, &mut expected);
     assert!(server.read_back(second.id).await == expected);
+    agent.stop().await.unwrap();
+    server.stop().await;
+}
+
+/// The agent stays on while the server gets its database anew. It knows the commands it has done by
+/// their number, so a new one under an old number would be reported as done without a backup.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_order_after_the_database_was_lost_or_put_back_makes_a_backup() {
+    let dir = TempDir::new("real-database");
+    let root = dir.path();
+    write(&root.join("source/file"), b"contents");
+    let server = Server::start(root, "127.0.0.1:0").await;
+    let address = server.address.to_string();
+    server.connect(root).await;
+    let agent = Agent::start(settings(&root.join("agent")));
+    let path = dir.protocol("source");
+    let job = server.job(vec![path.clone()], Vec::new()).await;
+    server.back_up(job).await;
+    server.back_up(job).await;
+    server.stop().await;
+
+    let database = root.join("server/data/hangar-backup.db");
+    let copy = fs::read(&database).unwrap();
+    fs::remove_file(&database).unwrap();
+    let (data, config) = (root.join("server/data"), root.join("server/config"));
+    let rebuilt = Store::rebuild(&data, &config).await.unwrap();
+    assert_eq!(rebuilt.snapshots, 2);
+    let server = Server::start(root, &address).await;
+    let third = server.back_up(job).await;
+    let fourth = server.back_up(job).await;
+    server.stop().await;
+
+    fs::write(&database, copy).unwrap();
+    let server = Server::start(root, &address).await;
+    let fifth = server.back_up(job).await;
+    assert!(fifth > fourth && fourth > third);
+    // A restore has its number from the same row.
+    let request = RestoreRequest {
+        device_id: None,
+        paths: vec![format!("{path}/file")],
+        target: RestoreTarget::Folder {
+            path: dir.protocol("target"),
+        },
+        existing: Existing::Keep,
+        copy_label: None,
+        offset_minutes: 0,
+    };
+    let command = server.order_restore(fifth, request).await;
+    let answer = server.answer(command).await;
+    assert!(
+        matches!(answer, CommandResult::Restored { files: 1, .. }),
+        "{answer:?}"
+    );
+    let mut restored = BTreeMap::new();
+    on_disk(&root.join("target"), "", &mut restored);
+    let contents: Vec<_> = restored.into_values().filter_map(|t| t.content).collect();
+    assert_eq!(contents, [b"contents"]);
     agent.stop().await.unwrap();
     server.stop().await;
 }

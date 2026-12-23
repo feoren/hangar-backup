@@ -110,8 +110,8 @@ struct Sweeps {
     last: Option<(Instant, Duration)>,
     /// When one looked at everything.
     complete: Option<Instant>,
-    /// Since when deleted snapshots wait because backups run.
-    waiting: Option<Instant>,
+    /// Since when deleted snapshots wait, and for what.
+    waiting: Option<(Instant, WaitsFor)>,
     blocked: Option<SweepBlocked>,
     /// The deleted snapshots that waited for it.
     tried: Vec<i64>,
@@ -124,7 +124,33 @@ const SWEEP_REST: u32 = 20;
 /// What keeps a sweep from deleting rarely goes away by itself.
 const BLOCKED_REST: Duration = Duration::from_secs(60 * 60);
 
-/// After that the admin hears that backups leave no time for a sweep.
+/// What left no time for a sweep since the last one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WaitsFor {
+    Backups,
+    Copy,
+    Both,
+}
+
+impl WaitsFor {
+    fn and(self, other: Self) -> Self {
+        if self == other {
+            self
+        } else {
+            Self::Both
+        }
+    }
+
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Backups => "backups have been running for two days",
+            Self::Copy => "the second copy has been listed or cleaned up for two days",
+            Self::Both => "backups and the second copy have left no time for it for two days",
+        }
+    }
+}
+
+/// After that the admin hears that there was no time for a sweep.
 const MAX_WAITING: Duration = Duration::from_secs(48 * 60 * 60);
 
 pub enum Browsed {
@@ -135,12 +161,15 @@ pub enum Browsed {
 }
 
 impl Sweeps {
-    /// A backup came before the sweep was through. No device may keep it from ever ending without
-    /// the admin knowing.
-    fn put_off(&mut self, gone: bool) {
-        let since = *self.waiting.get_or_insert_with(Instant::now);
+    /// Something came before the sweep was through. Neither a device nor the copy may keep it from
+    /// ever ending without the admin knowing.
+    fn put_off(&mut self, by: WaitsFor, gone: bool) {
+        let (since, waits_for) = self
+            .waiting
+            .map_or_else(|| (Instant::now(), by), |(since, old)| (since, old.and(by)));
+        self.waiting = Some((since, waits_for));
         if gone && since.elapsed() > MAX_WAITING && self.blocked.is_none() {
-            eprintln!("error: nothing can be deleted: backups have been running for two days");
+            eprintln!("error: nothing can be deleted: {}", waits_for.reason());
             self.blocked = Some(SweepBlocked { snapshot_id: None });
         }
     }
@@ -392,12 +421,11 @@ impl App {
         let mut sweeps = locked(&self.sweeps);
         match &swept {
             // Nothing was looked at: the next round asks again.
-            Ok(Sweep::BackupRunning | Sweep::CopyRunning) => {
-                return sweeps.put_off(!gone.is_empty())
-            }
+            Ok(Sweep::BackupRunning) => return sweeps.put_off(WaitsFor::Backups, !gone.is_empty()),
+            Ok(Sweep::CopyRunning) => return sweeps.put_off(WaitsFor::Copy, !gone.is_empty()),
             Ok(Sweep::Interrupted(_)) => {
                 sweeps.complete = None;
-                sweeps.put_off(!gone.is_empty());
+                sweeps.put_off(WaitsFor::Backups, !gone.is_empty());
             }
             Ok(Sweep::Done(swept)) => {
                 sweeps.complete = Some(Instant::now());
@@ -582,6 +610,28 @@ mod tests {
         assert!(!sweeps.due(&[]));
         sweeps.blocked = None;
         assert!(sweeps.due(&[1]));
+    }
+
+    #[test]
+    fn a_sweep_that_never_gets_its_turn_names_what_it_waits_for() {
+        let waited = |by: &[WaitsFor]| {
+            let mut sweeps = Sweeps::default();
+            for by in by {
+                sweeps.put_off(*by, true);
+            }
+            sweeps.waiting.unwrap().1.reason()
+        };
+        let backups = waited(&[WaitsFor::Backups, WaitsFor::Backups]);
+        assert!(backups.contains("backups") && !backups.contains("copy"));
+        let copy = waited(&[WaitsFor::Copy, WaitsFor::Copy]);
+        assert!(copy.contains("second copy") && !copy.contains("backups"));
+        for both in [
+            [WaitsFor::Copy, WaitsFor::Backups],
+            [WaitsFor::Backups, WaitsFor::Copy],
+        ] {
+            let both = waited(&both);
+            assert!(both.contains("second copy") && both.contains("backups"));
+        }
     }
 
     #[tokio::test]
