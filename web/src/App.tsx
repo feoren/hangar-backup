@@ -4,7 +4,8 @@ import { fetchSession, logOut, onSignedOut, type SessionInfo } from "./api";
 import { DevicePage } from "./DevicePage";
 import { forgetDrafts, keepDrafts, releaseDrafts } from "./draft";
 import { EditJob, NewJob } from "./JobForm";
-import { Icon } from "./Icon";
+import type { MessageKey } from "./i18n";
+import { Icon, type IconName } from "./Icon";
 import { Overview } from "./Overview";
 import { RestorePage } from "./RestorePage";
 import { Link, parseRoute, useAddress, type Route } from "./router";
@@ -12,10 +13,12 @@ import { History, JobPage, RunPage } from "./Runs";
 import { Settings } from "./Settings";
 import { LoginForm, SetupForm } from "./SignIn";
 import { SnapshotPage } from "./SnapshotPage";
+import { StatisticsPage } from "./StatisticsPage";
 import { remember, remembered } from "./stored";
 import { text } from "./text";
 import { ThemeSwitch } from "./ThemeSwitch";
 import { Waiting } from "./ui";
+import { VersionsPage } from "./VersionsPage";
 import { WhatsNewButton } from "./WhatsNew";
 
 export function App() {
@@ -50,7 +53,7 @@ export function App() {
   if (session?.state === "signed_in") return <SignedIn session={session} refresh={refresh} />;
   return (
     <main className="start">
-      <img src="/logo.svg" alt="" width={72} height={72} />
+      <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width={72} height={72} />
       <h1>Hangar Backup</h1>
       <Entrance session={session} refresh={refresh} />
       <ThemeSwitch />
@@ -85,10 +88,21 @@ function Entrance({ session, refresh }: EntranceProps) {
   return session.state === "setup" ? <SetupForm done={refresh} /> : <LoginForm done={refresh} />;
 }
 
-const NAVIGATION: [string, "overview" | "runs" | "settings", Route["page"][]][] = [
-  ["/", "overview", ["overview", "device", "new_job", "job", "edit_job"]],
-  ["/runs", "runs", ["runs", "run", "snapshot", "restore"]],
-  ["/settings", "settings", ["settings"]],
+const NAVIGATION: { to: string; icon: IconName; name: MessageKey; pages: Route["page"][] }[] = [
+  {
+    to: "/",
+    icon: "overview",
+    name: "nav.overview",
+    pages: ["overview", "device", "new_job", "job", "edit_job"],
+  },
+  {
+    to: "/runs",
+    icon: "runs",
+    name: "nav.runs",
+    pages: ["runs", "run", "snapshot", "restore", "versions"],
+  },
+  { to: "/statistics", icon: "statistics", name: "statistics", pages: ["statistics"] },
+  { to: "/settings", icon: "settings", name: "nav.settings", pages: ["settings"] },
 ];
 
 interface SignedInProps {
@@ -100,57 +114,59 @@ function SignedIn({ session, refresh }: SignedInProps) {
   const route = parseRoute(useAddress());
   const [folded, setFolded] = useState(() => remembered("menu") === "folded");
   const fold = text(folded ? "menu.unfold" : "menu.fold");
+  // The names say it themselves while they are there.
+  const hint = (name: string) => (folded ? name : undefined);
   return (
     <div className="shell" data-folded={folded || undefined}>
-      <aside>
-        <div className="aside-top">
-          <Link to="/" className="brand">
-            <img src="/logo.svg" alt="" width={32} height={32} />
+      <div className="side">
+        <aside id="menu">
+          <Link to="/" className="brand" title={hint("Hangar Backup")}>
+            <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width={26} height={26} />
             <span className="label">Hangar Backup</span>
           </Link>
-          <button
-            type="button"
-            className="plain fold"
-            aria-label={fold}
-            title={fold}
-            onClick={() => {
-              remember("menu", folded ? "open" : "folded");
-              setFolded(!folded);
-            }}
-          >
-            <Icon name={folded ? "unfold" : "fold"} />
-          </button>
-        </div>
-        <nav aria-label={text("nav")}>
-          {NAVIGATION.map(([to, label, pages]) => (
-            <Link
-              key={to}
-              to={to}
-              current={pages.includes(route.page)}
-              title={text(`nav.${label}`)}
+          <nav aria-label={text("nav")}>
+            {NAVIGATION.map(({ to, icon, name, pages }) => (
+              <Link key={to} to={to} current={pages.includes(route.page)} title={hint(text(name))}>
+                <Icon name={icon} />
+                <span className="label">{text(name)}</span>
+              </Link>
+            ))}
+          </nav>
+          <div className="aside-end">
+            <ThemeSwitch />
+            {session.serverVersion !== null && <WhatsNewButton version={session.serverVersion} />}
+            <button
+              type="button"
+              className="plain"
+              title={hint(text("logout"))}
+              onClick={() => {
+                forgetDrafts();
+                void logOut().then(refresh);
+              }}
             >
-              <Icon name={label} />
-              <span className="label">{text(`nav.${label}`)}</span>
-            </Link>
-          ))}
-        </nav>
-        <div className="aside-end">
-          <ThemeSwitch />
-          {session.serverVersion !== null && <WhatsNewButton version={session.serverVersion} />}
-          <button
-            type="button"
-            className="plain"
-            title={text("logout")}
-            onClick={() => {
-              forgetDrafts();
-              void logOut().then(refresh);
-            }}
-          >
-            <Icon name="logout" />
-            <span className="label">{text("logout")}</span>
-          </button>
-        </div>
-      </aside>
+              <Icon name="logout" />
+              <span className="label">{text("logout")}</span>
+            </button>
+          </div>
+        </aside>
+        {/* On the edge of the menu, outside of what scrolls and is cut off there. */}
+        <button
+          type="button"
+          className="fold"
+          aria-label={fold}
+          aria-expanded={!folded}
+          aria-controls="menu"
+          title={fold}
+          onClick={() => {
+            remember("menu", folded ? "open" : "folded");
+            setFolded(!folded);
+          }}
+        >
+          <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true">
+            <path d="M7.5 2.5 4 6l3.5 3.5" />
+          </svg>
+        </button>
+      </div>
       <main>
         {!session.recoveryKeySaved && route.page !== "settings" && (
           <div className="notice banner">
@@ -174,6 +190,8 @@ function Page({ route, session, refresh }: SignedInProps & { route: Route }) {
       return <Overview />;
     case "runs":
       return <History />;
+    case "statistics":
+      return <StatisticsPage />;
     case "settings":
       return <Settings session={session} refresh={refresh} />;
     case "device":
@@ -190,6 +208,10 @@ function Page({ route, session, refresh }: SignedInProps & { route: Route }) {
       return <RestorePage key={route.id} id={route.id} />;
     case "snapshot":
       return <SnapshotPage key={route.id} id={route.id} path={route.path} />;
+    case "versions":
+      return (
+        <VersionsPage key={`${String(route.id)} ${route.path}`} id={route.id} path={route.path} />
+      );
     case "missing":
       return <Waiting error="not_found" />;
   }

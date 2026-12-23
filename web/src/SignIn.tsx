@@ -18,6 +18,7 @@ interface Problem {
 const FIELD_OF_ERROR: Partial<Record<ErrorCode, FieldId>> = {
   wrong_code: "code",
   wrong_password: "password",
+  code: "code",
 };
 
 interface FormProps {
@@ -27,8 +28,49 @@ interface FormProps {
 
 export function LoginForm({ done }: FormProps) {
   const [password, setPassword] = useState("");
+  // Asked for once the password is right and the server wants the second factor as well.
+  const [code, setCode] = useState<string | null>(null);
+  if (code !== null) {
+    return (
+      <Form
+        key="code"
+        submit="login.submit"
+        send={() => logIn(password, code)}
+        done={done}
+        back={() => {
+          setCode(null);
+          setPassword("");
+        }}
+      >
+        {(wrong) => (
+          <Field
+            id="code"
+            wrong={wrong}
+            label="factor.code"
+            hint="factor.code.hint"
+            value={code}
+            change={setCode}
+            autoComplete="one-time-code"
+            autoCapitalize="off"
+            spellCheck={false}
+            autoFocus
+          />
+        )}
+      </Form>
+    );
+  }
   return (
-    <Form submit="login.submit" send={() => logIn(password)} done={done}>
+    <Form
+      key="password"
+      submit="login.submit"
+      send={() => logIn(password)}
+      done={done}
+      goOn={(error) => {
+        if (error !== "code_needed") return false;
+        setCode("");
+        return true;
+      }}
+    >
       {(wrong) => (
         <PasswordField
           id="password"
@@ -104,8 +146,8 @@ interface FieldProps {
   value: string;
   change: (value: string) => void;
   type?: "text" | "password";
-  autoComplete: "off" | "current-password" | "new-password";
-  autoCapitalize?: "characters";
+  autoComplete: "off" | "current-password" | "new-password" | "one-time-code";
+  autoCapitalize?: "characters" | "off";
   spellCheck?: boolean;
   autoFocus?: boolean;
 }
@@ -139,10 +181,13 @@ interface SendingFormProps extends FormProps {
   submit: MessageKey;
   check?: () => Problem | null;
   send: () => Promise<Answer<null>>;
+  /** Whether an error only means that there is a next step. */
+  goOn?: (error: ErrorCode) => boolean;
+  back?: () => void;
   children: (wrong: FieldId | undefined) => ReactNode;
 }
 
-function Form({ submit, check, send, done, children }: SendingFormProps) {
+function Form({ submit, check, send, done, goOn, back, children }: SendingFormProps) {
   const [problem, setProblem] = useState<Problem | null>(null);
   const [sending, setSending] = useState(false);
 
@@ -161,6 +206,7 @@ function Form({ submit, check, send, done, children }: SendingFormProps) {
     const answer = await send();
     const code = answer.ok ? null : answer.error;
     setSending(false);
+    if (code && goOn?.(code)) return;
     if (code) {
       const field = FIELD_OF_ERROR[code];
       show(field ? { text: `error.${code}`, field } : { text: `error.${code}` });
@@ -178,6 +224,11 @@ function Form({ submit, check, send, done, children }: SendingFormProps) {
       <button type="submit" disabled={sending}>
         {text(submit)}
       </button>
+      {back && (
+        <button type="button" className="quiet" onClick={back}>
+          {text("back")}
+        </button>
+      )}
     </form>
   );
 }

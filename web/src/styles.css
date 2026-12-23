@@ -23,11 +23,13 @@
   --mark: #f2e3c6;
   --mark-warn: #c99419;
   --mark-fail: #e04a52;
-  --mark-before: #6f7889;
+  --mark-before: #4a5568;
   --radius: 16px;
   --radius-control: 10px;
   /* Starts at once and settles softly: what answers a click. */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  /* What moves from one place to another and may turn around on the way. */
+  --ease-move: cubic-bezier(0.32, 0.72, 0, 1);
   --mono: ui-monospace, "Cascadia Mono", "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
   font-family:
     "Segoe UI Variable Text",
@@ -60,7 +62,7 @@
   --mark: #2b3646;
   --mark-warn: #b98000;
   --mark-fail: #a81f18;
-  --mark-before: #948e82;
+  --mark-before: #c9c2b4;
 }
 
 * {
@@ -443,68 +445,72 @@ legend {
   gap: 12px;
   min-height: 100vh;
   padding: 12px;
+  transition: grid-template-columns 0.28s var(--ease-move);
 }
 
 .shell[data-folded] {
   grid-template-columns: 68px minmax(0, 1fr);
 }
 
-aside {
+.side {
   position: sticky;
   top: 12px;
-  z-index: 2;
+  z-index: 3;
+  height: calc(100vh - 24px);
+}
+
+/* Every icon keeps its place in both widths: the card only closes over the names. */
+aside {
   display: flex;
   flex-direction: column;
   gap: 22px;
-  height: calc(100vh - 24px);
-  overflow-y: auto;
+  height: 100%;
   padding: 16px 12px;
+  overflow: hidden auto;
+  scrollbar-width: none;
   font-size: 14px;
   background: var(--panel);
   border-radius: var(--radius);
 }
 
-.aside-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px;
-}
-
 .brand {
   display: flex;
+  flex: none;
   align-items: center;
-  gap: 10px;
+  gap: 11px;
   min-height: 40px;
-  padding: 0 6px;
+  padding: 0 9px;
   color: var(--text);
   font-size: 15px;
   font-weight: 600;
   border-radius: var(--radius-control);
   text-decoration: none;
-  white-space: nowrap;
 }
 
 .brand img {
+  flex: none;
   width: 26px;
   height: 26px;
 }
 
+aside .label {
+  white-space: nowrap;
+  transition: opacity 0.2s ease 0.06s;
+}
+
+.shell[data-folded] aside :is(.label, .knob) {
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
 aside .plain {
   justify-content: start;
-  padding: 0 12px;
+  gap: 12px;
+  width: 100%;
+  /* With its edge as far in as the entries above, which have none. */
+  padding: 0 11px;
+  overflow: hidden;
   text-align: start;
-}
-
-aside .fold {
-  padding: 0 10px;
-}
-
-aside .label small {
-  display: block;
-  color: var(--muted);
-  font-size: 12px;
-  line-height: 1.2;
 }
 
 aside nav {
@@ -520,10 +526,10 @@ aside nav a {
   gap: 12px;
   min-height: 40px;
   padding: 0 12px;
+  overflow: hidden;
   color: var(--muted);
   border-radius: var(--radius-control);
   text-decoration: none;
-  white-space: nowrap;
   transition:
     background-color 0.15s,
     color 0.15s;
@@ -543,37 +549,27 @@ aside nav a[aria-current] {
 
 .aside-end {
   display: grid;
+  flex: none;
   gap: 2px;
 }
 
-/* Only the icons. The names stay for screen readers. */
-.shell[data-folded] .aside-top {
-  flex-direction: column;
-  gap: 8px;
+aside .label small {
+  display: block;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.2;
 }
 
-.shell[data-folded] .brand {
-  padding: 0 8px;
-}
-
-.shell[data-folded] .label {
-  position: absolute;
-  width: 1px;
-  height: 1px;
+/* Of a fixed width, so the switch does not wander while the card closes. */
+.theme-switch .label {
+  flex: 0 0 106px;
   overflow: hidden;
-  clip-path: inset(50%);
-}
-
-.shell[data-folded] .theme-switch .icon {
-  display: none;
-}
-
-.theme-switch {
-  gap: 10px;
+  text-overflow: ellipsis;
 }
 
 .knob {
   display: inline-flex;
+  flex: none;
   align-items: center;
   width: 36px;
   height: 20px;
@@ -581,10 +577,7 @@ aside nav a[aria-current] {
   background: var(--track);
   border: 1px solid var(--border);
   border-radius: 10px;
-}
-
-.shell[data-folded] .theme-switch {
-  padding: 0 7px;
+  transition: opacity 0.2s ease 0.06s;
 }
 
 .knob::before {
@@ -600,13 +593,72 @@ aside nav a[aria-current] {
   transform: translateX(16px);
 }
 
+/* The handle on the edge of the card. A finger hits 44 px, the eye sees a small round one. */
+.fold {
+  position: absolute;
+  top: calc(50% - 22px);
+  right: -22px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--muted);
+  background: none;
+  border: 0;
+  border-radius: 50%;
+}
+
+.fold::before {
+  position: absolute;
+  inset: 9px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 14%);
+  content: "";
+  transition: border-color 0.15s;
+}
+
+.fold svg {
+  position: relative;
+  fill: none;
+  stroke: currentcolor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+  transition: transform 0.28s var(--ease-move);
+}
+
+.shell[data-folded] .fold svg {
+  transform: rotate(180deg);
+}
+
+.fold:not(:disabled):hover {
+  color: var(--text);
+  filter: none;
+}
+
+.fold:hover::before {
+  border-color: var(--field);
+}
+
+.fold:focus-visible {
+  outline: none;
+}
+
+.fold:focus-visible::before {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
 .shell main {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: 14px;
   width: 100%;
-  padding: 18px clamp(8px, 1.6vw, 28px) 56px;
+  max-width: 1360px;
+  margin-inline: auto;
+  padding: 18px clamp(16px, 1.8vw, 32px) 56px;
 }
 
 .page-title {
@@ -621,13 +673,21 @@ aside nav a[aria-current] {
   flex: 1 1 240px;
 }
 
+/* Stay side by side when they go below a long title. */
+.page-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 .shell main > section {
   display: grid;
   gap: 12px;
 }
 
 .shell main > button,
-.empty button {
+.empty button,
+.empty .button {
   justify-self: start;
 }
 
@@ -646,7 +706,6 @@ section.empty {
   align-content: start;
   gap: 18px;
   width: 100%;
-  max-width: 720px;
 }
 
 .times {
@@ -857,6 +916,12 @@ section.empty {
 .statistics {
   display: grid;
   gap: 14px;
+  transition: opacity 0.2s ease;
+}
+
+/* The figures of the old period, while the new ones are on their way. */
+.statistics[data-stale] {
+  opacity: 0.55;
 }
 
 /* A filter pill in the head of the page. */
@@ -911,7 +976,7 @@ dialog .segments button[aria-pressed="true"] {
 
 .tile {
   display: grid;
-  grid-template-rows: auto auto 1fr;
+  align-content: start;
   gap: 6px;
 }
 
@@ -921,9 +986,9 @@ dialog .segments button[aria-pressed="true"] {
 }
 
 .tile .hint {
-  align-self: end;
   color: var(--muted);
   font-size: 12px;
+  text-wrap: balance;
 }
 
 .tile meter {
@@ -932,27 +997,38 @@ dialog .segments button[aria-pressed="true"] {
 }
 
 .figure {
-  font-family: var(--mono);
   font-size: 26px;
-  font-weight: 400;
-  letter-spacing: -0.03em;
+  font-weight: 600;
+  letter-spacing: -0.02em;
   line-height: 1.2;
-  font-variant-numeric: tabular-nums;
+}
+
+.figure .nothing {
+  color: var(--muted);
+  font-size: 18px;
+  font-weight: 400;
+  letter-spacing: 0;
 }
 
 .charts {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 14px;
 }
 
-@media (min-width: 1200px) {
-  .charts {
-    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  }
+.charts > .wide {
+  display: grid;
+  grid-column: 1 / -1;
+}
 
-  .charts > :nth-child(3) {
-    grid-column: 1 / -1;
+/* The first one is wide: the last one is left without a neighbor and takes the whole row. */
+.charts > :last-child:nth-child(even) {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 1100px) {
+  .charts {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -963,37 +1039,34 @@ dialog .segments button[aria-pressed="true"] {
 }
 
 .chart > header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: start;
-  justify-content: space-between;
-  gap: 6px 16px;
+  display: grid;
+  gap: 2px;
 }
 
-.chart h3 {
+.chart h2 {
   color: var(--muted);
   font-size: 13px;
   font-weight: 400;
 }
 
 .chart .summary {
-  margin-top: 4px;
+  color: var(--muted);
   font-size: 13px;
 }
 
 .chart .figure {
-  display: inline-flex;
+  display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   font-size: 24px;
 }
 
 /* The change against the period before: told by its sign, not by a color. */
 .change {
-  padding: 2px 7px;
+  padding: 2px 8px;
   color: var(--text);
-  font-family: var(--mono);
   font-size: 12px;
+  font-weight: 500;
   letter-spacing: 0;
   background: var(--raised);
   border-radius: 6px;
@@ -1015,6 +1088,10 @@ dialog .segments button[aria-pressed="true"] {
   --tone: var(--mark-before);
 }
 
+[data-tone="none"] {
+  --tone: transparent;
+}
+
 .legend {
   display: flex;
   flex-wrap: wrap;
@@ -1024,7 +1101,7 @@ dialog .segments button[aria-pressed="true"] {
 }
 
 .legend li::before,
-.tip [data-tone]::before {
+.tip-line::before {
   display: inline-block;
   width: 7px;
   height: 7px;
@@ -1068,17 +1145,34 @@ dialog .segments button[aria-pressed="true"] {
   justify-self: center;
 }
 
-.days-axis span:first-child {
+/* Of many narrow columns the outer ones keep their names inside the chart. */
+.days-axis[data-many] span:first-child {
   justify-self: start;
 }
 
-.days-axis span:last-child {
+.days-axis[data-many] span:last-child {
   justify-self: end;
 }
 
 .area {
   position: relative;
   height: 180px;
+  border-radius: 4px;
+  cursor: default;
+  /* A finger moves along the days; up and down it still scrolls the page. */
+  touch-action: pan-y;
+}
+
+.area:focus-visible {
+  outline-offset: 6px;
+}
+
+.wide .area {
+  height: 220px;
+}
+
+.wide .axis {
+  height: 238px;
 }
 
 .area svg {
@@ -1091,34 +1185,28 @@ dialog .segments button[aria-pressed="true"] {
 
 .area .grid {
   stroke: var(--border);
-  stroke-dasharray: 4 4;
   stroke-width: 1;
   vector-effect: non-scaling-stroke;
 }
 
-.area .line,
-.area .before {
+.area .guide {
+  stroke: var(--field);
+  stroke-width: 1;
+  vector-effect: non-scaling-stroke;
+}
+
+.area .line {
   fill: none;
+  stroke: var(--mark);
+  stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
   vector-effect: non-scaling-stroke;
 }
 
-.area .line {
-  stroke: var(--mark);
-  stroke-width: 2;
-}
-
-/* Dashed: told apart from the line of the period also without its color. */
-.area .before {
-  stroke: var(--mark-before);
-  stroke-dasharray: 5 4;
-  stroke-width: 1.5;
-}
-
 .fade-top {
   stop-color: var(--mark);
-  stop-opacity: 0.22;
+  stop-opacity: 0.16;
 }
 
 .fade-end {
@@ -1126,120 +1214,117 @@ dialog .segments button[aria-pressed="true"] {
   stop-opacity: 0;
 }
 
-.columns {
-  display: flex;
-  height: 180px;
-}
-
-.area .columns {
+.dot {
   position: absolute;
-  inset: 0;
-  height: auto;
+  width: 12px;
+  height: 12px;
+  margin: 0 0 -6px -6px;
+  background: var(--mark);
+  border: 2px solid var(--panel);
+  border-radius: 50%;
 }
 
 .bars {
-  gap: 2px;
-}
-
-.columns[data-many] {
-  gap: 1px;
+  position: absolute;
+  inset: 0;
+  display: flex;
 }
 
 .column {
   position: relative;
   display: flex;
   flex: 1;
-  flex-direction: column;
-  justify-content: end;
-  align-items: center;
-  min-width: 0;
-}
-
-/* On the line: a dashed guide and a dot on the day under the pointer. */
-.area .column::before {
-  position: absolute;
-  inset: 0 auto 0 50%;
-  border-inline-start: 1px dashed var(--muted);
-  content: "";
-  opacity: 0;
-}
-
-.dot {
-  position: absolute;
-  left: 50%;
-  width: 9px;
-  height: 9px;
-  margin: 0 0 -4.5px -4.5px;
-  background: var(--mark);
-  border: 2px solid var(--panel);
-  border-radius: 50%;
-  opacity: 0;
-}
-
-.area .column:hover::before,
-.column:hover .dot {
-  opacity: 1;
-}
-
-.track {
-  display: flex;
   align-items: end;
-  width: 100%;
-  max-width: 10px;
-  height: 100%;
-  overflow: hidden;
-  background: var(--track);
-  border-radius: 3px;
+  justify-content: center;
+  min-width: 0;
+  padding-inline: 1px;
 }
 
-.column:hover .track {
-  background: color-mix(in srgb, var(--text) 14%, var(--track));
+.bars[data-many] .column {
+  padding-inline: 0.5px;
 }
 
+.column[data-active] {
+  background: color-mix(in srgb, var(--text) 7%, transparent);
+}
+
+/* The period before: a wide pale bar behind the narrow one of the day. */
+.behind {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  width: calc(100% - 2px);
+  max-width: 36px;
+  background: var(--mark-before);
+  border-radius: 4px 4px 0 0;
+  transform: translateX(-50%);
+}
+
+.bars[data-many] .behind {
+  width: calc(100% - 1px);
+  border-radius: 2px 2px 0 0;
+}
+
+.bars[data-compared] .stack {
+  position: relative;
+  width: 50%;
+  max-width: 18px;
+}
+
+/* The surface shows between the parts; only the upper end is round. */
 .stack {
   display: flex;
   flex-direction: column-reverse;
-  gap: 1px;
+  gap: 2px;
   width: 100%;
+  max-width: 24px;
+  overflow: hidden;
+  border-radius: 4px 4px 0 0;
+}
+
+.bars[data-many] .stack {
+  border-radius: 2px 2px 0 0;
 }
 
 .stack span {
+  flex-basis: 0;
   min-height: 2px;
   background: var(--tone);
 }
 
 .tip {
   position: absolute;
-  bottom: calc(100% - 40px);
+  top: 0;
   z-index: 1;
-  display: none;
-  gap: 2px;
+  display: grid;
+  gap: 3px;
   padding: 8px 12px;
-  font-size: 12px;
+  font-size: 13px;
   background: var(--panel);
   border: 1px solid var(--border);
   border-radius: 10px;
-  box-shadow: var(--lift);
-  max-width: min(260px, 80vw);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
+  width: max-content;
+  max-width: min(260px, 60vw);
   pointer-events: none;
-  white-space: nowrap;
 }
 
-.tip strong {
+.tip[data-side="start"] {
+  margin-left: 14px;
+}
+
+.tip[data-side="end"] {
+  transform: translateX(calc(-100% - 14px));
+}
+
+.tip-day {
   color: var(--muted);
-  font-weight: 400;
+  font-size: 12px;
 }
 
-.column:hover .tip {
-  display: grid;
-}
-
-.column[data-side="start"] .tip {
-  left: calc(50% + 10px);
-}
-
-.column[data-side="end"] .tip {
-  right: calc(50% + 10px);
+.tip-line strong {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .data summary {
@@ -1267,7 +1352,22 @@ dialog .segments button[aria-pressed="true"] {
 }
 
 .bar-list .number {
-  font-family: var(--mono);
+  font-weight: 500;
+}
+
+.bar-name small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.bar-name a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.bar-name a:hover {
+  text-decoration: underline;
 }
 
 .bar-name {
@@ -1388,8 +1488,17 @@ dialog .segments button[aria-pressed="true"] {
   grid-template-columns: minmax(0, 1fr);
   align-items: center;
   gap: 10px 24px;
-  padding: 14px 0 4px;
+  padding-block: 16px;
   border-top: 1px dashed var(--border);
+}
+
+.job:last-child {
+  padding-bottom: 6px;
+}
+
+.job.alone {
+  padding-top: 0;
+  border-top: 0;
 }
 
 .job-name {
@@ -1577,7 +1686,8 @@ meter::-moz-meter-bar {
 
 @media (prefers-reduced-motion: reduce) {
   *,
-  ::before {
+  ::before,
+  ::after {
     transition: none !important;
   }
 }
@@ -1758,6 +1868,18 @@ dialog[open] {
   }
 }
 
+/* On its own page: the days and the result on one line, what to do below, both from edge to edge. */
+@container (min-width: 440px) and (max-width: 859.98px) {
+  .job.alone .strip {
+    justify-self: start;
+  }
+
+  .job.alone .job-actions {
+    grid-column: 1 / -1;
+    justify-content: start;
+  }
+}
+
 @container (min-width: 860px) {
   .job {
     grid-template-columns: minmax(140px, 1fr) minmax(0, auto) 130px auto;
@@ -1777,9 +1899,15 @@ dialog[open] {
     padding: 0;
   }
 
+  /* Its two halves stand at the top and at the bottom of the screen themselves. */
+  .side {
+    display: contents;
+  }
+
   aside {
     position: sticky;
     top: 0;
+    z-index: 3;
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
@@ -1787,13 +1915,15 @@ dialog[open] {
     min-width: 0;
     height: auto;
     padding: calc(8px + env(safe-area-inset-top)) 12px 8px;
+    overflow: visible;
     background: var(--bg);
     border-radius: 0;
   }
 
   .brand {
+    flex: 0 1 auto;
     min-width: 0;
-    font-size: 15px;
+    padding: 0 4px;
   }
 
   .brand .label {
@@ -1802,9 +1932,21 @@ dialog[open] {
   }
 
   .fold,
-  .theme-switch .icon,
-  .aside-end .label {
+  aside .theme-switch .knob {
     display: none;
+  }
+
+  /* Only the signs; the names stay for screen readers. */
+  .aside-end .label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .shell[data-folded] aside :is(.label, .knob) {
+    opacity: 1;
   }
 
   .aside-end {
@@ -1813,6 +1955,7 @@ dialog[open] {
   }
 
   aside .plain {
+    width: auto;
     min-width: 44px;
     min-height: 44px;
     padding: 0 11px;
@@ -1830,23 +1973,22 @@ dialog[open] {
     box-shadow: var(--lift);
   }
 
-  aside nav a,
-  .shell[data-folded] aside nav a {
-    flex: 1;
+  aside nav a {
+    flex: 1 1 0;
     flex-direction: column;
     justify-content: center;
     gap: 2px;
+    min-width: 0;
     min-height: 52px;
-    padding: 0 4px;
-    font-size: 12px;
+    padding: 0 2px;
+    font-size: 11.5px;
     border-radius: 14px;
   }
 
-  .shell[data-folded] .label {
-    position: static;
-    width: auto;
-    height: auto;
-    clip-path: none;
+  aside nav .label {
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .shell main {
@@ -1859,18 +2001,24 @@ dialog[open] {
   }
 
   .page-title h1 {
+    flex-basis: 140px;
     font-size: 24px;
   }
 
-  /* The filter takes its own line and the full width. */
-  .section-head .segments {
-    order: 3;
+  /* The period takes a line of its own and all of it. */
+  .page-actions:has(> .segments),
+  .page-actions > .segments {
     width: 100%;
   }
 
-  .section-head .segments button {
-    flex: 1;
-    min-height: 40px;
+  .page-actions > .segments > .icon {
+    display: none;
+  }
+
+  .page-actions > .segments button {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0 6px;
   }
 
   .card {
@@ -1889,6 +2037,11 @@ dialog[open] {
 
   .tile .figure {
     font-size: 21px;
+  }
+
+  /* No hole beside the last of three. */
+  .tile:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
 
   .extra {
@@ -1929,7 +2082,6 @@ dialog[open] {
   input,
   select,
   .brand,
-  .section-head .segments button,
   aside .plain {
     min-height: 44px;
   }
@@ -1937,6 +2089,10 @@ dialog[open] {
   button,
   .button {
     min-width: 44px;
+  }
+
+  .segments button {
+    min-height: 44px;
   }
 
   /* Text links and link buttons keep their line: the padding widens only what a finger hits. */
@@ -1952,6 +2108,11 @@ dialog[open] {
     min-height: 0;
   }
 
+  .crumbs a {
+    display: inline-block;
+    min-width: 44px;
+  }
+
   .choice {
     align-items: center;
     min-height: 44px;
@@ -1959,6 +2120,15 @@ dialog[open] {
 
   .choice input {
     margin-top: 0;
+  }
+
+  /* With an explanation below, the box belongs to the first line. */
+  .choice:has(small) {
+    align-items: flex-start;
+  }
+
+  .choice:has(small) input {
+    margin-top: 2px;
   }
 
   /* A lone box: the label around it is the target, the box stays its size. */
@@ -1970,8 +2140,16 @@ dialog[open] {
     margin: -13px;
   }
 
-  .news summary,
   .data summary {
+    padding-block: 14px;
+    margin-block: -8px;
+  }
+
+  .events {
+    gap: 0;
+  }
+
+  .news summary {
     display: flex;
     align-items: center;
     min-height: 44px;
@@ -1987,24 +2165,14 @@ dialog[open] {
 
 /* Pages: the overview, computers, jobs and settings */
 
-.section-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px 16px;
-  margin-top: 14px;
-}
-
-.section-head h2 {
-  font-size: 18px;
-  font-weight: 600;
-  letter-spacing: -0.01em;
-}
-
 /* What still needs somebody, one line for each job: its name and what is wrong. */
 .health-text {
   min-width: 0;
+}
+
+/* With a list below, the sign belongs to the headline. */
+.shell main > .health:has(.look) {
+  align-items: flex-start;
 }
 
 .health h2.health-line {
@@ -2030,8 +2198,9 @@ dialog[open] {
   color: var(--text);
 }
 
-.health .look a small {
-  margin-inline-start: 6px;
+.health .look small {
+  color: var(--muted);
+  font-size: 14px;
 }
 
 .health .look span {
@@ -2168,6 +2337,7 @@ dialog[open] {
 
 .more-items button {
   display: grid;
+  justify-content: start;
   justify-items: start;
   gap: 0;
   width: 100%;
@@ -2512,13 +2682,40 @@ button.entry:not(:disabled):hover {
 }
 
 /* Settings, one under the other. */
+.settings-group {
+  display: grid;
+  grid-template-columns: minmax(180px, 260px) minmax(0, 1fr);
+  gap: 14px 32px;
+  padding-block: 10px 18px;
+}
+
+.settings-group + .settings-group {
+  padding-top: 28px;
+  border-top: 1px solid var(--border);
+}
+
+.settings-group > header {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+}
+
+.settings-group > header h2 {
+  font-size: 18px;
+}
+
 .settings-list {
   display: grid;
   gap: 14px;
-  max-width: 720px;
 }
 
-.settings h2 {
+@media (max-width: 1100px) {
+  .settings-group {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.settings h3 {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -2620,23 +2817,55 @@ button.entry:not(:disabled):hover {
   font-weight: 600;
 }
 
+/* A list has the room beside the menu and not that of the window. */
+.lists {
+  display: grid;
+  gap: 14px;
+  container: lists / inline-size;
+}
+
 .rows {
   display: grid;
-  padding-block: 4px;
+  padding-block: 0;
 }
 
 .row {
   display: grid;
-  grid-template-columns: 64px minmax(0, 1fr) 150px auto;
-  grid-template-areas: "time what state action";
+  grid-template-columns: 18px var(--clock, 56px) minmax(0, 1fr) 150px auto;
+  grid-template-areas: "pick time what state action";
   align-items: center;
   gap: 4px 16px;
   min-height: 56px;
   padding-block: 8px;
 }
 
+/* "12:00 PM" on one line. */
+[data-clock="12"] {
+  --clock: 68px;
+}
+
 .row + .row {
   border-top: 1px dashed var(--border);
+}
+
+.by-moment .row {
+  grid-template-columns: 18px 170px minmax(0, 1fr) 150px auto;
+}
+
+/* From edge to edge, so a chosen line fills its card. */
+.rows .row {
+  margin-inline: -22px;
+  padding-inline: 22px;
+}
+
+.rows .row:first-child {
+  border-top-left-radius: inherit;
+  border-top-right-radius: inherit;
+}
+
+.rows .row:last-child {
+  border-bottom-right-radius: inherit;
+  border-bottom-left-radius: inherit;
 }
 
 .restores .row {
@@ -2656,6 +2885,20 @@ button.entry:not(:disabled):hover {
   text-underline-offset: 3px;
 }
 
+.row-pick {
+  display: inline-flex;
+  grid-area: pick;
+}
+
+.row[data-chosen] {
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+
+.versions .row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "what action";
+}
+
 .row-what {
   grid-area: what;
   min-width: 0;
@@ -2672,8 +2915,62 @@ button.entry:not(:disabled):hover {
 }
 
 .row-action {
+  display: flex;
+  flex-wrap: wrap;
   grid-area: action;
-  justify-self: end;
+  align-items: center;
+  justify-content: end;
+  gap: 8px;
+}
+
+.rows .more-menu > summary {
+  width: 36px;
+  height: 36px;
+  background: transparent;
+  border-color: transparent;
+}
+
+/* Its line may be far above what was deleted: as long as it has the focus, it is in sight. */
+.list-news:focus-within {
+  position: sticky;
+  top: 12px;
+  z-index: 2;
+  justify-self: center;
+  padding: 10px 16px 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  box-shadow: var(--lift);
+}
+
+.list-news .ok-line:focus {
+  outline: none;
+}
+
+/* A backup that is kept, with its name. */
+.kept {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 4px;
+  padding: 1px 9px 1px 7px;
+  font-size: 13px;
+  background: var(--raised);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  overflow-wrap: anywhere;
+}
+
+.kept .icon {
+  width: 14px;
+  height: 14px;
+  color: var(--muted);
+}
+
+.subtitle .kept {
+  margin-top: 0;
 }
 
 .row-action .button,
@@ -3078,6 +3375,7 @@ button.entry:not(:disabled):hover {
 
 .outcome-head > div {
   display: grid;
+  align-content: center;
   gap: 6px;
   min-width: 0;
 }
@@ -3108,18 +3406,75 @@ button.entry:not(:disabled):hover {
   }
 }
 
-@media (max-width: 760px) {
+/* The lines share their columns: one without buttons has its result below the others. */
+@container lists (min-width: 800.02px) {
+  .rows:not(.restores, .versions) {
+    grid-template-columns: 18px var(--clock, 56px) minmax(0, 1fr) 150px minmax(240px, auto);
+    column-gap: 16px;
+  }
+
+  .rows.by-moment:not(.restores, .versions) {
+    grid-template-columns: 18px 170px minmax(0, 1fr) 150px minmax(240px, auto);
+  }
+
+  .rows:not(.restores, .versions) > .row {
+    grid-template-columns: subgrid;
+    grid-column: 1 / -1;
+  }
+}
+
+/* The result goes below the name, so the buttons stay at the end of the line. */
+@container lists (max-width: 800px) {
   .row {
-    grid-template-columns: 52px minmax(0, 1fr);
+    grid-template-columns: 18px var(--clock, 48px) minmax(0, 1fr) auto;
     grid-template-areas:
-      "time what"
-      ". state"
-      ". action";
+      "pick time what action"
+      ". . state action";
+  }
+
+  .by-moment .row {
+    grid-template-columns: 18px minmax(0, 1fr) auto;
+    grid-template-areas:
+      "pick time action"
+      ". what action"
+      ". state action";
+  }
+
+  .row-pick,
+  .row-time {
+    align-self: start;
+  }
+
+  .row-pick {
+    padding-top: 2px;
+  }
+}
+
+/* The buttons get a line of their own. */
+@container lists (max-width: 540px) {
+  .row {
+    grid-template-columns: 18px var(--clock, 48px) minmax(0, 1fr);
+    grid-template-areas:
+      "pick time what"
+      ". . state"
+      ". action action";
     gap: 6px 12px;
   }
 
-  .row-action {
-    justify-self: start;
+  .versions .row {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "what"
+      "action";
+  }
+
+  .by-moment .row {
+    grid-template-columns: 18px minmax(0, 1fr);
+    grid-template-areas:
+      "pick time"
+      ". what"
+      ". state"
+      ". action";
   }
 
   .restores .row {
@@ -3130,12 +3485,24 @@ button.entry:not(:disabled):hover {
       "state";
   }
 
+  .row-action {
+    justify-content: start;
+  }
+
   .row-action:empty {
     display: none;
   }
+}
 
-  .row-time {
-    align-self: start;
+@media (max-width: 760px) {
+  .rows .row {
+    margin-inline: -16px;
+    padding-inline: 16px;
+  }
+
+  .job .strip {
+    justify-self: start;
+    max-width: 100%;
   }
 
   .moment-pick {
@@ -3146,18 +3513,19 @@ button.entry:not(:disabled):hover {
     flex: 1 1 100%;
   }
 
+  /* Below the bar at the top. */
+  .list-news:focus-within {
+    top: calc(72px + env(safe-area-inset-top));
+  }
+
   .chosen-bar {
     bottom: calc(96px + env(safe-area-inset-bottom));
     padding: 12px;
   }
 
-  .chosen-bar .actions {
-    flex: 1;
-    flex-wrap: nowrap;
-  }
-
+  .chosen-bar .actions,
   .chosen-bar .actions button {
-    flex: 1;
+    flex: 1 1 auto;
   }
 
   .option > button {
@@ -3178,7 +3546,8 @@ button.entry:not(:disabled):hover {
     min-height: 44px;
   }
 
-  .more-menu > summary {
+  .more-menu > summary,
+  .rows .more-menu > summary {
     width: 44px;
     height: 44px;
     min-height: 44px;
@@ -3187,5 +3556,292 @@ button.entry:not(:disabled):hover {
   .step .paths .plain,
   .listing .entry {
     min-height: 44px;
+  }
+}
+
+.row-action .quiet:not(:hover) {
+  background: transparent;
+}
+
+.entry-actions {
+  position: relative;
+  z-index: 1;
+  display: flex;
+}
+
+/* What a backup that looks wrong is about, and the way back. */
+.shell main > .alarm {
+  display: flex;
+  gap: 16px;
+  background: color-mix(in srgb, var(--warn) 10%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, var(--panel));
+}
+
+.alarm > .icon {
+  width: 44px;
+  height: 44px;
+  padding: 11px;
+  color: var(--warn);
+  background: color-mix(in srgb, var(--warn) 16%, transparent);
+  border-radius: 50%;
+}
+
+.alarm > div {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+
+.alarm h2 {
+  font-size: 17px;
+}
+
+/* How full the server is, on one line. */
+.shell main > .storage {
+  display: grid;
+  grid-template-columns: auto minmax(120px, 1fr) auto;
+  align-items: center;
+  gap: 6px 24px;
+}
+
+.storage h2 {
+  grid-column: 1;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.storage p {
+  grid-column: 1;
+}
+
+.storage strong {
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.storage meter {
+  grid-row: 1 / 3;
+  grid-column: 2;
+}
+
+.storage .button {
+  grid-row: 1 / 3;
+  grid-column: 3;
+}
+
+.run-facts {
+  display: grid;
+  gap: 16px;
+}
+
+/* What is lost, one line for each job. */
+.losses {
+  display: grid;
+  gap: 10px;
+}
+
+.losses li {
+  display: grid;
+  gap: 6px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+
+.more-items .danger-text {
+  color: var(--error);
+}
+
+.indented {
+  margin-inline-start: 28px;
+}
+
+.short-field {
+  max-width: 260px;
+}
+
+.hooks {
+  justify-items: stretch;
+}
+
+.hook-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 14px;
+}
+
+.path-line,
+.break {
+  overflow-wrap: anywhere;
+}
+
+/* Nothing went wrong: the place for the message takes no room. */
+[role="alert"]:empty {
+  position: absolute;
+}
+
+/* A state first, then what can be done about it. */
+.settings {
+  gap: 14px;
+}
+
+.settings > p:not([class]) {
+  max-width: 70ch;
+  color: var(--muted);
+}
+
+.settings h3 .icon {
+  color: var(--muted);
+}
+
+.setting-state {
+  display: grid;
+  gap: 4px;
+}
+
+.setting-state ul {
+  display: grid;
+  gap: 4px;
+  padding-inline-start: 20px;
+  list-style: disc;
+}
+
+.setting-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 12px;
+}
+
+.setting-line .field {
+  flex: 0 1 220px;
+}
+
+.store-progress {
+  display: grid;
+  gap: 4px;
+}
+
+.channels {
+  display: grid;
+}
+
+.channels li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+
+.channels > li > .icon {
+  margin-inline-end: 6px;
+  color: var(--muted);
+}
+
+.channel-name {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.channel-name strong {
+  font-weight: 500;
+}
+
+.channels .plain {
+  width: 40px;
+  padding: 0;
+}
+
+.events:disabled {
+  opacity: 0.55;
+}
+
+.segments.fill {
+  width: 100%;
+}
+
+.segments.fill button {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+}
+
+.field-pairs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 16px;
+}
+
+/* A message below one field does not push its neighbor down. */
+.field-pairs:has([aria-invalid]) {
+  align-items: start;
+}
+
+.field-pairs .whole {
+  grid-column: 1 / -1;
+}
+
+@media (max-width: 520px) {
+  /* Seven names do not fit side by side: every other one stays, the last day among them. */
+  .days-axis:not([data-many]) span:nth-child(even):nth-last-child(even) {
+    visibility: hidden;
+  }
+
+  .field-pairs {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Always dark on white: an app on the phone reads nothing else for sure. */
+.qr {
+  justify-self: center;
+  width: min(220px, 100%);
+  background: #ffffff;
+  border-radius: 12px;
+}
+
+.qr path {
+  fill: #000000;
+}
+
+.codes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  padding: 14px;
+  background: var(--bg);
+  border-radius: var(--radius-control);
+  text-align: center;
+}
+
+.codes code {
+  font-size: 15px;
+}
+
+@media (max-width: 760px) {
+  .shell main > .alarm {
+    display: grid;
+  }
+
+  .alarm .actions > * {
+    flex: 1 1 auto;
+  }
+
+  .shell main > .storage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .storage :is(meter, .button) {
+    grid-row: auto;
+    grid-column: 1;
+  }
+
+  .storage .button {
+    margin-top: 8px;
   }
 }

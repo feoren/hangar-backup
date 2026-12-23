@@ -72,7 +72,9 @@ async function fill(values: string[]) {
 it("signs in and out", async () => {
   await open("signed_out");
   await fill(["correct horse"]);
-  expect(sent).toEqual([{ path: "/login", header: "1", body: { password: "correct horse" } }]);
+  expect(sent).toEqual([
+    { method: "POST", path: "/login", header: "1", body: { password: "correct horse" } },
+  ]);
   expect(shown()).toContain(text("overview.empty"));
   // A screen reader goes on with the new page.
   expect(document.activeElement?.textContent).toBe(text("nav.overview"));
@@ -160,4 +162,23 @@ it("shows what is new on request, and by itself only after an update", async () 
   localStorage.setItem("hangar-backup-seen-version", "0.0.1");
   await open("signed_in");
   expect(document.querySelector(".news")).not.toBeNull();
+});
+
+it("asks for the code of the second step only when the server wants one", async () => {
+  await open("signed_out");
+  refusal = problem(401, "code_needed");
+  await fill(["correct horse"]);
+  expect(shown()).toContain(text("factor.code.hint"));
+  // It is a question, not an error.
+  expect(document.querySelector("[role=alert]")?.textContent ?? "").toBe("");
+  refusal = problem(401, "code");
+  await fill(["123 456"]);
+  expect(sent.at(-1)?.body).toEqual({ password: "correct horse", code: "123456" });
+  expect(document.querySelector("[role=alert]")?.textContent).toBe(text("error.code"));
+  // Back to the password, in case it was the wrong one.
+  await click(text("back"));
+  refusal = undefined;
+  await fill(["another one"]);
+  expect(sent.at(-1)?.body).toEqual({ password: "another one" });
+  expect(shown()).toContain(text("overview.empty"));
 });

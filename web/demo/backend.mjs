@@ -1,0 +1,451 @@
+// The answers of an invented server, for the README screenshots and for the demo (web/demo). It
+// keeps to docs/http-api.md, holds everything in memory and needs nothing but its clock: what is
+// started runs for a few seconds and ends well.
+import * as data from "./data.mjs";
+
+const MB = 1e6;
+const GB = 1e9;
+/** How long something started by hand takes here, in seconds. */
+const TAKES = { run: 12, restore: 6, check: 14, copy: 14 };
+
+const ok = (body = null) => ({ status: 200, body });
+const refused = (status, code) => ({ status, body: { code } });
+/** A recipient of notices as the server shows it. */
+const withoutSecret = (channel) => ({
+  ...channel,
+  ...(channel.password && { password: "********" }),
+  ...(channel.token && { token: "********" }),
+});
+const NOT_FOUND = refused(404, "not_found");
+const found = (body) => (body ? ok(body) : NOT_FOUND);
+
+const CODES = [
+  "4KTM-9QXW",
+  "B7RD-2HNC",
+  "HX3P-6VJL",
+  "JW8F-M4TQ",
+  "KC5N-R7YB",
+  "NP2G-8DXH",
+  "QT6V-3LWM",
+  "RY9B-5FKJ",
+  "V4HC-7PNG",
+  "XM8L-2TRD",
+];
+
+/**
+ * `clock` gives the seconds since 1970, `alarms` whether a backup looks wrong at the start.
+ * `answer` returns `undefined` for a request this server does not know.
+ */
+export function createBackend({ clock, offsetMinutes = 0, version, alarms = false }) {
+  const made = data.makeData({ now: clock(), offsetMinutes, version });
+  const { devices, jobs, opened } = made;
+  let { runs, restores } = made;
+  let signedIn = true;
+  let open = alarms ? [made.alarm] : [];
+  /** What goes on, each with the time it ends and what is true from then on. */
+  let going = [];
+  const restored = { result: "restored", files: 412, bytes: 1.9 * GB, kept: 0, failed: 0 };
+  const commands = new Map(restores.map(({ id }) => [id, { ...restored, warnings: [] }]));
+  let nextId = runs[0].id + 1000;
+
+  let notices = {
+    channels: [
+      {
+        type: "mail",
+        host: "smtp.example.org",
+        port: 465,
+        security: "tls",
+        user: "backup@example.org",
+        password: "********",
+        from: "backup@example.org",
+        to: ["alex@example.org"],
+      },
+      { type: "ntfy", url: "https://ntfy.sh", topic: "backup-k7qm2xr9", token: null },
+    ],
+    events: [
+      "backup_failed",
+      "backup_gaps",
+      "backup_overdue",
+      "mass_change",
+      "store_damaged",
+      "copy_failed",
+      "disk_low",
+    ],
+    overdue_days: 3,
+    language: "en",
+  };
+  const stored = () => data.storedBy(runs);
+  const kept = () => runs.filter((run) => run.restorable);
+  const check = {
+    settings: { every_days: 30 },
+    last: {
+      started_at: clock() - 9 * 86_400 - 2_900,
+      finished_at: clock() - 9 * 86_400,
+      checked: 148_230,
+      bytes: Math.round(stored() * 0.97),
+      repaired: 0,
+      damaged: 0,
+      snapshots: [],
+    },
+  };
+  const copy = {
+    settings: { target: { type: "folder" }, keep_deleted_days: 30 },
+    folder_available: true,
+    complete_at: clock() - 40 * 60,
+    snapshots: kept().length,
+    error: null,
+  };
+  const factor = { enabled: false, recovery_codes_left: 0 };
+
+  /** Where a password is asked for, the second factor is as well. */
+  const codeMissing = ({ code }) => {
+    if (!factor.enabled || /^\d{6}$/.test(code) || CODES.includes(code)) return undefined;
+    return refused(401, code ? "code" : "code_needed");
+  };
+
+  const jobOf = (id) => jobs.find((job) => job.id === id);
+  const deviceOf = (id) => devices.find((device) => device.id === id);
+  const runOf = (id) => runs.find((run) => run.id === id);
+  const active = (what) => going.find((one) => one.what === what);
+
+  function begin(what, details) {
+    const entry = { what, from: clock(), until: clock() + TAKES[what], ...details };
+    going.push(entry);
+    return entry;
+  }
+  const share = ({ from, until }) => Math.min(1, Math.max(0, (clock() - from) / (until - from)));
+  /** What is over is carried out, in the order it ended. */
+  function settle() {
+    const over = going.filter(({ until }) => until <= clock());
+    going = going.filter(({ until }) => until > clock());
+    for (const one of over) one.done();
+  }
+  function progress(what) {
+    const entry = active(what);
+    if (!entry) return null;
+    const total = 151_400;
+    return { started_at: entry.from, checked: Math.round(total * share(entry)), total };
+  }
+
+  function backUp(job, kind) {
+    const device = deviceOf(job.device_id);
+    const last = runs.find((run) => run.job_id === job.id && run.restorable);
+    const size = last?.stats.bytes ?? 3.2 * GB;
+    const files = last?.stats.files ?? 4_120;
+    const read = kind === "full" ? size : 340 * MB;
+    const run = {
+      id: (nextId += 1),
+      job_id: job.id,
+      job_name: job.name,
+      device_id: device.id,
+      device_name: device.name,
+      kind: last ? kind : "full",
+      state: "running",
+      started_at: clock(),
+      finished_at: null,
+      stats: {
+        files: 0,
+        folders: 0,
+        bytes: 0,
+        files_read: 0,
+        bytes_read: 0,
+        bytes_uploaded: 0,
+        files_skipped: 0,
+      },
+      current_path: `${job.paths[0] ?? "Disk"}/Notes.docx`,
+      message: null,
+      restorable: false,
+      warnings: [],
+    };
+    const amount = (part) => ({
+      files: Math.round(files * part),
+      folders: Math.round((files / 14) * part),
+      bytes: Math.round(size * part),
+      files_read: Math.round((kind === "full" ? files : 210) * part),
+      bytes_read: Math.round(read * part),
+      bytes_uploaded: Math.round((last ? 210 * MB : size * 0.8) * part),
+      files_skipped: 0,
+    });
+    const entry = begin("run", {
+      job: job.id,
+      run,
+      progress: () => Object.assign(run, { stats: amount(share(entry)) }),
+      done: () => {
+        Object.assign(run, {
+          state: "succeeded",
+          stats: amount(1),
+          finished_at: entry.until,
+          current_path: null,
+          restorable: true,
+        });
+        runs = [run, ...runs];
+        commands.set(entry.command, { result: "done" });
+      },
+    });
+    return entry;
+  }
+
+  function restoreFrom(run, body) {
+    const files = body.paths?.length ? body.paths.length * 7 : run.stats.files;
+    const bytes = body.paths?.length ? files * 1.3 * MB : run.stats.bytes;
+    const restore = {
+      id: (nextId += 1),
+      snapshot_id: run.id,
+      job_name: run.job_name,
+      snapshot_at: run.started_at,
+      device_name: deviceOf(body.device_id ?? run.device_id)?.name ?? run.device_name,
+      ordered_at: clock(),
+      state: "running",
+      kept: 0,
+      progress: null,
+    };
+    const amount = (part) => ({
+      files: Math.round(files * part),
+      bytes: Math.round(bytes * part),
+      kept: 0,
+      failed: 0,
+    });
+    restores = [restore, ...restores];
+    commands.set(restore.id, null);
+    const entry = begin("restore", {
+      snapshot: run.id,
+      progress: () => {
+        restore.progress = { ...amount(share(entry)), total_files: files, total_bytes: bytes };
+      },
+      done: () => {
+        Object.assign(restore, { state: "succeeded", progress: null });
+        commands.set(restore.id, { result: "restored", ...amount(1), warnings: [] });
+      },
+    });
+    return ok({ id: restore.id, result: null });
+  }
+
+  function remove(ids) {
+    const gone = [];
+    const stay = [];
+    for (const id of ids) {
+      const run = runOf(id);
+      if (!run?.restorable) continue;
+      if (run.kept !== undefined) stay.push({ id, reason: "kept" });
+      else if (going.some(({ snapshot }) => snapshot === id)) {
+        stay.push({ id, reason: "restoring" });
+      } else gone.push(id);
+    }
+    runs = runs.map((run) =>
+      gone.includes(run.id)
+        ? { ...run, restorable: false, stats: { ...run.stats, bytes_uploaded: 0 } }
+        : run,
+    );
+    return ok({ deleted: gone, refused: stay });
+  }
+
+  function overview() {
+    const running = going.filter(({ what }) => what === "run").map(({ run }) => run);
+    const all = [...running, ...runs];
+    return {
+      snapshots: kept().length,
+      source_bytes: kept().reduce((sum, run) => sum + run.stats.bytes, 0),
+      stored_bytes: stored(),
+      free_bytes: data.freeBeside(stored()),
+      sweep_blocked: null,
+      retention_held: false,
+      alarms: open,
+      waiting: [],
+      running,
+      latest: jobs.flatMap((job) => all.find((run) => run.job_id === job.id) ?? []),
+      history: all.filter((run) => run.started_at >= clock() - 31 * 86_400),
+    };
+  }
+
+  function answer(method, address, body) {
+    settle();
+    for (const entry of going) entry.progress?.();
+    const { pathname, searchParams: query } = address;
+    const path = pathname.replace(/^.*\/api\/v1/, "");
+    const id = Number(/\/(\d+)/.exec(path)?.[1]);
+    const route = `${method} ${path.replace(/\/\d+/g, "/#")}`;
+    const [days, offset] = [Number(query.get("days")), Number(query.get("offset_minutes"))];
+    switch (route) {
+      case "GET /session":
+        return ok({
+          state: signedIn ? "signed_in" : "signed_out",
+          server_version: signedIn ? version : null,
+          recovery_key_saved: true,
+        });
+      case "POST /login":
+        if (codeMissing(body)) return codeMissing(body);
+        signedIn = true;
+        return ok();
+      case "POST /logout":
+        signedIn = false;
+        return ok();
+      case "POST /password":
+        return codeMissing(body) ?? ok();
+      case "POST /recovery-key/saved":
+      case "POST /retention/resume":
+        return ok();
+      case "POST /recovery-key":
+        if (codeMissing(body)) return codeMissing(body);
+        return ok({ key: "7QXM-4KTB-9HRC-2WNP-6VJD-8FLG-3YAS-5EUZ" });
+
+      case "GET /devices":
+        return ok(devices);
+      case "PATCH /devices/#":
+        deviceOf(id).name = body.name;
+        return ok();
+      case "DELETE /devices/#":
+        for (const job of jobs.filter((one) => one.device_id === id)) {
+          jobs.splice(jobs.indexOf(job), 1);
+        }
+        runs = runs.filter((run) => run.device_id !== id);
+        devices.splice(devices.indexOf(deviceOf(id)), 1);
+        return ok();
+      case "PUT /devices/#/limits":
+        deviceOf(id).limits = body;
+        return ok();
+      case "POST /devices/#/hooks":
+        return ok({
+          names: ["mail-start.cmd", "mail-stop.cmd"],
+          folder: "C:\\ProgramData\\hangar-backup\\hooks",
+        });
+      case "POST /devices/#/browse":
+        return found(data.browse(body.path));
+      case "GET /devices/#/versions":
+        return ok(data.versionsOf(runs, id, query.get("path") ?? ""));
+      case "POST /enrollments":
+        return ok(data.enrollment(clock()));
+      case "GET /downloads":
+        return ok(data.downloads);
+
+      case "GET /jobs":
+        return ok(jobs);
+      case "POST /devices/#/jobs": {
+        const job = { ...body, id: (nextId += 1), device_id: id };
+        jobs.push(job);
+        return ok(job);
+      }
+      case "PUT /jobs/#":
+        jobs.splice(jobs.indexOf(jobOf(id)), 1, { ...body, id, device_id: jobOf(id).device_id });
+        return ok();
+      case "DELETE /jobs/#":
+        jobs.splice(jobs.indexOf(jobOf(id)), 1);
+        runs = runs.filter((run) => run.job_id !== id);
+        return ok();
+      case "POST /jobs/#/run": {
+        const entry = backUp(jobOf(id), body.kind);
+        entry.command = nextId += 1;
+        commands.set(entry.command, null);
+        return ok({ id: entry.command, result: null });
+      }
+      case "GET /commands/#":
+        return commands.has(id) ? ok({ id, result: commands.get(id) }) : NOT_FOUND;
+      case "POST /commands/#/cancel":
+      case "POST /runs/#/cancel":
+        going = going.filter((one) => one.run?.id !== id && one.command !== id);
+        return ok();
+
+      case "GET /overview":
+        return ok(overview());
+      case "GET /statistics":
+        return ok(data.statistics(runs, clock(), days, offset));
+      case "GET /statistics/storage":
+        return ok(data.storage(runs, jobs, clock(), days, offset));
+      case "POST /alarms/#/dismiss":
+        open = open.filter((alarm) => alarm.id !== id);
+        return ok();
+
+      case "GET /runs": {
+        const [job, before] = [query.get("job_id"), query.get("before")];
+        return ok(
+          [...going.flatMap(({ run }) => run ?? []), ...runs]
+            .filter((run) => job === null || run.job_id === Number(job))
+            .filter((run) => before === null || run.id < Number(before))
+            .slice(0, Number(query.get("limit"))),
+        );
+      }
+      case "GET /runs/#":
+        return found(runOf(id) ?? going.find(({ run }) => run?.id === id)?.run);
+      case "GET /snapshots/#/entries":
+        return found(runOf(id) && data.snapshotFolder(runOf(id), query.get("path")));
+      case "GET /snapshots/#/search":
+        return found(
+          runOf(id) && data.searchSnapshot(runOf(id), query.get("q"), query.get("path")),
+        );
+      case "POST /snapshots/delete":
+        return remove(body.ids);
+      case "PUT /snapshots/#/keep":
+        runOf(id).kept = body.label;
+        return ok();
+      case "DELETE /snapshots/#/keep":
+        delete runOf(id).kept;
+        return ok();
+      case "POST /snapshots/#/restore":
+        return restoreFrom(runOf(id), body);
+      case "GET /restores":
+        return ok(restores);
+      case "GET /restores/#":
+        return found(restores.find((restore) => restore.id === id));
+
+      case "GET /notices":
+        return ok(notices);
+      case "PUT /notices":
+        // As the server does: a stored secret is never handed out again.
+        notices = { ...body, channels: body.channels.map(withoutSecret) };
+        return ok();
+      case "POST /notices/test":
+        return ok({ errors: body.channels.map(() => null) });
+      case "GET /check":
+        return ok({ ...check, running: progress("check") });
+      case "PUT /check":
+        check.settings = body;
+        return ok();
+      case "POST /check/start":
+        if (active("check")) return refused(409, "running");
+        begin("check", {
+          done: () => {
+            check.last = {
+              ...check.last,
+              started_at: clock() - TAKES.check,
+              finished_at: clock(),
+              bytes: Math.round(stored() * 0.97),
+            };
+          },
+        });
+        return ok();
+      case "GET /copy":
+        return ok({ ...copy, running: progress("copy") });
+      case "PUT /copy":
+        copy.settings = body;
+        return ok();
+      // Copying begins by itself once the place is prepared.
+      case "POST /copy/prepare":
+      case "POST /copy/start":
+        if (active("copy")) return refused(409, "running");
+        copy.error = null;
+        begin("copy", {
+          done: () => {
+            Object.assign(copy, { complete_at: clock(), snapshots: kept().length });
+          },
+        });
+        return ok();
+      case "GET /second-factor":
+        return ok(factor);
+      case "POST /second-factor/begin":
+        return ok({
+          secret: "JBSWY3DPEHPK3PXP",
+          uri: "otpauth://totp/Hangar%20Backup:demo?secret=JBSWY3DPEHPK3PXP&issuer=Hangar%20Backup",
+        });
+      case "POST /second-factor/confirm":
+        if (!/^\d{6}$/.test(body.code)) return refused(401, "code");
+        Object.assign(factor, { enabled: true, recovery_codes_left: CODES.length });
+        return ok({ codes: CODES });
+      case "POST /second-factor/disable":
+        Object.assign(factor, { enabled: false, recovery_codes_left: 0 });
+        return ok();
+      default:
+        return undefined;
+    }
+  }
+
+  return { answer, opened };
+}

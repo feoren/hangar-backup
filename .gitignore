@@ -6,6 +6,7 @@
 # Build output and dependencies
 node_modules/
 dist/
+dist-demo/
 target/
 release/
 

@@ -1,12 +1,13 @@
-// Charts that fill the width they get. Everything a chart says when the pointer is on it is in the
-// table below as well, for the keyboard and for screen readers.
+// Charts that fill the width they get. What a chart says under the pointer it also says to the arrow
+// keys and to screen readers, and the table below it holds every value.
 
-import { useId, type ReactNode } from "react";
+import { useId, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 
+import { Link } from "./router";
 import { text } from "./text";
 
-/** `before` is the period before, behind the line of the chosen one. */
-export type Tone = "accent" | "warn" | "fail" | "before";
+/** `before` is the period before, a pale bar behind each column; `none` is told, not drawn. */
+export type Tone = "accent" | "warn" | "fail" | "before" | "none";
 
 export interface Series {
   name: string;
@@ -14,10 +15,12 @@ export interface Series {
 }
 
 export interface Column {
-  /** The day, as the axis and the table name it. */
+  /** The day, as the axis names it. */
   label: string;
-  /** One value for each series. */
-  values: number[];
+  /** What the tip and the table say instead, when a column stands for more than a day. */
+  name?: string;
+  /** One value for each series; `null` for one that nobody measured. */
+  values: (number | null)[];
 }
 
 /** How a figure compares with the period before. */
@@ -31,7 +34,9 @@ export interface Trend {
 /** The end of the axis: a round number whose half is round too. */
 export function roundUp(value: number): number {
   const power = 10 ** Math.floor(Math.log10(Math.max(value, 2)));
-  return [1, 2, 4, 10].map((step) => step * power).find((end) => end >= value && end >= 2) ?? value;
+  return (
+    [1, 2, 4, 6, 8, 10].map((step) => step * power).find((end) => end >= value && end >= 2) ?? value
+  );
 }
 
 /** A smooth line through the points that never swings above or below its neighbours, so a day
@@ -63,6 +68,18 @@ export function smoothPath(points: [number, number][]): string {
   return path;
 }
 
+/** The stretches without a gap, each with the index it begins at. */
+export function stretches(values: (number | null)[]): { from: number; values: number[] }[] {
+  const found: { from: number; values: number[] }[] = [];
+  for (const [index, value] of values.entries()) {
+    if (value === null) continue;
+    const last = found.at(-1);
+    if (last && last.from + last.values.length === index) last.values.push(value);
+    else found.push({ from: index, values: [value] });
+  }
+  return found;
+}
+
 const percent = (part: number, whole: number) =>
   `${String(whole === 0 ? 0 : (100 * part) / whole)}%`;
 
@@ -71,17 +88,17 @@ interface ChartCardProps {
   /** The number that sums the chart up. */
   figure: string;
   trend?: Trend | null | undefined;
+  /** One more sentence, such as an outlook. */
+  note?: string | null | undefined;
   children: ReactNode;
 }
 
-function ChartCard({ title, figure, trend, children }: ChartCardProps) {
+function ChartCard({ title, figure, trend, note, children }: ChartCardProps) {
+  const id = useId();
   return (
-    <section className="card chart">
+    <section className="card chart" aria-labelledby={id}>
       <header>
-        <div>
-          <h3>{title}</h3>
-          {trend && <p className="summary">{trend.sentence}</p>}
-        </div>
+        <h2 id={id}>{title}</h2>
         <p className="figure">
           {figure}
           {/* The sentence says it already. */}
@@ -91,6 +108,8 @@ function ChartCard({ title, figure, trend, children }: ChartCardProps) {
             </span>
           )}
         </p>
+        {trend && <p className="summary">{trend.sentence}</p>}
+        {note && <p className="summary">{note}</p>}
       </header>
       {children}
     </section>
@@ -109,24 +128,128 @@ function Legend({ items }: { items: Series[] }) {
   );
 }
 
-/** Which days the axis names: all of a week, five of a longer period. */
+/** Which columns the axis names: all of a week, five of a longer period. */
 function namedDays(length: number): number[] {
   if (length <= 7) return Array.from({ length }, (_, index) => index);
   return [0, 1, 2, 3, 4].map((step) => Math.round((step * (length - 1)) / 4));
 }
 
-function axes({ end, columns, shown }: { end: number; columns: Column[]; shown: Shown }) {
-  return {
-    values: (
-      <div className="axis">
+type Shown = (value: number) => string;
+
+/** A value in words, also one that is missing. */
+const said = (value: number | null | undefined, shown: Shown) =>
+  value === null || value === undefined ? text("chart.unmeasured") : shown(value);
+
+const nameOf = (column: Column) => column.name ?? column.label;
+
+interface PlotProps {
+  title: string;
+  columns: Column[];
+  series: Series[];
+  /** The upper end of the axis. */
+  end: number;
+  shown: Shown;
+  /** Which kind of mark follows the pointer. */
+  kind: "line" | "bars";
+  /** The marks, with the column that is looked at. */
+  children: (active: number | null) => ReactNode;
+}
+
+/** The axes, and one tip for all columns: it follows the pointer, a finger or the arrow keys. */
+function Plot({ title, columns, series, end, shown, kind, children }: PlotProps) {
+  const [active, setActive] = useState<number | null>(null);
+  const last = columns.length - 1;
+  // A shorter period may have come since the pointer was last here.
+  const at = active === null ? null : Math.min(active, last);
+  const column = at === null ? undefined : columns[at];
+
+  const follow = (event: PointerEvent<HTMLDivElement>) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    if (box.width === 0) return;
+    const index = Math.floor(((event.clientX - box.left) / box.width) * columns.length);
+    setActive(Math.max(0, Math.min(last, index)));
+  };
+  const step = (event: KeyboardEvent) => {
+    const from = at ?? last;
+    const to = {
+      ArrowLeft: from - 1,
+      ArrowDown: from - 1,
+      ArrowRight: from + 1,
+      ArrowUp: from + 1,
+      PageDown: from - 7,
+      PageUp: from + 7,
+      Home: 0,
+      End: last,
+    }[event.key];
+    if (event.key === "Escape") setActive(null);
+    if (to === undefined) return;
+    event.preventDefault();
+    setActive(Math.max(0, Math.min(last, to)));
+  };
+  const spoken = columns[at ?? last];
+  return (
+    <div className="plot">
+      <div className="axis" aria-hidden="true">
         {[end, end / 2, 0].map((value) => (
           <span key={value}>{shown(value)}</span>
         ))}
       </div>
-    ),
-    days: (
+      <div
+        className="area"
+        data-kind={kind}
+        role="slider"
+        tabIndex={0}
+        aria-label={title}
+        aria-valuemin={1}
+        aria-valuemax={columns.length}
+        aria-valuenow={(at ?? last) + 1}
+        aria-valuetext={
+          spoken &&
+          [
+            nameOf(spoken),
+            ...series.map(({ name }, part) => `${name}: ${said(spoken.values[part], shown)}`),
+          ].join(", ")
+        }
+        onPointerMove={follow}
+        onPointerDown={follow}
+        onPointerLeave={(event) => {
+          // A finger that lifts leaves the value it asked for.
+          if (event.pointerType === "mouse") setActive(null);
+        }}
+        onFocus={(event) => {
+          if (event.currentTarget.matches(":focus-visible")) setActive((now) => now ?? last);
+        }}
+        onBlur={() => {
+          setActive(null);
+        }}
+        onKeyDown={step}
+      >
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+          {[0, 50, 100].map((level) => (
+            <line key={level} className="grid" x1="0" x2="100" y1={level} y2={level} />
+          ))}
+        </svg>
+        {children(at)}
+        {column && at !== null && (
+          <div
+            className="tip"
+            aria-hidden="true"
+            data-side={at < columns.length / 2 ? "start" : "end"}
+            style={{ left: percent(at + 0.5, columns.length) }}
+          >
+            <span className="tip-day">{nameOf(column)}</span>
+            {series.map(({ name, tone }, part) => (
+              <span key={name} className="tip-line" data-tone={tone}>
+                <strong>{said(column.values[part], shown)}</strong> {name}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
       <div
         className="days-axis"
+        data-many={columns.length > 7 || undefined}
+        aria-hidden="true"
         style={{ gridTemplateColumns: `repeat(${String(columns.length)}, minmax(0, 1fr))` }}
       >
         {namedDays(columns.length).map((index) => (
@@ -135,100 +258,98 @@ function axes({ end, columns, shown }: { end: number; columns: Column[]; shown: 
           </span>
         ))}
       </div>
-    ),
-  };
-}
-
-type Shown = (value: number) => string;
-
-/** The text of a day under the pointer. */
-function Tip({ column, series, shown }: { column: Column; series: Series[]; shown: Shown }) {
-  return (
-    <div className="tip">
-      <strong>{column.label}</strong>
-      {series.map(({ name, tone }, part) => (
-        <span key={name} data-tone={series.length > 1 ? tone : undefined}>
-          {series.length > 1 && `${name}: `}
-          {shown(column.values[part] ?? 0)}
-        </span>
-      ))}
     </div>
   );
+}
+
+/** A second measure beside the drawn one. */
+interface Beside {
+  name: string;
+  values: (number | null)[];
 }
 
 interface LineChartProps {
   title: string;
   figure: string;
-  trend: Trend | null;
+  note?: string | null;
   /** What the line counts. */
   name: string;
   columns: Column[];
-  /** The same days of the period before, as a pale line behind; none when it had nothing. */
-  before: { name: string; values: number[] } | null;
+  /** Only told, in the tip and the table: on the same axis it would flatten the line. */
+  told?: Beside | null;
   shown: Shown;
 }
 
-/** One value a day as a smooth line with a soft area under it. */
-export function LineChart({ title, figure, trend, name, columns, before, shown }: LineChartProps) {
+/** One value for each column as a smooth line with a soft area under it. The line stops where
+ * nothing was measured, and a value alone is a dot. */
+export function LineChart(props: LineChartProps) {
+  const { title, figure, note, name, columns, told = null, shown } = props;
   const fade = useId();
-  const values = columns.map(({ values }) => values[0] ?? 0);
-  const end = roundUp(Math.max(...values, ...(before?.values ?? [])));
-  const middle = Math.floor(columns.length / 2);
+  const values = columns.map(({ values }) => values[0] ?? null);
+  const end = roundUp(Math.max(0, ...values.map((value) => value ?? 0)));
   const x = (index: number) => ((index + 0.5) * 100) / columns.length;
   const y = (value: number) => 100 - (100 * value) / end;
-  const line = smoothPath(values.map((value, index) => [x(index), y(value)]));
-  const area = `${line}L${x(columns.length - 1).toFixed(2)},100L${x(0).toFixed(2)},100Z`;
-  const pale = before && smoothPath(before.values.map((value, index) => [x(index), y(value)]));
-  // The period before counts as a second series: in the tip, in the legend and in the table.
-  const series: Series[] = before
-    ? [
-        { name, tone: "accent" },
-        { name: before.name, tone: "before" },
-      ]
-    : [{ name, tone: "accent" }];
-  const both = before
-    ? columns.map((column, index) => ({
-        ...column,
-        values: [values[index] ?? 0, before.values[index] ?? 0],
-      }))
-    : columns;
-  const scales = axes({ end, columns, shown });
+  const line = (from: number, part: number[]) =>
+    smoothPath(part.map((value, index) => [x(from + index), y(value)]));
+  const parts = stretches(values);
+  const series: Series[] = [
+    { name, tone: "accent" },
+    ...(told ? [{ name: told.name, tone: "none" as const }] : []),
+  ];
+  const all = columns.map((column, index) => ({
+    ...column,
+    values: [values[index] ?? null, ...(told ? [told.values[index] ?? null] : [])],
+  }));
   return (
-    <ChartCard title={title} figure={figure} trend={trend}>
-      {before && <Legend items={series} />}
-      <div className="plot" aria-hidden="true">
-        {scales.values}
-        <div className="area">
-          <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-            <defs>
-              <linearGradient id={fade} x1="0" x2="0" y1="0" y2="1">
-                <stop offset="0" className="fade-top" />
-                <stop offset="1" className="fade-end" />
-              </linearGradient>
-            </defs>
-            {[0, 50, 100].map((level) => (
-              <line key={level} className="grid" x1="0" x2="100" y1={level} y2={level} />
-            ))}
-            {pale && <path className="before" d={pale} />}
-            <path className="fill" d={area} fill={`url(#${fade})`} />
-            <path className="line" d={line} />
-          </svg>
-          <div className="columns">
-            {both.map((column, index) => (
-              <div
-                key={column.label}
-                className="column"
-                data-side={index < middle ? "start" : "end"}
-              >
-                <span className="dot" style={{ bottom: percent(values[index] ?? 0, end) }} />
-                <Tip column={column} series={series} shown={shown} />
-              </div>
-            ))}
-          </div>
-        </div>
-        {scales.days}
-      </div>
-      <DataDetails series={series} columns={both} shown={shown} />
+    <ChartCard title={title} figure={figure} note={note}>
+      <Plot title={title} columns={all} series={series} end={end} shown={shown} kind="line">
+        {(active) => {
+          const value = active === null ? null : (values[active] ?? null);
+          return (
+            <>
+              <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+                <defs>
+                  <linearGradient id={fade} x1="0" x2="0" y1="0" y2="1">
+                    <stop offset="0" className="fade-top" />
+                    <stop offset="1" className="fade-end" />
+                  </linearGradient>
+                </defs>
+                {active !== null && (
+                  <line className="guide" x1={x(active)} x2={x(active)} y1="0" y2="100" />
+                )}
+                {parts
+                  .filter(({ values: part }) => part.length > 1)
+                  .map(({ from, values: part }) => (
+                    <g key={from}>
+                      <path
+                        className="fill"
+                        d={`${line(from, part)}L${x(from + part.length - 1).toFixed(2)},100L${x(from).toFixed(2)},100Z`}
+                        fill={`url(#${fade})`}
+                      />
+                      <path className="line" d={line(from, part)} />
+                    </g>
+                  ))}
+              </svg>
+              {parts
+                .filter(({ values: part }) => part.length === 1)
+                .map(({ from, values: [only = 0] }) => (
+                  <span
+                    key={from}
+                    className="dot"
+                    style={{ left: `${String(x(from))}%`, bottom: percent(only, end) }}
+                  />
+                ))}
+              {active !== null && value !== null && (
+                <span
+                  className="dot"
+                  style={{ left: `${String(x(active))}%`, bottom: percent(value, end) }}
+                />
+              )}
+            </>
+          );
+        }}
+      </Plot>
+      <DataDetails series={series} columns={all} shown={shown} />
     </ChartCard>
   );
 }
@@ -239,24 +360,42 @@ interface ColumnChartProps {
   trend: Trend | null;
   series: Series[];
   columns: Column[];
+  /** The same days of the period before, a pale bar behind; none when it had nothing. */
+  before?: Beside | null;
   shown: Shown;
 }
 
-/** Thin stacked bars, one a day, each on a pale track of the full height. */
-export function ColumnChart({ title, figure, trend, series, columns, shown }: ColumnChartProps) {
-  const sums = columns.map(({ values }) => values.reduce((sum, value) => sum + value, 0));
-  const end = roundUp(Math.max(...sums));
-  const middle = Math.floor(columns.length / 2);
-  const scales = axes({ end, columns, shown });
+/** Thin stacked bars, one for each column, that stand on the line of zero. */
+export function ColumnChart(props: ColumnChartProps) {
+  const { title, figure, trend, series, columns, before = null, shown } = props;
+  const sums = columns.map(({ values }) =>
+    values.reduce<number>((sum, value) => sum + (value ?? 0), 0),
+  );
+  const past = columns.map((_, index) => before?.values[index] ?? 0);
+  const end = roundUp(Math.max(...sums, ...past));
+  // The period before is a series as well: in the legend, the tip and the table.
+  const told: Series[] = before ? [...series, { name: before.name, tone: "before" }] : series;
+  const all = before
+    ? columns.map((column, index) => ({
+        ...column,
+        values: [...column.values, before.values[index] ?? null],
+      }))
+    : columns;
   return (
     <ChartCard title={title} figure={figure} trend={trend}>
-      {series.length > 1 && <Legend items={series} />}
-      <div className="plot" aria-hidden="true">
-        {scales.values}
-        <div className="columns bars" data-many={columns.length > 40 || undefined}>
-          {columns.map((column, index) => (
-            <div key={column.label} className="column" data-side={index < middle ? "start" : "end"}>
-              <div className="track">
+      {told.length > 1 && <Legend items={told} />}
+      <Plot title={title} columns={all} series={told} end={end} shown={shown} kind="bars">
+        {(active) => (
+          <div
+            className="bars"
+            data-many={columns.length > 40 || undefined}
+            data-compared={before !== null || undefined}
+          >
+            {columns.map((column, index) => (
+              <div key={index} className="column" data-active={index === active || undefined}>
+                {(past[index] ?? 0) > 0 && (
+                  <span className="behind" style={{ height: percent(past[index] ?? 0, end) }} />
+                )}
                 <div className="stack" style={{ height: percent(sums[index] ?? 0, end) }}>
                   {series.map(({ name, tone }, part) => {
                     const value = column.values[part] ?? 0;
@@ -266,13 +405,11 @@ export function ColumnChart({ title, figure, trend, series, columns, shown }: Co
                   })}
                 </div>
               </div>
-              <Tip column={column} series={series} shown={shown} />
-            </div>
-          ))}
-        </div>
-        {scales.days}
-      </div>
-      <DataDetails series={series} columns={columns} shown={shown} />
+            ))}
+          </div>
+        )}
+      </Plot>
+      <DataDetails series={told} columns={all} shown={shown} />
     </ChartCard>
   );
 }
@@ -283,9 +420,9 @@ interface DataDetailsProps {
   shown: Shown;
 }
 
-/** The days with anything, newest first, behind a summary that opens them. */
+/** The columns with anything, newest first, behind a summary that opens them. */
 function DataDetails({ series, columns, shown }: DataDetailsProps) {
-  const rows = columns.filter(({ values }) => values.some((value) => value > 0)).reverse();
+  const rows = columns.filter(({ values }) => values.some((value) => (value ?? 0) > 0)).reverse();
   return (
     <details className="data">
       <summary>{text("chart.table")}</summary>
@@ -302,12 +439,12 @@ function DataDetails({ series, columns, shown }: DataDetailsProps) {
             </tr>
           </thead>
           <tbody>
-            {rows.map(({ label, values }) => (
-              <tr key={label}>
-                <td>{label}</td>
+            {rows.map((column) => (
+              <tr key={nameOf(column)}>
+                <td>{nameOf(column)}</td>
                 {series.map(({ name }, part) => (
                   <td key={name} className="number">
-                    {shown(values[part] ?? 0)}
+                    {said(column.values[part], shown)}
                   </td>
                 ))}
               </tr>
@@ -322,7 +459,14 @@ function DataDetails({ series, columns, shown }: DataDetailsProps) {
 interface BarListProps {
   title: string;
   figure: string;
-  rows: { id: number; label: string; value: number }[];
+  rows: {
+    id: number;
+    label: string;
+    /** Where the name leads. */
+    to: string;
+    hint?: string;
+    value: number;
+  }[];
   shown: Shown;
 }
 
@@ -333,9 +477,12 @@ export function BarList({ title, figure, rows, shown }: BarListProps) {
   return (
     <ChartCard title={title} figure={figure}>
       <ul className="bar-list">
-        {sorted.map(({ id, label, value }) => (
+        {sorted.map(({ id, label, to, hint, value }) => (
           <li key={id}>
-            <span className="bar-name">{label}</span>
+            <span className="bar-name">
+              <Link to={to}>{label}</Link>
+              {hint !== undefined && <small>{hint}</small>}
+            </span>
             <span className="number">{shown(value)}</span>
             <span className="bar-track" aria-hidden="true">
               <span style={{ width: percent(value, most) }} />

@@ -1,0 +1,17 @@
+.demo-note {
+  padding: 8px 16px;
+  font-size: 13px;
+  text-align: center;
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg));
+}
+
+.demo-note strong {
+  margin-inline-end: 6px;
+}
+
+/* The note takes its line from the menu, so the last entry is in view at once. */
+@media (min-width: 761px) {
+  .demo-note ~ .shell .side {
+    height: calc(100vh - 60px);
+  }
+}

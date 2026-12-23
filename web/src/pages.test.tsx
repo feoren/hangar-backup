@@ -10,6 +10,7 @@ import { dayName } from "./days";
 import { RestorePage } from "./RestorePage";
 import { History, RunPage } from "./Runs";
 import { SnapshotPage } from "./SnapshotPage";
+import { StatisticsPage } from "./StatisticsPage";
 import {
   clear,
   click,
@@ -38,6 +39,8 @@ const JOB = {
   retention: { keep_last: null, keep_days: null },
 };
 
+const NO_STORAGE = { days: [], jobs: [] };
+
 beforeEach(() => {
   history.replaceState(null, "", "/");
 });
@@ -53,7 +56,9 @@ it("starts a backup from the overview and says that it waits", async () => {
   await show(<Overview />);
   expect(shown()).toContain(text("state.warnings"));
   await click(text("run.start"));
-  expect(sent).toEqual([{ path: "/jobs/3/run", header: "1", body: { kind: "incremental" } }]);
+  expect(sent).toEqual([
+    { method: "POST", path: "/jobs/3/run", header: "1", body: { kind: "incremental" } },
+  ]);
   expect(shown()).toContain(text("run.waits"));
 });
 
@@ -218,7 +223,12 @@ describe("adds a computer in one step", () => {
     await click(text("system.windows"));
     await click(text("install.download"));
     expect(sent.filter(({ path }) => path.startsWith("/installers"))).toEqual([
-      { path: "/installers/windows-x86_64", header: "1", body: { invite: enrollment } },
+      {
+        method: "POST",
+        path: "/installers/windows-x86_64",
+        header: "1",
+        body: { invite: enrollment },
+      },
     ]);
     expect(saved).toHaveBeenCalledOnce();
     expect(names).toEqual([SETUP_FILE]);
@@ -655,9 +665,10 @@ it("keeps both only where the computer can", async () => {
 });
 
 it("names every copy in a way the server takes", async () => {
-  const { LANGUAGES, MESSAGES } = await import("./i18n");
+  const { LANGUAGES, loadTranslation } = await import("./i18n");
   for (const language of LANGUAGES) {
-    expect(MESSAGES[language]["restore.copy_label"], language).toMatch(
+    const { messages } = await loadTranslation(language);
+    expect(messages["restore.copy_label"], language).toMatch(
       /^[\p{L}\p{N}](?:[\p{L}\p{N} -]{0,22}[\p{L}\p{N}])?$/u,
     );
   }
@@ -674,13 +685,14 @@ it("says when a folder is not in another backup", async () => {
 });
 
 it("shows failed files before restored ones", async () => {
-  const warnings = [{ path: "C:\\x\\lost.txt", message: "disk full" }];
+  const warnings = [{ path: "C:/x/lost.txt", message: "disk full" }];
   let result: object = { result: "restored", files: 5, bytes: 9, kept: 1, failed: 1, warnings };
   serve(() => Response.json({ id: 11, result }));
   await show(<RestorePage id={11} />);
   expect(shown()).toContain(text("restore.some_failed", { count: "1" }));
   expect(shown()).not.toContain(text("restore.done"));
-  expect(shown().indexOf("lost.txt")).toBeGreaterThan(0);
+  // As it is written on that computer, not as the agent sends it.
+  expect(shown()).toContain("C:\\x\\lost.txt");
   expect(shown().indexOf("lost.txt")).toBeLessThan(shown().indexOf(text("restore.files")));
   clear();
   result = { result: "restored", files: 5, bytes: 9, kept: 1, failed: 0, warnings: [] };
@@ -711,6 +723,7 @@ it("shows what the last days brought, also as a table", async () => {
   serve(({ path }) => {
     if (path === "/devices") return Response.json([DEVICE]);
     if (path === "/jobs") return Response.json([JOB]);
+    if (path.startsWith("/statistics/storage")) return Response.json(NO_STORAGE);
     if (path.startsWith("/statistics")) {
       asked.push(path);
       return Response.json([{ ...day, bytes_uploaded: 1500 }]);
@@ -719,11 +732,13 @@ it("shows what the last days brought, also as a table", async () => {
       ? Response.json({ ...EMPTY_OVERVIEW, source_bytes: 1000, stored_bytes: 250, free_bytes: 750 })
       : undefined;
   });
-  await show(<Overview />);
-  // Three of four, and a quarter of the size.
-  expect(shown()).toContain(text("stat.success.hint", { good: "3", all: "4" }));
-  expect(shown().match(/75\s?%/g)?.length).toBe(2);
-  expect(document.querySelectorAll(".column").length).toBe(60);
+  await show(<StatisticsPage />);
+  // Two of four are complete, one has gaps; a quarter of the size.
+  expect(shown()).toContain(text("stat.success.gaps", { good: "2", all: "4", gaps: "1" }));
+  expect(shown().match(/50\s?%/g)?.length).toBe(1);
+  expect(shown().match(/75\s?%/g)?.length).toBe(1);
+  // The new data and the results, one column a day each.
+  expect(document.querySelectorAll(".column").length).toBe(2 * 30);
   expect(document.querySelectorAll(".data tbody tr").length).toBe(2);
   // Twice the period and a day: the first half is what the charts compare with. Across a change to
   // or from summer time there is one question for each offset; the one of the oldest day is longest.
@@ -731,7 +746,7 @@ it("shows what the last days brought, also as a table", async () => {
   expect(longest()).toBe(61);
   asked.length = 0;
   await click(text("chart.days", { count: "7" }));
-  expect(document.querySelectorAll(".column").length).toBe(14);
+  expect(document.querySelectorAll(".column").length).toBe(2 * 7);
   expect(longest()).toBe(15);
 });
 
@@ -741,6 +756,7 @@ it("compares the period with the one before it", async () => {
   serve(({ path }) => {
     if (path === "/devices") return Response.json([DEVICE]);
     if (path === "/jobs") return Response.json([JOB]);
+    if (path.startsWith("/statistics/storage")) return Response.json(NO_STORAGE);
     if (path.startsWith("/statistics")) {
       return Response.json([
         { ...day, day: today, bytes_uploaded: 1500 },
@@ -749,13 +765,15 @@ it("compares the period with the one before it", async () => {
     }
     return path === "/overview" ? Response.json(EMPTY_OVERVIEW) : undefined;
   });
-  await show(<Overview />);
+  await show(<StatisticsPage />);
   // Half as much again of new data, as many backups, and the day before stays out of the figures.
   expect(shown()).toContain(text("chart.more", { share: share(0.5), count: "30" }));
   expect(shown()).toContain(text("chart.same", { count: "30" }));
   expect(shown()).toContain(text("chart.before", { count: "30" }));
   expect(shown()).toContain(text("stat.success.hint", { good: "1", all: "1" }));
-  // The table of the line names the day before as well, beside the day itself.
+  // Behind the bar of today stands the one of the same day a period earlier.
+  expect(document.querySelectorAll(".behind").length).toBe(1);
+  // The table names the day before as well, beside the day itself.
   const table = document.querySelector(".data table");
   const heads = [...(table?.querySelectorAll("th") ?? [])].map((cell) => cell.textContent);
   expect(heads).toEqual([
@@ -816,12 +834,13 @@ it("shows nothing of the period before when another one cannot be loaded", async
   serve(({ path }) => {
     if (path === "/devices") return Response.json([DEVICE]);
     if (path === "/jobs") return Response.json([JOB]);
+    if (path.startsWith("/statistics/storage")) return Response.json(NO_STORAGE);
     if (path.startsWith("/statistics")) {
       return broken ? problem(500, "other") : Response.json([day]);
     }
     return path === "/overview" ? Response.json(EMPTY_OVERVIEW) : undefined;
   });
-  await show(<Overview />);
+  await show(<StatisticsPage />);
   const hint = text("stat.success.hint", { good: "3", all: "4" });
   expect(shown()).toContain(hint);
   broken = true;

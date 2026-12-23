@@ -14,14 +14,16 @@ import {
   type RunDetails,
   type SnapshotEntry,
 } from "./api";
+import { BackupMenu, KeptMark } from "./BackupActions";
 import { serverNow } from "./calendar";
 import { moment } from "./days";
 import { FileIcon } from "./FileIcon";
 import { bytes, count, dateTime } from "./format";
+import { Icon } from "./Icon";
 import { ImageRestoreDialog } from "./ImageRestore";
 import { isBelow, lastName, parentOf, placeOf, shownPath, wayTo } from "./paths";
 import { RestoreDialog } from "./RestoreDialog";
-import { Link, navigate, snapshotAddress } from "./router";
+import { Link, navigate, snapshotAddress, versionsAddress } from "./router";
 import { StateMark } from "./RunParts";
 import { chooseAll, dropAll, isChosen, isCovered, summary, toggle, type Picked } from "./selection";
 import { text } from "./text";
@@ -76,7 +78,7 @@ export function SnapshotPage({ id, path }: { id: number; path: string | null }) 
   const [chosen, setChosen] = useState<Picked[]>([]);
   const [restoring, setRestoring] = useState<Picked[] | null>(null);
   if (!value) return <Waiting error={error} retry={reload} />;
-  if (value.run.image) return <ImageBackup backup={value} />;
+  if (value.run.image) return <ImageBackup backup={value} reload={reload} />;
   const { run, source, devices, tops, moments, nowMs } = value;
   const steps = path === null ? [] : wayTo(path);
   const shown = steps.filter((step) => tops.some((top) => step === top || isBelow(step, top)));
@@ -93,10 +95,9 @@ export function SnapshotPage({ id, path }: { id: number; path: string | null }) 
           <FileIcon name="restore" />
           {text("restore.all")}
         </button>
+        <OpenedMenu run={run} reload={reload} />
       </PageTitle>
-      <p className="muted">
-        <Link to={`/devices/${String(source.id)}`}>{source.name}</Link>
-      </p>
+      <About run={run} source={source} />
       <Moments run={run} moments={moments} path={path} nowMs={nowMs} />
       {run.state !== "succeeded" && (
         <p className="backup-state">
@@ -156,16 +157,40 @@ export function SnapshotPage({ id, path }: { id: number; path: string | null }) 
   );
 }
 
+function About({ run, source }: { run: Run; source: Device }) {
+  return (
+    <p className="subtitle">
+      <Icon name="computer" />
+      <Link to={`/devices/${String(source.id)}`}>{source.name}</Link>
+      {run.kept !== undefined && <KeptMark label={run.kept} />}
+    </p>
+  );
+}
+
+/** Keeping and deleting the backup that is open. Once it is gone, its job is what is left. */
+function OpenedMenu({ run, reload }: { run: Run; reload: () => Promise<void> }) {
+  return (
+    <BackupMenu
+      run={run}
+      changed={(changes) => {
+        if (changes.some((change) => "deleted" in change)) {
+          navigate(`/jobs/${String(run.jobId)}`, "replace");
+        } else void reload();
+      }}
+    />
+  );
+}
+
 /** A backup of an image: no files to open or download, it goes back as a whole into a file. */
-function ImageBackup({ backup }: { backup: Backup }) {
+function ImageBackup({ backup, reload }: { backup: Backup; reload: () => Promise<void> }) {
   const { run, source, devices, moments, nowMs } = backup;
   const [restoring, setRestoring] = useState(false);
   return (
     <>
-      <PageTitle title={run.jobName} />
-      <p className="muted">
-        <Link to={`/devices/${String(source.id)}`}>{source.name}</Link>
-      </p>
+      <PageTitle title={run.jobName}>
+        <OpenedMenu run={run} reload={reload} />
+      </PageTitle>
+      <About run={run} source={source} />
       <Moments run={run} moments={moments} path={null} nowMs={nowMs} />
       {run.state !== "succeeded" && (
         <p className="backup-state">
@@ -655,15 +680,25 @@ function Entry({ entry, snapshot, source, place, chosen, choose }: EntryProps) {
         </small>
       </span>
       {entry.type === "file" && (
-        <a
-          className="button quiet download"
-          href={fileAddress(snapshot, entry.path)}
-          download={entry.name}
-          aria-label={text("browse.download", { name })}
-          title={text("browse.download", { name })}
-        >
-          <FileIcon name="download" />
-        </a>
+        <span className="entry-actions">
+          <Link
+            to={versionsAddress(source.id, entry.path)}
+            className="button quiet download"
+            label={text("versions.of", { name })}
+            title={text("versions.of", { name })}
+          >
+            <Icon name="versions" />
+          </Link>
+          <a
+            className="button quiet download"
+            href={fileAddress(snapshot, entry.path)}
+            download={entry.name}
+            aria-label={text("browse.download", { name })}
+            title={text("browse.download", { name })}
+          >
+            <FileIcon name="download" />
+          </a>
+        </span>
       )}
     </li>
   );

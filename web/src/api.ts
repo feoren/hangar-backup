@@ -35,6 +35,27 @@ export const ERROR_CODES = [
   "in_use",
   "content",
   "wrong_list",
+  "code_needed",
+  "code",
+  "notices",
+  "running",
+  "copy_target",
+  "foreign",
+  "kept",
+  "limits",
+  "already_on",
+  "not_begun",
+  "label",
+  "too_many",
+  "check",
+  "busy",
+  "copy_place",
+  "name",
+  "password_length",
+  "disk_full",
+  "timeout",
+  "internal",
+  "not_set_up",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number] | "unreachable" | "other";
 
@@ -84,9 +105,9 @@ async function ask<T>(
   }
 }
 
-const nothing: Check<null> = () => null;
+export const nothing: Check<null> = () => null;
 
-const get = <T>(path: string, check: Check<T>) => ask(path, {}, json(check));
+export const get = <T>(path: string, check: Check<T>) => ask(path, {}, json(check));
 
 type Verb = "POST" | "PUT" | "PATCH" | "DELETE";
 
@@ -98,10 +119,10 @@ const changing = (method: Verb, body: object): RequestInit => ({
 });
 
 /** A request that changes something. */
-const send = <T>(method: Verb, path: string, body: object, check: Check<T>) =>
+export const send = <T>(method: Verb, path: string, body: object, check: Check<T>) =>
   ask(path, changing(method, body), json(check));
 
-const query = (values: Record<string, string | number | null>) => {
+export const query = (values: Record<string, string | number | null>) => {
   const search = new URLSearchParams();
   for (const [name, value] of Object.entries(values)) {
     if (value !== null) search.set(name, String(value));
@@ -132,15 +153,22 @@ export const fetchSession = () => get("/session", session);
 export const setUp = (setupCode: string, password: string) =>
   send("POST", "/setup", { setup_code: setupCode, password }, nothing);
 
-export const logIn = (password: string) => send("POST", "/login", { password }, nothing);
+/** The one of the second factor or a recovery code; the server asks for it when needed. */
+const withCode = (code: string | undefined) =>
+  code === undefined ? {} : { code: code.replace(/\s/g, "") };
+
+export const logIn = (password: string, code?: string) =>
+  send("POST", "/login", { password, ...withCode(code) }, nothing);
 
 export const logOut = () => send("POST", "/logout", {}, nothing);
 
-export const changePassword = (old: string, password: string) =>
-  send("POST", "/password", { old, new: password }, nothing);
+export const changePassword = (old: string, password: string, code?: string) =>
+  send("POST", "/password", { old, new: password, ...withCode(code) }, nothing);
 
-export const fetchRecoveryKey = (password: string) =>
-  send("POST", "/recovery-key", { password }, (value) => field(value, "key", text));
+export const fetchRecoveryKey = (password: string, code?: string) =>
+  send("POST", "/recovery-key", { password, ...withCode(code) }, (value) =>
+    field(value, "key", text),
+  );
 
 export const setRecoveryKeySaved = () => send("POST", "/recovery-key/saved", {}, nothing);
 
@@ -162,7 +190,30 @@ export interface Device {
   canKeepBoth: boolean;
   /** Whether its agent can back up and write back images (feature `image`); known likewise. */
   canImage: boolean;
+  /** Whether its agent keeps to limits, and whether it can run hooks; both known likewise. */
+  canLimit: boolean;
+  canHooks: boolean;
+  limits: DeviceLimits;
 }
+
+/** What a scheduled backup of a device waits for, and how fast it sends. */
+export interface DeviceLimits {
+  uploadKibPerSecond: number | null;
+  waitOnBattery: boolean;
+  waitOnMetered: boolean;
+}
+
+export const NO_LIMITS: DeviceLimits = {
+  uploadKibPerSecond: null,
+  waitOnBattery: false,
+  waitOnMetered: false,
+};
+
+const deviceLimits: Check<DeviceLimits> = (value) => ({
+  uploadKibPerSecond: field(value, "upload_kib_per_second", optional(number)),
+  waitOnBattery: field(value, "wait_on_battery", optional(flag)) ?? false,
+  waitOnMetered: field(value, "wait_on_metered", optional(flag)) ?? false,
+});
 
 const device: Check<Device> = (value) => ({
   id: field(value, "id", number),
@@ -175,6 +226,9 @@ const device: Check<Device> = (value) => ({
   online: field(value, "online", flag),
   canKeepBoth: field(value, "can_keep_both", optional(flag)) ?? false,
   canImage: field(value, "can_image", optional(flag)) ?? false,
+  canLimit: field(value, "can_limit", optional(flag)) ?? false,
+  canHooks: field(value, "can_hooks", optional(flag)) ?? false,
+  limits: field(value, "limits", optional(deviceLimits)) ?? NO_LIMITS,
 });
 
 export const fetchDevices = () => get("/devices", list(device));
@@ -183,6 +237,30 @@ export const renameDevice = (id: number, name: string) =>
   send("PATCH", `/devices/${String(id)}`, { name }, nothing);
 
 export const removeDevice = (id: number) => send("DELETE", `/devices/${String(id)}`, {}, nothing);
+
+export const setLimits = (id: number, limits: DeviceLimits) =>
+  send(
+    "PUT",
+    `/devices/${String(id)}/limits`,
+    {
+      upload_kib_per_second: limits.uploadKibPerSecond,
+      wait_on_battery: limits.waitOnBattery,
+      wait_on_metered: limits.waitOnMetered,
+    },
+    nothing,
+  );
+
+/** The scripts a device may run around a backup; they lie in a folder of its agent. */
+export interface HookScripts {
+  names: string[];
+  folder: string;
+}
+
+export const fetchHooks = (id: number) =>
+  send("POST", `/devices/${String(id)}/hooks`, {}, (value): HookScripts => ({
+    names: field(value, "names", list(text)),
+    folder: field(value, "folder", text),
+  }));
 
 export interface Enrollment {
   invite: string;
@@ -291,6 +369,12 @@ export interface ImageSettings {
   source: string;
 }
 
+/** Scripts of the device that run before and after each backup of a job. */
+export interface Hooks {
+  before: string | null;
+  after: string | null;
+}
+
 export interface JobSettings {
   name: string;
   /** Whether the schedule counts; by hand a job always starts. */
@@ -305,6 +389,8 @@ export interface JobSettings {
    * one, and a snapshot goes back with `restoreImage`. Fixed for as long as the job exists.
    */
   image?: ImageSettings;
+  /** Missing when no script runs. */
+  hooks?: Hooks;
 }
 
 export interface Job extends JobSettings {
@@ -352,12 +438,24 @@ const job: Check<Job> = (value) => ({
   schedules: field(value, "schedules", list(schedule)),
   retention: field(value, "retention", retention),
   ...imageOf(value),
+  ...hooksOf(value),
 });
 
 /** Only a job with an image has the field. */
 const imageOf = (value: unknown): { image?: ImageSettings } => {
   const image = field(value, "image", optional(imageSettings));
   return image === null ? {} : { image };
+};
+
+const hooks: Check<Hooks> = (value) => ({
+  before: field(value, "before", optional(text)),
+  after: field(value, "after", optional(text)),
+});
+
+/** A job without a script has no field, whichever way the server says it. */
+const hooksOf = (value: unknown): { hooks?: Hooks } => {
+  const set = field(value, "hooks", optional(hooks));
+  return set === null || (set.before === null && set.after === null) ? {} : { hooks: set };
 };
 
 const jobBody = ({ retention, ...settings }: JobSettings) => ({
@@ -369,6 +467,7 @@ const jobBody = ({ retention, ...settings }: JobSettings) => ({
   schedules: settings.schedules,
   retention: { keep_last: retention.keepLast, keep_days: retention.keepDays },
   ...(settings.image ? { image: { source: settings.image.source } } : {}),
+  ...(settings.hooks ? { hooks: settings.hooks } : {}),
 });
 
 export const fetchJobs = () => get("/jobs", list(job));
@@ -412,6 +511,8 @@ export interface Run {
   restorable: boolean;
   /** The snapshot is an image: it has blocks and no files, and goes back with `restoreImage`. */
   image?: boolean;
+  /** The name it is kept under: no rule and nobody deletes it until that ends. */
+  kept?: string;
 }
 
 const stats: Check<RunStats> = (value) => ({
@@ -439,7 +540,13 @@ const run: Check<Run> = (value) => ({
   message: field(value, "message", optional(text)),
   restorable: field(value, "restorable", flag),
   ...(field(value, "image", optional(flag)) ? { image: true } : {}),
+  ...keptOf(value),
 });
+
+const keptOf = (value: unknown): { kept?: string } => {
+  const kept = field(value, "kept", optional(text));
+  return kept === null ? {} : { kept };
+};
 
 export interface Warning {
   path: string;
@@ -488,6 +595,34 @@ export interface WaitingRun {
   taken: boolean;
 }
 
+/** A backup in which far more changed than usual, as after an attack or a big mistake. */
+export interface Alarm {
+  /** The id of the backup. */
+  id: number;
+  jobId: number;
+  at: number;
+  changed: number;
+  removed: number;
+  /** Files in the backup it was compared with. */
+  total: number;
+  /** The backup it was compared with, as long as it is there: the one before, or an older one. */
+  before: number | null;
+}
+
+const alarm: Check<Alarm> = (value) => ({
+  id: field(value, "id", number),
+  jobId: field(value, "job_id", number),
+  at: field(value, "at", number),
+  changed: field(value, "changed", number),
+  removed: field(value, "removed", number),
+  total: field(value, "total", number),
+  before: field(value, "before", optional(number)),
+});
+
+/** Says that all is well: the job deletes old backups again. */
+export const dismissAlarm = (id: number) =>
+  send("POST", `/alarms/${String(id)}/dismiss`, {}, nothing);
+
 export interface Overview {
   snapshots: number;
   sourceBytes: number;
@@ -497,6 +632,7 @@ export interface Overview {
   sweepBlocked: { snapshotId: number | null } | null;
   /** The database was older than the backups: no job deletes any until somebody has looked. */
   retentionHeld: boolean;
+  alarms: Alarm[];
   waiting: WaitingRun[];
   running: Run[];
   latest: Run[];
@@ -523,6 +659,7 @@ const overview: Check<Overview> = (value) => ({
     })),
   ),
   retentionHeld: field(value, "retention_held", flag),
+  alarms: field(value, "alarms", optional(list(alarm))) ?? [],
   running: field(value, "running", list(run)),
   latest: field(value, "latest", list(run)),
   history: field(
@@ -565,6 +702,56 @@ const dayFigures: Check<DayFigures> = (value) => ({
 
 export const fetchStatistics = (days: number, offsetMinutes: number) =>
   get(`/statistics${query({ days, offset_minutes: offsetMinutes })}`, list(dayFigures));
+
+/** What the store holds on one day; days nobody measured are missing. */
+export interface StorageDay {
+  /** As in `DayFigures`. */
+  day: number;
+  storedBytes: number;
+  freeBytes: number | null;
+}
+
+export interface JobStorage {
+  jobId: number;
+  deviceId: number;
+  snapshots: number;
+  /** The size of the files in the newest backup, as they lie on the device. */
+  latestBytes: number;
+  /** What its backups have sent in the asked period. */
+  bytesUploaded: number;
+}
+
+export interface StorageFigures {
+  days: StorageDay[];
+  jobs: JobStorage[];
+}
+
+export const fetchStorage = (days: number, offsetMinutes: number) =>
+  get(
+    `/statistics/storage${query({ days, offset_minutes: offsetMinutes })}`,
+    (value): StorageFigures => ({
+      days: field(
+        value,
+        "days",
+        list((day) => ({
+          day: field(day, "day", number),
+          storedBytes: field(day, "stored_bytes", number),
+          freeBytes: field(day, "free_bytes", optional(number)),
+        })),
+      ),
+      jobs: field(
+        value,
+        "jobs",
+        list((entry) => ({
+          jobId: field(entry, "job_id", number),
+          deviceId: field(entry, "device_id", number),
+          snapshots: field(entry, "snapshots", number),
+          latestBytes: field(entry, "latest_bytes", number),
+          bytesUploaded: field(entry, "bytes_uploaded", number),
+        })),
+      ),
+    }),
+  );
 
 // Commands
 
@@ -754,8 +941,67 @@ export const searchSnapshot = (
 export const fileAddress = (snapshot: number, path: string) =>
   `/api/v1/snapshots/${String(snapshot)}/file${query({ path })}`;
 
-export const removeSnapshot = (id: number) =>
-  send("DELETE", `/snapshots/${String(id)}`, {}, nothing);
+const REFUSALS = ["restoring", "kept"] as const;
+export type Refusal = (typeof REFUSALS)[number];
+
+export interface Deletion {
+  deleted: number[];
+  refused: { id: number; reason: Refusal }[];
+}
+
+/** At most this many in one request. */
+export const MAX_DELETIONS = 1000;
+
+export const removeSnapshots = (ids: number[]) =>
+  send("POST", "/snapshots/delete", { ids }, (value): Deletion => ({
+    deleted: field(value, "deleted", list(number)),
+    refused: field(
+      value,
+      "refused",
+      list((refused) => ({
+        id: field(refused, "id", number),
+        reason: field(refused, "reason", oneOf(REFUSALS)),
+      })),
+    ),
+  }));
+
+/** Keeps a backup under a name until `letSnapshotGo`; also changes the name. */
+export const keepSnapshot = (id: number, label: string) =>
+  send("PUT", `/snapshots/${String(id)}/keep`, { label }, nothing);
+
+export const letSnapshotGo = (id: number) =>
+  send("DELETE", `/snapshots/${String(id)}/keep`, {}, nothing);
+
+/** One state of a file, in the newest backup that holds it. */
+export interface FileVersion {
+  snapshotId: number;
+  jobId: number;
+  backedUpAt: number;
+  size: number;
+  modifiedMs: number;
+}
+
+export interface FileVersions {
+  versions: FileVersion[];
+  /** The server stopped looking before the oldest backup. */
+  more: boolean;
+}
+
+export const fetchVersions = (deviceId: number, path: string) =>
+  get(`/devices/${String(deviceId)}/versions${query({ path })}`, (value): FileVersions => ({
+    versions: field(
+      value,
+      "versions",
+      list((version) => ({
+        snapshotId: field(version, "snapshot_id", number),
+        jobId: field(version, "job_id", number),
+        backedUpAt: field(version, "backed_up_at", number),
+        size: field(version, "size", number),
+        modifiedMs: field(version, "modified_ns", number) / 1e6,
+      })),
+    ),
+    more: field(value, "more", flag),
+  }));
 
 export interface RestoreRequest {
   deviceId: number;

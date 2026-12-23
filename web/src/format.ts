@@ -69,3 +69,10 @@ export const change = (part: number) =>
   new Intl.NumberFormat(language, { style: "percent", signDisplay: "exceptZero" }).format(
     Math.trunc(part * 100 + Math.sign(part) * 1e-9) / 100,
   );
+
+/** "in 8 months". */
+export const inTime = (amount: number, unit: "day" | "month") =>
+  new Intl.RelativeTimeFormat(language, { numeric: "always" }).format(amount, unit);
+
+/** "0.2.0" of "0.2.0-57": the build says which state was built, the rest what it can do. */
+export const release = (version: string) => version.split("-")[0] ?? version;

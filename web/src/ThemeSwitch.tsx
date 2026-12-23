@@ -21,7 +21,6 @@ export function ThemeSwitch() {
       role="switch"
       className="plain theme-switch"
       aria-checked={dark}
-      aria-label={text("theme.dark")}
       title={text("theme.dark")}
       onClick={() => {
         const next = dark ? "light" : "dark";
@@ -31,9 +30,9 @@ export function ThemeSwitch() {
         setDark(!dark);
       }}
     >
-      <Icon name="sun" />
+      <Icon name={dark ? "moon" : "sun"} />
+      <span className="label">{text("theme.dark")}</span>
       <span className="knob" />
-      <Icon name="moon" />
     </button>
   );
 }

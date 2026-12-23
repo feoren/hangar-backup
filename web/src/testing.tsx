@@ -4,9 +4,11 @@ import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { vi } from "vitest";
 
+import { createBackend, type BackendOptions } from "../demo/backend.mjs";
 import { forgetServerClock } from "./calendar";
 
 export interface Request {
+  method: string;
   path: string;
   header: string | null;
   body: unknown;
@@ -28,6 +30,7 @@ export function serve(answer: Answering) {
   vi.stubGlobal("fetch", (address: string, init?: RequestInit) => {
     const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : null;
     const request = {
+      method: init?.method ?? "GET",
       path: address.replace("/api/v1", ""),
       header: new Headers(init?.headers).get("x-hangar-backup"),
       body,
@@ -36,6 +39,29 @@ export function serve(answer: Answering) {
     const fallback = () =>
       init?.method ? new Response(null, { status: 204 }) : problem(404, "not_found");
     return Promise.resolve(answer(request) ?? fallback());
+  });
+}
+
+/** The invented server of the pictures and the demo: it knows every request and keeps changes. */
+export function serveInvented(
+  options: Partial<BackendOptions> = {},
+  first: Answering = () => undefined,
+) {
+  const backend = createBackend({
+    clock: () => Math.floor(Date.now() / 1000),
+    offsetMinutes: -new Date().getTimezoneOffset(),
+    version: "0.2.0",
+    ...options,
+  });
+  serve((request) => {
+    const own = first(request);
+    if (own) return own;
+    const address = new URL(`/api/v1${request.path}`, "http://localhost");
+    const answered = backend.answer(request.method, address, request.body);
+    if (!answered) throw new Error(`not invented: ${request.method} ${request.path}`);
+    return answered.body === undefined || answered.body === null
+      ? new Response(null, { status: 204 })
+      : Response.json(answered.body, { status: answered.status });
   });
 }
 

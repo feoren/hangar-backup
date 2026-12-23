@@ -14,7 +14,7 @@ import {
 import { FileIcon } from "./FileIcon";
 import { bytes, count, dateTime } from "./format";
 import { REFRESH_MS } from "./Overview";
-import { plain } from "./paths";
+import { plain, shownPath } from "./paths";
 import { Link, snapshotAddress } from "./router";
 import { StateIcon, Warnings } from "./RunParts";
 import { text } from "./text";
@@ -90,17 +90,20 @@ export function RestorePage({ id }: { id: number }) {
       {(result?.result === "failed" || result?.result === "restored") && (
         <Problems warnings={result.warnings} />
       )}
-      {result?.result === "restored" &&
-        (image ? (
-          <dl className="facts">
-            <div>
-              <dt>{text("stats.size")}</dt>
-              <dd>{bytes(result.bytes)}</dd>
-            </div>
-          </dl>
-        ) : (
-          <Figures files={result.files} size={result.bytes} kept={result.kept} />
-        ))}
+      {result?.result === "restored" && (
+        <section className="card">
+          {image ? (
+            <dl className="facts">
+              <div>
+                <dt>{text("stats.size")}</dt>
+                <dd>{bytes(result.bytes)}</dd>
+              </div>
+            </dl>
+          ) : (
+            <Figures files={result.files} size={result.bytes} kept={result.kept} />
+          )}
+        </section>
+      )}
       {entry && (
         <p>
           <Link to={snapshotAddress(entry.snapshotId, null)} className="button quiet">
@@ -244,12 +247,16 @@ function Figures({ files, size, kept }: { files: number; size: number; kept: num
   );
 }
 
+/** The answer does not say what the device runs, but only paths of Windows start like this. */
+const ownPath = (path: string) =>
+  shownPath(path, /^([A-Za-z]:|\/\/)/.test(path) ? "windows" : "linux");
+
 function Problems({ warnings }: { warnings: Warning[] }) {
   if (warnings.length === 0) return null;
   return (
     <section>
       <h2>{text("problems")}</h2>
-      <Warnings warnings={warnings} shown={plain} />
+      <Warnings warnings={warnings} shown={ownPath} />
     </section>
   );
 }

@@ -3,9 +3,9 @@ import { createRoot } from "react-dom/client";
 
 import { App } from "./App";
 import "./styles.css";
-import { language } from "./text";
+import { describePage } from "./text";
 
-document.documentElement.lang = language;
+describePage();
 
 const root = document.getElementById("root");
 if (root) {

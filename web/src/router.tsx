@@ -3,9 +3,11 @@
 import { useSyncExternalStore, type ReactNode } from "react";
 
 export type Route =
-  | { page: "overview" | "runs" | "settings" | "missing" }
+  | { page: "overview" | "runs" | "statistics" | "settings" | "missing" }
   | { page: "device" | "new_job" | "job" | "edit_job" | "run" | "restore"; id: number }
-  | { page: "snapshot"; id: number; path: string | null };
+  | { page: "snapshot"; id: number; path: string | null }
+  /** The earlier states of one file of a device. */
+  | { page: "versions"; id: number; path: string };
 
 const PATTERNS = [
   ["device", /^\/devices\/(\d{1,15})$/],
@@ -15,26 +17,49 @@ const PATTERNS = [
   ["run", /^\/runs\/(\d{1,15})$/],
   ["restore", /^\/restores\/(\d{1,15})$/],
   ["snapshot", /^\/backups\/(\d{1,15})$/],
+  ["versions", /^\/devices\/(\d{1,15})\/versions$/],
 ] as const;
 
 export function parseRoute(address: string): Route {
   const [pathname = "", search] = address.split("?");
   if (pathname === "/") return { page: "overview" };
   if (pathname === "/runs") return { page: "runs" };
+  if (pathname === "/statistics") return { page: "statistics" };
   if (pathname === "/settings") return { page: "settings" };
   for (const [page, pattern] of PATTERNS) {
     const found = pattern.exec(pathname)?.[1];
     if (found === undefined) continue;
     const id = Number(found);
-    return page === "snapshot"
-      ? { page, id, path: new URLSearchParams(search).get("path") }
-      : { page, id };
+    const path = new URLSearchParams(search).get("path");
+    if (page === "snapshot") return { page, id, path };
+    if (page !== "versions") return { page, id };
+    return path === null ? { page: "missing" } : { page, id, path };
   }
   return { page: "missing" };
 }
 
 export const snapshotAddress = (id: number, path: string | null) =>
   `/backups/${String(id)}${path === null ? "" : `?${new URLSearchParams({ path }).toString()}`}`;
+
+export const versionsAddress = (device: number, path: string) =>
+  `/devices/${String(device)}/versions?${new URLSearchParams({ path }).toString()}`;
+
+/** Where in the address bar the page stands. */
+export interface Way {
+  read: () => string;
+  /** The link to a page. */
+  show: (address: string) => string;
+}
+
+let way: Way = {
+  read: () => location.pathname + location.search,
+  show: (address) => address,
+};
+
+/** For a place without a server that answers every address, such as the demo. */
+export function setWay(other: Way) {
+  way = other;
+}
 
 function subscribe(changed: () => void) {
   window.addEventListener("popstate", changed);
@@ -43,12 +68,11 @@ function subscribe(changed: () => void) {
   };
 }
 
-export const useAddress = () =>
-  useSyncExternalStore(subscribe, () => location.pathname + location.search);
+export const useAddress = () => useSyncExternalStore(subscribe, () => way.read());
 
 export function navigate(to: string, how: "push" | "replace" = "push") {
-  if (how === "push") history.pushState(null, "", to);
-  else history.replaceState(null, "", to);
+  if (how === "push") history.pushState(null, "", way.show(to));
+  else history.replaceState(null, "", way.show(to));
   window.dispatchEvent(new PopStateEvent("popstate"));
 }
 
@@ -56,16 +80,19 @@ interface LinkProps {
   to: string;
   className?: string;
   current?: boolean;
-  title?: string;
+  title?: string | undefined;
+  /** For a link that is only a sign. */
+  label?: string;
   children: ReactNode;
 }
 
-export function Link({ to, className, current, title, children }: LinkProps) {
+export function Link({ to, className, current, title, label, children }: LinkProps) {
   return (
     <a
-      href={to}
+      href={way.show(to)}
       className={className}
       title={title}
+      aria-label={label}
       aria-current={current ? "page" : undefined}
       onClick={(event) => {
         // A new tab or window stays the browser's business.

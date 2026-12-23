@@ -1,11 +1,22 @@
 import { useEffect, useState } from "react";
 
-import { CHANGELOG, release } from "./changelog";
-import { date } from "./format";
+import type { Answer } from "./api";
+import type { Entry } from "./changelog";
+import { date, release } from "./format";
 import { Icon } from "./Icon";
 import { remember, remembered } from "./stored";
 import { language, text } from "./text";
-import { Dialog } from "./ui";
+import { Dialog, Waiting } from "./ui";
+import { useLoaded } from "./useLoaded";
+
+/** All versions in all languages are long, and few people open them. */
+async function loadChangelog(): Promise<Answer<Entry[]>> {
+  try {
+    return { ok: true, value: (await import("./changelog")).CHANGELOG };
+  } catch {
+    return { ok: false, error: "unreachable" };
+  }
+}
 
 /** The version in the menu. It opens what is new, and does so by itself once after an update. */
 export function WhatsNewButton({ version }: { version: string }) {
@@ -45,10 +56,12 @@ export function WhatsNewButton({ version }: { version: string }) {
 }
 
 function WhatsNew({ version, close }: { version: string; close: () => void }) {
+  const { value, error, reload } = useLoaded(loadChangelog, null);
   return (
     <Dialog title={text("whatsnew")} close={close} wide>
+      {!value && <Waiting error={error} retry={reload} />}
       <div className="news">
-        {CHANGELOG.map((entry, index) => {
+        {value?.map((entry, index) => {
           const current = entry.version === release(version);
           return (
             <details key={entry.version} open={index === 0}>

@@ -15,7 +15,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
 import { findBrowser, launchBrowser, sleep, waitFor } from "./browser.mjs";
-import { NOW, OPENED, OPENED_FOLDER, trayState } from "./data.mjs";
+import { makeData, NOW, OPENED_FOLDER, trayState } from "../../web/demo/data.mjs";
 import { optimizePng, pngSize } from "./png.mjs";
 import { startServer } from "./server.mjs";
 
@@ -30,6 +30,8 @@ const SCALE = 1.5;
 const KB = 1024;
 const MAX_BYTES = 300 * KB;
 const SCHEMES = ["dark", "light"];
+
+const DATA = makeData();
 
 /** The same browser on every machine: "Add computer" offers its system first. */
 const USER_AGENT =
@@ -75,7 +77,7 @@ const SCENES = [
     // A folder of a backup with a few things chosen, ready to go back.
     name: "restore",
     file: "hangar-backup-restore",
-    address: `/backups/${OPENED}?${new URLSearchParams({ path: OPENED_FOLDER })}`,
+    address: `/backups/${DATA.opened}?${new URLSearchParams({ path: OPENED_FOLDER })}`,
     ready: shows(".entries li", "Contracts"),
     height: 848,
     steps: [
@@ -140,13 +142,28 @@ const SCENES = [
     height: 804,
   },
   {
-    // The figures and charts of the last 30 days.
+    // The page of the figures and charts of the last 30 days.
     name: "statistics",
     file: "hangar-backup-statistics",
-    address: "/",
-    ready: `document.querySelectorAll(".charts .chart").length === 3`,
-    top: ".statistics",
+    address: "/statistics",
+    ready: `document.querySelectorAll(".charts .chart").length === 5`,
     height: 884,
+  },
+  {
+    // What was kept of one file, from the newest version on.
+    name: "versions",
+    file: "hangar-backup-versions",
+    address: `/devices/1/versions?${new URLSearchParams({ path: `${OPENED_FOLDER}/Budget 2027.xlsx` })}`,
+    ready: shows(".versions li"),
+    height: 700,
+  },
+  {
+    // Notices, the check and the second copy.
+    name: "settings",
+    file: "hangar-backup-settings",
+    address: "/settings",
+    ready: `${shows(".channels li")} && ${shows(".settings .ok-line")}`,
+    height: 900,
   },
   {
     // The window of the icon beside the clock, as wide as the icon opens it.
@@ -164,7 +181,7 @@ const SCENES = [
 /** What the icon does every two seconds. */
 function showTray() {
   const texts = JSON.parse(readFileSync(path.join(REPO, "tray/src/window/texts.json"), "utf8"));
-  return `window.show(${JSON.stringify(trayState(texts))})`;
+  return `window.show(${JSON.stringify(trayState(DATA, texts))})`;
 }
 
 /** Runs before the page's own scripts: the clock stands still, and the colors are chosen. */

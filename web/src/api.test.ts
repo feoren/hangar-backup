@@ -49,7 +49,7 @@ it("tells when the server is gone and when the session is over", async () => {
 
 it("knows its codes and calls every other one `other`", () => {
   expect(parseErrorCode({ code: "wrong_password", message: "" })).toBe("wrong_password");
-  for (const value of [null, {}, { code: "internal" }]) {
+  for (const value of [null, {}, { code: "page_limits" }]) {
     expect(parseErrorCode(value)).toBe("other");
   }
 });
@@ -125,6 +125,7 @@ it("asks for the image of a snapshot to be written to a target of the admin's ch
   expect(answer.ok).toBe(true);
   expect(sent[0]).toEqual({
     path: "/snapshots/3/restore-image",
+    method: "POST",
     header: "1",
     body: { device_id: null, target: "/dev/sdc", overwrite: true },
   });
