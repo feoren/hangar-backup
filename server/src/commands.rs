@@ -9,12 +9,12 @@ use hangar_backup_protocol::admin::{
 };
 use hangar_backup_protocol::agent::{
     Action, BrowseEntry, Command, CommandResult, Existing, ImageRestoreOrder, Platform,
-    RestoreOrder, RestoreTarget, FEATURE_IMAGE, FEATURE_KEEP_BOTH, MAX_BROWSE_ENTRIES,
-    MAX_RESTORE_PATHS,
+    RestoreOrder, RestoreTarget, FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_KEEP_BOTH,
+    MAX_BROWSE_ENTRIES, MAX_RESTORE_PATHS,
 };
 use hangar_backup_protocol::copy::{copy_suffix, is_copy_label, is_copy_suffix};
 use hangar_backup_protocol::image::validate_image_path;
-use hangar_backup_protocol::{validate_path, BackupKind, RunState};
+use hangar_backup_protocol::{is_hook_name, validate_path, BackupKind, RunState, MAX_PATH_BYTES};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use sqlx::{SqliteConnection, SqlitePool};
@@ -67,8 +67,24 @@ struct Browses {
 
 struct OpenBrowse {
     device: i64,
-    path: Option<String>,
+    question: Question,
     sender: oneshot::Sender<CommandResult>,
+}
+
+/// What a device is asked while somebody waits for the answer.
+enum Question {
+    Folder(Option<String>),
+    /// The programs in its hook folder.
+    Hooks,
+}
+
+impl Question {
+    fn action(&self) -> Action {
+        match self {
+            Self::Folder(path) => Action::Browse { path: path.clone() },
+            Self::Hooks => Action::ListHooks,
+        }
+    }
 }
 
 /// A question to a device, withdrawn when this is dropped.
@@ -324,6 +340,23 @@ impl Commands {
         if !path.as_ref().is_none_or(fits) {
             return Err(JobsError::Paths);
         }
+        Ok(self.ask(device, Question::Folder(path), now_ms))
+    }
+
+    /// Asks a device which programs lie in its hook folder, as [`Commands::order_browse`].
+    pub async fn order_hooks(&self, device: i64, now_ms: i64) -> Result<Browsing<'_>, JobsError> {
+        let features: Option<String> =
+            sqlx::query_scalar("SELECT features FROM devices WHERE id = ?")
+                .bind(device)
+                .fetch_optional(&self.pool)
+                .await?;
+        if !has_feature(&features.ok_or(JobsError::Unknown)?, FEATURE_HOOKS) {
+            return Err(JobsError::Unsupported);
+        }
+        Ok(self.ask(device, Question::Hooks, now_ms))
+    }
+
+    fn ask(&self, device: i64, question: Question, now_ms: i64) -> Browsing<'_> {
         let (sender, answer) = oneshot::channel();
         let mut browses = self.browses();
         // Below zero, where the database has none, and never one from before a restart.
@@ -333,15 +366,15 @@ impl Commands {
             id,
             OpenBrowse {
                 device,
-                path,
+                question,
                 sender,
             },
         );
-        Ok(Browsing {
+        Browsing {
             commands: self,
             id,
             answer,
-        })
+        }
     }
 
     fn browses(&self) -> MutexGuard<'_, Browses> {
@@ -352,10 +385,15 @@ impl Commands {
     fn answer_browse(&self, device: i64, id: i64, result: CommandResult) -> Result<(), JobsError> {
         let mut browses = self.browses();
         let asked = browses.open.get(&id).filter(|open| open.device == device);
-        let path = asked.ok_or(JobsError::Unknown)?.path.as_deref();
-        let result = match result {
-            CommandResult::Browsed { entries, more } => listed(path, entries, more),
-            CommandResult::Failed { .. } => result,
+        let question = &asked.ok_or(JobsError::Unknown)?.question;
+        let result = match (question, result) {
+            (Question::Folder(path), CommandResult::Browsed { entries, more }) => {
+                listed(path.as_deref(), entries, more)
+            }
+            (Question::Hooks, CommandResult::Browsed { entries, more }) => {
+                hooks(entries, more).ok_or(JobsError::Answer)?
+            }
+            (_, result @ CommandResult::Failed { .. }) => result,
             _ => return Err(JobsError::Answer),
         };
         if let Some(open) = browses.open.remove(&id) {
@@ -551,13 +589,13 @@ impl Commands {
         let asked = browses
             .open
             .iter()
-            .filter(|(id, open)| open.device == device && !working.contains(id));
-        commands.extend(asked.take(MAX_HANDED_OUT).map(|(id, open)| Command {
-            id: *id,
-            action: Action::Browse {
-                path: open.path.clone(),
-            },
-        }));
+            .filter(|(id, open)| open.device == device && !working.contains(id))
+            .map(|(id, open)| Command {
+                id: *id,
+                action: open.question.action(),
+            })
+            .filter(|command| lacks_feature(command, &features).is_none());
+        commands.extend(asked.take(MAX_HANDED_OUT));
         Ok(commands)
     }
 
@@ -735,6 +773,9 @@ fn lacks_feature(command: &Command, features: &str) -> Option<&'static str> {
         Action::RestoreImage(_) if !has_feature(features, FEATURE_IMAGE) => {
             Some("the agent cannot restore an image; update it and give the order again")
         }
+        Action::ListHooks if !has_feature(features, FEATURE_HOOKS) => {
+            Some("the agent does not know programs around a backup")
+        }
         _ => None,
     }
 }
@@ -820,6 +861,23 @@ fn listed(folder: Option<&str>, entries: Vec<BrowseEntry>, more: bool) -> Comman
         more: more || entries.len() < all,
         entries,
     }
+}
+
+/// What a device says lies in its hook folder: the folder first, then the programs. Only names a
+/// job may have, so nobody chooses one that could not be set.
+fn hooks(entries: Vec<BrowseEntry>, more: bool) -> Option<CommandResult> {
+    let mut entries = entries.into_iter();
+    let folder = entries.next()?;
+    if folder.path.len() > MAX_PATH_BYTES || folder.path.chars().any(char::is_control) {
+        return None;
+    }
+    let programs = entries.filter(|entry| !entry.is_folder && is_hook_name(&entry.name));
+    Some(CommandResult::Browsed {
+        entries: std::iter::once(folder)
+            .chain(programs.take(MAX_BROWSE_ENTRIES))
+            .collect(),
+        more,
+    })
 }
 
 /// Where everything begins: `/` or a drive.

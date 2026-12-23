@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 use hangar_backup_protocol::Retention;
 use sqlx::SqliteConnection;
 
+use super::compare;
 use super::runs::{forget_snapshot, object_name};
 use super::{Store, StoreError};
 
@@ -34,6 +35,8 @@ struct Snapshot {
     started_ms: i64,
     /// Somebody at the device started it, who may be any of its users.
     local: bool,
+    /// The admin keeps it.
+    kept: bool,
 }
 
 #[derive(sqlx::FromRow)]
@@ -49,26 +52,64 @@ struct Row {
     uncounted: bool,
     started_ms: i64,
     local: bool,
+    marked: bool,
+    /// Its file lists are compared, unlike those of an image.
+    compared: bool,
+    last_alarm: i64,
+}
+
+/// What the retention of a job looks at.
+struct Job {
+    retention: Retention,
+    /// Newest first.
+    snapshots: Vec<Snapshot>,
+    compared: bool,
+    last_alarm: i64,
+}
+
+impl Job {
+    /// What the next backup may be compared with for the alarm. That is the older measure of now,
+    /// and the oldest after it: without that one the measure would grow old for ever, as all after
+    /// it are gone before they are old enough.
+    fn measures(&self, now_ms: i64) -> Vec<i64> {
+        if !self.compared {
+            return Vec::new();
+        }
+        let one = |one: &Snapshot| (one.id, one.started_ms);
+        let backups: Vec<_> = self.snapshots.iter().map(one).collect();
+        match compare::base(&backups, self.last_alarm, now_ms) {
+            Some(at) => (at.saturating_sub(1)..=at)
+                .map(|at| backups[at].0)
+                .collect(),
+            None => Vec::new(),
+        }
+    }
 }
 
 impl Store {
     /// Forgets the snapshots that the retention of their job does not keep. One that is being
-    /// restored goes later.
+    /// restored goes later. Those of a job with an open alarm stay, and so do all until the newest
+    /// is compared with the one before. What the next one is compared with for the alarm stays too.
     pub async fn retain(&self, now_ms: i64) -> Result<(), StoreError> {
         if self.retention_held().await? {
             return Ok(());
         }
         self.count_files().await?;
         let mut connection = self.db.pool.acquire().await?;
-        if surplus(&mut connection, now_ms).await?.is_empty() {
+        let going = surplus(&mut connection, now_ms).await?;
+        drop(connection);
+        if going.is_empty() {
             return Ok(());
         }
-        drop(connection);
+        // The database may be an older copy that does not know which ones the admin keeps.
+        for snapshot in going {
+            self.adopt_mark(snapshot).await?;
+        }
         // Looked at again where nobody can change a rule or delete one in between.
         let mut tx = self.db.pool.begin_with("BEGIN IMMEDIATE").await?;
         for snapshot in surplus(&mut tx, now_ms).await? {
             match forget_snapshot(&mut tx, snapshot).await {
-                Ok(()) | Err(StoreError::Restoring(_)) => {}
+                Ok(()) | Err(StoreError::Restoring(_) | StoreError::Kept(_)) => {}
                 Err(error) => return Err(error),
             }
         }
@@ -159,18 +200,26 @@ async fn surplus(connection: &mut SqliteConnection, now_ms: i64) -> Result<Vec<i
                 (SELECT COALESCE(SUM(files), 0) FROM run_pages WHERE run_id = runs.id) AS files,
                 EXISTS (SELECT 1 FROM run_pages WHERE run_id = runs.id AND files IS NULL)
                   AS uncounted,
-                started_ms, local
+                started_ms, local, kept IS NOT NULL AS marked,
+                json_type(settings, '$.image') IS NULL OR json_type(settings, '$.image') = 'null'
+                  AS compared,
+                (SELECT COALESCE(MAX(run_id), 0) FROM alarms JOIN runs AS own ON own.id = run_id
+                 WHERE own.job_id = jobs.id) AS last_alarm
          FROM runs JOIN jobs ON jobs.id = job_id
          WHERE has_snapshot = 1
            AND COALESCE(json_extract(settings, '$.retention.keep_last'),
                         json_extract(settings, '$.retention.keep_days')) IS NOT NULL
            AND NOT EXISTS (SELECT 1 FROM runs AS own
                            WHERE own.job_id = jobs.id AND own.state = 'running')
+           AND NOT EXISTS (SELECT 1 FROM runs AS own
+                           WHERE own.job_id = jobs.id AND own.to_compare = 1)
+           AND NOT EXISTS (SELECT 1 FROM alarms JOIN runs AS own ON own.id = run_id
+                           WHERE own.job_id = jobs.id AND dismissed_ms IS NULL)
          ORDER BY runs.id DESC",
     )
     .fetch_all(connection)
     .await?;
-    let mut jobs: BTreeMap<i64, (Retention, Vec<Snapshot>)> = BTreeMap::new();
+    let mut jobs: BTreeMap<i64, Job> = BTreeMap::new();
     // Which snapshot is poor is not known yet.
     let mut uncounted = HashSet::new();
     for row in rows {
@@ -181,23 +230,30 @@ async fn surplus(connection: &mut SqliteConnection, now_ms: i64) -> Result<Vec<i
             keep_last: row.keep_last,
             keep_days: row.keep_days,
         };
-        let (_, snapshots) = jobs
-            .entry(row.job_id)
-            .or_insert_with(|| (retention, Vec::new()));
-        snapshots.push(Snapshot {
+        let job = jobs.entry(row.job_id).or_insert_with(|| Job {
+            retention,
+            snapshots: Vec::new(),
+            compared: row.compared,
+            last_alarm: row.last_alarm,
+        });
+        job.snapshots.push(Snapshot {
             id: row.id,
             full: row.full,
             complete: row.complete,
             files: row.files,
             started_ms: row.started_ms,
             local: row.local,
+            kept: row.marked,
         });
     }
     jobs.retain(|job, _| !uncounted.contains(job));
-    Ok(jobs
-        .into_values()
-        .flat_map(|(retention, snapshots)| not_kept(&retention, &snapshots, now_ms))
-        .collect())
+    let surplus = |job: Job| {
+        let measures = job.measures(now_ms);
+        let mut going = not_kept(&job.retention, &job.snapshots, now_ms);
+        going.retain(|id| !measures.contains(id));
+        going
+    };
+    Ok(jobs.into_values().flat_map(surplus).collect())
 }
 
 /// Those of one job, newest first, that nothing keeps.
@@ -207,6 +263,7 @@ async fn surplus(connection: &mut SqliteConnection, now_ms: i64) -> Result<Vec<i
 /// A poor one may take up room for a while, but it never costs a sound one. And `keep_last` never
 /// lets one go that is younger than [`KEEP_LAST_FLOOR_MS`]: a device decides how often it runs.
 /// Nor does one that somebody at the device started take the room of another in `keep_last`.
+/// One that the admin keeps stays and takes no room either; it still shows what a sound one has.
 fn not_kept(retention: &Retention, snapshots: &[Snapshot], now_ms: i64) -> Vec<i64> {
     if *retention == Retention::default() {
         return Vec::new();
@@ -215,8 +272,8 @@ fn not_kept(retention: &Retention, snapshots: &[Snapshot], now_ms: i64) -> Vec<i
     let sound = |one: &Snapshot| {
         most == 0 || (one.files > 0 && (one.complete || one.files.saturating_mul(2) >= most))
     };
-    let all: Vec<&Snapshot> = snapshots.iter().collect();
-    let sound: Vec<&Snapshot> = snapshots.iter().filter(|one| sound(one)).collect();
+    let all: Vec<&Snapshot> = snapshots.iter().filter(|one| !one.kept).collect();
+    let sound: Vec<&Snapshot> = all.iter().copied().filter(|one| sound(one)).collect();
     let mut kept = HashSet::new();
     if retention.keep_last.is_some() {
         // By the server's clock, which also set when each run started.
@@ -274,6 +331,7 @@ mod tests {
                 files: 100,
                 started_ms: day * DAY_MS,
                 local: false,
+                kept: false,
             })
             .collect()
     }
@@ -314,6 +372,7 @@ mod tests {
                 files: 100,
                 started_ms: now - age * hour,
                 local: false,
+                kept: false,
             })
             .collect();
         let retention = Retention {
@@ -350,6 +409,16 @@ mod tests {
             one.local = true;
         }
         assert_eq!(super::tests::kept(Some(3), None, &all), [30, 29, 28]);
+    }
+
+    #[test]
+    fn one_that_the_admin_keeps_stays_and_takes_no_room() {
+        let mut all = daily(20);
+        for index in [0, 1, 12] {
+            all[index].kept = true;
+        }
+        assert_eq!(kept(Some(2), None, &all), [20, 19, 18, 17, 15, 8]);
+        assert_eq!(kept(None, Some(1), &all), [20, 19, 18, 17, 15, 8]);
     }
 
     #[test]

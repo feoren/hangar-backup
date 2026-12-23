@@ -6,8 +6,8 @@ use std::time::Duration;
 use anyhow::{bail, Context as _};
 use hangar_backup_server::admin::Admin;
 use hangar_backup_server::app::App;
-use hangar_backup_server::browsers::KnownBrowsers;
 use hangar_backup_server::config::Config;
+use hangar_backup_server::copy::SecondCopy;
 use hangar_backup_server::store::Store;
 use hangar_backup_server::tls::Identity;
 use hangar_backup_server::{serve, VERSION};
@@ -41,6 +41,7 @@ async fn open_store(config: &Config) -> anyhow::Result<Store> {
 async fn run() -> anyhow::Result<()> {
     let config = Config::from_env()?;
     let store = open_store(&config).await?;
+    let copy = config.copy_folder()?;
     let identity = match config.tls {
         true => Some(Identity::load_or_make(&config.config)?),
         false => None,
@@ -50,7 +51,9 @@ async fn run() -> anyhow::Result<()> {
     let listener = tokio::net::TcpListener::bind(config.address)
         .await
         .with_context(|| format!("cannot listen on {}", config.address))?;
-    let app = Arc::new(App::new(store, &config, identity.as_ref()).await?);
+    let mut app = App::new(store, &config, identity.as_ref()).await?;
+    app.copy = SecondCopy::new(&app.store, copy);
+    let app = Arc::new(app);
     let scheme = if config.tls { "https" } else { "http" };
     println!(
         "hangar-backup-server {VERSION} listens on {scheme}://{}",
@@ -92,12 +95,9 @@ async fn run() -> anyhow::Result<()> {
 #[tokio::main]
 async fn reset_password() -> anyhow::Result<()> {
     let store = open_store(&Config::from_env()?).await?;
-    Admin::open(store.pool(), KnownBrowsers::of(&store))
-        .await?
-        .forget_password()
-        .await?;
+    Admin::open(&store).await?.forget_password().await?;
     store.close().await;
-    println!("the password is gone; the next start shows a new setup code");
+    println!("the password is gone, and the second factor with it; the next start shows a new setup code");
     Ok(())
 }
 

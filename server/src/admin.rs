@@ -5,13 +5,16 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{Error as HashError, PasswordHasher as _, PasswordVerifier as _};
 use argon2::Argon2;
+use hangar_backup_protocol::watch::{RecoveryCodes, SecondFactor, SecondFactorSecret};
 use sqlx::SqlitePool;
 use tokio::sync::Semaphore;
 use zeroize::Zeroizing;
 
 use crate::attempts::BrowserId;
 use crate::browsers::KnownBrowsers;
+use crate::second_factor::{self, FactorError, SecondFactors};
 use crate::secret::{self, NoRandomness};
+use crate::store::Store;
 
 pub const MIN_PASSWORD_CHARS: usize = 10;
 const MAX_PASSWORD_BYTES: usize = 1000;
@@ -36,6 +39,8 @@ pub enum AdminError {
     #[error("not signed in")]
     SignedOut,
     #[error(transparent)]
+    Factor(#[from] FactorError),
+    #[error(transparent)]
     Random(#[from] NoRandomness),
     #[error("hashing the password: {0}")]
     Hash(HashError),
@@ -58,15 +63,17 @@ pub struct Admin {
     /// Argon2 takes 19 MiB and a whole processor; one at a time is enough for one admin.
     hashing: Arc<Semaphore>,
     browsers: KnownBrowsers,
+    factors: SecondFactors,
 }
 
 impl Admin {
-    pub async fn open(pool: SqlitePool, browsers: KnownBrowsers) -> Result<Self, AdminError> {
+    pub async fn open(store: &Store) -> Result<Self, AdminError> {
         let admin = Self {
-            pool,
+            pool: store.pool(),
             setup_code: Mutex::default(),
             hashing: Arc::new(Semaphore::new(1)),
-            browsers,
+            browsers: KnownBrowsers::of(store),
+            factors: SecondFactors::of(store),
         };
         if !admin.is_set_up().await? {
             *admin.code() = Some(secret::typed_code()?);
@@ -125,23 +132,95 @@ impl Admin {
             return Err(AdminError::AlreadySetUp);
         }
         *self.code() = None;
-        self.sign_in(&hash, now_ms).await
+        self.sign_in(&hash, false, now_ms).await
     }
 
-    /// The new session's token.
+    /// The new session's token. Without `code` this fails with [`FactorError::CodeNeeded`] once
+    /// the password is right and the second factor is on.
     pub async fn log_in(
         &self,
         password: Zeroizing<String>,
+        code: Option<&str>,
         now_ms: i64,
     ) -> Result<Zeroizing<String>, AdminError> {
-        let hash = self.check_password(password).await?;
-        self.sign_in(&hash, now_ms).await
+        let (hash, proven) = self.prove(password, code, now_ms).await?;
+        self.sign_in(&hash, proven, now_ms).await
     }
 
-    /// Starts a session, unless the password changed since `password_hash` was read.
+    /// The password and, while the second factor is on, a code, which is used up. The answer is the
+    /// hash of the password and whether there was a code to ask for.
+    async fn prove(
+        &self,
+        password: Zeroizing<String>,
+        code: Option<&str>,
+        now_ms: i64,
+    ) -> Result<(Vec<u8>, bool), AdminError> {
+        let hash = self.check_password(password).await?;
+        let proven = self.factors.check(code, now_ms).await?;
+        Ok((hash, proven))
+    }
+
+    /// Before the recovery key is shown: it opens every backup for good.
+    pub async fn confirm_again(
+        &self,
+        password: Zeroizing<String>,
+        code: Option<&str>,
+        now_ms: i64,
+    ) -> Result<(), AdminError> {
+        self.prove(password, code, now_ms).await.map(drop)
+    }
+
+    pub async fn second_factor(&self) -> Result<SecondFactor, AdminError> {
+        let left = self.factors.codes_left().await?;
+        Ok(SecondFactor {
+            enabled: left.is_some(),
+            recovery_codes_left: left.unwrap_or(0),
+        })
+    }
+
+    pub async fn begin_second_factor(
+        &self,
+        password: Zeroizing<String>,
+        now_ms: i64,
+    ) -> Result<SecondFactorSecret, AdminError> {
+        self.check_password(password).await?;
+        let secret = self.factors.begin(now_ms).await?;
+        Ok(SecondFactorSecret {
+            uri: second_factor::uri(&secret),
+            secret: secret.to_string(),
+        })
+    }
+
+    /// The recovery codes, this one time.
+    pub async fn confirm_second_factor(
+        &self,
+        session: Session,
+        code: &str,
+        now_ms: i64,
+    ) -> Result<RecoveryCodes, AdminError> {
+        let confirmed = self.factors.confirm(code, &session.token_hash, now_ms);
+        let codes = confirmed.await?;
+        Ok(RecoveryCodes {
+            codes: codes.iter().map(|code| code.to_string()).collect(),
+        })
+    }
+
+    pub async fn disable_second_factor(
+        &self,
+        password: Zeroizing<String>,
+        code: Option<&str>,
+        now_ms: i64,
+    ) -> Result<(), AdminError> {
+        self.prove(password, code, now_ms).await?;
+        Ok(self.factors.remove().await?)
+    }
+
+    /// Starts a session, unless the password changed since `password_hash` was read or the second
+    /// factor was turned on without having been asked for.
     async fn sign_in(
         &self,
         password_hash: &[u8],
+        proven: bool,
         now_ms: i64,
     ) -> Result<Zeroizing<String>, AdminError> {
         let token = secret::token()?;
@@ -152,11 +231,13 @@ impl Admin {
             .await?;
         let inserted = sqlx::query(
             "INSERT INTO sessions (token_hash, created_ms, last_used_ms)
-             SELECT ?1, ?2, ?2 FROM meta WHERE key = 'admin_password' AND value = ?3",
+             SELECT ?1, ?2, ?2 FROM meta WHERE key = 'admin_password' AND value = ?3
+               AND (?4 OR NOT EXISTS (SELECT 1 FROM second_factor))",
         )
         .bind(secret::hash(&token).as_slice())
         .bind(now_ms)
         .bind(password_hash)
+        .bind(proven)
         .execute(&self.pool)
         .await?
         .rows_affected();
@@ -201,9 +282,12 @@ impl Admin {
         session: Session,
         old: Zeroizing<String>,
         new: Zeroizing<String>,
+        code: Option<&str>,
+        now_ms: i64,
     ) -> Result<(), AdminError> {
+        // First: a password that is too short costs no code.
         check_length(&new)?;
-        let old_hash = self.check_password(old).await?;
+        let (old_hash, _) = self.prove(old, code, now_ms).await?;
         let new_hash = self.hash(new).await?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let changed =
@@ -226,7 +310,7 @@ impl Admin {
     }
 
     /// For whoever lost the password but has access to the server itself: back to the setup.
-    /// Devices and backups stay.
+    /// The second factor goes as well. Devices and backups stay.
     pub async fn forget_password(&self) -> Result<(), AdminError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("DELETE FROM meta WHERE key = 'admin_password'")
@@ -235,6 +319,7 @@ impl Admin {
         sqlx::query("DELETE FROM sessions")
             .execute(&mut *tx)
             .await?;
+        second_factor::remove(&mut tx).await?;
         sqlx::query("DELETE FROM invites").execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
@@ -282,7 +367,7 @@ impl Admin {
     }
 
     /// The stored hash the password fits.
-    pub async fn check_password(&self, password: Zeroizing<String>) -> Result<Vec<u8>, AdminError> {
+    async fn check_password(&self, password: Zeroizing<String>) -> Result<Vec<u8>, AdminError> {
         let stored = self.password_hash().await?.ok_or(AdminError::NotSetUp)?;
         if password.len() > MAX_PASSWORD_BYTES {
             return Err(AdminError::WrongPassword);

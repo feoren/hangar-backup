@@ -1,12 +1,18 @@
 //! The store without a network: folders, a job straight in the database, and whole backups.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use hangar_backup_protocol::agent::FinishRun;
 use hangar_backup_protocol::{
     BackupKind, ChunkId, ChunkRef, Entry, EntryKind, RunState, RunStats, Trigger,
 };
+use hangar_backup_server::app::App;
+use hangar_backup_server::config::Config;
+use hangar_backup_server::copy::SecondCopy;
+use hangar_backup_server::proxies::TrustedProxies;
 use hangar_backup_server::store::{NewRun, RunOf, Store, StoreError, Stored, Sweep, KEY_FILE};
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePool};
 
@@ -101,7 +107,9 @@ pub async fn add_job(store: &Store, token: u8) -> NewRun {
     .await
     .unwrap();
     let job: i64 = sqlx::query_scalar(
-        r#"INSERT INTO jobs (device_id, settings) VALUES (?, '{"paths":["/"]}') RETURNING id"#,
+        r#"INSERT INTO jobs (device_id, settings) VALUES (?, '{"name":"j","enabled":true,
+           "method":"incremental","paths":["/"],"excludes":[],"schedules":[],
+           "retention":{"keep_last":null,"keep_days":null}}') RETURNING id"#,
     )
     .bind(device)
     .fetch_one(&store.pool())
@@ -178,4 +186,101 @@ pub fn folder(path: &str) -> Entry {
         kind: EntryKind::Directory,
         ..file(path, &[])
     }
+}
+
+/// The server over these folders, without a network and with nothing going on by itself.
+pub async fn app(folders: &Folders) -> Arc<App> {
+    app_with_copy(folders, None).await
+}
+
+/// The same with a folder for the second copy.
+pub async fn app_with_copy(folders: &Folders, copy: Option<PathBuf>) -> Arc<App> {
+    let config = Config {
+        address: "127.0.0.1:0".parse().unwrap(),
+        data: folders.data(),
+        config: folders.config(),
+        tls: false,
+        public_url: None,
+        agents: None,
+        trusted_proxies: TrustedProxies::default(),
+    };
+    let store = folders.open().await.unwrap();
+    let mut app = App::new(store, &config, None).await.unwrap();
+    let copy = copy.map(|folder| config.copy_at(folder));
+    app.copy = SecondCopy::new(&app.store, copy);
+    Arc::new(app)
+}
+
+pub async fn keep_last(app: &App, job: i64, count: u32) {
+    sqlx::query(
+        "UPDATE jobs SET settings = json_set(settings, '$.retention.keep_last', ?) WHERE id = ?",
+    )
+    .bind(count)
+    .bind(job)
+    .execute(&app.store.pool())
+    .await
+    .unwrap();
+}
+
+/// Moves every run of the job back by `days`: `keep_last` lets nothing go that is younger than
+/// two weeks.
+pub async fn age(app: &App, job: i64, days: i64) {
+    sqlx::query("UPDATE runs SET started_ms = started_ms - ? WHERE job_id = ?")
+        .bind(days * 24 * 60 * 60 * 1000)
+        .bind(job)
+        .execute(&app.store.pool())
+        .await
+        .unwrap();
+}
+
+pub async fn close(app: Arc<App>) {
+    let app = Arc::into_inner(app).expect("nobody else has it");
+    app.store.close().await;
+}
+
+/// Puts a link to a folder in the place of `link`: a junction on Windows, which needs no rights.
+pub fn link_folder(link: &Path, target: &Path) {
+    let target = fs::canonicalize(target).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(target, link).unwrap();
+    #[cfg(windows)]
+    {
+        let target = target
+            .to_str()
+            .unwrap()
+            .trim_start_matches(r"\\?\")
+            .to_owned();
+        let made = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(std::path::absolute(link).unwrap())
+            .arg(target)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+    }
+}
+
+/// Every file below a folder with its bytes, by its path with `/`.
+pub fn tree(root: &Path) -> BTreeMap<String, Vec<u8>> {
+    fn walk(root: &Path, folder: &Path, files: &mut BTreeMap<String, Vec<u8>>) {
+        for entry in fs::read_dir(folder).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                walk(root, &path, files);
+            } else {
+                let name = path.strip_prefix(root).unwrap().to_str().unwrap();
+                files.insert(name.replace('\\', "/"), fs::read(&path).unwrap());
+            }
+        }
+    }
+    let mut files = BTreeMap::new();
+    walk(root, root, &mut files);
+    files
+}
+
+pub async fn left(app: &App) -> Vec<i64> {
+    sqlx::query_scalar("SELECT id FROM runs WHERE has_snapshot = 1 ORDER BY id")
+        .fetch_all(&app.store.pool())
+        .await
+        .unwrap()
 }

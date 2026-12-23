@@ -4,6 +4,7 @@
 #![allow(dead_code)]
 
 pub mod backups;
+pub mod fakes;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -63,10 +64,16 @@ impl Answer {
     }
 }
 
-pub fn root(test: &str) -> PathBuf {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+/// Where the server of a test keeps everything.
+pub fn folder_of(test: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../tests/.tmp/access")
-        .join(test);
+        .join(test)
+}
+
+/// The same, empty.
+pub fn root(test: &str) -> PathBuf {
+    let root = folder_of(test);
     let _ = std::fs::remove_dir_all(&root);
     root
 }

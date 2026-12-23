@@ -14,7 +14,8 @@ pub enum NoticeEvent {
     BackupFailed,
     /// It ended, but some files could not be read.
     BackupGaps,
-    /// No good backup of a job for [`NoticeSettings::overdue_days`].
+    /// No good backup of a job for [`NoticeSettings::overdue_days`], or for the longest time between
+    /// two planned ones and a day more, whichever is longer. Never without a schedule.
     BackupOverdue,
     /// Unusually many files changed or went at once.
     MassChange,
@@ -84,6 +85,12 @@ pub struct WebhookNotice {
     pub device_name: Option<String>,
     pub job_name: Option<String>,
     pub at: i64,
+    /// The trouble is over.
+    #[serde(default)]
+    pub over: bool,
+    /// A trial; `event` says nothing then.
+    #[serde(default)]
+    pub trial: bool,
 }
 
 /// Answer to `POST /api/v1/notices/test`, which takes [`NoticeSettings`] and saves nothing: one
@@ -183,7 +190,8 @@ pub enum CopyError {
     /// The folder is empty or another disk is there. It is only filled after
     /// `POST /api/v1/copy/prepare`.
     NotPrepared,
-    /// The folder or bucket holds the copy of another server.
+    /// The folder or bucket holds the copy of another server. With the same key, also of a clone of
+    /// this one or after `rebuild-database`, `POST /copy/prepare` takes it over.
     Foreign,
     Unreachable,
     Refused,
@@ -201,9 +209,9 @@ pub struct Alarm {
     pub at: i64,
     pub changed: u64,
     pub removed: u64,
-    /// Files in the backup before.
+    /// Files in the backup it was compared with.
     pub total: u64,
-    /// The last backup before it, as long as that is there.
+    /// The backup it was compared with, as long as that is there: the one before, or an older one.
     pub before: Option<i64>,
 }
 

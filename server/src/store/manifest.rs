@@ -24,6 +24,7 @@ const SUFFIX: &str = ".manifest";
 const HALF_WRITTEN: &str = ".manifest.new";
 /// Far above any real one: the name of a page takes 67 bytes.
 const MAX_BYTES: usize = 64 * 1024 * 1024;
+pub const MAX_SEALED_BYTES: usize = 2 * MAX_BYTES;
 /// Beyond it a browser cannot tell two numbers apart. No server ever counts that far.
 const MAX_ID: i64 = 1 << 53;
 
@@ -68,6 +69,9 @@ pub struct ManifestRun {
     pub report: Option<Vec<u8>>,
     pub started_ms: i64,
     pub finished_ms: Option<i64>,
+    /// Why the admin keeps it. Missing in manifests from before that could be.
+    #[serde(default)]
+    pub kept: Option<String>,
 }
 
 /// The folder of the manifests. A file is named by the number of its snapshot, which is also part
@@ -90,7 +94,7 @@ impl Manifests {
     }
 
     pub fn path(&self, snapshot: i64) -> PathBuf {
-        self.root.join(format!("{snapshot}{SUFFIX}"))
+        self.root.join(file_name(snapshot))
     }
 
     pub fn ids(&self) -> Result<BTreeSet<i64>, StoreError> {
@@ -116,19 +120,28 @@ impl Manifests {
 
     /// `None` when it is missing, damaged or not the one of this snapshot.
     pub fn read(&self, snapshot: i64) -> Result<Option<Manifest>, StoreError> {
+        let sealed = self.sealed(snapshot)?;
+        Ok(sealed.and_then(|sealed| self.open_sealed(snapshot, &sealed)))
+    }
+
+    /// The same from its bytes, wherever they come from.
+    pub fn open_sealed(&self, snapshot: i64, sealed: &[u8]) -> Option<Manifest> {
+        self.seal
+            .open(&snapshot.to_be_bytes(), sealed, MAX_BYTES)
+            .and_then(|plain| serde_json::from_slice(&plain).ok())
+            .filter(|manifest: &Manifest| manifest.run.id == snapshot)
+    }
+
+    /// The file as it is, not checked.
+    pub fn sealed(&self, snapshot: i64) -> Result<Option<Vec<u8>>, StoreError> {
         let mut sealed = Vec::new();
         let read = fs::File::open(self.path(snapshot))
-            .and_then(|file| file.take(2 * MAX_BYTES as u64).read_to_end(&mut sealed));
+            .and_then(|file| file.take(MAX_SEALED_BYTES as u64).read_to_end(&mut sealed));
         match read {
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(folder_error(&self.root)(error)),
+            Ok(_) => Ok(Some(sealed)),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(folder_error(&self.root)(error)),
         }
-        Ok(self
-            .seal
-            .open(&snapshot.to_be_bytes(), &sealed, MAX_BYTES)
-            .and_then(|plain| serde_json::from_slice(&plain).ok())
-            .filter(|manifest: &Manifest| manifest.run.id == snapshot))
     }
 
     /// Gone for good once this returns.
@@ -146,25 +159,40 @@ pub fn ids(root: &Path) -> io::Result<BTreeSet<i64>> {
     let mut ids = BTreeSet::new();
     for path in files_in(root)? {
         let name = path.file_name().and_then(|name| name.to_str());
-        let id = name.and_then(|name| name.strip_suffix(SUFFIX));
-        // Only as this server writes them; another file is none of ours.
-        ids.extend(id.and_then(|text| {
-            let id = text.parse::<i64>().ok()?;
-            ((1..=MAX_ID).contains(&id) && id.to_string() == text).then_some(id)
-        }));
+        ids.extend(name.and_then(parse_file_name));
     }
     Ok(ids)
+}
+
+/// Only as this server writes them; another file is none of ours.
+fn read_id(text: &str) -> Option<i64> {
+    let id = text.parse::<i64>().ok()?;
+    ((1..=MAX_ID).contains(&id) && id.to_string() == text).then_some(id)
+}
+
+/// What the manifest of a snapshot is called, and the snapshot of such a name.
+pub fn file_name(snapshot: i64) -> String {
+    format!("{snapshot}{SUFFIX}")
+}
+
+pub fn parse_file_name(name: &str) -> Option<i64> {
+    name.strip_suffix(SUFFIX).and_then(read_id)
 }
 
 /// Removes what a crash left half written. Works without the key.
 pub fn remove_half_written(root: &Path) -> io::Result<()> {
     for path in files_in(root)? {
         let name = path.file_name().and_then(|name| name.to_str());
-        if name.is_some_and(|name| name.ends_with(HALF_WRITTEN)) {
+        if name.is_some_and(is_half_written) && fs::symlink_metadata(&path)?.is_file() {
             files::remove_if_there(&path)?;
         }
     }
     Ok(())
+}
+
+pub fn is_half_written(name: &str) -> bool {
+    name.strip_suffix(HALF_WRITTEN)
+        .is_some_and(|id| read_id(id).is_some())
 }
 
 fn files_in(root: &Path) -> io::Result<Vec<PathBuf>> {
@@ -180,7 +208,8 @@ pub async fn describe(
     snapshot: i64,
 ) -> Result<Option<Manifest>, StoreError> {
     let run: Option<ManifestRun> = sqlx::query_as(
-        "SELECT id, kind, started_by, local, state, stats, report, started_ms, finished_ms
+        "SELECT id, kind, started_by, local, state, stats, report, started_ms, finished_ms,
+                kept
          FROM runs WHERE id = ? AND has_snapshot = 1",
     )
     .bind(snapshot)

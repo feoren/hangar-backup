@@ -6,37 +6,10 @@ use hangar_backup_protocol::admin::SweepBlocked;
 use hangar_backup_protocol::agent::FinishRun;
 use hangar_backup_protocol::{RunState, RunStats};
 use hangar_backup_server::app::App;
-use hangar_backup_server::config::Config;
-use hangar_backup_server::proxies::TrustedProxies;
 use hangar_backup_server::store::{NewRun, StoreError};
 
 mod common;
 use common::backups::*;
-
-async fn app(folders: &Folders) -> Arc<App> {
-    let config = Config {
-        address: "127.0.0.1:0".parse().unwrap(),
-        data: folders.data(),
-        config: folders.config(),
-        tls: false,
-        public_url: None,
-        agents: None,
-        trusted_proxies: TrustedProxies::default(),
-    };
-    let store = folders.open().await.unwrap();
-    Arc::new(App::new(store, &config, None).await.unwrap())
-}
-
-async fn keep_last(app: &App, job: i64, count: u32) {
-    sqlx::query(
-        "UPDATE jobs SET settings = json_set(settings, '$.retention.keep_last', ?) WHERE id = ?",
-    )
-    .bind(count)
-    .bind(job)
-    .execute(&app.store.pool())
-    .await
-    .unwrap();
-}
 
 /// A backup of `files` files with the same content, which also says that it has that many.
 async fn back_up_files(app: &App, job: NewRun, content: &[u8], files: u64) -> i64 {
@@ -61,24 +34,6 @@ async fn back_up_claiming(app: &App, job: NewRun, content: &[u8], files: u64, cl
     };
     app.store.finish_run(run, finish).await.unwrap();
     run.run
-}
-
-/// Moves every run of the job back by `days`: `keep_last` lets nothing go that is younger than
-/// two weeks.
-async fn age(app: &App, job: i64, days: i64) {
-    sqlx::query("UPDATE runs SET started_ms = started_ms - ? WHERE job_id = ?")
-        .bind(days * 24 * 60 * 60 * 1000)
-        .bind(job)
-        .execute(&app.store.pool())
-        .await
-        .unwrap();
-}
-
-async fn left(app: &App) -> Vec<i64> {
-    sqlx::query_scalar("SELECT id FROM runs WHERE has_snapshot = 1 ORDER BY id")
-        .fetch_all(&app.store.pool())
-        .await
-        .unwrap()
 }
 
 #[tokio::test]

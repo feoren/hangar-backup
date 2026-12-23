@@ -8,9 +8,13 @@ use axum::Json;
 use hangar_backup_protocol::admin::ErrorBody;
 
 use crate::admin::AdminError;
+use crate::check::CheckError;
+use crate::copy::CopyingError;
 use crate::devices::DeviceError;
 use crate::jobs::JobsError;
+use crate::notices::NoticeError;
 use crate::restores::RestoreError;
+use crate::second_factor::FactorError;
 use crate::store::{ObjectError, StoreError};
 
 #[derive(Debug)]
@@ -91,10 +95,68 @@ impl From<AdminError> for ApiError {
             AdminError::AlreadySetUp => (StatusCode::CONFLICT, "already_set_up"),
             AdminError::NotSetUp => (StatusCode::CONFLICT, "not_set_up"),
             AdminError::SignedOut => (StatusCode::UNAUTHORIZED, "signed_out"),
+            AdminError::Factor(error) => match error {
+                FactorError::CodeNeeded => (StatusCode::UNAUTHORIZED, "code_needed"),
+                FactorError::Code => (StatusCode::UNAUTHORIZED, "code"),
+                FactorError::AlreadyOn => (StatusCode::CONFLICT, "already_on"),
+                FactorError::NotBegun => (StatusCode::CONFLICT, "not_begun"),
+                FactorError::Unreadable
+                | FactorError::Random(_)
+                | FactorError::Seal(_)
+                | FactorError::Database(_) => return Self::internal(error),
+            },
             AdminError::Random(_)
             | AdminError::Hash(_)
             | AdminError::Database(_)
             | AdminError::Stopping => return Self::internal(&error),
+        };
+        Self::new(status, code, error.to_string())
+    }
+}
+
+impl From<NoticeError> for ApiError {
+    fn from(error: NoticeError) -> Self {
+        match &error {
+            NoticeError::Settings(_) => Self::new(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "notices",
+                error.to_string(),
+            ),
+            NoticeError::Unreadable | NoticeError::Seal(_) | NoticeError::Database(_) => {
+                Self::internal(&error)
+            }
+        }
+    }
+}
+
+impl From<CheckError> for ApiError {
+    fn from(error: CheckError) -> Self {
+        let (status, code) = match error {
+            CheckError::Days => (StatusCode::UNPROCESSABLE_ENTITY, "check"),
+            CheckError::Running => (StatusCode::CONFLICT, "running"),
+            CheckError::Store(error) => return error.into(),
+            CheckError::Database(_) => return Self::internal(&error),
+        };
+        Self::new(status, code, error.to_string())
+    }
+}
+
+impl From<CopyingError> for ApiError {
+    fn from(error: CopyingError) -> Self {
+        let (status, code) = match error {
+            CopyingError::Target(_) => (StatusCode::UNPROCESSABLE_ENTITY, "copy_target"),
+            CopyingError::Running => (StatusCode::CONFLICT, "running"),
+            CopyingError::Foreign => (StatusCode::CONFLICT, "foreign"),
+            // The web interface shows the kind; the cause stays here.
+            CopyingError::Place(failure) => {
+                eprintln!("error: the second copy: {}", failure.cause);
+                let message = "the place of the second copy does not take it; the log says why";
+                return Self::new(StatusCode::BAD_GATEWAY, "copy_place", message);
+            }
+            CopyingError::Store(error) => return error.into(),
+            CopyingError::Unreadable | CopyingError::Seal(_) | CopyingError::Database(_) => {
+                return Self::internal(&error)
+            }
         };
         Self::new(status, code, error.to_string())
     }
@@ -107,6 +169,8 @@ impl From<DeviceError> for ApiError {
             DeviceError::Name => (StatusCode::UNPROCESSABLE_ENTITY, "name"),
             DeviceError::Version => (StatusCode::UNPROCESSABLE_ENTITY, "version"),
             DeviceError::Unknown => (StatusCode::NOT_FOUND, "not_found"),
+            DeviceError::Limits => (StatusCode::UNPROCESSABLE_ENTITY, "limits"),
+            DeviceError::Unsupported => (StatusCode::CONFLICT, "unsupported"),
             DeviceError::Restoring => (StatusCode::CONFLICT, "restoring"),
             DeviceError::Token => (StatusCode::UNAUTHORIZED, "token"),
             DeviceError::Random(_) | DeviceError::Database(_) => return Self::internal(&error),
@@ -185,6 +249,9 @@ impl From<StoreError> for ApiError {
             } => return damaged(&error),
             StoreError::NotListed => (StatusCode::NOT_FOUND, "not_found"),
             StoreError::Restoring(_) => (StatusCode::CONFLICT, "restoring"),
+            StoreError::Kept(_) => (StatusCode::CONFLICT, "kept"),
+            StoreError::KeepLabel => (StatusCode::UNPROCESSABLE_ENTITY, "label"),
+            StoreError::TooManyIds => (StatusCode::UNPROCESSABLE_ENTITY, "too_many"),
             StoreError::Order => (StatusCode::UNPROCESSABLE_ENTITY, "order"),
             StoreError::Image(_) => (StatusCode::UNPROCESSABLE_ENTITY, "image"),
             StoreError::WrongList => (StatusCode::CONFLICT, "wrong_list"),

@@ -1,0 +1,492 @@
+//! What changed between two backups, and the alarm when it is unusually much at once (ADR 0006).
+//!
+//! Both lists are sorted by `compare_paths`, so they are read side by side, one page of each in
+//! memory. The numbers are the server's own: a device that was taken over can say anything.
+
+use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::sync::{MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
+
+use hangar_backup_protocol::watch::Alarm;
+use hangar_backup_protocol::{compare_paths, Entry, EntryKind};
+use sqlx::SqliteConnection;
+
+use super::objects::{ObjectError, ObjectName};
+use super::runs::object_name;
+use super::{count_files, read_page, Store, StoreError};
+
+/// An alarm takes at least this many files, and this part of all, in percent.
+const ALARM_FILES: u64 = 100;
+const ALARM_PERCENT: u64 = 40;
+/// How much older the backup is that each new one is compared with besides the one before: files
+/// that are encrypted a few at a time stay below the threshold from one backup to the next.
+const BASE_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+/// After the disk did not read, a backup is compared again after a minute, then after twice as
+/// long each time.
+const COMPARE_AGAIN: Duration = Duration::from_secs(60);
+const MAX_COMPARE_AGAIN: Duration = Duration::from_secs(60 * 60);
+
+/// One path that is not the same in both backups.
+#[derive(Debug, Clone, Copy)]
+pub enum Difference<'a> {
+    Added(&'a Entry),
+    Changed { before: &'a Entry, after: &'a Entry },
+    Removed(&'a Entry),
+}
+
+/// The file list of one backup, page after page.
+struct List<'a> {
+    store: &'a Store,
+    snapshot: i64,
+    pages: std::vec::IntoIter<(ObjectName, Option<u32>)>,
+    /// What is left of the page read last.
+    open: std::vec::IntoIter<Entry>,
+}
+
+impl<'a> List<'a> {
+    async fn open(
+        store: &'a Store,
+        connection: &mut SqliteConnection,
+        snapshot: i64,
+    ) -> Result<Self, StoreError> {
+        let expected: u32 =
+            sqlx::query_scalar("SELECT pages FROM runs WHERE id = ? AND has_snapshot = 1")
+                .bind(snapshot)
+                .fetch_optional(&mut *connection)
+                .await?
+                .ok_or(StoreError::NoSnapshot(snapshot))?;
+        let rows: Vec<(Vec<u8>, Option<u32>)> =
+            sqlx::query_as("SELECT object, files FROM run_pages WHERE run_id = ? ORDER BY page")
+                .bind(snapshot)
+                .fetch_all(&mut *connection)
+                .await?;
+        if u32::try_from(rows.len()) != Ok(expected) {
+            return Err(StoreError::PagesMissing(snapshot));
+        }
+        let pages: Vec<_> = rows
+            .into_iter()
+            .map(|(object, files)| Ok((object_name(object)?, files)))
+            .collect::<Result<_, StoreError>>()?;
+        Ok(Self {
+            store,
+            snapshot,
+            pages: pages.into_iter(),
+            open: Vec::new().into_iter(),
+        })
+    }
+
+    /// The page that comes next, when the last one is read to its end.
+    fn next_page(&self) -> Option<(ObjectName, Option<u32>)> {
+        match self.open.as_slice() {
+            [] => self.pages.as_slice().first().copied(),
+            _ => None,
+        }
+    }
+
+    async fn read(&self, page: ObjectName) -> Result<Vec<Entry>, StoreError> {
+        let (pages, snapshot) = (self.store.pages.clone(), self.snapshot);
+        self.store
+            .work(move || read_page(&pages, snapshot, page))
+            .await
+    }
+
+    /// Reads on until there is an entry to look at or the list ends.
+    async fn fill(&mut self) -> Result<(), StoreError> {
+        while self.open.as_slice().is_empty() {
+            let Some((page, _)) = self.pages.next() else {
+                return Ok(());
+            };
+            self.open = self.read(page).await?.into_iter();
+        }
+        Ok(())
+    }
+
+    fn first(&self) -> Option<&Entry> {
+        self.open.as_slice().first()
+    }
+}
+
+/// Whether what a restore would write differs: times and rights alone do not count.
+fn differs(before: &EntryKind, after: &EntryKind) -> bool {
+    match (before, after) {
+        (EntryKind::File { chunks: a, .. }, EntryKind::File { chunks: b, .. }) => a != b,
+        (EntryKind::Directory, EntryKind::Directory) => false,
+        (EntryKind::Symlink { .. }, EntryKind::Symlink { .. }) => before != after,
+        _ => true,
+    }
+}
+
+fn is_file(entry: &Entry) -> bool {
+    matches!(entry.kind, EntryKind::File { .. })
+}
+
+impl Store {
+    /// Tells every difference between two backups of files, in the order of their lists, and
+    /// returns how many files the earlier one has.
+    pub async fn compare(
+        &self,
+        before: i64,
+        after: i64,
+        mut tell: impl FnMut(Difference<'_>) + Send,
+    ) -> Result<u64, StoreError> {
+        // Both as they are at one moment: a backup deleted in between must not look damaged.
+        let mut tx = self.db.pool.begin().await?;
+        let mut old = List::open(self, &mut tx, before).await?;
+        let mut new = List::open(self, &mut tx, after).await?;
+        drop(tx);
+        let mut files = 0;
+        loop {
+            // Backups share the pages that did not change.
+            if let (Some((page, count)), Some((same, _))) = (old.next_page(), new.next_page()) {
+                if page == same {
+                    files += u64::from(match count {
+                        Some(count) => count,
+                        None => count_files(&old.read(page).await?),
+                    });
+                    old.pages.next();
+                    new.pages.next();
+                    continue;
+                }
+            }
+            old.fill().await?;
+            new.fill().await?;
+            let order = match (old.first(), new.first()) {
+                (None, None) => return Ok(files),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (Some(a), Some(b)) => compare_paths(&a.path, &b.path),
+            };
+            let gone = order.is_le().then(|| old.open.next()).flatten();
+            let come = order.is_ge().then(|| new.open.next()).flatten();
+            files += u64::from(gone.as_ref().is_some_and(is_file));
+            match (&gone, &come) {
+                (Some(before), Some(after)) if differs(&before.kind, &after.kind) => {
+                    tell(Difference::Changed { before, after });
+                }
+                (Some(before), None) => tell(Difference::Removed(before)),
+                (None, Some(after)) => tell(Difference::Added(after)),
+                (Some(_), Some(_)) | (None, None) => {}
+            }
+        }
+    }
+
+    /// Compares each new backup with the one before it and with an older one, and raises an alarm
+    /// where it has to. What is raised is in the database when this returns.
+    pub async fn compare_new(&self) -> Result<(), StoreError> {
+        // A backup that was deleted before its turn is no longer of interest.
+        sqlx::query("UPDATE runs SET to_compare = 0 WHERE to_compare = 1 AND has_snapshot = 0")
+            .execute(&self.db.pool)
+            .await?;
+        let waiting: Vec<i64> =
+            sqlx::query_scalar("SELECT id FROM runs WHERE to_compare = 1 ORDER BY id")
+                .fetch_all(&self.db.pool)
+                .await?;
+        self.put_off().retain(|run, _| waiting.contains(run));
+        for run in waiting {
+            let resting = |put_off: &PutOff| put_off.until > Instant::now();
+            if self.put_off().get(&run).is_some_and(resting) {
+                continue;
+            }
+            match self.compare_one(run).await {
+                Ok(()) => {}
+                // One of the two was deleted in this moment: the next round looks again.
+                Err(StoreError::NoSnapshot(_)) => {}
+                Err(error @ (StoreError::Database(_) | StoreError::Stopping)) => return Err(error),
+                // The disk does not read right now, which says nothing about the backup. It keeps
+                // waiting, and with it retention, so no good backup goes meanwhile.
+                Err(error) => {
+                    let mut put_off = self.put_off();
+                    let tries = put_off.get(&run).map_or(0, |put_off| put_off.tries);
+                    let pause = COMPARE_AGAIN
+                        .saturating_mul(1 << tries.min(16))
+                        .min(MAX_COMPARE_AGAIN);
+                    let until = Instant::now() + pause;
+                    let tries = tries.saturating_add(1);
+                    put_off.insert(run, PutOff { until, tries });
+                    drop(put_off);
+                    let minutes = pause.as_secs() / 60;
+                    eprintln!(
+                        "error: comparing backup {run} with earlier ones, again in {minutes} \
+                         minutes: {error}"
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn put_off(&self) -> MutexGuard<'_, HashMap<i64, PutOff>> {
+        self.compare_later
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Done without an alarm only when there is none, or when nobody can tell: the list of `run`
+    /// itself is damaged, or no earlier backup is readable. A damaged list to compare with is
+    /// replaced by another one.
+    async fn compare_one(&self, run: i64) -> Result<(), StoreError> {
+        let job: Option<(i64, i64, i64, i64)> = sqlx::query_as(
+            "SELECT jobs.id, started_ms, chosen_ms,
+               (SELECT COALESCE(MAX(run_id), 0) FROM alarms JOIN runs AS own ON own.id = run_id
+                WHERE own.job_id = jobs.id)
+             FROM runs JOIN jobs ON jobs.id = job_id WHERE runs.id = ?",
+        )
+        .bind(run)
+        .fetch_optional(&self.db.pool)
+        .await?;
+        let Some((job, started_ms, chosen_ms, last_alarm)) = job else {
+            return Ok(());
+        };
+        let earlier: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT id, started_ms FROM runs
+             WHERE job_id = ? AND id < ? AND has_snapshot = 1 ORDER BY id DESC",
+        )
+        .bind(job)
+        .bind(run)
+        .fetch_all(&self.db.pool)
+        .await?;
+        let before: Vec<_> = (0..earlier.len()).collect();
+        let base = base(&earlier, last_alarm, started_ms).map(|at| {
+            // Older ones first, then the younger ones, the oldest of them first.
+            let since = earlier.partition_point(|(id, _)| *id >= last_alarm);
+            (at..since).chain((0..at).rev()).collect()
+        });
+        let mut seen: HashMap<usize, Option<Raised>> = HashMap::new();
+        let mut trouble = None;
+        for candidates in [before, base.unwrap_or_default()] {
+            for at in candidates {
+                let outcome = match seen.get(&at) {
+                    // Readable, and nothing unusual.
+                    Some(Some(_)) => break,
+                    Some(None) => continue,
+                    None => self.touched(run, earlier[at], chosen_ms).await,
+                };
+                match outcome {
+                    Ok(raised) if is_alarm(raised.changed + raised.removed, raised.total) => {
+                        return self.compared(run, Some(raised)).await;
+                    }
+                    Ok(raised) => {
+                        seen.insert(at, Some(raised));
+                        break;
+                    }
+                    Err(error) => match self.broken(run, &error).await? {
+                        Broken::New => {
+                            eprintln!("error: backup {run} cannot be compared: {error}");
+                            return self.compared(run, None).await;
+                        }
+                        Broken::Earlier => {
+                            eprintln!("error: backup {run} is compared with another one: {error}");
+                            seen.insert(at, None);
+                        }
+                        // The other comparison may still find something.
+                        Broken::Unknown => {
+                            trouble = Some(error);
+                            break;
+                        }
+                    },
+                }
+            }
+        }
+        match trouble {
+            Some(error) => Err(error),
+            None => self.compared(run, None).await,
+        }
+    }
+
+    /// What `run` did to the files of an earlier backup, given with its start.
+    async fn touched(
+        &self,
+        run: i64,
+        (before, before_ms): (i64, i64),
+        chosen_ms: i64,
+    ) -> Result<Raised, StoreError> {
+        let (mut changed, mut removed) = (0, 0);
+        // New files do not count: a job may grow as much as it likes.
+        let total = self
+            .compare(before, run, |difference| match difference {
+                Difference::Changed { before, .. } if is_file(before) => changed += 1,
+                Difference::Removed(entry) if is_file(entry) => removed += 1,
+                _ => {}
+            })
+            .await?;
+        // What the admin no longer backs up is not lost.
+        if chosen_ms > before_ms {
+            removed = 0;
+        }
+        Ok(Raised {
+            changed,
+            removed,
+            total,
+            before,
+        })
+    }
+
+    /// Whose list is damaged when `run` could not be compared.
+    async fn broken(&self, run: i64, error: &StoreError) -> Result<Broken, StoreError> {
+        let (snapshot, page) = match error {
+            StoreError::PagesMissing(snapshot) => (*snapshot, None),
+            StoreError::FileList {
+                snapshot,
+                source: ObjectError::Missing(page) | ObjectError::Damaged(page),
+            } => (*snapshot, Some(*page)),
+            _ => return Ok(Broken::Unknown),
+        };
+        if snapshot == run {
+            return Ok(Broken::New);
+        }
+        // Backups share pages, and one that is read for both is reported for the earlier one.
+        let Some(page) = page else {
+            return Ok(Broken::Earlier);
+        };
+        let shared: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM run_pages WHERE run_id = ? AND object = ?)",
+        )
+        .bind(run)
+        .bind(page.as_bytes().as_slice())
+        .fetch_one(&self.db.pool)
+        .await?;
+        Ok(if shared { Broken::New } else { Broken::Earlier })
+    }
+
+    async fn compared(&self, run: i64, alarm: Option<Raised>) -> Result<(), StoreError> {
+        let mut tx = self.db.pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query("UPDATE runs SET to_compare = 0 WHERE id = ?")
+            .bind(run)
+            .execute(&mut *tx)
+            .await?;
+        if let Some(alarm) = alarm {
+            // Nothing when the job is gone meanwhile, with its run.
+            sqlx::query(
+                "INSERT INTO alarms (run_id, changed, removed, total, before, raised_ms)
+                 SELECT id, ?, ?, ?, ?, ? FROM runs WHERE id = ? ON CONFLICT DO NOTHING",
+            )
+            .bind(number(alarm.changed))
+            .bind(number(alarm.removed))
+            .bind(number(alarm.total))
+            .bind(alarm.before)
+            .bind(crate::clock::now_ms())
+            .bind(run)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The open alarms, newest first.
+    pub async fn alarms(&self) -> Result<Vec<Alarm>, StoreError> {
+        let rows: Vec<AlarmRow> = sqlx::query_as(
+            "SELECT run_id, runs.job_id, runs.started_ms, changed, removed, total,
+                    earlier.id AS before
+             FROM alarms JOIN runs ON runs.id = run_id
+               LEFT JOIN runs AS earlier ON earlier.id = before AND earlier.has_snapshot = 1
+             WHERE dismissed_ms IS NULL ORDER BY run_id DESC",
+        )
+        .fetch_all(&self.db.pool)
+        .await?;
+        let alarm = |row: AlarmRow| Alarm {
+            id: row.run_id,
+            job_id: row.job_id,
+            at: row.started_ms / 1000,
+            changed: row.changed.unsigned_abs(),
+            removed: row.removed.unsigned_abs(),
+            total: row.total.unsigned_abs(),
+            before: row.before,
+        };
+        Ok(rows.into_iter().map(alarm).collect())
+    }
+
+    /// The admin has looked: retention of the job goes on. The same answer again is fine.
+    pub async fn dismiss_alarm(&self, run: i64) -> Result<(), StoreError> {
+        let known = sqlx::query(
+            "UPDATE alarms SET dismissed_ms = COALESCE(dismissed_ms, ?) WHERE run_id = ?",
+        )
+        .bind(crate::clock::now_ms())
+        .bind(run)
+        .execute(&self.db.pool)
+        .await?
+        .rows_affected();
+        (known == 1)
+            .then_some(())
+            .ok_or(StoreError::NoSnapshot(run))
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct AlarmRow {
+    run_id: i64,
+    job_id: i64,
+    started_ms: i64,
+    changed: i64,
+    removed: i64,
+    total: i64,
+    before: Option<i64>,
+}
+
+/// A backup that could not be compared because the disk did not read.
+pub(super) struct PutOff {
+    until: Instant,
+    tries: u32,
+}
+
+/// Whose list cannot be read.
+enum Broken {
+    New,
+    Earlier,
+    /// No damage: the disk did not read.
+    Unknown,
+}
+
+struct Raised {
+    changed: u64,
+    removed: u64,
+    total: u64,
+    before: i64,
+}
+
+/// Which of the backups of a job, given with their start and newest first, one from `at_ms` is
+/// compared with besides the one before: the newest that is old enough, or else the oldest. None
+/// from before the last alarm: what the admin was told of is not told again.
+pub(super) fn base(backups: &[(i64, i64)], last_alarm: i64, at_ms: i64) -> Option<usize> {
+    let since = backups.partition_point(|(id, _)| *id >= last_alarm);
+    let old_enough = |(_, started_ms): &(i64, i64)| *started_ms <= at_ms - BASE_AGE_MS;
+    let backups = &backups[..since];
+    let found = backups.iter().position(old_enough);
+    found.or(backups.len().checked_sub(1))
+}
+
+fn is_alarm(touched: u64, total: u64) -> bool {
+    touched >= ALARM_FILES && touched.saturating_mul(100) >= total.saturating_mul(ALARM_PERCENT)
+}
+
+fn number(count: u64) -> i64 {
+    i64::try_from(count).unwrap_or(i64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_alarm_takes_many_files_and_a_large_part() {
+        assert!(!is_alarm(99, 99), "too few");
+        assert!(is_alarm(100, 100));
+        assert!(is_alarm(100, 250));
+        assert!(!is_alarm(100, 251), "less than 40 percent");
+        assert!(!is_alarm(0, 0));
+    }
+
+    #[test]
+    fn the_older_measure_is_a_week_old_or_the_oldest() {
+        const DAY: i64 = BASE_AGE_MS / 7;
+        let backups = [(9, 20 * DAY), (6, 14 * DAY), (5, 13 * DAY), (2, DAY)];
+        let base = |alarm, day| base(&backups, alarm, day * DAY).map(|at| backups[at].0);
+        assert_eq!(base(0, 21), Some(6));
+        assert_eq!(base(0, 20), Some(5));
+        assert_eq!(base(0, 3), Some(2), "none is old enough");
+        assert_eq!(base(6, 20), Some(6), "not from before the alarm");
+        assert_eq!(base(10, 20), None);
+        assert_eq!(super::base(&[], 0, 0), None);
+    }
+}

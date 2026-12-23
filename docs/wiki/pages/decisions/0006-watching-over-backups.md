@@ -28,8 +28,10 @@ better statistics, and a menu that folds smoothly with its button on the edge of
 
 ## Decision
 - **Hooks are named, never sent.** They lie in `hooks` in the agent's own protected folder, where only
-  administrators write, checked like the access file before each start. Otherwise whoever takes over the
-  server could run anything on every device. Plain names, `.exe` and `.ps1` on Windows, executables
+  administrators write, checked with everything beside them before each start, and no restore writes into the agent's own
+  folders. So the web interface offers no way to run a command of one's choice. This is no wall against a
+  server that was taken over: a restore writes elsewhere with the rights of the agent, which can be enough
+  to run a program. Closing that would need a consent at the device for each restore; not decided. Plain names, `.exe` and `.ps1` on Windows, executables
   elsewhere, an argv array, no shell, an hour at most, environment `HANGAR_BACKUP_JOB` and for the
   second one `HANGAR_BACKUP_RESULT`. A failed `before` fails the run; a failed `after` is a warning.
 - **Earlier versions open the web interface.** The entry in the Explorer opens
@@ -40,25 +42,34 @@ better statistics, and a menu that folds smoothly with its button on the edge of
   pages, then manifests, so a manifest in the copy means a complete backup. With the recovery key and
   `rebuild-database` it is a server again. Whoever holds the copy reads nothing. The database is not
   copied. A target is a folder the server's environment names (`HANGAR_BACKUP_COPY`), never one typed
-  into the web interface, or S3. A marker with the id of the key says whose copy it is; a folder without
+  into the web interface, or S3. A marker with the id of the key and of the server says whose copy it is; a folder without
   it (a USB disk that is not plugged in) is not filled until the admin says so. What was
   deleted stays there for 30 days by default. The recovery key is never copied along.
 - **The check reads everything the lists name**, slowly, and gives way to backups and restores. Damage
   is named by backup, healed from the copy when that has a sound one, and shown until it is gone.
-- **The server compares the lists** after a run with a baseline, because a device that was taken over
+- **The server compares the lists** after a run with the backup before it and with one at least a week old, because a device that was taken over
   can say anything. An alarm is raised when at least 100 files and at least 40 % of the baseline
-  changed or went. It holds back the retention of that job until the admin has looked. Images raise none.
+  changed or went. It holds back the retention of that job until the admin has looked. Images raise none. Who changes
+  very little over many weeks, or adds many new files a week before, stays below it: the alarm is a help, no proof. For
+  the comparison retention keeps up to two more backups per job.
 - **Kept backups** are noted in the database and the manifest, so they stay kept after a rebuild. They
   take no room from others in `keep_last`. Deleting one needs taking the mark off first.
 - **Notices** go by mail (never without TLS), ntfy or webhook. They name computers and jobs, never a
-  path. The same trouble is told once, and once more when it is over. No redirect is followed.
+  path. The same trouble is told once, and once more when it is over; a job
+  that goes back and forth is told at most every six hours. No redirect is followed.
   Credentials are sealed with the master key and never sent back to the browser.
+- **Links in the copy are not followed.** Whoever may write to its place must not reach the store or the
+  key through it. Of two
+  servers with the same key only the one that prepared it last writes there, the other stops. A number
+  in the marker that changes with every round tells a clone of a server apart as well.
 - **Second factor:** TOTP (RFC 6238, SHA-1, 6 digits, 30 s, one step of tolerance, no code twice)
-  with ten recovery codes, each good once. `reset-password` takes it away too.
+  with ten recovery codes, each good once. The recovery key and a new password ask for
+  the code as well. `reset-password` takes it away.
 - **Limits** only put off what the schedule starts; the backup is made as soon as the reason is gone.
-  What somebody orders by hand begins at once. A running backup is not stopped.
-- **Reminder on the desktop:** the icon tells when no good backup of a job was made for 5 days or the
-  last one failed, once per trouble and at most once a day.
+  What somebody orders by hand begins at once; at the device a job with
+  hooks starts at the earliest 15 minutes after its last run. A running backup is not stopped.
+- **Reminder on the desktop:** the icon tells when no good backup of a job was made for 5 days (with a
+  longer schedule: its longest gap and a day more; without a schedule never for its age) or the last one failed, once per trouble and at most once a day.
 
 ## Consequences
 The image needs root certificates for mail, ntfy, webhooks and S3. Older agents keep working: jobs with

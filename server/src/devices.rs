@@ -2,7 +2,8 @@
 
 use hangar_backup_protocol::admin::Device;
 use hangar_backup_protocol::agent::{
-    DeviceToken, EnrollRequest, EnrollResponse, FEATURE_IMAGE, FEATURE_KEEP_BOTH,
+    DeviceLimits, DeviceToken, EnrollRequest, EnrollResponse, FEATURE_HOOKS, FEATURE_IMAGE,
+    FEATURE_KEEP_BOTH, FEATURE_LIMITS,
 };
 use sqlx::SqlitePool;
 use zeroize::Zeroizing;
@@ -25,6 +26,10 @@ pub enum DeviceError {
     Version,
     #[error("there is no such device")]
     Unknown,
+    #[error("the limit for sending is 64 to 10,000,000 KiB per second")]
+    Limits,
+    #[error("the agent of that device cannot do this yet")]
+    Unsupported,
     #[error("another device is restoring a backup of this one")]
     Restoring,
     #[error("the device token is not valid")]
@@ -49,6 +54,7 @@ struct Row {
     enrolled_ms: i64,
     last_seen_ms: Option<i64>,
     features: String,
+    limits: String,
 }
 
 impl Devices {
@@ -136,12 +142,14 @@ impl Devices {
             .split(',')
             .filter(|feature| KNOWN_FEATURES.contains(feature))
             .collect();
-        // An agent that gains the feature must be told of the jobs it was not given before.
+        // An agent that gains a feature must be told of the jobs it was not given before, and of the
+        // limits an older version did not understand.
         sqlx::query(
             "UPDATE devices SET last_seen_ms = ?1, agent_version = ?2, features = ?3,
-               config_revision = config_revision + (features <> ?3 AND EXISTS
+               config_revision = config_revision + (features <> ?3 AND (limits <> '{}' OR EXISTS
                  (SELECT 1 FROM jobs WHERE device_id = devices.id
-                  AND json_type(settings, '$.image') IS NOT NULL))
+                  AND COALESCE(json_type(settings, '$.image'),
+                               json_type(settings, '$.hooks')) IS NOT NULL)))
              WHERE id = ?4",
         )
         .bind(now_ms)
@@ -156,7 +164,7 @@ impl Devices {
     pub async fn list(&self, now_ms: i64) -> Result<Vec<Device>, DeviceError> {
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT id, name, platform, os_version, agent_version, enrolled_ms, last_seen_ms,
-                    features
+                    features, limits
              FROM devices ORDER BY name COLLATE NOCASE, id",
         )
         .fetch_all(&self.pool)
@@ -172,6 +180,31 @@ impl Devices {
             .await?
             .rows_affected();
         (changed == 1).then_some(()).ok_or(DeviceError::Unknown)
+    }
+
+    /// The agent hears of it with its next poll.
+    pub async fn set_limits(&self, id: i64, limits: &DeviceLimits) -> Result<(), DeviceError> {
+        if !limits.is_valid() {
+            return Err(DeviceError::Limits);
+        }
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let features: Option<String> =
+            sqlx::query_scalar("SELECT features FROM devices WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if !has_feature(&features.ok_or(DeviceError::Unknown)?, FEATURE_LIMITS) {
+            return Err(DeviceError::Unsupported);
+        }
+        sqlx::query(
+            "UPDATE devices SET limits = ?, config_revision = config_revision + 1 WHERE id = ?",
+        )
+        .bind(names::to_json(limits)?)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// Its token is worthless from now on.
@@ -212,12 +245,28 @@ impl Row {
             online: self.last_seen_ms.is_some_and(|ms| now_ms - ms < ONLINE_MS),
             can_keep_both: has_feature(&self.features, FEATURE_KEEP_BOTH),
             can_image: has_feature(&self.features, FEATURE_IMAGE),
+            can_hooks: has_feature(&self.features, FEATURE_HOOKS),
+            can_limit: has_feature(&self.features, FEATURE_LIMITS),
+            limits: limits_of(&self.limits)?,
         })
     }
 }
 
 /// What a poll may name; the rest is not kept.
-const KNOWN_FEATURES: [&str; 2] = [FEATURE_KEEP_BOTH, FEATURE_IMAGE];
+const KNOWN_FEATURES: [&str; 4] = [
+    FEATURE_KEEP_BOTH,
+    FEATURE_IMAGE,
+    FEATURE_HOOKS,
+    FEATURE_LIMITS,
+];
+
+/// As the database has them; a device that never got any has none.
+pub fn limits_of(text: &str) -> Result<DeviceLimits, sqlx::Error> {
+    match text {
+        "{}" => Ok(DeviceLimits::default()),
+        text => names::from_json(text),
+    }
+}
 
 /// Whether `features`, as stored, names `feature`.
 pub fn has_feature(features: &str, feature: &str) -> bool {
