@@ -180,3 +180,6 @@ that lies on no server. Created: `decisions/0007-restoring-with-ease.md`.
 
 ## [2026-12-23] decision | Pausing
 Pausing backups per computer added to slice C on the wish of the owner. Changed: `decisions/0007-restoring-with-ease.md`.
+
+## [2026-12-23] update | First wave of 0.2.0 merged
+Server, agent, icon and web interface of ADR 0006 are in `main`, each reviewed. Green on the merged state: web, tray window, fmt, clippy and all tests on Windows; server, agent and protocol on Linux (WSL); Docker build. A run of all parts together follows.

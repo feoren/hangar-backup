@@ -77,3 +77,5 @@ hooks are not given to them, limits they pass over. The routes are in `docs/http
 
 ## Evidence
 [[0001-foundation]], [[0002-roadmap]].
+
+**Built 2026-12-23**, all of it; what only a real computer can show (battery, metered connection, Explorer entry, macOS) is still open.
