@@ -12,6 +12,8 @@ import {
 } from "react";
 
 import type { Answer, ErrorCode } from "./api";
+import { Icon } from "./Icon";
+import { Link } from "./router";
 import { text } from "./text";
 
 /** The heading of a page. Takes the focus, so a screen reader starts here and not at the top. */
@@ -28,7 +30,7 @@ export function PageTitle({ title, children }: { title: string; children?: React
       <h1 ref={heading} tabIndex={-1}>
         {title}
       </h1>
-      {children}
+      {children && <div className="page-actions">{children}</div>}
     </header>
   );
 }
@@ -63,6 +65,17 @@ export function Waiting({ error, retry }: WaitingProps) {
     await retry?.();
     setRetrying(false);
   };
+  // Trying again brings nothing back that is gone.
+  if (error === "not_found") {
+    return (
+      <section className="card empty">
+        <p role="alert">{text("error.not_found")}</p>
+        <Link to="/" className="button quiet">
+          {text("nav.overview")}
+        </Link>
+      </section>
+    );
+  }
   return error && !retrying ? (
     <div role="alert">
       <ErrorText error={error} />
@@ -75,6 +88,25 @@ export function Waiting({ error, retry }: WaitingProps) {
   ) : (
     <p role="status" className="muted">
       {text("loading")}
+    </p>
+  );
+}
+
+interface DoneProps {
+  children: ReactNode;
+  /** Takes the focus when it shows up, for whatever had it is gone with what was done. */
+  focused?: boolean;
+}
+
+/** What just happened, said where it happened and read out to those who do not see it. */
+export function Done({ children, focused = false }: DoneProps) {
+  const line = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    if (focused) line.current?.focus({ preventScroll: true });
+  }, [focused]);
+  return (
+    <p ref={line} role="status" className="ok-line" tabIndex={focused ? -1 : undefined}>
+      {children}
     </p>
   );
 }
@@ -98,23 +130,35 @@ export function useSending() {
 interface FieldProps extends Omit<ComponentProps<"input">, "onChange" | "value"> {
   label: string;
   hint?: string | undefined;
+  /** What is wrong with the value, right below it. */
+  problem?: string | undefined;
   value: string;
   change: (value: string) => void;
 }
 
-export function Field({ label, hint, change, ...input }: FieldProps) {
+export function Field({ label, hint, problem, change, ...input }: FieldProps) {
   const id = useId();
+  const describedBy = [
+    problem !== undefined && `${id}-problem`,
+    hint !== undefined && `${id}-hint`,
+  ].filter(Boolean);
   return (
     <div className="field">
       <label htmlFor={id}>{label}</label>
       <input
         id={id}
-        aria-describedby={hint === undefined ? undefined : `${id}-hint`}
+        aria-invalid={problem !== undefined || undefined}
+        aria-describedby={describedBy.join(" ") || undefined}
         onChange={(event) => {
           change(event.target.value);
         }}
         {...input}
       />
+      {problem !== undefined && (
+        <small id={`${id}-problem`} className="error" role="alert">
+          {problem}
+        </small>
+      )}
       {hint !== undefined && <small id={`${id}-hint`}>{hint}</small>}
     </div>
   );
@@ -141,9 +185,38 @@ export function Choice({ name, checked, choose, label, hint, disabled }: ChoiceP
   );
 }
 
+interface ToggleProps {
+  label: string;
+  hint?: string | undefined;
+  checked: boolean;
+  change: (checked: boolean) => void;
+  disabled?: boolean;
+}
+
+/** Something that is on or off, in words with a box before them. */
+export function Toggle({ label, hint, checked, change, disabled }: ToggleProps) {
+  return (
+    <label className="choice">
+      <input
+        type="checkbox"
+        checked={checked}
+        disabled={disabled}
+        onChange={(event) => {
+          change(event.target.checked);
+        }}
+      />
+      <span>
+        {label}
+        {hint !== undefined && <small>{hint}</small>}
+      </span>
+    </label>
+  );
+}
+
 interface DialogProps {
   title: string;
-  close: () => void;
+  /** Without it only what the dialog holds closes it: for something that is shown just once. */
+  close?: () => void;
   wide?: boolean;
   children: ReactNode;
 }
@@ -152,11 +225,14 @@ interface DialogProps {
 export function Dialog({ title, close, wide, children }: DialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
   const id = useId();
+  const over = useRef(false);
   // Before the page changes: closed any later, the browser could not give the focus back.
   useLayoutEffect(() => {
     const element = dialog.current;
+    over.current = false;
     element?.showModal();
     return () => {
+      over.current = true;
       element?.close();
     };
   }, []);
@@ -168,7 +244,14 @@ export function Dialog({ title, close, wide, children }: DialogProps) {
       onCancel={(event) => {
         // React decides when it goes.
         event.preventDefault();
-        close();
+        close?.();
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && !close) event.preventDefault();
+      }}
+      onClose={(event) => {
+        // A browser lets nobody hold a dialog open for good; what is shown once comes back.
+        if (!close && !over.current) event.currentTarget.showModal();
       }}
     >
       <h2 id={id}>{title}</h2>
@@ -215,11 +298,18 @@ export function Confirm({ title, children, action, request, done, close }: Confi
   );
 }
 
-export function CopyButton({ value }: { value: string }) {
+interface CopyButtonProps {
+  value: string;
+  /** Beside the main action of its dialog. */
+  quiet?: boolean;
+}
+
+export function CopyButton({ value, quiet = false }: CopyButtonProps) {
   const [copied, setCopied] = useState(false);
   return (
     <button
       type="button"
+      className={quiet ? "quiet" : undefined}
       onClick={() => {
         void navigator.clipboard.writeText(value).then(
           () => {
@@ -233,5 +323,54 @@ export function CopyButton({ value }: { value: string }) {
     >
       {text(copied ? "copied" : "copy")}
     </button>
+  );
+}
+
+interface MoreMenuProps {
+  label: string;
+  children: ReactNode;
+}
+
+/** A few more things to do, folded behind a button with three dots. Choosing one folds it. */
+export function MoreMenu({ label, children }: MoreMenuProps) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  const [open, setOpen] = useState(false);
+  // A click anywhere else folds it again, as any menu does.
+  useEffect(() => {
+    if (!open) return;
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !menu.current?.contains(event.target)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", outside);
+    return () => {
+      document.removeEventListener("pointerdown", outside);
+    };
+  }, [open]);
+  const fold = () => {
+    setOpen(false);
+    menu.current?.querySelector("summary")?.focus();
+  };
+  return (
+    <details
+      ref={menu}
+      className="more-menu"
+      open={open}
+      onToggle={(event) => {
+        setOpen(event.currentTarget.open);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && open) {
+          event.preventDefault();
+          fold();
+        }
+      }}
+    >
+      <summary aria-label={label} title={label}>
+        <Icon name="more" />
+      </summary>
+      <div className="more-items" onClick={fold}>
+        {children}
+      </div>
+    </details>
   );
 }

@@ -3,7 +3,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::agent::{BrowseEntry, CommandResult, Existing, Platform, RestoreTarget};
+use crate::agent::{BrowseEntry, CommandResult, DeviceLimits, Existing, Platform, RestoreTarget};
+use crate::watch::Alarm;
 use crate::{BackupKind, EntryKind, RunState, RunStats, Target, Trigger, Warning};
 
 /// Every error body. `code` is stable and translated by the web interface.
@@ -52,6 +53,9 @@ pub struct PasswordRequest {
 pub struct PasswordChange {
     pub old: String,
     pub new: String,
+    /// While the second factor is on: from the app, or a recovery code.
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 /// `PATCH /api/v1/devices/{id}`.
@@ -77,6 +81,13 @@ pub struct Device {
     /// Whether the agent can back up and write back images (ADR 0005). Known after its first
     /// poll; the server refuses both for a device that cannot.
     pub can_image: bool,
+    /// Whether the agent runs programs around a backup, and whether it keeps to limits (ADR 0006).
+    #[serde(default)]
+    pub can_hooks: bool,
+    #[serde(default)]
+    pub can_limit: bool,
+    #[serde(default)]
+    pub limits: DeviceLimits,
 }
 
 /// Answer to `POST /api/v1/enrollments`: the text the admin hands to the agent. See
@@ -126,6 +137,9 @@ pub struct Run {
     /// nothing to browse, and it goes back with `restore-image`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub image: bool,
+    /// Why the admin keeps its snapshot, see [`crate::watch::KeepRequest`].
+    #[serde(default)]
+    pub kept: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -311,6 +325,9 @@ pub struct Overview {
     pub latest: Vec<Run>,
     /// The runs that ended in the last [`HISTORY_DAYS`] days, oldest first.
     pub history: Vec<PastRun>,
+    /// The open ones, newest first.
+    #[serde(default)]
+    pub alarms: Vec<Alarm>,
 }
 
 pub const HISTORY_DAYS: u64 = 30;

@@ -3,14 +3,15 @@
 // A job holds no secrets: folders or the name of an image's source, a name, times and how long
 // backups stay.
 
-import { KINDS, METHODS, type JobSettings, type Retention, type Schedule } from "./api";
+import { KINDS, METHODS, type Hooks, type JobSettings, type Retention, type Schedule } from "./api";
 import { field, flag, list, number, oneOf, optional, text, type Check } from "./check";
 
 /** What the job form holds; the excluded patterns as typed, one per line. */
-export interface JobDraft extends Omit<JobSettings, "excludes" | "image"> {
+export interface JobDraft extends Omit<JobSettings, "excludes" | "image" | "hooks"> {
   excludes: string;
   /** The source of an image as typed, `null` for a job of files. */
   image: string | null;
+  hooks: Hooks;
   /** The name the form suggested from the first folder, `null` once somebody typed one. */
   suggested: string | null;
 }
@@ -48,6 +49,7 @@ export function draftOf(settings: JobSettings, suggested: string | null): JobDra
     image: settings.image?.source ?? null,
     schedules: settings.schedules.map(({ kind, weekdays, minute }) => ({ kind, weekdays, minute })),
     retention: { keepLast: settings.retention.keepLast, keepDays: settings.retention.keepDays },
+    hooks: { before: settings.hooks?.before ?? null, after: settings.hooks?.after ?? null },
   };
 }
 
@@ -62,6 +64,11 @@ const retention: Check<Retention> = (value) => ({
   keepDays: field(value, "keepDays", optional(number)),
 });
 
+const hooks: Check<Hooks> = (value) => ({
+  before: field(value, "before", optional(text)),
+  after: field(value, "after", optional(text)),
+});
+
 const draft: Check<JobDraft> = (value) => ({
   name: field(value, "name", text),
   suggested: field(value, "suggested", optional(text)),
@@ -73,6 +80,8 @@ const draft: Check<JobDraft> = (value) => ({
   image: field(value, "image", optional(text)),
   schedules: field(value, "schedules", list(schedule)),
   retention: field(value, "retention", retention),
+  // A draft from before scripts had no such field either.
+  hooks: field(value, "hooks", optional(hooks)) ?? { before: null, after: null },
 });
 
 /** `null` when there is none, or none this page can read. */

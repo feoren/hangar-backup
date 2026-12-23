@@ -145,6 +145,25 @@ impl Store {
         Ok(reader.find(path).await?.1)
     }
 
+    /// What a path is in a snapshot, and the page that says so. A path that is not there and would
+    /// begin its page could also stand at the end of the one before: then no page says it alone.
+    pub(super) async fn page_of(
+        &self,
+        snapshot: i64,
+        path: &str,
+    ) -> Result<(Option<u32>, Option<Entry>), StoreError> {
+        let mut reader = self.reader(snapshot).await?;
+        let before = |other: &str| compare_paths(other, path).is_lt();
+        let Some((page, entry)) = reader.seek(0, before).await? else {
+            return Ok((None, None));
+        };
+        if entry.path == path {
+            return Ok((Some(page), Some(entry)));
+        }
+        let begins = reader.page(page).await?.first().map(|first| &first.path) == Some(&entry.path);
+        Ok(((!begins).then_some(page), None))
+    }
+
     /// The entries of a snapshot, or of a folder in it, whose name holds a text, in the order of
     /// the file list. Reads page after page, at most [`SEARCH_PAGES`] of them.
     pub async fn search(&self, snapshot: i64, search: Search<'_>) -> Result<Found, StoreError> {

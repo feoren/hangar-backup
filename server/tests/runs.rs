@@ -109,7 +109,10 @@ async fn jobs_reach_the_device_and_broken_ones_are_refused() {
     assert_eq!(remove().await.status, 204);
     assert_eq!(remove().await.status, 404);
     let config = server.poll(&device, 2).await.body["config"].clone();
-    assert_eq!(config, json!({ "revision": 3, "jobs": [] }));
+    assert_eq!(
+        (&config["revision"], &config["jobs"]),
+        (&json!(3), &json!([]))
+    );
 }
 
 #[tokio::test]

@@ -150,7 +150,9 @@ describe("backing up now", () => {
     await show(<Overview />);
     expect(document.querySelector(".more-menu")).toBeNull();
     await click(text("run.start"));
-    expect(sent).toEqual([{ path: "/jobs/3/run", header: "1", body: { kind: "full" } }]);
+    expect(sent).toEqual([
+      { method: "POST", path: "/jobs/3/run", header: "1", body: { kind: "full" } },
+    ]);
   });
 
   it("offers a full backup beside the job's own kind once there is one", async () => {
@@ -160,7 +162,9 @@ describe("backing up now", () => {
     act(() => menu?.querySelector("summary")?.click());
     expect(menu?.open).toBe(true);
     await click(text("run.full"));
-    expect(sent).toEqual([{ path: "/jobs/3/run", header: "1", body: { kind: "full" } }]);
+    expect(sent).toEqual([
+      { method: "POST", path: "/jobs/3/run", header: "1", body: { kind: "full" } },
+    ]);
     // Choosing folds the menu.
     expect(menu?.open).toBe(false);
   });

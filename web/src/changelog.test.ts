@@ -2,7 +2,8 @@ import { expect, it } from "vitest";
 
 import cargo from "../../Cargo.toml?raw";
 import manifest from "../package.json";
-import { CHANGELOG, release } from "./changelog";
+import { CHANGELOG } from "./changelog";
+import { release } from "./format";
 import { LANGUAGES } from "./i18n";
 
 const parts = (version: string) => version.split(".").map(Number);

@@ -12,6 +12,7 @@ Catalog of all wiki pages. Updated on every ingest.
 - [[0004-setup-download]]: a download per system, the invite inside the Windows program, one line for Linux, the release puts every agent into the image (sources: 1, updated: 2026-12-18)
 - [[0005-disk-image]]: image of a whole Windows disk in fixed blocks, Debian boot stick, files through the ntfs crate (proposed) (sources: 0, updated: 2026-12-22)
 - [[0006-watching-over-backups]]: notices, check, second copy, alarm, kept backups, second factor, hooks, limits, versions (sources: 0, updated: 2026-12-23)
+- [[0007-restoring-with-ease]]: trial restore, compare, preview, ZIP, search, move, templates, limits, update, lock period, users (sources: 0, updated: 2026-12-23)
 
 ## Sources
 - [[llm-wiki-pattern]]: Karpathy's LLM Wiki idea file, the pattern this wiki follows (sources: 0, updated: 2026-11-26)

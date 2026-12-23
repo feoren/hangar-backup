@@ -139,7 +139,11 @@ impl Store {
             };
             let manifests = self.manifests.clone();
             match blocking(move || manifests.read(snapshot)).await? {
-                Some(written) if written.pages == known.pages => {}
+                Some(written) if written.pages == known.pages => {
+                    if written.run.kept.is_some() != known.run.kept.is_some() {
+                        self.adopt_mark(snapshot).await?;
+                    }
+                }
                 Some(_) => return Err(StoreError::Swapped(snapshot)),
                 // An older copy of the database also lists what was deleted since. Such a snapshot
                 // may have lost files, and a manifest vouches for a complete one.
@@ -352,11 +356,11 @@ impl Db {
         // The run may be there without its end: the copy was made, or the server ended, before that.
         let adopted = sqlx::query(
             "INSERT INTO runs (id, device_id, job_id, kind, started_by, state, has_snapshot, pages,
-                               stats, report, started_ms, sign_ms, finished_ms, local)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9, ?10, ?10, ?11, ?12)
+                               stats, report, started_ms, sign_ms, finished_ms, local, kept)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9, ?10, ?10, ?11, ?12, ?13)
              ON CONFLICT (id) DO UPDATE SET state = excluded.state, has_snapshot = 1,
                pages = excluded.pages, stats = excluded.stats, report = excluded.report,
-               finished_ms = excluded.finished_ms
+               finished_ms = excluded.finished_ms, kept = excluded.kept
              WHERE device_id = ?2 AND job_id = ?3 AND started_ms = ?10",
         )
         .bind(run.id)
@@ -371,6 +375,7 @@ impl Db {
         .bind(run.started_ms)
         .bind(run.finished_ms)
         .bind(run.local)
+        .bind(&run.kept)
         .execute(&mut *tx)
         .await?
         .rows_affected();
@@ -395,7 +400,7 @@ impl Db {
 
     /// No new run takes a number up to this one. A file anybody could have named must not use up the
     /// numbers, so this goes only so far at once; what was taken in counts anyway.
-    async fn skip_run_ids(&self, last: i64) -> Result<(), StoreError> {
+    pub(super) async fn skip_run_ids(&self, last: i64) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query(
             "INSERT INTO sqlite_sequence (name, seq)

@@ -1,7 +1,7 @@
 // The answer to the one question this page is opened for: is everything backed up?
 
 import type { Job, PastRun, Run, Schedule } from "./api";
-import { ago, count } from "./format";
+import { ago } from "./format";
 import type { Everything } from "./Overview";
 import { Link } from "./router";
 import { shownState } from "./RunParts";
@@ -83,9 +83,7 @@ export function Health({ jobs, devices, overview, nowMs }: Everything) {
       </svg>
       <div className="health-text">
         <h2 id="health-line" className="health-line">
-          {state === "look"
-            ? text("health.look", { count: count(look.length) })
-            : text(`health.${state}`)}
+          {state === "look" ? text("health.look", { count: look.length }) : text(`health.${state}`)}
         </h2>
         {last > 0 && <p className="muted">{text("health.last", { when: ago(last, nowMs) })}</p>}
         {state === "none" && devices.length > 0 && (
@@ -97,10 +95,10 @@ export function Health({ jobs, devices, overview, nowMs }: Everything) {
               <li key={job.id}>
                 <Link to={`/jobs/${String(job.id)}`}>
                   <strong>{job.name}</strong>
-                  {several && (
-                    <small> {devices.find(({ id }) => id === job.deviceId)?.name ?? ""}</small>
-                  )}
                 </Link>
+                {several && (
+                  <small>{devices.find(({ id }) => id === job.deviceId)?.name ?? ""}</small>
+                )}
                 <span>{text(`health.why.${reason}`)}</span>
               </li>
             ))}

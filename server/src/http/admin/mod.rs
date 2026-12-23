@@ -1,0 +1,133 @@
+//! `/api/v1`: the web interface.
+
+mod cookies;
+mod devices;
+mod jobs;
+mod overview;
+mod sign_in;
+mod snapshots;
+mod watch;
+
+use std::sync::Arc;
+
+use axum::extract::Request;
+use axum::http::{Method, StatusCode};
+use axum::middleware::{from_fn, from_fn_with_state, Next};
+use axum::response::{IntoResponse, Response};
+use axum::routing::{delete, get, patch, post, put};
+use axum::{Json, Router};
+use hangar_backup_protocol::PROTOCOL_VERSION;
+use serde::{Deserialize, Serialize};
+
+use super::error::ApiError;
+use super::setup;
+use crate::app::App;
+use devices::{browse, devices, hooks, invite, remove_device, rename_device, set_limits, versions};
+use jobs::{
+    cancel_command, cancel_run, change_job, command, create_job, jobs, remove_job, restore_status,
+    restores, run, run_job, runs,
+};
+use overview::{overview, resume_retention, statistics, storage};
+use sign_in::{
+    begin_second_factor, change_password, confirm_second_factor, disable_second_factor, log_in,
+    log_out, recovery_key, recovery_key_saved, require_session, second_factor, session, set_up,
+};
+use snapshots::{
+    file, folder, keep, release, remove_snapshot, remove_snapshots, restore, restore_image, search,
+};
+use watch::{
+    check, copy, dismiss_alarm, notices, prepare_copy, save_check, save_copy, save_notices,
+    start_check, start_copy, test_notices,
+};
+
+/// Another website cannot send this header without the server's consent, which it never gives.
+const REQUEST_HEADER: &str = "x-hangar-backup";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Health {
+    pub protocol_version: u32,
+}
+
+pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
+    let signed_in = Router::new()
+        .route("/logout", post(log_out))
+        .route("/password", post(change_password))
+        .route("/recovery-key", post(recovery_key))
+        .route("/recovery-key/saved", post(recovery_key_saved))
+        .route("/overview", get(overview))
+        .route("/statistics", get(statistics))
+        .route("/retention/resume", post(resume_retention))
+        .route("/devices", get(devices))
+        .route("/devices/{id}", patch(rename_device).delete(remove_device))
+        .route("/enrollments", post(invite))
+        .route("/downloads", get(setup::list))
+        .route("/installers/{target}", post(setup::installer))
+        .route("/devices/{id}/browse", post(browse))
+        .route("/jobs", get(jobs))
+        .route("/devices/{id}/jobs", post(create_job))
+        .route("/jobs/{id}", put(change_job).delete(remove_job))
+        .route("/jobs/{id}/run", post(run_job))
+        .route("/runs", get(runs))
+        .route("/runs/{id}", get(run))
+        .route("/runs/{id}/cancel", post(cancel_run))
+        .route("/second-factor", get(second_factor))
+        .route("/second-factor/begin", post(begin_second_factor))
+        .route("/second-factor/confirm", post(confirm_second_factor))
+        .route("/second-factor/disable", post(disable_second_factor))
+        .route("/notices", get(notices).put(save_notices))
+        .route("/notices/test", post(test_notices))
+        .route("/check", get(check).put(save_check))
+        .route("/check/start", post(start_check))
+        .route("/copy", get(copy).put(save_copy))
+        .route("/copy/prepare", post(prepare_copy))
+        .route("/copy/start", post(start_copy))
+        .route("/statistics/storage", get(storage))
+        .route("/alarms/{id}/dismiss", post(dismiss_alarm))
+        .route("/devices/{id}/limits", put(set_limits))
+        .route("/devices/{id}/hooks", post(hooks))
+        .route("/devices/{id}/versions", get(versions))
+        .route("/snapshots/delete", post(remove_snapshots))
+        .route("/snapshots/{id}/keep", put(keep).delete(release))
+        .route("/snapshots/{id}", delete(remove_snapshot))
+        .route("/snapshots/{id}/entries", get(folder))
+        .route("/snapshots/{id}/search", get(search))
+        .route("/snapshots/{id}/file", get(file))
+        .route("/snapshots/{id}/restore", post(restore))
+        .route("/snapshots/{id}/restore-image", post(restore_image))
+        .route("/restores", get(restores))
+        .route("/restores/{id}", get(restore_status))
+        .route("/commands/{id}", get(command))
+        .route("/commands/{id}/cancel", post(cancel_command))
+        .route_layer(from_fn_with_state(app.clone(), require_session));
+    Router::new()
+        .route("/health", get(health))
+        .route("/session", get(session))
+        .route("/setup", post(set_up))
+        .route("/login", post(log_in))
+        .merge(signed_in)
+        .layer(from_fn(require_header))
+}
+
+async fn require_header(request: Request, next: Next) -> Response {
+    let reads = [Method::GET, Method::HEAD].contains(request.method());
+    if !reads
+        && request
+            .headers()
+            .get(REQUEST_HEADER)
+            .is_none_or(|value| value != "1")
+    {
+        return ApiError::new(
+            StatusCode::FORBIDDEN,
+            "header",
+            "the header `x-hangar-backup: 1` is missing",
+        )
+        .into_response();
+    }
+    next.run(request).await
+}
+
+async fn health() -> Json<Health> {
+    Json(Health {
+        protocol_version: PROTOCOL_VERSION,
+    })
+}

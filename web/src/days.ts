@@ -34,6 +34,20 @@ export function dayName(ms: number, nowMs: number, locale: string = language): s
 export const clock = (ms: number, locale: string = language) =>
   new Intl.DateTimeFormat(locale, { timeStyle: "short" }).format(ms);
 
+/** For a list that names the day in each line: "Today, 01:10", before that "Mon 14 Dec, 01:10". */
+export function shortMoment(ms: number, nowMs: number, locale: string = language): string {
+  if (dayStart(nowMs) - dayStart(ms) < 2 * 86_400_000 - 3_600_000) return moment(ms, nowMs, locale);
+  const sameYear = new Date(ms).getFullYear() === new Date(nowMs).getFullYear();
+  return new Intl.DateTimeFormat(locale, {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+    ...(sameYear ? {} : { year: "numeric" }),
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(ms);
+}
+
 /** "Today, 01:10". */
 export const moment = (ms: number, nowMs: number, locale: string = language) =>
   `${dayName(ms, nowMs, locale)}, ${clock(ms, locale)}`;

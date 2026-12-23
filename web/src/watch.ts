@@ -1,0 +1,298 @@
+// Everything that watches over the backups (ADR 0006, crates/hangar-backup-protocol/src/watch.rs):
+// notices, the check of the store, the second copy and the second factor. Names are the server's.
+
+import { get, nothing, send } from "./api";
+import { field, flag, list, number, oneOf, optional, text, type Check } from "./check";
+
+/** What the server shows instead of a secret; sent back unchanged it keeps the one it has. */
+export const SECRET_KEPT = "********";
+
+// Notices
+
+export const NOTICE_EVENTS = [
+  "backup_failed",
+  "backup_gaps",
+  "backup_overdue",
+  "mass_change",
+  "store_damaged",
+  "copy_failed",
+  "disk_low",
+] as const;
+export type NoticeEvent = (typeof NOTICE_EVENTS)[number];
+
+const SECURITIES = ["tls", "starttls"] as const;
+
+export interface MailChannel {
+  type: "mail";
+  host: string;
+  port: number;
+  security: (typeof SECURITIES)[number];
+  user: string | null;
+  password: string | null;
+  from: string;
+  to: string[];
+}
+
+export interface NtfyChannel {
+  type: "ntfy";
+  url: string;
+  topic: string;
+  token: string | null;
+}
+
+export interface WebhookChannel {
+  type: "webhook";
+  /** Shown shortened; sent back as shown it stays as it is. */
+  url: string;
+}
+
+export type NoticeChannel = MailChannel | NtfyChannel | WebhookChannel;
+
+export const MAX_CHANNELS = 10;
+
+export interface NoticeSettings {
+  channels: NoticeChannel[];
+  events: NoticeEvent[];
+  overdueDays: number;
+  /** The language the notices are written in. */
+  language: string;
+}
+
+const channel: Check<NoticeChannel> = (value) => {
+  const type = field(value, "type", oneOf(["mail", "ntfy", "webhook"] as const));
+  switch (type) {
+    case "mail":
+      return {
+        type,
+        host: field(value, "host", text),
+        port: field(value, "port", number),
+        security: field(value, "security", oneOf(SECURITIES)),
+        user: field(value, "user", optional(text)),
+        password: field(value, "password", optional(text)),
+        from: field(value, "from", text),
+        to: field(value, "to", list(text)),
+      };
+    case "ntfy":
+      return {
+        type,
+        url: field(value, "url", text),
+        topic: field(value, "topic", text),
+        token: field(value, "token", optional(text)),
+      };
+    case "webhook":
+      return { type, url: field(value, "url", text) };
+  }
+};
+
+const noticeSettings: Check<NoticeSettings> = (value) => ({
+  channels: field(value, "channels", list(channel)),
+  events: field(value, "events", list(oneOf(NOTICE_EVENTS))),
+  overdueDays: field(value, "overdue_days", number),
+  language: field(value, "language", text),
+});
+
+const noticeBody = ({ overdueDays, ...settings }: NoticeSettings) => ({
+  channels: settings.channels,
+  events: settings.events,
+  overdue_days: overdueDays,
+  language: settings.language,
+});
+
+export const fetchNotices = () => get("/notices", noticeSettings);
+
+export const saveNotices = (settings: NoticeSettings) =>
+  send("PUT", "/notices", noticeBody(settings), nothing);
+
+/** Sends a trial notice through each channel and saves nothing. One entry per channel, `null` for
+ * one that worked. */
+export const testNotices = (settings: NoticeSettings) =>
+  send("POST", "/notices/test", noticeBody(settings), (value) =>
+    field(value, "errors", list(optional(text))),
+  );
+
+// The check of the store
+
+export interface Progress {
+  startedAt: number;
+  checked: number;
+  total: number;
+}
+
+const progress: Check<Progress> = (value) => ({
+  startedAt: field(value, "started_at", number),
+  checked: field(value, "checked", number),
+  total: field(value, "total", number),
+});
+
+export interface CheckResult {
+  startedAt: number;
+  finishedAt: number;
+  checked: number;
+  bytes: number;
+  /** Taken back from the second copy. */
+  repaired: number;
+  damaged: number;
+  /** Backups that miss something; at most the newest 100. */
+  snapshots: number[];
+}
+
+export interface CheckStatus {
+  /** `null` checks only by hand. */
+  everyDays: number | null;
+  running: Progress | null;
+  last: CheckResult | null;
+}
+
+export const fetchCheck = () =>
+  get("/check", (value): CheckStatus => ({
+    everyDays: field(value, "settings", (settings) =>
+      field(settings, "every_days", optional(number)),
+    ),
+    running: field(value, "running", optional(progress)),
+    last: field(
+      value,
+      "last",
+      optional((last) => ({
+        startedAt: field(last, "started_at", number),
+        finishedAt: field(last, "finished_at", number),
+        checked: field(last, "checked", number),
+        bytes: field(last, "bytes", number),
+        repaired: field(last, "repaired", number),
+        damaged: field(last, "damaged", number),
+        snapshots: field(last, "snapshots", list(number)),
+      })),
+    ),
+  }));
+
+export const saveCheck = (everyDays: number | null) =>
+  send("PUT", "/check", { every_days: everyDays }, nothing);
+
+export const startCheck = () => send("POST", "/check/start", {}, nothing);
+
+// The second copy
+
+export interface BucketTarget {
+  type: "s3";
+  endpoint: string;
+  region: string;
+  bucket: string;
+  prefix: string;
+  accessKey: string;
+  secretKey: string;
+}
+
+export type CopyTarget = { type: "folder" } | BucketTarget;
+
+export interface CopySettings {
+  /** `null` keeps no copy; what was copied stays where it is. */
+  target: CopyTarget | null;
+  keepDeletedDays: number;
+}
+
+const COPY_ERRORS = [
+  "not_prepared",
+  "foreign",
+  "unreachable",
+  "refused",
+  "full",
+  "failed",
+] as const;
+export type CopyError = (typeof COPY_ERRORS)[number];
+
+export interface CopyStatus {
+  settings: CopySettings;
+  /** Whether the server was started with a folder for it. */
+  folderAvailable: boolean;
+  running: Progress | null;
+  /** When the copy held everything for the last time. */
+  completeAt: number | null;
+  snapshots: number;
+  error: CopyError | null;
+}
+
+const copyTarget: Check<CopyTarget> = (value) => {
+  const type = field(value, "type", oneOf(["folder", "s3"] as const));
+  return type === "folder"
+    ? { type }
+    : {
+        type,
+        endpoint: field(value, "endpoint", text),
+        region: field(value, "region", text),
+        bucket: field(value, "bucket", text),
+        prefix: field(value, "prefix", optional(text)) ?? "",
+        accessKey: field(value, "access_key", text),
+        secretKey: field(value, "secret_key", text),
+      };
+};
+
+export const fetchCopy = () =>
+  get("/copy", (value): CopyStatus => ({
+    settings: field(value, "settings", (settings) => ({
+      target: field(settings, "target", optional(copyTarget)),
+      keepDeletedDays: field(settings, "keep_deleted_days", number),
+    })),
+    folderAvailable: field(value, "folder_available", flag),
+    running: field(value, "running", optional(progress)),
+    completeAt: field(value, "complete_at", optional(number)),
+    snapshots: field(value, "snapshots", number),
+    error: field(value, "error", optional(oneOf(COPY_ERRORS))),
+  }));
+
+export const saveCopy = ({ target, keepDeletedDays }: CopySettings) =>
+  send(
+    "PUT",
+    "/copy",
+    {
+      target:
+        target?.type === "s3"
+          ? {
+              type: target.type,
+              endpoint: target.endpoint,
+              region: target.region,
+              bucket: target.bucket,
+              prefix: target.prefix,
+              access_key: target.accessKey,
+              secret_key: target.secretKey,
+            }
+          : target,
+      keep_deleted_days: keepDeletedDays,
+    },
+    nothing,
+  );
+
+/** Marks an empty place as the one of this server; without the mark nothing is ever written. */
+export const prepareCopy = () => send("POST", "/copy/prepare", {}, nothing);
+
+export const startCopy = () => send("POST", "/copy/start", {}, nothing);
+
+// The second factor
+
+export interface SecondFactor {
+  enabled: boolean;
+  recoveryCodesLeft: number;
+}
+
+export const fetchSecondFactor = () =>
+  get("/second-factor", (value): SecondFactor => ({
+    enabled: field(value, "enabled", flag),
+    recoveryCodesLeft: field(value, "recovery_codes_left", number),
+  }));
+
+export interface SecondFactorSecret {
+  secret: string;
+  /** What the QR code holds. */
+  uri: string;
+}
+
+export const beginSecondFactor = (password: string) =>
+  send("POST", "/second-factor/begin", { password }, (value): SecondFactorSecret => ({
+    secret: field(value, "secret", text),
+    uri: field(value, "uri", text),
+  }));
+
+/** Turns it on; the answer holds the recovery codes, this one time. */
+export const confirmSecondFactor = (code: string) =>
+  send("POST", "/second-factor/confirm", { code }, (value) => field(value, "codes", list(text)));
+
+export const disableSecondFactor = (password: string, code: string) =>
+  send("POST", "/second-factor/disable", { password, code }, nothing);

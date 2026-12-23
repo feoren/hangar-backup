@@ -1,0 +1,372 @@
+//! What is wrong now, compared with what was wrong before.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+use hangar_backup_protocol::watch::{NoticeChannel, NoticeEvent};
+use hangar_backup_protocol::{JobSettings, RunState, Schedule};
+use hmac::{Hmac, KeyInit as _, Mac as _};
+use serde_json::json;
+use sha2::Sha256;
+
+use super::send::is_urgent;
+use super::{Disk, NoticeError, Notices, DAY_MS};
+use crate::jobs::runs_by_itself;
+use crate::names::{from_json, name, parse};
+
+/// A second copy that cannot be reached for a moment is no news.
+const COPY_GRACE_MS: i64 = 60 * 60 * 1000;
+/// From one beginning of the same trouble that is told to the next: a device can end its runs one way
+/// and the other as often as it likes.
+const AGAIN_MS: i64 = 6 * 60 * 60 * 1000;
+const GIB: u64 = 1024 * 1024 * 1024;
+
+/// What a round found about one possible trouble.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum State {
+    Wrong,
+    /// Wrong, and since the last time that was told there is one more.
+    Again,
+    /// Fine again; worth a word when it was wrong before.
+    Fine,
+    /// Nobody asks about it any more, such as a job that was switched off.
+    Moot,
+    /// Not to be said right now; what was known stays.
+    Unknown,
+}
+
+/// The job, or 0 for the server itself.
+type Subject = i64;
+
+#[derive(sqlx::FromRow)]
+struct JobRow {
+    id: i64,
+    device_name: String,
+    settings: String,
+    scheduled_ms: i64,
+    last_state: Option<String>,
+    last_good_ms: Option<i64>,
+    alarmed: bool,
+    /// One of the open alarms was not told yet.
+    alarmed_anew: bool,
+}
+
+/// What one notice says.
+#[derive(Clone)]
+pub(super) struct Notice {
+    pub(super) event: NoticeEvent,
+    pub(super) over: bool,
+    pub(super) device: Option<String>,
+    pub(super) job: Option<String>,
+    pub(super) at_ms: i64,
+    /// How long a job that is overdue may go without a backup.
+    pub(super) days: Option<i64>,
+    pub(super) trial: bool,
+}
+
+impl Notices {
+    /// Looks at what is wrong now and puts into the outbox what is new or over.
+    pub async fn look(&self, disk: Option<Disk>, now_ms: i64) -> Result<(), NoticeError> {
+        let settings = self.stored().await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let known: Vec<(String, Subject, i64)> =
+            sqlx::query_as("SELECT event, subject, since_ms FROM troubles")
+                .fetch_all(&mut *tx)
+                .await?;
+        let mut known: HashMap<(NoticeEvent, Subject), i64> = known
+            .into_iter()
+            .map(|(event, subject, since)| Ok(((parse(&event)?, subject), since)))
+            .collect::<Result<_, sqlx::Error>>()?;
+        if settings.channels.is_empty() && known.is_empty() {
+            return Ok(());
+        }
+        let jobs: Vec<JobRow> = sqlx::query_as(
+            "SELECT jobs.id, devices.name AS device_name, settings, scheduled_ms,
+               (SELECT state FROM runs WHERE job_id = jobs.id
+                  AND state IN ('succeeded', 'warnings', 'failed')
+                ORDER BY id DESC LIMIT 1) AS last_state,
+               (SELECT started_ms FROM runs WHERE job_id = jobs.id
+                  AND state IN ('succeeded', 'warnings')
+                ORDER BY id DESC LIMIT 1) AS last_good_ms,
+               EXISTS (SELECT 1 FROM alarms JOIN runs ON runs.id = run_id
+                       WHERE job_id = jobs.id AND dismissed_ms IS NULL) AS alarmed,
+               EXISTS (SELECT 1 FROM alarms JOIN runs ON runs.id = run_id
+                       WHERE job_id = jobs.id AND dismissed_ms IS NULL AND told = 0)
+                 AS alarmed_anew
+             FROM jobs JOIN devices ON devices.id = device_id",
+        )
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut told = told_lately(&mut tx, now_ms).await?;
+        let mut found = Vec::new();
+        let mut names = HashMap::new();
+        for row in jobs {
+            let job: JobSettings = from_json(&row.settings)?;
+            let overdue_since = known.get(&(NoticeEvent::BackupOverdue, row.id)).copied();
+            for (event, state) in
+                about_job(&row, &job, settings.overdue_days, overdue_since, now_ms)?
+            {
+                found.push(((event, row.id), state));
+            }
+            let limit = overdue_after_ms(&job.schedules, settings.overdue_days);
+            let days = limit.map(|limit| limit / DAY_MS);
+            names.insert(row.id, (row.device_name, job.name, days));
+        }
+        let (damaged, copy_error_ms): (bool, Option<i64>) = sqlx::query_as(
+            "SELECT EXISTS (SELECT 1 FROM damaged_objects), error_since_ms FROM copy_state",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        found.push((
+            (NoticeEvent::StoreDamaged, 0),
+            if damaged { State::Wrong } else { State::Fine },
+        ));
+        let copy = match copy_error_ms {
+            Some(since) if now_ms - since >= COPY_GRACE_MS => State::Wrong,
+            Some(_) => State::Unknown,
+            None => State::Fine,
+        };
+        found.push(((NoticeEvent::CopyFailed, 0), copy));
+        found.push(((NoticeEvent::DiskLow, 0), about_disk(disk)));
+
+        for (key, state) in found {
+            let (event, subject) = key;
+            let wanted = !settings.channels.is_empty() && settings.events.contains(&event);
+            let was_wrong = known.remove(&key).is_some();
+            if (!wanted || state == State::Moot) && told.remove(&key) {
+                forget_time(&mut tx, event, subject).await?;
+            }
+            let over = match (wanted, state, was_wrong) {
+                // Looked at again each round, so it is told late when it stays wrong.
+                (true, State::Wrong, false) if told.contains(&key) => continue,
+                (true, State::Wrong, false) | (true, State::Again, _) => false,
+                (true, State::Fine, true) => true,
+                (true, State::Unknown | State::Wrong, _) | (_, _, false) => continue,
+                // Nobody wants to hear of it: switched on again later, it is told anew.
+                (false, _, true) | (true, State::Moot, true) => {
+                    forget(&mut tx, event, subject).await?;
+                    continue;
+                }
+            };
+            if over {
+                forget(&mut tx, event, subject).await?;
+            } else {
+                sqlx::query(
+                    "INSERT OR REPLACE INTO troubles (event, subject, since_ms) VALUES (?, ?, ?)",
+                )
+                .bind(name(event)?)
+                .bind(subject)
+                .bind(now_ms)
+                .execute(&mut *tx)
+                .await?;
+                if event == NoticeEvent::MassChange {
+                    sqlx::query(
+                        "UPDATE alarms SET told = 1 WHERE dismissed_ms IS NULL
+                         AND run_id IN (SELECT id FROM runs WHERE job_id = ?)",
+                    )
+                    .bind(subject)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+                if !is_urgent(event) {
+                    sqlx::query(
+                        "INSERT OR REPLACE INTO notice_times (event, subject, at_ms) VALUES (?, ?, ?)",
+                    )
+                    .bind(name(event)?)
+                    .bind(subject)
+                    .bind(now_ms)
+                    .execute(&mut *tx)
+                    .await?;
+                }
+            }
+            for channel in &settings.channels {
+                let names = names.get(&subject);
+                let days = names.and_then(|names| names.2);
+                let days = days.filter(|_| event == NoticeEvent::BackupOverdue && !over);
+                sqlx::query(
+                    "INSERT INTO notice_outbox
+                       (channel, event, over, device_name, job_name, created_ms, next_ms, days)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
+                )
+                .bind(self.channel_id(channel))
+                .bind(name(event)?)
+                .bind(over)
+                .bind(names.map(|names| &names.0))
+                .bind(names.map(|names| &names.1))
+                .bind(now_ms)
+                .bind(days)
+                .execute(&mut *tx)
+                .await?;
+            }
+        }
+        // Its job is gone.
+        for (event, subject) in known.into_keys() {
+            forget(&mut tx, event, subject).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Where a channel leads, without what only opens it: a new password keeps what waits.
+    pub(super) fn channel_id(&self, channel: &NoticeChannel) -> Vec<u8> {
+        let place = match channel {
+            NoticeChannel::Mail {
+                host,
+                port,
+                from,
+                to,
+                ..
+            } => json!(["mail", host, port, from, to]),
+            NoticeChannel::Ntfy { url, topic, .. } => json!(["ntfy", url, topic]),
+            NoticeChannel::Webhook { url } => json!(["webhook", url]),
+        };
+        let mut mac = Hmac::<Sha256>::new_from_slice(self.mac_key.as_ref())
+            .expect("HMAC takes a key of any length");
+        mac.update(b"hangar-backup/notice-channel/v1");
+        mac.update(place.to_string().as_bytes());
+        mac.finalize().into_bytes().to_vec()
+    }
+}
+
+/// The troubles that are not told again yet. Times that are over go, and so do those from the
+/// future, which a wrong clock left.
+async fn told_lately(
+    tx: &mut sqlx::SqliteConnection,
+    now_ms: i64,
+) -> Result<HashSet<(NoticeEvent, Subject)>, sqlx::Error> {
+    sqlx::query("DELETE FROM notice_times WHERE at_ms <= ? OR at_ms > ?")
+        .bind(now_ms - AGAIN_MS)
+        .bind(now_ms)
+        .execute(&mut *tx)
+        .await?;
+    let told: Vec<(String, Subject)> = sqlx::query_as("SELECT event, subject FROM notice_times")
+        .fetch_all(tx)
+        .await?;
+    told.into_iter()
+        .map(|(event, subject)| Ok((parse(&event)?, subject)))
+        .collect()
+}
+
+async fn forget_time(
+    tx: &mut sqlx::SqliteConnection,
+    event: NoticeEvent,
+    subject: Subject,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM notice_times WHERE event = ? AND subject = ?")
+        .bind(name(event)?)
+        .bind(subject)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+async fn forget(
+    tx: &mut sqlx::SqliteConnection,
+    event: NoticeEvent,
+    subject: Subject,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM troubles WHERE event = ? AND subject = ?")
+        .bind(name(event)?)
+        .bind(subject)
+        .execute(tx)
+        .await?;
+    Ok(())
+}
+
+/// How old the last good backup may get, `None` without a schedule. The setting holds for all jobs,
+/// but one that is planned more rarely is given the longest time between two of its backups and a
+/// day more. The icon beside the clock reckons the same way.
+fn overdue_after_ms(schedules: &[Schedule], overdue_days: u32) -> Option<i64> {
+    const MINUTE_MS: i64 = 60 * 1000;
+    let times: BTreeSet<i64> = schedules
+        .iter()
+        .flat_map(|schedule| {
+            let minute = i64::from(schedule.minute) * MINUTE_MS;
+            let days = schedule.weekdays.iter();
+            days.map(move |day| i64::from(*day) * DAY_MS + minute)
+        })
+        .collect();
+    // The last one of the week before.
+    let mut before = times.last()? - 7 * DAY_MS;
+    let mut longest = 0;
+    for time in times {
+        longest = longest.max(time - before);
+        before = time;
+    }
+    Some((i64::from(overdue_days) * DAY_MS).max(longest + DAY_MS))
+}
+
+fn about_job(
+    row: &JobRow,
+    job: &JobSettings,
+    overdue_days: u32,
+    overdue_since: Option<i64>,
+    now_ms: i64,
+) -> Result<[(NoticeEvent, State); 4], sqlx::Error> {
+    let last: Option<RunState> = row.last_state.as_deref().map(parse).transpose()?;
+    let (failed, gaps) = match last {
+        _ if !job.enabled => (State::Moot, State::Moot),
+        // A backup that failed says nothing about the files the one before could not read.
+        Some(RunState::Failed) => (State::Wrong, State::Unknown),
+        Some(RunState::Warnings) => (State::Fine, State::Wrong),
+        Some(_) => (State::Fine, State::Fine),
+        None => (State::Unknown, State::Unknown),
+    };
+    // Also a job that never had one, counted from when its schedule was set.
+    let last_good = row.last_good_ms.unwrap_or(0);
+    let limit = overdue_after_ms(&job.schedules, overdue_days).filter(|_| runs_by_itself(job));
+    let overdue = match limit {
+        None => State::Moot,
+        Some(limit) if now_ms - last_good.max(row.scheduled_ms) > limit => State::Wrong,
+        Some(_) if overdue_since.is_some_and(|since| last_good > since) => State::Fine,
+        // The admin allows more days, or set the schedule anew.
+        Some(_) => State::Moot,
+    };
+    let alarm = match (row.alarmed, row.alarmed_anew) {
+        (_, true) => State::Again,
+        (true, false) => State::Wrong,
+        (false, false) => State::Fine,
+    };
+    Ok([
+        (NoticeEvent::BackupFailed, failed),
+        (NoticeEvent::BackupGaps, gaps),
+        (NoticeEvent::BackupOverdue, overdue),
+        (NoticeEvent::MassChange, alarm),
+    ])
+}
+
+fn about_disk(disk: Option<Disk>) -> State {
+    let Some(Disk { free, total }) = disk else {
+        return State::Unknown;
+    };
+    // The end needs a little more than the beginning, or a disk at the limit would tell both all
+    // the time.
+    if free < total / 10 || free < 10 * GIB {
+        State::Wrong
+    } else if free > total / 100 * 12 && free > 12 * GIB {
+        State::Fine
+    } else {
+        State::Unknown
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_disk_at_the_limit_does_not_go_back_and_forth() {
+        let state = |free: u64, total: u64| {
+            about_disk(Some(Disk {
+                free: free * GIB,
+                total: total * GIB,
+            }))
+        };
+        assert_eq!(state(99, 1000), State::Wrong);
+        assert_eq!(state(110, 1000), State::Unknown);
+        assert_eq!(state(130, 1000), State::Fine);
+        assert_eq!(state(9, 20), State::Wrong);
+        assert_eq!(state(11, 20), State::Unknown);
+        assert_eq!(state(13, 20), State::Fine);
+        assert_eq!(about_disk(None), State::Unknown);
+    }
+}

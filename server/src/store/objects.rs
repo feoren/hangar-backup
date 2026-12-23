@@ -24,7 +24,7 @@ use super::files;
 use super::key::MasterKey;
 use super::seal::{is_current, Seal, SealError, OVERHEAD_BYTES};
 
-const TEMPORARY: &str = "tmp";
+pub const TEMPORARY: &str = "tmp";
 
 #[derive(Debug, thiserror::Error)]
 pub enum ObjectError {
@@ -56,8 +56,32 @@ impl From<SealError> for ObjectError {
     }
 }
 
+/// The two kinds of objects a store holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ObjectKind {
+    Chunk,
+    /// A page of a file list, a page of a block list or a report.
+    List,
+}
+
+impl ObjectKind {
+    pub const ALL: [Self; 2] = [Self::Chunk, Self::List];
+
+    /// As the database spells it.
+    pub fn number(self) -> i64 {
+        match self {
+            Self::Chunk => 0,
+            Self::List => 1,
+        }
+    }
+
+    pub fn from_number(number: i64) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.number() == number)
+    }
+}
+
 /// What an object is called on the disk.
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ObjectName([u8; 32]);
 
 impl ObjectName {
@@ -77,7 +101,7 @@ impl ObjectName {
         u128::from_be_bytes(half)
     }
 
-    fn parse(text: &str) -> Option<Self> {
+    pub fn parse(text: &str) -> Option<Self> {
         text.parse::<ChunkId>().ok().map(|id| Self(*id.as_bytes()))
     }
 }
@@ -184,11 +208,20 @@ impl Objects {
     /// Removes what a crash left half written. Works without the key and before the database is
     /// opened, which needs the space on a full disk.
     pub fn remove_half_written(root: &Path) -> io::Result<()> {
-        match fs::read_dir(root.join(TEMPORARY)) {
-            Ok(mut entries) => entries.try_for_each(|entry| files::remove_if_there(&entry?.path())),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
-            Err(error) => Err(error),
+        let entries = match fs::read_dir(root.join(TEMPORARY)) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        for entry in entries {
+            let entry = entry?;
+            let is_ours = entry.file_name().to_str().is_some_and(is_half_written);
+            // The type of a link is that of the link.
+            if is_ours && entry.file_type()?.is_file() {
+                files::remove_if_there(&entry.path())?;
+            }
         }
+        Ok(())
     }
 
     pub fn name_of(&self, id: &ChunkId) -> ObjectName {
@@ -296,7 +329,15 @@ impl Objects {
     }
 
     fn write(&self, name: &ObjectName, plain: &[u8], reserve: u64) -> Result<(), ObjectError> {
-        let sealed = self.seal.seal(&name.0, plain)?;
+        self.write_sealed(name, &self.seal.seal(&name.0, plain)?, reserve)
+    }
+
+    fn write_sealed(
+        &self,
+        name: &ObjectName,
+        sealed: &[u8],
+        reserve: u64,
+    ) -> Result<(), ObjectError> {
         if fs4::available_space(&self.root)? < reserve.saturating_add(sealed.len() as u64) {
             return Err(ObjectError::Full(reserve));
         }
@@ -306,7 +347,7 @@ impl Objects {
             .root
             .join(TEMPORARY)
             .join(format!("{:032x}", u128::from_be_bytes(random)));
-        files::write_durably(&temporary, &self.path(name), &sealed).map_err(|error| {
+        files::write_durably(&temporary, &self.path(name), sealed).map_err(|error| {
             match files::is_full(&error) {
                 true => ObjectError::NoSpace,
                 false => ObjectError::Io(error),
@@ -319,9 +360,45 @@ impl Objects {
         self.read(name).map(|(_, plain)| plain)
     }
 
+    /// The file as it is, checked, for the second copy.
+    pub fn sealed(&self, name: &ObjectName) -> Result<Vec<u8>, ObjectError> {
+        self.read(name).map(|(sealed, _)| sealed)
+    }
+
+    /// Takes an object back from the second copy, if these bytes are really it.
+    pub fn heal(
+        &self,
+        name: &ObjectName,
+        sealed: &[u8],
+        reserve: u64,
+    ) -> Result<bool, ObjectError> {
+        if self.open_sealed(name, sealed).is_none() {
+            return Ok(false);
+        }
+        self.write_sealed(name, sealed, reserve)?;
+        Ok(true)
+    }
+
+    /// The largest an object may be on the disk.
+    pub fn max_sealed_bytes(&self) -> usize {
+        OVERHEAD_BYTES + zstd::zstd_safe::compress_bound(self.max_bytes)
+    }
+
+    /// The plain bytes, if `sealed` is really this object.
+    pub fn open_sealed(&self, name: &ObjectName, sealed: &[u8]) -> Option<Vec<u8>> {
+        self.seal
+            .open(&name.0, sealed, self.max_bytes)
+            .filter(|plain| self.name_of(&ChunkId::of(plain)) == *name)
+    }
+
+    /// Whether the folder itself is there. Without it every object looks missing.
+    pub fn is_there(&self) -> bool {
+        self.root.join(TEMPORARY).is_dir()
+    }
+
     /// The file as it is, and the plain bytes.
     fn read(&self, name: &ObjectName) -> Result<(Vec<u8>, Vec<u8>), ObjectError> {
-        let limit = OVERHEAD_BYTES + zstd::zstd_safe::compress_bound(self.max_bytes);
+        let limit = self.max_sealed_bytes();
         let mut sealed = Vec::new();
         match fs::File::open(self.path(name)) {
             Ok(file) => file.take(limit as u64 + 1).read_to_end(&mut sealed)?,
@@ -331,9 +408,7 @@ impl Objects {
             Err(error) => return Err(error.into()),
         };
         let plain = self
-            .seal
-            .open(&name.0, &sealed, self.max_bytes)
-            .filter(|plain| self.name_of(&ChunkId::of(plain)) == *name)
+            .open_sealed(name, &sealed)
             .ok_or(ObjectError::Damaged(*name))?;
         Ok((sealed, plain))
     }
@@ -354,6 +429,10 @@ impl Objects {
 
     pub fn free_bytes(&self) -> io::Result<u64> {
         fs4::available_space(&self.root)
+    }
+
+    pub fn disk_bytes(&self) -> io::Result<u64> {
+        fs4::total_space(&self.root)
     }
 
     /// Deletes every object `keep` does not want and tells `gone` about it. Stops early, with
@@ -408,6 +487,12 @@ fn cause(error: &ObjectError) -> String {
         ObjectError::Damaged(_) => "it is damaged".to_owned(),
         ObjectError::Mismatch | ObjectError::TooLarge { .. } => "it does not fit".to_owned(),
     }
+}
+
+/// Whether a file in [`TEMPORARY`] is called as this server calls them.
+pub fn is_half_written(name: &str) -> bool {
+    let is_digit = |byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f');
+    name.len() == 32 && name.bytes().all(is_digit)
 }
 
 /// Visits every object file. Files that are none of ours are left alone.
@@ -551,9 +636,11 @@ mod tests {
             Err(ObjectError::Io(_))
         ));
         assert_eq!(left(), 0, "after a failure");
-        fs::write(temporary.join("half"), b"x").unwrap();
+        fs::write(temporary.join("5".repeat(32)), b"x").unwrap();
+        fs::write(temporary.join("master.key"), b"x").unwrap();
+        fs::create_dir(temporary.join("6".repeat(32))).unwrap();
         Objects::remove_half_written(&objects.root).unwrap();
-        assert_eq!(left(), 0, "after a crash");
+        assert_eq!(left(), 2, "after a crash, and nothing else");
     }
 
     /// A file of version 1 as it was first written. It must open for as long as there are backups.

@@ -10,7 +10,15 @@ loss. The short version is in the [README](../README.md#get-started).
   so a first full backup takes about as much as the files it holds, later ones only what changed.
 - The container is limited to 1 GiB of memory and 256 processes in
   [`docker-compose.yml`](../docker-compose.yml). Raise `mem_limit` there if the server was stopped
-  for lack of memory: `docker inspect` then shows `"OOMKilled": true` for its container.
+  for lack of memory: `docker inspect` then shows `"OOMKilled": true` for its container. Cleaning up
+  and listing the second copy need the most: reckon with 300 MB and 100 MB more for each million
+  chunks. 1 GiB is enough for about 7 million chunks, `2g` for about 15 million. A chunk is about
+  1 MiB of a large file on average, and every small file is one of its own. To count them, with
+  `$DATA` from [Backing up the server](#backing-up-the-server):
+
+  ```sh
+  docker run --rm -v "$DATA":/data:ro alpine:3 sh -c 'find /data/chunks -type f | wc -l'
+  ```
 
 ## Install
 
@@ -43,6 +51,7 @@ All settings go into `.env` (in Portainer: the environment variables of the stac
 | `HANGAR_BACKUP_PUBLIC_URL`      | none                            | address the devices reach the server under, for invites                         |
 | `HANGAR_BACKUP_TLS`             | `on`                            | `off` only behind a reverse proxy with a certificate of its own                 |
 | `HANGAR_BACKUP_TRUSTED_PROXIES` | loopback and private networks   | whose `X-Forwarded-For` counts with `HANGAR_BACKUP_TLS=off`; see below          |
+| `HANGAR_BACKUP_COPY`            | none                            | folder in the container for the [second copy](#a-second-copy), such as `/copy`  |
 
 On a rented server "every address" is the whole internet, and Docker usually goes past a firewall
 like ufw. Either bind the port to `127.0.0.1` and put a reverse proxy in front, or make sure the
@@ -104,26 +113,102 @@ as a recovery key (`HBK1-` and groups of four characters) and reminds you until 
 Keep it apart from the backups, for example printed or in a password manager: whoever has both can
 read everything.
 
+On a NAS both are often folders instead of volumes, for example
+`/volume1/docker/hangar-backup/data:/data` in `docker-compose.yml`. The server runs as user and group
+65532, which must own them: `sudo chown 65532:65532 <folder>` for each while they are still empty.
+
+## A second copy
+
+The server can keep a second copy of the backups in another place and does it by itself after every
+backup: a folder, such as a USB disk or a share of a NAS, or a bucket of any S3 storage. The copy
+holds the same encrypted files, so whoever has it can read nothing without the recovery key. What was
+deleted on the server stays there for 30 days more, or as many as you set. When the check of the
+store finds something damaged, it comes back from the copy.
+
+**A bucket** needs no change to the server: enter address, region, bucket and keys in the web
+interface. Give the keys rights on this one bucket only: to list it and to read, write and delete
+its objects. The bucket is named in the path (`https://<server>/<bucket>/`). Without TLS the server
+reaches only addresses of your own network. In a bucket that keeps old versions, deleted objects
+go on taking space until a rule of the bucket removes them.
+
+**A folder** is named by the server's environment, never by the web interface:
+
+1. Let the server write there: `sudo chown 65532:65532 /mnt/usb/hangar-backup-copy`. A disk without
+   owners of its own (exFAT, NTFS) or a network share is mounted for this user instead, for example
+   with the options `uid=65532,gid=65532`.
+2. Add the folder to `volumes` in `docker-compose.yml`, below `/config`:
+
+   ```yaml
+   - /mnt/usb/hangar-backup-copy:/copy
+   ```
+
+3. Set `HANGAR_BACKUP_COPY=/copy` in `.env` and run `docker compose up -d`.
+
+The folder must lie outside `/data` and `/config`, best on another disk; the server does not start
+otherwise. It may be a link itself, but the folders the server makes in it must be real ones: with a link
+among them the copy stops, and the log says so.
+
+Then choose the place in the web interface and prepare it once. The server writes a marker
+there, `hangar-backup-copy.json`, and copies nothing to a place without its marker: a disk that is not
+plugged in only leaves an empty folder, and the web interface then says so. After plugging a disk in
+again, restart the server (`docker compose restart server`), because the container may still see the
+empty folder.
+
+- Only one server writes to a copy, and the marker names it. A second one with the same key, or this one
+  after `rebuild-database`, writes and deletes nothing there until you prepare the copy in its web
+  interface. It then takes the copy over, and the other server stops copying and says so. Backups that
+  only the other one knew stay in the copy for as many days as deleted ones, then they go.
+- The marker also has a number that each round draws anew. When a server was set up from a copy of the
+  whole data volume, database included, and both run, the first one to copy keeps the copy; the other
+  one stops and says so until you prepare the copy there. The same happens after you put an older
+  database back: prepare the copy once. Give a second server a folder or bucket of its own.
+- The copy does not hold the recovery key, the certificate and what is only in the database: the
+  password, the second factor, and the settings of notices and of the copy. Save the recovery key, and
+  the copy of `/config` from the next section.
+- The files in the copy are not read again by the check of the store. Once in a while, set up a server
+  from it as in [Restoring from the second copy](#restoring-from-the-second-copy) and restore a file.
+
 ## Backing up the server
 
-Save the recovery key first (see [The two volumes](#the-two-volumes)). Then copy the volumes with
-the server stopped, so that the database is not written to meanwhile. Run this in the folder of
-`docker-compose.yml`; the archives land there too:
+Save the recovery key first (see [The two volumes](#the-two-volumes)). Then say where the server keeps
+its files. The commands from here on use these two names; set them again in every new terminal.
+
+With the volumes of `docker-compose.yml` as it is:
+
+```sh
+DATA=hangar-backup_backup-data
+CONFIG=hangar-backup_backup-config
+```
+
+With folders of your own instead, as on many a NAS, the full paths from the left side of `volumes`:
+
+```sh
+DATA=/volume1/docker/hangar-backup/data
+CONFIG=/volume1/docker/hangar-backup/config
+```
+
+Volume names carry the Compose project name `hangar-backup`; `docker volume ls` shows them. A name that
+is wrong makes a new, empty volume without a warning, so look at the size of the archives afterwards.
+
+Copy both with the server stopped, so that the database is not written to meanwhile. Run this in the
+folder of `docker-compose.yml`; the archives land there too:
 
 ```sh
 docker compose stop server
-docker run --rm -v hangar-backup_backup-data:/data:ro -v "$PWD":/out alpine:3 \
+docker run --rm -v "$DATA":/data:ro -v "$PWD":/out alpine:3 \
   tar -C /data -czf /out/hangar-backup-data.tar.gz .
-docker run --rm -v hangar-backup_backup-config:/config:ro -v "$PWD":/out alpine:3 \
+docker run --rm -v "$CONFIG":/config:ro -v "$PWD":/out alpine:3 \
   tar -C /config --exclude=./master.key -czf /out/hangar-backup-config.tar.gz .
 docker compose start server
 ```
 
-In Windows PowerShell write `"${PWD}:/out"` instead of `"$PWD":/out` and put each command on one
-line. In Git Bash on Windows run `export MSYS_NO_PATHCONV=1` first, or Git Bash turns `/out` and
-`/data` into Windows paths, and use `"$(pwd -W)":/out`.
+With a [second copy](#a-second-copy) the backups are safe already, and the archive of `/config`, which
+is small, is enough. The archive of `/data` then only adds the database, so the password and settings.
 
-The volume names carry the Compose project name `hangar-backup`; `docker volume ls` shows them.
+In Windows PowerShell write `$DATA = "hangar-backup_backup-data"`, `"${DATA}:/data:ro"` and
+`"${PWD}:/out"`, and put each command on one line. In Git Bash on Windows run
+`export MSYS_NO_PATHCONV=1` first, or Git Bash turns `/out` and `/data` into Windows paths, and use
+`"$(pwd -W)":/out`.
 
 - `hangar-backup-data.tar.gz` holds the backups, the database and the manifests; the backups
   cannot be read without `master.key`.
@@ -140,7 +225,8 @@ a change.
 ## Restoring the server
 
 On a new machine, or after the volumes were lost. The volumes must be new and empty: never unpack
-into the volumes of a server that still holds other backups.
+into the volumes of a server that still holds other backups. Set `DATA` and `CONFIG` as in
+[Backing up the server](#backing-up-the-server) first.
 
 1. Put `docker-compose.yml` and `.env` in place, put the archives beside them, and create the
    container and its empty volumes without starting it:
@@ -149,14 +235,19 @@ into the volumes of a server that still holds other backups.
    docker compose up --no-start
    ```
 
-   This also gives the volumes the owner the server runs as (user and group 65532).
+   This also gives the volumes the owner the server runs as (user and group 65532). Folders of your
+   own need it from you:
+
+   ```sh
+   docker run --rm -v "$DATA":/data -v "$CONFIG":/config alpine:3 chown 65532:65532 /data /config
+   ```
 
 2. Unpack the copy of `/data`, and the copy of `/config` if there is one:
 
    ```sh
-   docker run --rm -v hangar-backup_backup-data:/data -v "$PWD":/in:ro alpine:3 \
+   docker run --rm -v "$DATA":/data -v "$PWD":/in:ro alpine:3 \
      tar -C /data -xzf /in/hangar-backup-data.tar.gz
-   docker run --rm -v hangar-backup_backup-config:/config -v "$PWD":/in:ro alpine:3 \
+   docker run --rm -v "$CONFIG":/config -v "$PWD":/in:ro alpine:3 \
      tar -C /config -xzf /in/hangar-backup-config.tar.gz
    ```
 
@@ -167,7 +258,7 @@ into the volumes of a server that still holds other backups.
    the shell's history and the list of processes:
 
    ```sh
-   docker run --rm -i -v hangar-backup_backup-config:/config alpine:3 \
+   docker run --rm -i -v "$CONFIG":/config alpine:3 \
      sh -c 'umask 077 && head -n 1 > /config/master.key && chown 65532:65532 /config/master.key'
    ```
 
@@ -197,6 +288,40 @@ old entry once nothing of it is needed.
 A wrong or missing `master.key` keeps the server from starting, with a message in the log that
 says so.
 
+## Restoring from the second copy
+
+When only the [second copy](#a-second-copy) and the recovery key are left. The old server must not run
+any more. Do this before the new server is started for the first time.
+
+1. Do step 1 of [Restoring the server](#restoring-the-server).
+2. Set `COPY` to the folder of the copy on this machine. From a bucket, first load everything below
+   the subfolder you had set into an empty folder, for example with
+   `rclone copy <remote>:<bucket>/<subfolder> ./copy`. Then copy it into the new server:
+
+   ```sh
+   COPY=/mnt/usb/hangar-backup-copy
+   docker run --rm -v "$DATA":/data -v "$COPY":/copy:ro alpine:3 \
+     sh -c 'cp -R /copy/chunks /copy/pages /copy/manifests /data/ && chown -R 65532:65532 /data'
+   ```
+
+3. Unpack the copy of `/config` if there is one, and write the recovery key into `master.key`: the
+   second command of step 2 and step 3 of [Restoring the server](#restoring-the-server).
+4. Make the database from the manifests, then start:
+
+   ```sh
+   docker compose run --rm server rebuild-database
+   docker compose up -d
+   docker compose logs server
+   ```
+
+5. The log shows a setup code: open the web interface and choose a new password. Devices, jobs and
+   backups are there. Backups that were deleted in the last days before the loss are there again too.
+   Look at what each job keeps; until you have confirmed it, nothing old is deleted.
+6. Restore a file. Then set the second copy, the notices and the second factor again. Prepare
+   the same folder or bucket once: this server then takes the copy over. Until then it leaves it alone.
+
+Whether the devices go on by themselves depends on the copy of `/config`, as described above.
+
 ## Lost the database
 
 If `hangar-backup.db` in the data volume is lost, but not the rest, the server refuses to start instead
@@ -214,6 +339,33 @@ with the server stopped again: `docker compose run --rm server discard-manifest 
 
 If you put an older copy of the database back instead, check right after the start what each job
 keeps: the copy may hold older rules.
+
+The password, the second factor and the settings of notices and of the second copy are only in the
+database. After `rebuild-database` set them again and prepare the second copy once; the log shows a setup
+code.
+
+## Notices and a certificate of your own
+
+The server sends notices by mail, to ntfy or to a webhook; set them in the web interface. Mail always
+goes encrypted. For ntfy, webhooks and buckets the server trusts the usual public certificate
+authorities, and without TLS it reaches only addresses of your own network. A job counts as overdue after
+the days you choose there, but one that is planned more rarely only after the longest time between two of
+its planned backups and one day more: a weekly job after 8 days. A new plan starts the
+count anew, and a job without a schedule is never overdue. A mail goes out as soon as the mail server
+takes one of its recipients; **Send test message** names those it refuses. A job that fails and succeeds in turn is told of at most every 6 hours; alarms about unusually
+many changed files and about damaged backups are always sent.
+
+A mail server or bucket with a certificate of an authority of your own needs its certificate in the
+container:
+
+```yaml
+volumes:
+  - ./authorities.pem:/authorities.pem:ro
+environment:
+  SSL_CERT_FILE: /authorities.pem
+```
+
+The file replaces the public authorities: put those you also need into it.
 
 ## Updating
 
@@ -239,6 +391,10 @@ the admin out of a browser they used before. After 200 wrong passwords in 10 min
 addresses together, only such browsers are let in until the time is over. A new password makes the
 server forget every browser it knew.
 
+With the second factor on, signing in also needs a code from an app on your phone. Wrong codes count
+like wrong passwords. Each of the ten recovery codes works once when the phone is lost. The codes
+depend on the time: the clock of the server must be right to about half a minute.
+
 ## Lost the password
 
 Only access to the server itself helps:
@@ -249,10 +405,13 @@ docker compose run --rm server reset-password
 docker compose up -d
 ```
 
+This also switches the second factor off.
+
 ## Running it without Docker
 
 Without other settings the server keeps its data in `data/` and its key in `config/` of the current
-folder; `HANGAR_BACKUP_DATA` and `HANGAR_BACKUP_CONFIG` name others. `HANGAR_BACKUP_AGENTS` names the
+folder; `HANGAR_BACKUP_DATA` and `HANGAR_BACKUP_CONFIG` name others, and `HANGAR_BACKUP_COPY` the
+folder of the second copy. `HANGAR_BACKUP_AGENTS` names the
 folder with the agent programs the web interface offers for download when you add a computer; without
 it there are none. The image sets `/agents`, which holds the programs for Windows and macOS and the
 Linux agent of its own architecture.

@@ -17,6 +17,7 @@ use rustls::ServerConfig;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpListener;
 use tokio::sync::{mpsc, watch, Semaphore};
+use tokio::task::JoinSet;
 use tokio_rustls::TlsAcceptor;
 
 use crate::app::App;
@@ -43,10 +44,18 @@ pub async fn serve(
     stop: impl Future<Output = ()>,
 ) {
     let router = http::router(app.clone());
-    let housekeeping = tokio::spawn({
-        let app = app.clone();
-        async move { app.keep_house().await }
-    });
+    // What goes on by itself. All of it ends with `stopping`.
+    let mut background = JoinSet::new();
+    let own = app.clone();
+    background.spawn(async move { own.keep_house().await });
+    let own = app.clone();
+    background.spawn(async move { own.watch_over().await });
+    let own = app.clone();
+    background.spawn(async move { own.send_notices().await });
+    let own = app.clone();
+    background.spawn(async move { own.check_store().await });
+    let own = app.clone();
+    background.spawn(async move { own.copy_store().await });
     let acceptor = tls.map(TlsAcceptor::from);
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let peers = Peers::new(match acceptor {
@@ -105,8 +114,8 @@ pub async fn serve(
     {
         eprintln!("stopping with requests still open");
     }
-    // Ends with `stopping`. Its errors are already in the log.
-    let _ = housekeeping.await;
+    // Their errors are already in the log.
+    while background.join_next().await.is_some() {}
 }
 
 async fn connection(

@@ -404,6 +404,7 @@ describe("a backup of an image", () => {
     await click(text("image.submit.overwrite"));
     expect(sent.at(-1)).toEqual({
       path: "/snapshots/8/restore-image",
+      method: "POST",
       header: "1",
       body: { device_id: 1, target: "E:\\restored.img", overwrite: true },
     });

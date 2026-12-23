@@ -6,7 +6,6 @@ import {
   fetchRun,
   fetchRuns,
   removeJob,
-  removeSnapshot,
   RUNS_PER_PAGE,
   type Answer,
   type ErrorCode,
@@ -15,10 +14,14 @@ import {
   type Run,
   type RunDetails,
 } from "./api";
+import { BackupMenu, changed, DeleteBackups, KeptMark, type Change } from "./BackupActions";
 import { serverNow } from "./calendar";
-import { byDay, clock, dayName, moment } from "./days";
+import { byDay, clock, dayName, shortMoment, moment } from "./days";
+import { Alarms } from "./Alarms";
 import { FileIcon } from "./FileIcon";
 import { bytes, count, dateTime, duration } from "./format";
+import { HooksText } from "./HookFields";
+import { Icon } from "./Icon";
 import { JobRow, Progress } from "./JobRow";
 import { fetchEverything, REFRESH_MS } from "./Overview";
 import { plain, shownPath } from "./paths";
@@ -26,7 +29,7 @@ import { Link, navigate, snapshotAddress } from "./router";
 import { RunFacts, shownState, StateMark, Warnings } from "./RunParts";
 import { ScheduleText } from "./Schedule";
 import { text } from "./text";
-import { Confirm, ErrorText, PageTitle, Waiting } from "./ui";
+import { Confirm, Done, ErrorText, MoreMenu, PageTitle, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
 export function History() {
@@ -55,36 +58,38 @@ function Restores() {
   return (
     <section className="day">
       <h2>{text("restores")}</h2>
-      <ul className="card rows restores">
-        {value.map((restore) => (
-          <li key={restore.id} className="row">
-            <span className="row-time">
-              <Link to={`/restores/${String(restore.id)}`}>
-                {moment(restore.orderedAt * 1000, nowMs)}
-              </Link>
-            </span>
-            <span className="row-what">
-              {text("restore.source", {
-                job: restore.jobName,
-                when: dateTime(restore.snapshotAt * 1000),
-              })}
-              <small>{text("restore.on", { device: restore.deviceName })}</small>
-            </span>
-            <span className="row-state">
-              {restore.state === "running" ? (
-                <StateMark state="running" label={text("restore.open")} />
-              ) : (
-                <StateMark state={restore.state} />
-              )}
-              {restore.kept > 0 && (
-                <small>
-                  {text("restore.kept")}: {count(restore.kept)}
-                </small>
-              )}
-            </span>
-          </li>
-        ))}
-      </ul>
+      <div className="lists">
+        <ul className="card rows restores">
+          {value.map((restore) => (
+            <li key={restore.id} className="row">
+              <span className="row-time">
+                <Link to={`/restores/${String(restore.id)}`}>
+                  {moment(restore.orderedAt * 1000, nowMs)}
+                </Link>
+              </span>
+              <span className="row-what">
+                {text("restore.source", {
+                  job: restore.jobName,
+                  when: dateTime(restore.snapshotAt * 1000),
+                })}
+                <small>{text("restore.on", { device: restore.deviceName })}</small>
+              </span>
+              <span className="row-state">
+                {restore.state === "running" ? (
+                  <StateMark state="running" label={text("restore.open")} />
+                ) : (
+                  <StateMark state={restore.state} />
+                )}
+                {restore.kept > 0 && (
+                  <small>
+                    {text("restore.kept")}: {count(restore.kept)}
+                  </small>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
     </section>
   );
 }
@@ -95,20 +100,24 @@ async function fetchRunsNow(job: number | null): Promise<Answer<{ runs: Run[]; n
   return runs.ok ? { ok: true, value: { runs: runs.value, nowMs: serverNow() } } : runs;
 }
 
-/** The newest runs stay current; older ones are added on request. One group for each day, as
- * somebody looks for a backup: "the one from yesterday". */
+/** The newest runs stay current; older ones are added on request. Of all jobs there is one group
+ * for each day, as somebody looks for a backup: "the one from yesterday". A single job has hardly
+ * more than one a day, so its list names the day in each line. */
 function RunList({ job }: { job: number | null }) {
   const load = useCallback(() => fetchRunsNow(job), [job]);
-  const { value: loaded, error } = useLoaded(load, REFRESH_MS);
+  const { value: loaded, error, reload } = useLoaded(load, REFRESH_MS);
   const [older, setOlder] = useState<Run[]>([]);
   const [end, setEnd] = useState(false);
   const [moreError, setMoreError] = useState<ErrorCode | null>(null);
+  const [chosen, setChosen] = useState<ReadonlySet<number>>(new Set());
+  const [deleting, setDeleting] = useState(false);
+  const [deleted, setDeleted] = useState({ amount: 0, turn: 0 });
   if (!loaded) return <Waiting error={error} />;
   const { runs: value, nowMs } = loaded;
   const last = value.at(-1);
   // New runs push others off the first page; none may show up twice.
   const runs = [...value, ...older.filter((run) => !last || run.id < last.id)];
-  if (runs.length === 0) return <p className="empty">{text("runs.none")}</p>;
+  if (runs.length === 0) return <p className="card empty">{text("runs.none")}</p>;
 
   const loadMore = async () => {
     const answer = await fetchRuns({ job, before: runs.at(-1)?.id ?? null });
@@ -118,28 +127,136 @@ function RunList({ job }: { job: number | null }) {
     setOlder([...runs, ...answer.value]);
     setEnd(answer.value.length < RUNS_PER_PAGE);
   };
+  const free = runs.filter(deletable);
+  // Whatever was deleted or kept since is chosen no more.
+  const picked = free.filter(({ id }) => chosen.has(id));
+  const choose = (ids: number[], on: boolean) => {
+    const next = new Set(picked.map(({ id }) => id));
+    for (const id of ids) {
+      if (on) next.add(id);
+      else next.delete(id);
+    }
+    setDeleted({ amount: 0, turn: 0 });
+    setChosen(next);
+  };
+  const take = (changes: Change[]) => {
+    // Only the first page is asked for again.
+    setOlder((known) => known.map((run) => changes.reduce(changed, run)));
+    const gone = changes.filter((change) => "deleted" in change).length;
+    setDeleted(({ amount, turn }) => ({
+      // Many go in several parts while their dialog is open.
+      amount: gone + (deleting ? amount : 0),
+      turn: turn + 1,
+    }));
+    void reload();
+  };
+  const row = (run: Run, time: string) => (
+    <RunRow
+      key={run.id}
+      run={run}
+      time={time}
+      withJob={job === null}
+      chosen={picked.includes(run)}
+      choose={(on) => {
+        choose([run.id], on);
+      }}
+      changed={take}
+    />
+  );
   return (
     <>
       {error && <Waiting error={error} />}
-      {byDay(runs, (run) => run.startedAt * 1000).map(({ startMs, items }) => (
-        <section key={startMs} className="day">
-          <h3>{dayName(startMs, nowMs)}</h3>
-          <ul className="card rows">
-            {items.map((run) => (
-              <RunRow key={run.id} run={run} withJob={job === null} />
-            ))}
+      {!deleting && <Deleted key={deleted.turn} amount={deleted.amount} />}
+      <div className="lists">
+        {job === null ? (
+          byDay(runs, (run) => run.startedAt * 1000).map(({ startMs, items }) => (
+            <section key={startMs} className="day">
+              <h3>{dayName(startMs, nowMs)}</h3>
+              <ul className="card rows">
+                {items.map((run) => row(run, clock(run.startedAt * 1000)))}
+              </ul>
+            </section>
+          ))
+        ) : (
+          <ul className="card rows by-moment">
+            {runs.map((run) => row(run, shortMoment(run.startedAt * 1000, nowMs)))}
           </ul>
-        </section>
-      ))}
+        )}
+      </div>
       <ErrorText error={moreError} />
       {!end && runs.length >= RUNS_PER_PAGE && (
         <button type="button" className="quiet" onClick={() => void loadMore()}>
           {text("more")}
         </button>
       )}
+      {picked.length > 0 && (
+        <div className="chosen-bar" role="region" aria-label={text("choice")}>
+          <p role="status">
+            <strong>{text("browse.chosen", { count: count(picked.length) })}</strong>
+          </p>
+          <div className="actions">
+            {picked.length < free.length && (
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => {
+                  choose(
+                    free.map(({ id }) => id),
+                    true,
+                  );
+                }}
+              >
+                {text("browse.all")}
+              </button>
+            )}
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => {
+                setChosen(new Set());
+              }}
+            >
+              {text("browse.clear")}
+            </button>
+            <button
+              type="button"
+              className="danger"
+              onClick={() => {
+                setDeleted({ amount: 0, turn: 0 });
+                setDeleting(true);
+              }}
+            >
+              <Icon name="remove" />
+              {text("delete.submit")}
+            </button>
+          </div>
+        </div>
+      )}
+      {deleting && (
+        <DeleteBackups
+          runs={picked}
+          close={() => {
+            setDeleting(false);
+          }}
+          changed={take}
+        />
+      )}
     </>
   );
 }
+
+/** How many backups just went. It has the focus, as their lines and buttons went with them. */
+function Deleted({ amount }: { amount: number }) {
+  if (amount === 0) return null;
+  return (
+    <div className="list-news">
+      <Done focused>{text("delete.done", { count: count(amount) })}</Done>
+    </div>
+  );
+}
+
+/** A backup that is there and that nobody keeps. */
+const deletable = (run: Run) => run.restorable && run.kept === undefined;
 
 /** What kind of backup a run made; an image is always read whole, so it names itself instead. */
 const kindOf = (run: Run) => text(run.image ? "image" : `kind.${run.kind}`);
@@ -147,11 +264,36 @@ const kindOf = (run: Run) => text(run.image ? "image" : `kind.${run.kind}`);
 /** Where a backup that restores leads: into its files, or for an image to writing it back. */
 const openKey = (run: Run) => (run.image ? "image.restore" : "browse.open");
 
-function RunRow({ run, withJob }: { run: Run; withJob: boolean }) {
+interface RunRowProps {
+  run: Run;
+  /** When it began, as the list around it needs it. */
+  time: string;
+  withJob: boolean;
+  chosen: boolean;
+  choose: (on: boolean) => void;
+  changed: (changes: Change[]) => void;
+}
+
+function RunRow({ run, time, withJob, chosen, choose, changed }: RunRowProps) {
   const state = shownState(run);
-  const time = clock(run.startedAt * 1000);
   return (
-    <li className="row">
+    <li className="row" data-chosen={chosen || undefined}>
+      <span className="row-pick">
+        {run.restorable && (
+          <label className="pick">
+            <input
+              type="checkbox"
+              checked={chosen}
+              // A kept one is let go first, in its menu.
+              disabled={!deletable(run)}
+              aria-label={text("choose", { name: dateTime(run.startedAt * 1000) })}
+              onChange={(event) => {
+                choose(event.target.checked);
+              }}
+            />
+          </label>
+        )}
+      </span>
       <span className="row-time">
         <Link to={`/runs/${String(run.id)}`} title={text("run.details")}>
           {time}
@@ -164,16 +306,20 @@ function RunRow({ run, withJob }: { run: Run; withJob: boolean }) {
           {withJob && `${run.deviceName}, ${kindOf(run)}, `}
           {bytes(run.stats.bytes)}
         </small>
+        {run.kept !== undefined && run.restorable && <KeptMark label={run.kept} />}
       </span>
       <span className="row-state">
         <StateMark state={state} />
       </span>
       <span className="row-action">
         {run.restorable && (
-          <Link to={snapshotAddress(run.id, null)} className="button quiet">
-            <FileIcon name="restore" />
-            {text(openKey(run))}
-          </Link>
+          <>
+            <Link to={snapshotAddress(run.id, null)} className="button quiet">
+              <FileIcon name="restore" />
+              {text(openKey(run))}
+            </Link>
+            <BackupMenu run={run} changed={changed} />
+          </>
         )}
       </span>
     </li>
@@ -193,21 +339,29 @@ export function JobPage({ id }: { id: number }) {
         <Link to={`/jobs/${String(id)}/edit`} className="button quiet">
           {text("edit")}
         </Link>
-        <button
-          type="button"
-          className="quiet"
-          onClick={() => {
-            setRemoving(true);
-          }}
-        >
-          {text("remove")}
-        </button>
+        <MoreMenu label={text("run.more", { job: job.name })}>
+          <button
+            type="button"
+            className="plain danger-text"
+            onClick={() => {
+              setRemoving(true);
+            }}
+          >
+            {text("job.remove.short")}
+          </button>
+        </MoreMenu>
       </PageTitle>
-      <p>
+      <p className="subtitle">
+        <Icon name="computer" />
         <Link to={`/devices/${String(device.id)}`}>{device.name}</Link>
       </p>
       {error && <Waiting error={error} />}
+      <Alarms all={value} reload={reload} jobs={[job]} />
       <div className="card job-facts">
+        <ul className="jobs">
+          <JobRow job={job} device={device} all={value} reload={reload} alone />
+        </ul>
+        <h2>{text("job.paths")}</h2>
         {job.image ? (
           <p>
             {text("image")}: <code>{plain(job.image.source)}</code>
@@ -221,14 +375,12 @@ export function JobPage({ id }: { id: number }) {
             ))}
           </ul>
         )}
-        <ul className="jobs">
-          <JobRow job={job} device={device} all={value} reload={reload} alone />
-        </ul>
         <h2>{text("schedule")}</h2>
         <ScheduleText job={job} />
+        {job.hooks && <HooksText hooks={job.hooks} />}
         <p className="muted">{text(job.image ? "image.hint" : "kind.hint")}</p>
       </div>
-      <h2>{text("nav.runs")}</h2>
+      <h2 className="runs-title">{text("backups")}</h2>
       <RunList job={id} />
       {removing && (
         <Confirm
@@ -267,7 +419,7 @@ async function fetchRunAndPlatform(id: number): Promise<Answer<RunAndPlatform>> 
 export function RunPage({ id }: { id: number }) {
   const load = useCallback(() => fetchRunAndPlatform(id), [id]);
   const { value, error, reload } = useLoaded(load, REFRESH_MS);
-  const [removing, setRemoving] = useState(false);
+  const [deleted, setDeleted] = useState(false);
   if (!value) return <Waiting error={error} />;
   const { run, platform } = value;
   const unnamed = run.stats.filesSkipped - run.warnings.length;
@@ -276,73 +428,59 @@ export function RunPage({ id }: { id: number }) {
       <PageTitle title={text("run.title", { job: run.jobName })}>
         {run.restorable && (
           <>
-            <button
-              type="button"
-              className="quiet"
-              onClick={() => {
-                setRemoving(true);
-              }}
-            >
-              {text("backup.remove")}
-            </button>
             <Link to={snapshotAddress(id, null)} className="button">
               <FileIcon name="restore" />
               {text(openKey(run))}
             </Link>
+            <BackupMenu
+              run={run}
+              changed={(changes) => {
+                setDeleted(changes.some((change) => "deleted" in change));
+                void reload();
+              }}
+            />
           </>
         )}
       </PageTitle>
+      {deleted && <Deleted amount={1} />}
       {error && <Waiting error={error} />}
-      <p>
+      <p className="subtitle">
         <StateMark state={shownState(run)} />
+        {run.kept !== undefined && run.restorable && <KeptMark label={run.kept} />}
       </p>
       {run.message !== null && <p className="notice">{plain(run.message)}</p>}
       {run.state === "running" && <Progress run={run} platform={platform} reload={reload} />}
-      <dl className="facts">
-        <div>
-          <dt>{text("device")}</dt>
-          <dd>
-            <Link to={`/devices/${String(run.deviceId)}`}>{run.deviceName}</Link>
-          </dd>
-        </div>
-        <div>
-          <dt>{text("kind")}</dt>
-          <dd>{kindOf(run)}</dd>
-        </div>
-        <div>
-          <dt>{text("run.started")}</dt>
-          <dd>{dateTime(run.startedAt * 1000)}</dd>
-        </div>
-        {run.finishedAt !== null && (
+      <section className="card run-facts">
+        <dl className="facts">
           <div>
-            <dt>{text("run.took")}</dt>
-            <dd>{duration(run.finishedAt - run.startedAt)}</dd>
+            <dt>{text("device")}</dt>
+            <dd>
+              <Link to={`/devices/${String(run.deviceId)}`}>{run.deviceName}</Link>
+            </dd>
           </div>
-        )}
-      </dl>
-      <RunFacts run={run} />
+          <div>
+            <dt>{text("kind")}</dt>
+            <dd>{kindOf(run)}</dd>
+          </div>
+          <div>
+            <dt>{text("run.started")}</dt>
+            <dd>{dateTime(run.startedAt * 1000)}</dd>
+          </div>
+          {run.finishedAt !== null && (
+            <div>
+              <dt>{text("run.took")}</dt>
+              <dd>{duration(run.finishedAt - run.startedAt)}</dd>
+            </div>
+          )}
+        </dl>
+        <RunFacts run={run} />
+      </section>
       {run.warnings.length > 0 && (
-        <section>
+        <section className="card">
           <h2>{text("problems")}</h2>
           <Warnings warnings={run.warnings} shown={(path) => shownPath(path, platform)} />
           {unnamed > 0 && <p>{text("warnings.more", { count: count(unnamed) })}</p>}
         </section>
-      )}
-      {removing && (
-        <Confirm
-          title={text("backup.remove")}
-          action={text("backup.remove")}
-          request={() => removeSnapshot(id)}
-          done={() => {
-            setRemoving(false);
-            void reload();
-          }}
-          close={() => {
-            setRemoving(false);
-          }}
-        >
-          {text("backup.remove.lost")}
-        </Confirm>
       )}
     </>
   );

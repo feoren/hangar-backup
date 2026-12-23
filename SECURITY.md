@@ -22,7 +22,9 @@ Only the latest release receives security fixes.
   without files pushes none with files out, and `keep_last` keeps everything younger than 14 days
   however often a device runs. After that the job's own rule applies, also to a device that was
   taken over and keeps backing up.
-- The admin can write files to every connected device through a restore.
+- The admin, and anyone who takes over the running server, can write files to every connected device
+  through a restore, with the rights of the agent. That can be enough to run a program there. Only
+  the agent's own folders are closed to restores.
 
 Reports that break one of the first three promises are in scope, as are ways around the sign-in
 and paths that leave the chosen restore folder.

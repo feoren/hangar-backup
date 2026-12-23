@@ -4,7 +4,8 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import path from "node:path";
 
-import * as data from "./data.mjs";
+import { createBackend } from "../../web/demo/backend.mjs";
+import { NOW } from "../../web/demo/data.mjs";
 
 const TYPES = {
   ".css": "text/css; charset=utf-8",
@@ -27,53 +28,6 @@ function filesBelow(folder, prefix) {
 }
 
 const NOT_FOUND = { status: 404, body: { code: "not_found" } };
-const found = (body) => (body ? { status: 200, body } : NOT_FOUND);
-
-/** The answer to a request of the web interface, or `undefined` for one no scene should make. */
-function answer(method, address, body, version) {
-  const { pathname, searchParams: query } = address;
-  const route = `${method} ${pathname.replace("/api/v1", "").replace(/\/\d+/g, "/#")}`;
-  const id = Number(/\/(\d+)/.exec(pathname.replace("/api/v1", ""))?.[1]);
-  switch (route) {
-    case "GET /session":
-      return found({
-        state: "signed_in",
-        server_version: version,
-        recovery_key_saved: true,
-      });
-    case "GET /devices":
-      return found(data.devices);
-    case "GET /jobs":
-      return found(data.jobs);
-    case "GET /overview":
-      return found(data.overview);
-    case "GET /statistics":
-      return found(data.statistics(Number(query.get("days")), Number(query.get("offset_minutes"))));
-    case "GET /restores":
-      return found(data.restores);
-    case "GET /runs": {
-      const [job, before] = [query.get("job_id"), query.get("before")];
-      return found(
-        data.runs
-          .filter((run) => job === null || run.job_id === Number(job))
-          .filter((run) => before === null || run.id < Number(before))
-          .slice(0, Number(query.get("limit"))),
-      );
-    }
-    case "GET /runs/#":
-      return found(data.runs.find((run) => run.id === id));
-    case "GET /snapshots/#/entries":
-      return found(id === data.OPENED ? data.snapshotFolder(query.get("path")) : null);
-    case "POST /devices/#/browse":
-      return found(data.browse(body.path));
-    case "POST /enrollments":
-      return found(data.enrollment);
-    case "GET /downloads":
-      return found(data.downloads);
-    default:
-      return undefined;
-  }
-}
 
 async function readJson(request) {
   const parts = [];
@@ -83,9 +37,9 @@ async function readJson(request) {
 
 /**
  * Starts the server on a free port. `unknown` collects requests nothing answers: a scene with one
- * shows an error message instead of what it should.
+ * shows an error message instead of what it should. Without `alarms` no backup looks wrong.
  */
-export async function startServer(repo, version) {
+export async function startServer(repo, version, { alarms = false } = {}) {
   const dist = path.join(repo, "web/dist");
   if (!existsSync(path.join(dist, "index.html"))) {
     throw new Error("web/dist is missing. Build the web interface first: cd web && pnpm build");
@@ -95,14 +49,15 @@ export async function startServer(repo, version) {
     ...filesBelow(path.join(repo, "tray/src/window"), "/tray/"),
     ["/tray/logo.svg", path.join(repo, "web/public/logo.svg")],
   ]);
+  const backend = createBackend({ clock: () => NOW, version, alarms });
   const unknown = [];
   const handle = async (request, response) => {
     // The pages take the time from here.
-    response.setHeader("date", new Date(data.NOW * 1000).toUTCString());
+    response.setHeader("date", new Date(NOW * 1000).toUTCString());
     response.setHeader("cache-control", "no-store");
     const address = new URL(request.url, "http://127.0.0.1");
     if (address.pathname.startsWith("/api/")) {
-      const known = answer(request.method, address, await readJson(request), version);
+      const known = backend.answer(request.method, address, await readJson(request));
       if (!known) unknown.push(`${request.method} ${address.pathname}`);
       const { status, body } = known ?? NOT_FOUND;
       response.writeHead(status, { "content-type": "application/json" });

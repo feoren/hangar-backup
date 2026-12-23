@@ -37,7 +37,7 @@ needs no token. Another version gets 426, an unknown token 401. A device reaches
 | Route | Body, answer |
 | --- | --- |
 | ✓ `POST /enroll` | `EnrollRequest`, `EnrollResponse`; 403 when the invite is wrong, used or older than an hour |
-| ✓ `GET /poll?revision=&agent_version=&working=&features=` | `PollResponse`, held open for up to 25 s; a new poll ends the device's earlier one. `working` lists the commands the agent is busy with, separated by commas: they are not handed out again and stay open. `features` names what this agent can do that older ones cannot, separated by commas (`AGENT_FEATURES`; now `keep_both` and `image`); the server keeps the ones it knows and offers nothing the agent did not name: an order for "keep both" to an agent that does not name `keep_both` (one that went back to an older version), and an order to write an image back to one that does not name `image`, is not handed out but ended as failed; jobs with an image are left out of the `config` of an agent without `image`, and a change of its features gives it the jobs it was not given |
+| ✓ `GET /poll?revision=&agent_version=&working=&features=` | `PollResponse`, held open for up to 25 s; a new poll ends the device's earlier one. `working` lists the commands the agent is busy with, separated by commas: they are not handed out again and stay open. `features` names what this agent can do that older ones cannot, separated by commas (`AGENT_FEATURES`: `keep_both`, `image`, `hooks`, `limits`); the server keeps the ones it knows and offers nothing the agent did not name: an order for "keep both" to an agent that does not name `keep_both` (one that went back to an older version), and an order to write an image back to one that does not name `image`, is not handed out but ended as failed; jobs with an image are left out of the `config` of an agent without `image`, those with hooks of one without `hooks`, and a change of its features gives it the jobs it was not given and the `limits` of the device |
 | ✓ `POST /commands/{id}/result` | `CommandResult`; the first one counts, 422 `answer` when it is not one to this command. `done` to a backup says that it begins now: 409 `over` when the order was withdrawn, and the backup must not begin |
 | ✓ `POST /commands/{id}/progress` | `RestoreCount`: what the open restore has written, left alone and failed until now, every few seconds. 204; 409 `over` once the command is answered or withdrawn, which ends the restore at once. Not kept on disk, and an agent whose server has no such route goes on without |
 | ✓ `GET /commands/{id}/entries?page=` | `EntryPageResponse`: what an open restore needs of the file list, from this page on; 410 when the page is damaged |
@@ -122,9 +122,9 @@ session the answer is 401. A session ends 24 hours after its last use and 30 day
 | --- | --- |
 | ✓ `GET /health` | the protocol, no sign-in |
 | ✓ `GET /session` | `SessionInfo`, no sign-in; the server's version only with one |
-| ✓ `POST /setup`, `POST /login`, `POST /logout` | `SetupRequest`, `PasswordRequest`, none |
-| ✓ `POST /password` | `PasswordChange`; ends other sessions and open invites |
-| ✓ `POST /recovery-key`, `POST /recovery-key/saved` | `PasswordRequest`, `RecoveryKey`; none |
+| ✓ `POST /setup`, `POST /login`, `POST /logout` | `SetupRequest`, `LoginRequest`, none; signing in is 401 `code_needed` or `code` with the second factor on, see below |
+| ✓ `POST /password` | `PasswordChange`; ends other sessions and open invites. 401 `code_needed` or `code` with the second factor on |
+| ✓ `POST /recovery-key`, `POST /recovery-key/saved` | `LoginRequest`, `RecoveryKey`, 401 `code_needed` or `code` with the second factor on; none |
 | ✓ `GET /overview` | `Overview`; what the store takes on the disk is measured in the background; `sweep_blocked` is set while the server cannot delete anything, with the damaged snapshot when deleting that one helps; `retention_held` while old backups stay until `POST /retention/resume` |
 | ✓ `GET /statistics?days=&offset_minutes=` | `DayFigures` per day and device, at most 366 days; the days are those of a clock so many minutes ahead of UTC |
 | ✓ `POST /retention/resume` | none; the admin has checked what each job keeps |
@@ -146,18 +146,67 @@ session the answer is 401. A session ends 24 hours after its last use and 30 day
 | ✓ `DELETE /snapshots/{id}` | 409 `restoring` while it is being restored; the run stays in the history, the space comes back with the next sweep |
 | ✓ `GET /restores`, `GET /restores/{id}` | `Restore`, the newest 20 that are open or were answered in the last 7 days, newest first; one by the id of its command, 404 when it is gone. While a restore runs, `progress` says how far: `files`, `bytes`, `kept` and `failed` from its agent, and `total_files` and `total_bytes` (files and links the order takes, size of the files) once the server has counted them in the file list, which it does once after the first word. Done are `files + kept + failed` of `total_files`. `progress` is `null` while it waits, once it is over (`GET /commands/{id}` has the figures) and for an agent that says nothing. Only in memory: a restart of the server drops it until the agent's next word. `state` is `cancelled` when the admin withdrew it |
 | ✓ `GET /commands/{id}`, `POST /commands/{id}/cancel` | `CommandStatus`, kept for 7 days after the answer; withdraws the command, the device hears of it with its next request, and its result is `cancelled` |
-| `POST /login` (new form) | `LoginRequest`; 401 `code_needed` when the password is right and the second factor is on but `code` is missing, 401 `code` when it is wrong; wrong codes count like wrong passwords |
-| `GET /second-factor`, `POST /second-factor/begin`, `POST /second-factor/confirm`, `POST /second-factor/disable` | `SecondFactor`; `PasswordRequest`, `SecondFactorSecret`; `SecondFactorCode`, `RecoveryCodes`; `LoginRequest` |
-| `GET /notices`, `PUT /notices`, `POST /notices/test` | `NoticeSettings`; `NoticeSettings`, `NoticeTest`; 422 `notices` |
-| `GET /check`, `PUT /check`, `POST /check/start` | `CheckStatus`, `CheckSettings`; 409 `running` |
-| `GET /copy`, `PUT /copy`, `POST /copy/prepare`, `POST /copy/start` | `CopyStatus`, `CopySettings`; 422 `copy_target`, 409 `running`, 409 `foreign` |
-| `POST /alarms/{id}/dismiss` | none; retention of the job goes on. `Overview.alarms` lists the open ones |
-| `PUT /snapshots/{id}/keep`, `DELETE /snapshots/{id}/keep` | `KeepRequest`; `Run.kept` is the label; deleting a kept one is 409 `kept` |
-| `POST /snapshots/delete` | `DeleteSnapshots`, `DeletedSnapshots` |
-| `GET /statistics/storage?days=&offset_minutes=` | `StorageFigures` |
-| `GET /devices/{id}/versions?path=` | `FileVersions` |
-| `PUT /devices/{id}/limits` | `DeviceLimits`; `Device.limits` and `Device.can_limit`, `Device.can_hooks`; 409 `unsupported`, 422 `limits` |
-| `POST /devices/{id}/hooks` | `HookList`; 409 `unsupported`, 504 `silent` |
+| ✓ `GET /second-factor`, `POST /second-factor/begin` | `SecondFactor`; `PasswordRequest`, `SecondFactorSecret`: nothing is on yet, 409 `already_on` |
+| ✓ `POST /second-factor/confirm`, `POST /second-factor/disable` | `SecondFactorCode`, `RecoveryCodes` (10, shown once), 401 `code`, 409 `not_begun` more than 15 minutes after `begin` or after a restart; other sessions end. `LoginRequest`: password and a code, 401 as for `/login` |
+| ✓ `GET /notices`, `PUT /notices`, `POST /notices/test` | `NoticeSettings`, secrets as `SECRET_KEPT`; `NoticeSettings`: `SECRET_KEPT` keeps the secret only for the same place and user, a webhook goes by its hidden address; `NoticeSettings`, `NoticeTest`: one trial notice per channel, nothing is saved. 422 `notices` |
+| ✓ `GET /check`, `PUT /check`, `POST /check/start` | `CheckStatus`, `CheckSettings`, none; 422 `check` for days other than 1 to 365, 409 `running`. `last.damaged` and `last.snapshots` go down as soon as something came back or no backup needs it any more; while `running`, `total` is an estimate until the lists are read |
+| ✓ `GET /copy`, `PUT /copy` | `CopyStatus`, the secret as `SECRET_KEPT`; `CopySettings`: `SECRET_KEPT` only for the same endpoint, bucket and access key. 422 `copy_target`, also for `folder` without `HANGAR_BACKUP_COPY`. A new place ends a copying that is going on; nothing is deleted at the old one. In `running`, `checked` and `total` are lists of files |
+| ✓ `POST /copy/prepare` | none; makes the folder or bucket the place of the copy, and does nothing when it is already. The copy of another server with the same key, of a clone of this one, or of this one before `rebuild-database`, is taken over; the other server stops. 409 `foreign` when a copy with another key, or a store or files without a marker, lie there, 409 `running`, 422 `copy_target` without a target, 502 `copy_place` when the place does not answer or refuses. A bucket needs it too. Copying begins by itself afterwards |
+| ✓ `POST /copy/start` | none; 409 `running`, 422 `copy_target` without a target |
+| ✓ `POST /alarms/{id}/dismiss` | none; retention of the job goes on. `Overview.alarms` lists the open ones |
+| ✓ `PUT /snapshots/{id}/keep`, `DELETE /snapshots/{id}/keep` | `KeepRequest`, 422 `label`; `Run.kept` is the label. Deleting a kept one is 409 `kept`; with its job or device it is deleted |
+| ✓ `POST /snapshots/delete` | `DeleteSnapshots`, `DeletedSnapshots`; 422 `too_many` for more than 1000 |
+| ✓ `GET /statistics/storage?days=&offset_minutes=` | `StorageFigures`; measured once a day at least, so days before the first measurement are missing |
+| ✓ `GET /devices/{id}/versions?path=` | `FileVersions`; looks at the newest 500 backups and reads at most 100 pages of their lists, `more` when older ones are left |
+| ✓ `PUT /devices/{id}/limits` | `DeviceLimits`; `Device.limits`, `Device.can_limit`, `Device.can_hooks`; 409 `unsupported`, 422 `limits` |
+| ✓ `POST /devices/{id}/hooks` | `{}`, `HookList`; 409 `unsupported`, 504 `silent`. The agent answers the command `list_hooks` with `browsed`: first the folder, then the programs that may start now; names that are none are left out |
+
+**Second factor.** While it is on, `POST /login`, `/password`, `/recovery-key` and `/second-factor/disable` take the optional
+field `code`: from the app, or a recovery code. `POST /second-factor/confirm` ends every other session and every open invite.
+`POST /login` answers 401 `code_needed` when the password is right and the code is missing: that
+neither clears the count of wrong attempts nor gives the browser its cookie. Wrong codes, 401 `code`, count like wrong
+passwords, and only a right one clears the count, never the password alone. A code works once, a recovery code too.
+
+**Check of the store.** Reads every list and chunk the backups name, at most half of the time, and less than a twentieth
+while a backup or restore runs. It goes on after a restart. What is damaged or gone comes back from the second copy if that
+has it whole, and is asked for again when a device backs it up. The first one is due when the oldest backup is
+`every_days` old.
+
+**Second copy.** The files of the store under the same paths: `chunks/`, `pages/`, `manifests/`, and the marker
+`hangar-backup-copy.json` with `format`, `key_id`, `copy_id`, `server_id` and `round_id`, no secret in it. `server_id` is
+drawn at random for each database, `round_id` anew at the beginning of each round, so a cloned server or an older
+database does not know the one that is there. Of a backup the chunks go first, then its
+lists, then its manifest. In a place without the marker, or with that of another key, another
+`server_id` or an unknown `round_id`, nothing is written or deleted: `error` is `not_prepared` or `foreign`. The marker is read again before each
+manifest and every 64 other files, so a server whose copy was taken over stops with `foreign`. What was
+deleted here goes there after `keep_deleted_days`, manifests first, and only once everything still needed is known. A
+failure is tried again after 1 minute, then twice as long each time, 15 minutes at most; once a day the place is
+looked at, once a week it is listed whole and what is missing is copied again. S3: Signature Version 4, the bucket in the path,
+no redirects, and a list of more than 15 million names (32 bytes of memory each) or 50,000 pages counts as a failure. A folder is never followed
+through a link: when `chunks`, `pages`, `manifests` or a folder in them is one, or the place lies in the server's own
+folders, `error` is `failed` and nothing is written, deleted or read there.
+
+**Alarm.** Each new backup of files is compared with the one before it and with an older one: the newest that is at least 7
+days older, or else the oldest there is, but none from before the last alarm of the job. At least 100 files and 40 percent of
+those in the earlier backup, changed or deleted, raise it; new files do not count. Retention keeps the older one, and one more
+that takes its place later. An earlier backup whose list is damaged is replaced by the next readable one; when the disk does
+not read, the comparison is tried again after 1 minute, then twice as long each time, an hour at most, and retention of the job
+rests until then. Only a backup whose own list is damaged, or one without a readable earlier one, is done without an alarm.
+
+**Overdue.** `backup_overdue` is told once the last good backup is older than `overdue_days`, or than the longest time between
+two planned backups of the job and one day more, whichever is longer: with 5 days a nightly job after 5 days, a weekly one
+after 8. The notice names the days that count for the job. A changed schedule starts the count anew. A job without a schedule, or one that is switched off, is never overdue.
+
+**Repeated notices.** The beginning of the same trouble of the same job is told at most every 6 hours, its end at once. One
+that is held back is told after that time if it is still so. `mass_change` and `store_damaged` are always told, also
+a new alarm while an earlier one of the same job is still open or was just dismissed. A mail that at least one recipient gets
+counts as sent; the test still names those the mail server refused.
+
+**Webhook.** `WebhookNotice` as JSON with `POST`; any status 200 to 299 counts as taken, others are tried again for 3
+days. `over` says that the trouble ended, `trial` that it is one from `POST /notices/test`. In
+`text`, `&`, `<` and `>` are written as `&amp;`, `&lt;` and `&gt;`, as Slack and Mattermost want it, and `@`, `[` and `]`
+are followed by a space without width (U+200B), so neither makes a call or a link of them; `title`,
+`device_name` and `job_name` are raw.
 
 Search measured on the server's code in a release build (`server/tests/search.rs`, `cargo test -p hangar-backup-server --release --test search -- --ignored --nocapture`,
 entries of about 100 characters of path and 3 chunks each, 2000 to a page, Windows, one answer reads pages one after the other):

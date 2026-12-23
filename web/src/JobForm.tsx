@@ -21,6 +21,7 @@ import {
   type JobDraft,
 } from "./draft";
 import { FolderPicker } from "./FolderPicker";
+import { HookFields } from "./HookFields";
 import { Icon } from "./Icon";
 import { IMAGE_EXAMPLES, imageError, imageName, isDevicePath, isImagePath } from "./image";
 import { lastName, shownPath } from "./paths";
@@ -139,6 +140,7 @@ function JobFields(props: JobFieldsProps) {
   const [retention, setRetention] = useState(first.retention);
   // The source of an image as typed; `null` for a job of files.
   const [image, setImage] = useState(first.image);
+  const [hooks, setHooks] = useState(first.hooks);
   const [picking, setPicking] = useState(false);
   const { sending, error, send } = useSending();
   const { platform } = device;
@@ -152,6 +154,7 @@ function JobFields(props: JobFieldsProps) {
       excludes: excludes.split("\n"),
       schedules,
       retention,
+      hooks,
       ...(image === null ? {} : { image: { source: image } }),
     };
     writeDraft(place, draftOf(typed, suggested), start);
@@ -166,6 +169,7 @@ function JobFields(props: JobFieldsProps) {
     excludes,
     schedules,
     retention,
+    hooks,
     image,
   ]);
   // Leaving the form throws the draft away, unless the session ended under it.
@@ -187,8 +191,9 @@ function JobFields(props: JobFieldsProps) {
       image === null
         ? { paths, excludes: patterns }
         : { paths: [], excludes: [], image: { source: image.trim() } };
+    const scripts = hooks.before === null && hooks.after === null ? {} : { hooks };
     const answer = await send(() =>
-      save({ name: name.trim(), enabled, method, schedules, retention, ...content }),
+      save({ name: name.trim(), enabled, method, schedules, retention, ...content, ...scripts }),
     );
     if (answer?.ok) forgetDraft(place);
   };
@@ -221,7 +226,12 @@ function JobFields(props: JobFieldsProps) {
     (image === null ? paths.length > 0 : sourceReady) &&
     name.trim() !== "" &&
     schedules.every(({ weekdays }) => weekdays.length > 0);
-  const shownError = error && image !== null ? imageError(error) : null;
+  const shownError =
+    error === "unsupported" && (hooks.before !== null || hooks.after !== null)
+      ? ("hooks.unsupported" as const)
+      : error && image !== null
+        ? imageError(error)
+        : null;
 
   return (
     <>
@@ -396,6 +406,9 @@ function JobFields(props: JobFieldsProps) {
                 />
                 <small id="excludes-hint">{text("job.excludes.hint")}</small>
               </div>
+            )}
+            {(device.canHooks || hooks.before !== null || hooks.after !== null) && (
+              <HookFields deviceId={device.id} hooks={hooks} change={setHooks} />
             )}
           </div>
         </details>

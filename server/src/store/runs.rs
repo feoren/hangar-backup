@@ -162,7 +162,8 @@ impl Db {
     }
 
     /// Ends runs without a sign of life since `before_ms`, and those that go on although the admin
-    /// cancelled them before that. Left running they would block every sweep. What they had listed stays for the next run of the job.
+    /// cancelled them before that. Left running they would block every sweep. What they had listed
+    /// stays for the next run of the job.
     pub async fn fail_runs(&self, before_ms: i64) -> Result<Vec<i64>, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let ended: Vec<i64> = sqlx::query_scalar(
@@ -328,7 +329,10 @@ impl Db {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let changed = sqlx::query(
             "UPDATE runs SET state = ?, finished_ms = ?, has_snapshot = ?, pages = ?, stats = ?,
-             report = ? WHERE id = ? AND device_id = ? AND state = 'running'",
+             report = ?,
+             to_compare = (? AND EXISTS (SELECT 1 FROM jobs WHERE jobs.id = job_id
+                                         AND json_type(settings, '$.image') IS NULL))
+             WHERE id = ? AND device_id = ? AND state = 'running'",
         )
         .bind(name(state)?)
         .bind(now_ms())
@@ -336,6 +340,7 @@ impl Db {
         .bind(snapshot.then_some(pages))
         .bind(to_json(stats)?)
         .bind(report.map(|report| report.as_bytes().as_slice()))
+        .bind(snapshot)
         .bind(of.run)
         .bind(of.device)
         .execute(&mut *tx)
@@ -532,6 +537,15 @@ pub(super) async fn forget_snapshot(tx: &mut SqliteConnection, run: i64) -> Resu
     .await?;
     if restoring {
         return Err(StoreError::Restoring(run));
+    }
+    let kept: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM runs WHERE id = ? AND has_snapshot = 1 AND kept IS NOT NULL)",
+    )
+    .bind(run)
+    .fetch_one(&mut *tx)
+    .await?;
+    if kept {
+        return Err(StoreError::Kept(run));
     }
     let deleted = sqlx::query("UPDATE runs SET has_snapshot = 0 WHERE id = ? AND has_snapshot = 1")
         .bind(run)

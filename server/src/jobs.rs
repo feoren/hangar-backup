@@ -4,14 +4,17 @@ use hangar_backup_protocol::admin::{
     DayFigures, Overview, PastRun, Run, HISTORY_DAYS, MAX_STATISTICS_DAYS,
 };
 use hangar_backup_protocol::agent::{AgentConfig, Command, FEATURE_HOOKS, FEATURE_IMAGE};
+use hangar_backup_protocol::watch::{JobStorage, StorageDay, StorageFigures};
 use hangar_backup_protocol::{BackupKind, Job, JobError, JobSettings, Trigger};
 use sqlx::SqlitePool;
 
+use crate::clock::now_ms;
 use crate::commands::Commands;
-use crate::devices::has_feature;
+use crate::devices::{has_feature, limits_of};
 use crate::names::{from_json, parse, to_json};
 use crate::store::SealError;
 
+const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const MAX_RUNS: u32 = 200;
 /// Per job, so many runs cannot make the overview slow or push those of other jobs out of it.
 const MAX_HISTORY: u32 = 1000;
@@ -21,7 +24,7 @@ macro_rules! run_columns {
     () => {
         "SELECT runs.id, job_id, json_extract(settings, '$.name') AS job_name,
             runs.device_id, devices.name AS device_name, kind, started_by, local, state,
-            started_ms, finished_ms, stats, has_snapshot,
+            started_ms, finished_ms, stats, has_snapshot, kept,
             json_type(settings, '$.image') IS NOT NULL AS image
      FROM runs JOIN jobs ON jobs.id = job_id JOIN devices ON devices.id = runs.device_id"
     };
@@ -100,6 +103,7 @@ struct RunRow {
     finished_ms: Option<i64>,
     stats: String,
     has_snapshot: bool,
+    kept: Option<String>,
     image: bool,
 }
 
@@ -119,27 +123,20 @@ impl Jobs {
     pub async fn create(&self, device: i64, settings: JobSettings) -> Result<Job, JobsError> {
         settings.validate()?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        if settings.image.is_some() {
-            // An agent that does not know images could not read the job.
-            let features: Option<String> =
-                sqlx::query_scalar("SELECT features FROM devices WHERE id = ?")
-                    .bind(device)
-                    .fetch_optional(&mut *tx)
-                    .await?;
-            let features = features.ok_or(JobsError::Unknown)?;
-            if !has_feature(&features, FEATURE_IMAGE) {
-                return Err(JobsError::Unsupported);
-            }
-        }
+        check_features(&mut tx, device, &settings).await?;
         if !raise_revision(&mut tx, device).await? {
             return Err(JobsError::Unknown);
         }
-        let id = sqlx::query("INSERT INTO jobs (device_id, settings) VALUES (?, ?)")
-            .bind(device)
-            .bind(to_json(&settings)?)
-            .execute(&mut *tx)
-            .await?
-            .last_insert_rowid();
+        let id = sqlx::query(
+            "INSERT INTO jobs (device_id, settings, chosen_ms, scheduled_ms)
+             VALUES (?1, ?2, ?3, ?3)",
+        )
+        .bind(device)
+        .bind(to_json(&settings)?)
+        .bind(now_ms())
+        .execute(&mut *tx)
+        .await?
+        .last_insert_rowid();
         tx.commit().await?;
         Ok(Job {
             id,
@@ -168,20 +165,30 @@ impl Jobs {
     pub async fn change(&self, id: i64, settings: &JobSettings) -> Result<(), JobsError> {
         settings.validate()?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let before = current(&mut tx, id).await?.1;
+        let (device, before) = current(&mut tx, id).await?;
         if before.method != settings.method {
             return Err(JobsError::Method);
         }
         if before.image.is_some() != settings.image.is_some() {
             return Err(JobsError::Content);
         }
-        let device: i64 =
-            sqlx::query_scalar("UPDATE jobs SET settings = ? WHERE id = ? RETURNING device_id")
-                .bind(to_json(settings)?)
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?
-                .ok_or(JobsError::Unknown)?;
+        check_features(&mut tx, device, settings).await?;
+        let chosen_anew = before.paths != settings.paths || before.excludes != settings.excludes;
+        // Under a new plan nothing was due before now.
+        let planned_anew = runs_by_itself(settings)
+            && (!runs_by_itself(&before) || before.schedules != settings.schedules);
+        sqlx::query(
+            "UPDATE jobs SET settings = ?1, chosen_ms = iif(?2, ?4, chosen_ms),
+               scheduled_ms = iif(?3, ?4, scheduled_ms)
+             WHERE id = ?5",
+        )
+        .bind(to_json(settings)?)
+        .bind(chosen_anew)
+        .bind(planned_anew)
+        .bind(now_ms())
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
         raise_revision(&mut tx, device).await?;
         tx.commit().await?;
         Ok(())
@@ -221,12 +228,12 @@ impl Jobs {
     ) -> Result<Option<(Option<AgentConfig>, Vec<Command>)>, JobsError> {
         // One transaction, so revision and jobs belong together.
         let mut tx = self.pool.begin().await?;
-        let current: Option<(i64, String)> =
-            sqlx::query_as("SELECT config_revision, features FROM devices WHERE id = ?")
+        let current: Option<(i64, String, String)> =
+            sqlx::query_as("SELECT config_revision, features, limits FROM devices WHERE id = ?")
                 .bind(device)
                 .fetch_optional(&mut *tx)
                 .await?;
-        let Some((current, features)) = current else {
+        let Some((current, features, limits)) = current else {
             return Ok(None);
         };
         let config = if current == revision {
@@ -249,7 +256,7 @@ impl Jobs {
             Some(AgentConfig {
                 revision: current,
                 jobs,
-                ..AgentConfig::default()
+                limits: limits_of(&limits)?,
             })
         };
         let commands = commands.for_device(&mut tx, device, working).await?;
@@ -334,6 +341,7 @@ impl Jobs {
                 .into_iter()
                 .map(past)
                 .collect::<Result<_, JobsError>>()?,
+            alarms: Vec::new(),
         })
     }
 
@@ -344,11 +352,7 @@ impl Jobs {
         days: u32,
         offset_minutes: i32,
     ) -> Result<Vec<DayFigures>, JobsError> {
-        const DAY_MS: i64 = 24 * 60 * 60 * 1000;
-        // No clock on earth is further from UTC.
-        let offset_ms = i64::from(offset_minutes.clamp(-14 * 60, 14 * 60)) * 60 * 1000;
-        let today = (now_ms + offset_ms).div_euclid(DAY_MS);
-        let first = today + 1 - i64::from(days.clamp(1, MAX_STATISTICS_DAYS));
+        let (first, offset_ms) = first_day(now_ms, days, offset_minutes);
         // TOTAL as in the overview.
         let rows: Vec<(i64, i64, i64, i64, i64, f64)> = sqlx::query_as(
             "SELECT (started_ms + ?1) / 86400000 AS day, device_id,
@@ -375,6 +379,62 @@ impl Jobs {
         Ok(rows.into_iter().map(figures).collect())
     }
 
+    /// What the store took on each of the last `days` days, and what each job has in it.
+    pub async fn storage(
+        &self,
+        now_ms: i64,
+        days: u32,
+        offset_minutes: i32,
+    ) -> Result<StorageFigures, JobsError> {
+        let (first, offset_ms) = first_day(now_ms, days, offset_minutes);
+        let since = first * DAY_MS - offset_ms;
+        // With a single MAX() SQLite takes the other columns from the row that has it.
+        let days: Vec<(i64, i64, Option<i64>, i64)> = sqlx::query_as(
+            "SELECT (measured_ms + ?1) / 86400000 AS day, stored_bytes, free_bytes, MAX(measured_ms)
+             FROM storage_samples WHERE measured_ms >= ?2 GROUP BY day ORDER BY day",
+        )
+        .bind(offset_ms)
+        .bind(since)
+        .fetch_all(&self.pool)
+        .await?;
+        // TOTAL as in the overview.
+        let jobs: Vec<(i64, i64, i64, f64, f64)> = sqlx::query_as(
+            "SELECT jobs.id, jobs.device_id,
+                    (SELECT COUNT(*) FROM runs WHERE job_id = jobs.id AND has_snapshot = 1),
+                    (SELECT TOTAL(json_extract(stats, '$.bytes')) FROM runs WHERE id =
+                      (SELECT MAX(id) FROM runs WHERE job_id = jobs.id AND has_snapshot = 1))
+                      AS latest,
+                    (SELECT TOTAL(json_extract(stats, '$.bytes_uploaded')) FROM runs
+                     WHERE job_id = jobs.id AND started_ms >= ? AND state <> 'running')
+             FROM jobs ORDER BY latest DESC, jobs.id",
+        )
+        .bind(since)
+        .fetch_all(&self.pool)
+        .await?;
+        Ok(StorageFigures {
+            days: days
+                .into_iter()
+                .map(|(day, stored, free, _)| StorageDay {
+                    day,
+                    stored_bytes: stored.unsigned_abs(),
+                    free_bytes: free.map(i64::unsigned_abs),
+                })
+                .collect(),
+            jobs: jobs
+                .into_iter()
+                .map(
+                    |(job_id, device_id, snapshots, latest, uploaded)| JobStorage {
+                        job_id,
+                        device_id,
+                        snapshots: snapshots.unsigned_abs(),
+                        latest_bytes: latest as u64,
+                        bytes_uploaded: uploaded as u64,
+                    },
+                )
+                .collect(),
+        })
+    }
+
     pub async fn run(&self, id: i64) -> Result<Run, JobsError> {
         let filter = RunFilter {
             before: Some(id.saturating_add(1)),
@@ -384,6 +444,16 @@ impl Jobs {
         let newest = self.runs(filter).await?.pop();
         newest.filter(|run| run.id == id).ok_or(JobsError::Unknown)
     }
+}
+
+/// The first of the last `days` days of a clock that is `offset_minutes` ahead of UTC, and that
+/// offset in milliseconds.
+fn first_day(now_ms: i64, days: u32, offset_minutes: i32) -> (i64, i64) {
+    // No clock on earth is further from UTC.
+    let offset_ms = i64::from(offset_minutes.clamp(-14 * 60, 14 * 60)) * 60 * 1000;
+    let today = (now_ms + offset_ms).div_euclid(DAY_MS);
+    let first = today + 1 - i64::from(days.clamp(1, MAX_STATISTICS_DAYS));
+    (first, offset_ms)
 }
 
 /// The device of a job and how it is set.
@@ -398,6 +468,33 @@ pub async fn current(
             .await?;
     let (device, settings) = row.ok_or(JobsError::Unknown)?;
     Ok((device, from_json(&settings)?))
+}
+
+/// Whether the schedule starts backups of the job.
+pub fn runs_by_itself(settings: &JobSettings) -> bool {
+    settings.enabled && !settings.schedules.is_empty()
+}
+
+/// An agent that does not know images or programs around a backup could not read the job.
+async fn check_features(
+    tx: &mut sqlx::SqliteConnection,
+    device: i64,
+    settings: &JobSettings,
+) -> Result<(), JobsError> {
+    let features: Option<String> = sqlx::query_scalar("SELECT features FROM devices WHERE id = ?")
+        .bind(device)
+        .fetch_optional(tx)
+        .await?;
+    let features = features.ok_or(JobsError::Unknown)?;
+    let needs = [
+        (settings.image.is_some(), FEATURE_IMAGE),
+        (settings.hooks.is_some(), FEATURE_HOOKS),
+    ];
+    needs
+        .iter()
+        .all(|(needed, feature)| !needed || has_feature(&features, feature))
+        .then_some(())
+        .ok_or(JobsError::Unsupported)
 }
 
 /// `false` when there is no such device.
@@ -443,6 +540,8 @@ impl RunRow {
             message: None,
             restorable: self.has_snapshot,
             image: self.image,
+            // A backup that is gone keeps nothing.
+            kept: self.kept.filter(|_| self.has_snapshot),
         })
     }
 }

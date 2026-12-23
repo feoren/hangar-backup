@@ -23,6 +23,9 @@ services:
       - backup-data:/data
       # The key that opens the backups. Keep it apart from them, also in your own copies.
       - backup-config:/config
+      # A second copy of the backups, on another disk or a NAS. Also set HANGAR_BACKUP_COPY=/copy.
+      # The folder must belong to user 65532 (docs/self-hosting.md, "A second copy").
+      # - /mnt/usb/hangar-backup-copy:/copy
     ports:
       # Every device in the network may connect. Nobody gets in without the setup code, the
       # password or an invite. On a rented server "the network" is the whole internet, and Docker
@@ -34,6 +37,8 @@ services:
       HANGAR_BACKUP_PUBLIC_URL: "${HANGAR_BACKUP_PUBLIC_URL:-}"
       # Empty: loopback and the private networks.
       HANGAR_BACKUP_TRUSTED_PROXIES: "${HANGAR_BACKUP_TRUSTED_PROXIES:-}"
+      # Empty: no folder for a second copy. A bucket is set in the web interface instead.
+      HANGAR_BACKUP_COPY: "${HANGAR_BACKUP_COPY:-}"
     read_only: true
     cap_drop: [ALL]
     security_opt:

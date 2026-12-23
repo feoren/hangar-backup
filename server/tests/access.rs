@@ -170,7 +170,7 @@ async fn a_session_ends_by_signing_out_and_by_time() {
     assert_eq!(server.session_state(&cookie).await, "signed_out");
 
     let admin = &server.app.admin;
-    let sign_in = || admin.log_in(PASSWORD.to_owned().into(), 0);
+    let sign_in = || admin.log_in(PASSWORD.to_owned().into(), None, 0);
     assert!(admin.session(token, 0).await.is_err());
     let idle = sign_in().await.unwrap();
     assert!(admin.session(&idle, SESSION_IDLE_MS).await.is_err());
@@ -377,7 +377,11 @@ async fn an_invite_connects_one_device_which_stays_until_it_is_removed() {
         async move { server.agent("GET", &path, &token, Value::Null).await }
     };
     let answer = poll(&token, -1).await;
-    assert_eq!(answer.body["config"], json!({ "revision": 0, "jobs": [] }));
+    let limits = json!({
+        "upload_kib_per_second": null, "wait_on_battery": false, "wait_on_metered": false
+    });
+    let config = json!({ "revision": 0, "jobs": [], "limits": limits });
+    assert_eq!(answer.body["config"], config);
     let answer = poll(&token, 0).await;
     assert_eq!(answer.body, json!({ "config": null, "commands": [] }));
     let device = devices().await.body[0].clone();

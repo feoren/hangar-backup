@@ -3,7 +3,7 @@ import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  { ignores: ["dist", "node_modules", "public", "eslint.config.js"] },
+  { ignores: ["dist", "dist-demo", "node_modules", "public", "eslint.config.js"] },
   js.configs.recommended,
   ...tseslint.configs.strictTypeChecked,
   {
@@ -19,5 +19,11 @@ export default tseslint.config(
       "@typescript-eslint/consistent-type-assertions": ["error", { assertionStyle: "never" }],
       "@typescript-eslint/no-non-null-assertion": "error",
     },
+  },
+  // Plain JavaScript, as `tools/readme-shots` runs it with Node as it stands; its types are beside it.
+  {
+    files: ["demo/*.mjs"],
+    extends: [tseslint.configs.disableTypeChecked],
+    languageOptions: { globals: { structuredClone: "readonly" } },
   },
 );

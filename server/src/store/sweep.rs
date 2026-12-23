@@ -18,6 +18,8 @@ pub enum Sweep {
     Interrupted(Swept),
     /// Nothing was looked at: a backup is running.
     BackupRunning,
+    /// Nothing was looked at: the second copy has the names of all its files in memory.
+    CopyRunning,
 }
 
 impl Store {
@@ -25,6 +27,9 @@ impl Store {
     /// go on. If the file list of a single snapshot cannot be read or does not fit its manifest,
     /// nothing is deleted: what it names is unknown.
     pub async fn sweep(&self) -> Result<Sweep, StoreError> {
+        let Ok(names) = self.names.clone().try_lock_owned() else {
+            return Ok(Sweep::CopyRunning);
+        };
         let gate = self.gate.clone().lock_owned().await;
         if self.db.any_running().await? {
             return Ok(Sweep::BackupRunning);
@@ -64,10 +69,13 @@ impl Store {
         let (chunks, pages) = (self.chunks.clone(), self.pages.clone());
         let waiting = self.waiting_runs.clone();
         let locks = self.locks.clone();
+        // Before anything goes: whoever misses an object and then sees the old number knows that no
+        // sweep took it.
+        self.deletions.fetch_add(1, Ordering::SeqCst);
         let (sweep, chunks_gone, held) = blocking(move || {
             // Moved in: were this request dropped, the deleting would go on, and no run may start
             // before it ended, not even in another server.
-            let held = (gate, locks);
+            let held = (gate, locks, names);
             let stop = || waiting.load(Ordering::SeqCst) > 0;
             let mut swept = Swept::default();
             let mut gone = Vec::new();

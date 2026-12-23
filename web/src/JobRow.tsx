@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   cancelCommand,
@@ -19,7 +19,7 @@ import { plain, shownPath } from "./paths";
 import { Link, snapshotAddress } from "./router";
 import { DayStrip, shownState, StateMark } from "./RunParts";
 import { text } from "./text";
-import { ErrorText, useSending } from "./ui";
+import { ErrorText, MoreMenu, useSending } from "./ui";
 
 interface JobRowProps {
   job: Job;
@@ -238,54 +238,5 @@ export function StartButton(props: StartButtonProps) {
       {refused && <p className="error">{text("run.refused")}</p>}
       <ErrorText error={error} />
     </div>
-  );
-}
-
-interface MoreMenuProps {
-  label: string;
-  children: ReactNode;
-}
-
-/** A few more things to do, folded behind a button with three dots. Choosing one folds it. */
-function MoreMenu({ label, children }: MoreMenuProps) {
-  const menu = useRef<HTMLDetailsElement>(null);
-  const [open, setOpen] = useState(false);
-  // A click anywhere else folds it again, as any menu does.
-  useEffect(() => {
-    if (!open) return;
-    const outside = (event: PointerEvent) => {
-      if (event.target instanceof Node && !menu.current?.contains(event.target)) setOpen(false);
-    };
-    document.addEventListener("pointerdown", outside);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-    };
-  }, [open]);
-  const fold = () => {
-    setOpen(false);
-    menu.current?.querySelector("summary")?.focus();
-  };
-  return (
-    <details
-      ref={menu}
-      className="more-menu"
-      open={open}
-      onToggle={(event) => {
-        setOpen(event.currentTarget.open);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && open) {
-          event.preventDefault();
-          fold();
-        }
-      }}
-    >
-      <summary aria-label={label} title={label}>
-        <Icon name="more" />
-      </summary>
-      <div className="more-items" onClick={fold}>
-        {children}
-      </div>
-    </details>
   );
 }

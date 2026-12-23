@@ -1,0 +1,83 @@
+//! What watches over the backups: notices, check, second copy and alarms (ADR 0006).
+
+use std::sync::Arc;
+
+use axum::extract::rejection::PathRejection;
+use axum::extract::{Path, State};
+use axum::http::StatusCode;
+use axum::Json;
+use hangar_backup_protocol::watch::{
+    CheckSettings, CheckStatus, CopySettings, CopyStatus, NoticeSettings, NoticeTest,
+};
+
+use crate::app::App;
+use crate::clock::now_ms;
+use crate::http::error::ApiResult;
+use crate::http::Body;
+
+pub(super) async fn notices(State(app): State<Arc<App>>) -> ApiResult<Json<NoticeSettings>> {
+    Ok(Json(app.notices.settings().await?))
+}
+
+pub(super) async fn save_notices(
+    State(app): State<Arc<App>>,
+    Body(settings): Body<NoticeSettings>,
+) -> ApiResult<StatusCode> {
+    app.notices.save(settings).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(super) async fn test_notices(
+    State(app): State<Arc<App>>,
+    Body(settings): Body<NoticeSettings>,
+) -> ApiResult<Json<NoticeTest>> {
+    let test = app.notices.test(&app.outgoing, settings, now_ms());
+    Ok(Json(test.await?))
+}
+
+pub(super) async fn check(State(app): State<Arc<App>>) -> ApiResult<Json<CheckStatus>> {
+    Ok(Json(app.check.status(&app.store).await?))
+}
+
+pub(super) async fn save_check(
+    State(app): State<Arc<App>>,
+    Body(settings): Body<CheckSettings>,
+) -> ApiResult<StatusCode> {
+    app.check.save(settings).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(super) async fn start_check(State(app): State<Arc<App>>) -> ApiResult<StatusCode> {
+    app.check.start(now_ms()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(super) async fn copy(State(app): State<Arc<App>>) -> ApiResult<Json<CopyStatus>> {
+    Ok(Json(app.copy.status(&app.store).await?))
+}
+
+pub(super) async fn save_copy(
+    State(app): State<Arc<App>>,
+    Body(settings): Body<CopySettings>,
+) -> ApiResult<StatusCode> {
+    app.copy.save(settings).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(super) async fn prepare_copy(State(app): State<Arc<App>>) -> ApiResult<StatusCode> {
+    app.copy.prepare(&app.store, &app.outgoing).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(super) async fn start_copy(State(app): State<Arc<App>>) -> ApiResult<StatusCode> {
+    app.copy.start().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(super) async fn dismiss_alarm(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+) -> ApiResult<StatusCode> {
+    app.store.dismiss_alarm(path?.0).await?;
+    Ok(StatusCode::NO_CONTENT)
+}

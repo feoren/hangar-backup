@@ -11,16 +11,17 @@ import {
   type Overview as OverviewData,
 } from "./api";
 import { AddDevice } from "./AddDevice";
+import { Alarms } from "./Alarms";
 import { serverNow } from "./calendar";
-import { ago } from "./format";
+import { ago, bytes } from "./format";
 import { Health } from "./Health";
 import { Icon } from "./Icon";
 import { JobRow } from "./JobRow";
 import { Link } from "./router";
-import { Statistics } from "./Statistics";
 import { text } from "./text";
 import { ErrorText, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
+import { fetchCheck, fetchCopy } from "./watch";
 
 export interface Everything {
   devices: Device[];
@@ -52,6 +53,8 @@ export async function fetchEverything(): Promise<Answer<Everything>> {
 }
 
 export const REFRESH_MS = 3000;
+/** Damage and a broken copy last until somebody does something. */
+const TROUBLE_REFRESH_MS = 30_000;
 
 export function Overview() {
   const { value, error, reload } = useLoaded(fetchEverything, REFRESH_MS);
@@ -79,6 +82,8 @@ export function Overview() {
         <Welcome add={add} />
       ) : (
         <>
+          <Alarms all={value} reload={reload} />
+          <StoreTrouble />
           <Health {...value} />
           <Notices overview={overview} reload={reload} />
           <section className="devices" aria-labelledby="devices">
@@ -98,7 +103,7 @@ export function Overview() {
               </section>
             ))}
           </section>
-          <Statistics devices={devices} overview={overview} />
+          <Storage overview={overview} />
         </>
       )}
       {adding && <AddDevice known={devices} close={close} reload={reload} />}
@@ -106,11 +111,45 @@ export function Overview() {
   );
 }
 
+/** How full the server is, in one line; the rest is on the page of the statistics. */
+function Storage({ overview }: { overview: OverviewData }) {
+  const { storedBytes: stored, freeBytes: free } = overview;
+  return (
+    <section className="card storage" aria-labelledby="storage">
+      <h2 id="storage">{text("stat.used")}</h2>
+      {stored === null ? (
+        <p className="muted">{text("storage.measuring")}</p>
+      ) : (
+        <>
+          <p>
+            <strong>{bytes(stored)}</strong>{" "}
+            {free !== null && (
+              <span className="muted">{text("storage.free", { size: bytes(free) })}</span>
+            )}
+          </p>
+          {free !== null && (
+            <meter
+              min={0}
+              max={stored + free}
+              value={stored}
+              aria-label={text("storage.used", { size: bytes(stored) })}
+            />
+          )}
+        </>
+      )}
+      <Link to="/statistics" className="button quiet">
+        <Icon name="statistics" />
+        {text("statistics")}
+      </Link>
+    </section>
+  );
+}
+
 /** The first visit: what happens, in three steps, and the one button that begins it. */
 function Welcome({ add }: { add: () => void }) {
   return (
     <section className="welcome card" aria-labelledby="welcome">
-      <img src="/logo.svg" alt="" width={56} height={56} />
+      <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width={56} height={56} />
       <h2 id="welcome">{text("welcome.title")}</h2>
       <p>{text("overview.empty")}</p>
       <ol className="welcome-steps">
@@ -164,6 +203,23 @@ export function JobList({ device, all, reload }: JobListProps) {
       ))}
     </ul>
   );
+}
+
+/** What is wrong with the stored backups themselves: without it the page would say all is well. */
+function StoreTrouble() {
+  const { value: check } = useLoaded(fetchCheck, TROUBLE_REFRESH_MS);
+  const { value: copy } = useLoaded(fetchCopy, TROUBLE_REFRESH_MS);
+  const damaged = (check?.last?.damaged ?? 0) > 0;
+  const copyBroken = copy !== undefined && copy.settings.target !== null && copy.error !== null;
+  const troubles = [
+    ...(damaged ? (["notices.event.store_damaged"] as const) : []),
+    ...(copyBroken ? (["notices.event.copy_failed"] as const) : []),
+  ];
+  return troubles.map((trouble) => (
+    <p key={trouble} className="notice">
+      {text(trouble)}. <Link to="/settings">{text("nav.settings")}</Link>
+    </p>
+  ));
 }
 
 interface NoticesProps {

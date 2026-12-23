@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use hangar_backup_protocol::{validate_address, InviteError};
 
 use crate::proxies::{ProxiesError, TrustedProxies};
+use crate::store::copying::{CopyFolder, Inside};
 
 const DEFAULT_PORT: u16 = 8080;
 
@@ -19,6 +20,8 @@ pub enum ConfigError {
     Tls,
     #[error("with HANGAR_BACKUP_TLS=off, set HANGAR_BACKUP_PUBLIC_URL to the https:// address of the reverse proxy; without one, passwords and backups would be readable for everyone in the network")]
     NoProxy,
+    #[error("HANGAR_BACKUP_COPY must be another folder than the data and the configuration, best on another disk")]
+    Copy,
     #[error("HANGAR_BACKUP_PUBLIC_URL: {0}")]
     PublicUrl(#[from] InviteError),
     #[error(transparent)]
@@ -44,7 +47,27 @@ pub struct Config {
 
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
-        Self::read(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
+        Self::read(from_env)
+    }
+
+    /// The folder for the second copy, such as a USB disk or a NAS. Only the environment names it:
+    /// from the web interface nobody makes the server write anywhere.
+    /// One inside the store itself would be lost with it.
+    pub fn copy_folder(&self) -> Result<Option<CopyFolder>, ConfigError> {
+        let Some(folder) = from_env("HANGAR_BACKUP_COPY") else {
+            return Ok(None);
+        };
+        let folder = self.copy_at(folder.into());
+        // Another trouble may be over later, such as a disk that is not plugged in. Every use of
+        // the folder looks again.
+        match folder.open() {
+            Err(error) if Inside::is(&error) => Err(ConfigError::Copy),
+            _ => Ok(Some(folder)),
+        }
+    }
+
+    pub fn copy_at(&self, folder: PathBuf) -> CopyFolder {
+        CopyFolder::new(folder, vec![self.data.clone(), self.config.clone()])
     }
 
     fn read(get: impl Fn(&str) -> Option<String>) -> Result<Self, ConfigError> {
@@ -98,6 +121,10 @@ impl Config {
             && !self.address.ip().is_loopback()
             && self.trusted_proxies == TrustedProxies::default()
     }
+}
+
+fn from_env(name: &str) -> Option<String> {
+    std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
 #[cfg(test)]
@@ -156,6 +183,31 @@ mod tests {
             read(&[("HANGAR_BACKUP_TRUSTED_PROXIES", "10.0.0.0/33")]),
             Err(ConfigError::TrustedProxies(_))
         ));
+    }
+
+    #[test]
+    fn the_copy_lies_outside_the_store() {
+        let root =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/.tmp/copy-folder");
+        for folder in ["data/copy", "config", "copy"] {
+            std::fs::create_dir_all(root.join(folder)).unwrap();
+        }
+        let is_inside = |copy: &str| {
+            let path = |name: &str| root.join(name).to_str().unwrap().to_owned();
+            read(&[
+                ("HANGAR_BACKUP_DATA", &path("data")),
+                ("HANGAR_BACKUP_CONFIG", &path("config")),
+            ])
+            .unwrap()
+            .copy_at(root.join(copy))
+            .open()
+            .is_err_and(|error| Inside::is(&error))
+        };
+        for inside in ["data", "data/copy", "config", "copy/../data"] {
+            assert!(is_inside(inside), "{inside}");
+        }
+        assert!(!is_inside("copy"));
+        assert!(!is_inside("not-plugged-in"));
     }
 
     #[test]

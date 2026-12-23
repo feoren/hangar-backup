@@ -12,19 +12,23 @@ use tokio::sync::{watch, Notify, Semaphore};
 use crate::admin::{Admin, AdminError};
 use crate::agents::Agents;
 use crate::attempts::Attempts;
-use crate::browsers::KnownBrowsers;
+use crate::check::{Around, Check};
 use crate::clock::now_ms;
-use crate::commands::Commands;
+use crate::commands::{Browsing, Commands};
 use crate::config::Config;
+use crate::copy::SecondCopy;
 use crate::devices::Devices;
 use crate::jobs::{Jobs, JobsError};
 pub use crate::limits::Paces;
+use crate::notices::{Disk, Notices};
+use crate::outgoing::Outgoing;
 use crate::proxies::TrustedProxies;
 use crate::restores::Restores;
 use crate::store::{RunOf, Store, StoreError, Sweep};
 use crate::tls::Identity;
 
-/// Bodies of chunks and pages in memory, received or sent, at the same time, altogether and per device.
+/// Bodies of chunks and pages in memory, received or sent, at the same time, altogether and per
+/// device.
 const MAX_BODIES: usize = 32;
 const MAX_BODIES_PER_DEVICE: usize = 8;
 /// Programs sent at the same time, the installer included; more get 503 (ADR 0004).
@@ -58,6 +62,12 @@ pub struct App {
     pub stopping: watch::Sender<bool>,
     /// Told after every change of jobs, commands and devices, for the polls to look again.
     pub changes: watch::Sender<()>,
+    pub notices: Notices,
+    pub check: Check,
+    /// Without a folder until whoever starts the server gives it one.
+    pub copy: SecondCopy,
+    /// How the server reaches others.
+    pub outgoing: Outgoing,
     /// How long a device may take to list a folder.
     pub browse_wait: Duration,
     stored: Mutex<Stored>,
@@ -90,6 +100,9 @@ const STORED_LIFE: Duration = Duration::from_secs(10 * 60);
 /// A large store rests this many times as long as measuring it took, however many runs end.
 const STORED_REST: u32 = 20;
 
+/// Without a measurement for so long the server makes one.
+const NOTED_MS: i64 = 12 * 60 * 60 * 1000;
+
 /// How the last sweep went.
 #[derive(Default)]
 struct Sweeps {
@@ -97,8 +110,8 @@ struct Sweeps {
     last: Option<(Instant, Duration)>,
     /// When one looked at everything.
     complete: Option<Instant>,
-    /// Since when deleted snapshots wait because backups run.
-    waiting: Option<Instant>,
+    /// Since when deleted snapshots wait, and for what.
+    waiting: Option<(Instant, WaitsFor)>,
     blocked: Option<SweepBlocked>,
     /// The deleted snapshots that waited for it.
     tried: Vec<i64>,
@@ -111,7 +124,33 @@ const SWEEP_REST: u32 = 20;
 /// What keeps a sweep from deleting rarely goes away by itself.
 const BLOCKED_REST: Duration = Duration::from_secs(60 * 60);
 
-/// After that the admin hears that backups leave no time for a sweep.
+/// What left no time for a sweep since the last one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WaitsFor {
+    Backups,
+    Copy,
+    Both,
+}
+
+impl WaitsFor {
+    fn and(self, other: Self) -> Self {
+        if self == other {
+            self
+        } else {
+            Self::Both
+        }
+    }
+
+    fn reason(self) -> &'static str {
+        match self {
+            Self::Backups => "backups have been running for two days",
+            Self::Copy => "the second copy has been listed or cleaned up for two days",
+            Self::Both => "backups and the second copy have left no time for it for two days",
+        }
+    }
+}
+
+/// After that the admin hears that there was no time for a sweep.
 const MAX_WAITING: Duration = Duration::from_secs(48 * 60 * 60);
 
 pub enum Browsed {
@@ -122,12 +161,15 @@ pub enum Browsed {
 }
 
 impl Sweeps {
-    /// A backup came before the sweep was through. No device may keep it from ever ending without
-    /// the admin knowing.
-    fn put_off(&mut self, gone: bool) {
-        let since = *self.waiting.get_or_insert_with(Instant::now);
+    /// Something came before the sweep was through. Neither a device nor the copy may keep it from
+    /// ever ending without the admin knowing.
+    fn put_off(&mut self, by: WaitsFor, gone: bool) {
+        let (since, waits_for) = self
+            .waiting
+            .map_or_else(|| (Instant::now(), by), |(since, old)| (since, old.and(by)));
+        self.waiting = Some((since, waits_for));
         if gone && since.elapsed() > MAX_WAITING && self.blocked.is_none() {
-            eprintln!("error: nothing can be deleted: backups have been running for two days");
+            eprintln!("error: nothing can be deleted: {}", waits_for.reason());
             self.blocked = Some(SweepBlocked { snapshot_id: None });
         }
     }
@@ -184,11 +226,15 @@ impl App {
         identity: Option<&Identity>,
     ) -> Result<Self, AdminError> {
         Ok(Self {
-            admin: Admin::open(store.pool(), KnownBrowsers::of(&store)).await?,
+            admin: Admin::open(&store).await?,
             devices: Devices::new(store.pool()),
             jobs: Jobs::new(store.pool()),
             commands: Commands::new(store.pool(), store.seal("command")),
             restores: Restores::default(),
+            notices: Notices::of(&store),
+            check: Check::new(store.pool()),
+            copy: SecondCopy::new(&store, None),
+            outgoing: Outgoing::default(),
             store,
             attempts: Attempts::default(),
             tls: config.tls,
@@ -261,8 +307,104 @@ impl App {
         }
     }
 
+    /// What looks at how things stand, beside [`App::keep_house`], until the server stops. A large
+    /// store takes long to measure, and that must not hold up the end of silent runs.
+    pub async fn watch_over(&self) {
+        let mut stopping = self.stopping.subscribe();
+        while tokio::time::timeout(self.housekeeping, stopping.wait_for(|stop| *stop))
+            .await
+            .is_err()
+        {
+            self.measure_daily().await;
+            if let Err(error) = self.check.recheck(self.around(), false).await {
+                eprintln!("error: looking at what is damaged again: {error}");
+            }
+        }
+    }
+
+    /// Reads the store through when that is due.
+    pub async fn check_store(&self) {
+        let mut stopping = self.stopping.subscribe();
+        loop {
+            tokio::select! {
+                () = self.check.woken() => {}
+                () = tokio::time::sleep(self.housekeeping) => {}
+                _ = stopping.wait_for(|stop| *stop) => return,
+            }
+            // Ends by itself when the server stops, and notes how far it came.
+            if let Err(error) = self.check.round(self.around()).await {
+                eprintln!("error: checking the store: {error}");
+            }
+        }
+    }
+
+    /// Keeps the second copy up to date.
+    pub async fn copy_store(&self) {
+        let mut stopping = self.stopping.subscribe();
+        loop {
+            tokio::select! {
+                () = self.copy.woken() => {}
+                () = tokio::time::sleep(self.housekeeping) => {}
+                _ = stopping.wait_for(|stop| *stop) => return,
+            }
+            let mut stopped = self.stopping.subscribe();
+            // What was not noted is copied again after the restart.
+            let round = tokio::select! {
+                round = self.copy.round(&self.store, &self.outgoing, &self.stopping) => round,
+                _ = stopped.wait_for(|stop| *stop) => return,
+            };
+            if let Err(error) = round {
+                eprintln!("error: the second copy: {error}");
+            }
+        }
+    }
+
+    pub fn around(&self) -> Around<'_> {
+        Around {
+            store: &self.store,
+            copy: &self.copy,
+            out: &self.outgoing,
+            stopping: &self.stopping,
+        }
+    }
+
+    /// Tells the admin about trouble, beside everything else: a mail server may take a minute.
+    pub async fn send_notices(&self) {
+        let mut stopping = self.stopping.subscribe();
+        while tokio::time::timeout(self.housekeeping, stopping.wait_for(|stop| *stop))
+            .await
+            .is_err()
+        {
+            let mut stopped = self.stopping.subscribe();
+            // One that is cut off here is still in the outbox and goes out after the restart.
+            tokio::select! {
+                () = self.notify(now_ms()) => {}
+                _ = stopped.wait_for(|stop| *stop) => {}
+            }
+        }
+    }
+
+    /// One round of the notices.
+    pub async fn notify(&self, now_ms: i64) {
+        let disk = match (self.store.free_bytes().await, self.store.disk_bytes().await) {
+            (Ok(free), Ok(total)) => Some(Disk { free, total }),
+            _ => None,
+        };
+        if let Err(error) = self.notices.look(disk, now_ms).await {
+            eprintln!("error: looking for something to tell: {error}");
+        }
+        if let Err(error) = self.notices.deliver(&self.outgoing, now_ms).await {
+            eprintln!("error: sending the notices: {error}");
+        }
+    }
+
     /// Deletes the snapshots no job keeps any more, and what belongs to none.
     pub async fn clean(&self) {
+        // First, because retention waits for it: a computer whose files were just encrypted must
+        // not lose its good backups. Fails without harm; those jobs keep everything meanwhile.
+        if let Err(error) = self.store.compare_new().await {
+            eprintln!("error: comparing the newest backups: {error}");
+        }
         let gone = match self.forget_old().await {
             Ok(gone) => gone,
             Err(error) => {
@@ -279,10 +421,11 @@ impl App {
         let mut sweeps = locked(&self.sweeps);
         match &swept {
             // Nothing was looked at: the next round asks again.
-            Ok(Sweep::BackupRunning) => return sweeps.put_off(!gone.is_empty()),
+            Ok(Sweep::BackupRunning) => return sweeps.put_off(WaitsFor::Backups, !gone.is_empty()),
+            Ok(Sweep::CopyRunning) => return sweeps.put_off(WaitsFor::Copy, !gone.is_empty()),
             Ok(Sweep::Interrupted(_)) => {
                 sweeps.complete = None;
-                sweeps.put_off(!gone.is_empty());
+                sweeps.put_off(WaitsFor::Backups, !gone.is_empty());
             }
             Ok(Sweep::Done(swept)) => {
                 sweeps.complete = Some(Instant::now());
@@ -350,27 +493,68 @@ impl App {
             stored.measuring = true;
             stored.newest = newest;
             let app = self.clone();
-            tokio::spawn(async move {
-                let begin = Instant::now();
-                let stopping = app.stopping.subscribe();
-                let result = app.store.stored_bytes(move || *stopping.borrow()).await;
-                let mut stored = locked(&app.stored);
-                stored.measuring = false;
-                stored.measured = Some(Instant::now());
-                stored.took = begin.elapsed();
-                match result {
-                    Ok(Some(bytes)) => stored.bytes = Some(bytes),
-                    Ok(None) => {}
-                    Err(error) => eprintln!("error: measuring the store: {error}"),
-                }
-            });
+            tokio::spawn(async move { app.measure().await });
         }
         stored.bytes
     }
 
+    /// Looks at every file of the store. Whoever calls this has set `measuring`.
+    async fn measure(&self) {
+        let begin = Instant::now();
+        let stopping = self.stopping.subscribe();
+        let result = self.store.stored_bytes(move || *stopping.borrow()).await;
+        let bytes = {
+            let mut stored = locked(&self.stored);
+            stored.measuring = false;
+            stored.measured = Some(Instant::now());
+            stored.took = begin.elapsed();
+            match result {
+                Ok(Some(bytes)) => stored.bytes = Some(bytes),
+                Ok(None) => return,
+                Err(error) => return eprintln!("error: measuring the store: {error}"),
+            }
+            stored.bytes
+        };
+        let free = self.store.free_bytes().await.ok();
+        let noted = self.store.note_storage(now_ms(), bytes.unwrap_or(0), free);
+        if let Err(error) = noted.await {
+            eprintln!("error: noting the size of the store: {error}");
+        }
+    }
+
+    /// The statistics need a value a day, also when nobody opens the web interface.
+    async fn measure_daily(&self) {
+        match self.store.storage_noted_since(now_ms() - NOTED_MS).await {
+            Ok(false) => {}
+            Ok(true) => return,
+            Err(error) => return eprintln!("error: reading the size of the store: {error}"),
+        }
+        {
+            let mut stored = locked(&self.stored);
+            let rested = stored
+                .measured
+                .is_none_or(|at| at.elapsed() > stored.took * STORED_REST);
+            if stored.measuring || !rested {
+                return;
+            }
+            stored.measuring = true;
+        }
+        self.measure().await;
+    }
+
     /// Asks a device what lies in a folder and waits for the answer.
     pub async fn browse(&self, device: i64, path: Option<String>) -> Result<Browsed, JobsError> {
-        let mut browsing = self.commands.order_browse(device, path, now_ms()).await?;
+        let browsing = self.commands.order_browse(device, path, now_ms()).await?;
+        Ok(self.answered(browsing).await)
+    }
+
+    /// Asks a device which programs lie in its hook folder: the folder first, then the programs.
+    pub async fn hooks(&self, device: i64) -> Result<Browsed, JobsError> {
+        let browsing = self.commands.order_hooks(device, now_ms()).await?;
+        Ok(self.answered(browsing).await)
+    }
+
+    async fn answered(&self, mut browsing: Browsing<'_>) -> Browsed {
         self.changes.send_replace(());
         let mut stopping = self.stopping.subscribe();
         let answer = tokio::select! {
@@ -379,11 +563,11 @@ impl App {
             }
             _ = stopping.wait_for(|stop| *stop) => None,
         };
-        Ok(match answer {
+        match answer {
             Some(CommandResult::Browsed { entries, more }) => Browsed::Folder(entries, more),
             Some(_) => Browsed::Refused,
             None => Browsed::Silent,
-        })
+        }
     }
 
     /// Whether browsers reach the server encrypted, so the session cookie may insist on it.
@@ -426,6 +610,28 @@ mod tests {
         assert!(!sweeps.due(&[]));
         sweeps.blocked = None;
         assert!(sweeps.due(&[1]));
+    }
+
+    #[test]
+    fn a_sweep_that_never_gets_its_turn_names_what_it_waits_for() {
+        let waited = |by: &[WaitsFor]| {
+            let mut sweeps = Sweeps::default();
+            for by in by {
+                sweeps.put_off(*by, true);
+            }
+            sweeps.waiting.unwrap().1.reason()
+        };
+        let backups = waited(&[WaitsFor::Backups, WaitsFor::Backups]);
+        assert!(backups.contains("backups") && !backups.contains("copy"));
+        let copy = waited(&[WaitsFor::Copy, WaitsFor::Copy]);
+        assert!(copy.contains("second copy") && !copy.contains("backups"));
+        for both in [
+            [WaitsFor::Copy, WaitsFor::Backups],
+            [WaitsFor::Backups, WaitsFor::Copy],
+        ] {
+            let both = waited(&both);
+            assert!(both.contains("second copy") && both.contains("backups"));
+        }
     }
 
     #[tokio::test]

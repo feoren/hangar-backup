@@ -1,6 +1,8 @@
 import { useState, type SubmitEvent } from "react";
 
 import { removeDevice, renameDevice, type Device } from "./api";
+import { Alarms } from "./Alarms";
+import { DeviceLimitsForm } from "./DeviceLimits";
 import { date } from "./format";
 import { Icon } from "./Icon";
 import { fetchEverything, JobList, Presence, REFRESH_MS } from "./Overview";
@@ -33,6 +35,7 @@ export function DevicePage({ id }: { id: number }) {
         <Presence device={device} nowMs={value.nowMs} />
       </p>
       {error && <Waiting error={error} />}
+      <Alarms all={value} reload={reload} jobs={value.jobs.filter((job) => job.deviceId === id)} />
       <section className="device card" aria-labelledby="jobs">
         <header>
           <h2 id="jobs">{text("jobs")}</h2>
@@ -76,6 +79,7 @@ export function DevicePage({ id }: { id: number }) {
           </button>
         </div>
       </section>
+      {device.canLimit && <DeviceLimitsForm device={device} reload={reload} />}
       {open === "rename" && (
         <Rename
           device={device}

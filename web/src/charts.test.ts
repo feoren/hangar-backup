@@ -4,7 +4,7 @@ import { NEW_JOB, type Run } from "./api";
 import { roundUp, smoothPath } from "./Charts";
 import { change, share } from "./format";
 import { needsLook } from "./Health";
-import { trend } from "./Statistics";
+import { trend } from "./StatisticsPage";
 import { text } from "./text";
 
 const JOB = { ...NEW_JOB, id: 3, deviceId: 1 };
@@ -35,7 +35,7 @@ const GOOD: Run = {
 
 it("ends an axis at a round number that nothing exceeds", () => {
   expect([0, 1, 2, 3, 5, 10, 11, 1500, 4_100_000].map(roundUp)).toEqual([
-    2, 2, 2, 4, 10, 10, 20, 2000, 10_000_000,
+    2, 2, 2, 4, 6, 10, 20, 2000, 6_000_000,
   ]);
 });
 
