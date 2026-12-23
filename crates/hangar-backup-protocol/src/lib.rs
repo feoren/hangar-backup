@@ -6,6 +6,7 @@ pub mod admin;
 pub mod agent;
 mod chunk;
 pub mod copy;
+pub mod ease;
 mod entry;
 mod hex;
 pub mod image;
@@ -18,7 +19,8 @@ pub use chunk::{
     ChunkId, ChunkIdError, ChunkRef, MAX_CHUNK_BYTES, MIN_CHUNK_BYTES, TARGET_CHUNK_BYTES,
 };
 pub use entry::{
-    compare_paths, is_below, validate_path, Entry, EntryKind, PathError, MAX_PATH_BYTES,
+    compare_paths, fold_case, is_below, rest_below, validate_path, Entry, EntryKind, PathError,
+    MAX_PATH_BYTES,
 };
 pub use invite::{validate_address, Fingerprint, Invite, InviteError};
 pub use job::{

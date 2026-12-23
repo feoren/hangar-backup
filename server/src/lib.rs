@@ -6,6 +6,7 @@
 pub mod admin;
 pub mod agents;
 pub mod app;
+mod archive;
 mod attempts;
 pub mod browsers;
 pub mod check;
@@ -21,6 +22,7 @@ mod names;
 pub mod notices;
 pub mod outgoing;
 mod pace;
+mod preview;
 pub mod proxies;
 pub mod restores;
 pub mod second_factor;

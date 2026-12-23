@@ -86,6 +86,9 @@ pub struct Device {
     pub can_hooks: bool,
     #[serde(default)]
     pub can_limit: bool,
+    /// Whether the agent can try out a restore (ADR 0007).
+    #[serde(default)]
+    pub can_try: bool,
     #[serde(default)]
     pub limits: DeviceLimits,
 }

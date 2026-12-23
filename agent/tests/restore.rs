@@ -11,6 +11,9 @@ use hangar_backup_protocol::agent::{CommandResult, Existing, RestoreTarget};
 use hangar_backup_protocol::copy::copy_suffix;
 use hangar_backup_protocol::Warning;
 
+#[cfg(windows)]
+#[path = "../src/testutil/oplock.rs"]
+mod oplock;
 mod support;
 use support::real::*;
 use support::{settings, Agent, TempDir};
@@ -390,6 +393,88 @@ async fn a_withdrawn_restore_stops() {
     assert!(names.iter().all(|name| name.ends_with(".bin")), "{names:?}");
     let result = commands.status(command).await.unwrap().result;
     assert!(matches!(result, Some(CommandResult::Cancelled)));
+    setup.end().await;
+}
+
+/// On a share Windows cannot end the wait for a held file. The restore still says how far it is,
+/// and the admin can still cancel it.
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restore_that_waits_on_a_share_still_reports_and_can_be_cancelled() {
+    waits_on_a_share("restore-share", oplock::Holder::new).await;
+}
+
+#[cfg(windows)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_file_that_only_a_rename_waits_for_is_not_replaced_after_the_cancel() {
+    waits_on_a_share("restore-share-read", oplock::Holder::of_a_reader).await;
+}
+
+#[cfg(windows)]
+async fn waits_on_a_share(test: &str, hold: fn(&Path) -> oplock::Holder) {
+    let setup = Setup::new(test, |source| {
+        write(&source.join("a.bin"), b"from the backup");
+    })
+    .await;
+    let below = setup.dir.path().join(setup.below("new", "source"));
+    fs::create_dir_all(&below).unwrap();
+    let held = below.join("a.bin");
+    fs::write(&held, "theirs").unwrap();
+    let local = setup.dir.protocol("new");
+    let (drive, rest) = local.split_at(2);
+    let share = format!(
+        "//localhost/{}$/{}",
+        &drive[..1],
+        rest.trim_start_matches('/')
+    );
+    if fs::metadata(share.replace('/', "\\")).is_err() {
+        eprintln!("skipped: the drive cannot be reached as a share by this user");
+        return setup.end().await;
+    }
+    let holder = hold(&held);
+    let mut request = setup.request(&["source/a.bin"], "new", Existing::Overwrite);
+    request.target = RestoreTarget::Folder { path: share };
+    let command = setup.server.order_restore(setup.snapshot, request).await;
+    let commands = &setup.server.app.commands;
+    let told = async {
+        while setup.server.app.restores.progress(command).is_none() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    };
+    assert!(
+        holder.is_asked(20_000),
+        "the restore never reached the file"
+    );
+    tokio::time::timeout(Duration::from_secs(20), told)
+        .await
+        .expect("no progress while the file is held");
+
+    commands.cancel(command, now_ms()).await.unwrap();
+    // The agent goes on, but no restore begins beside the one it had to leave behind.
+    let request = setup.request(&["source/a.bin"], "other", Existing::Keep);
+    let second = setup.server.order_restore(setup.snapshot, request).await;
+    let answer = setup.server.answer(second).await;
+    assert!(
+        matches!(&answer, CommandResult::Failed { message, .. }
+            if message.contains("still waits") && message.contains("a.bin")),
+        "{answer:?}"
+    );
+
+    holder.release();
+    // What was cancelled writes nothing more, also once the file is free.
+    let third = async {
+        loop {
+            let request = setup.request(&["source/a.bin"], "third", Existing::Keep);
+            let command = setup.server.order_restore(setup.snapshot, request).await;
+            if let CommandResult::Restored { files: 1, .. } = setup.server.answer(command).await {
+                break;
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(20), third)
+        .await
+        .expect("the agent takes no restore any more");
+    assert_eq!(fs::read_to_string(&held).unwrap(), "theirs");
     setup.end().await;
 }
 

@@ -112,7 +112,7 @@ pub struct Found {
 pub const SEARCH_PAGES: u32 = 50;
 
 /// Whether the name of `path`, its last part, holds `needle`; `needle` is in lower case.
-fn name_holds(path: &str, needle: &str) -> bool {
+pub(super) fn name_holds(path: &str, needle: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
     if name.is_ascii() && needle.is_ascii() {
         let (name, needle) = (name.as_bytes(), needle.as_bytes());

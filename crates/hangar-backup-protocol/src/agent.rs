@@ -114,6 +114,17 @@ pub enum Action {
     /// Lists the programs in the hook folder, answered as [`CommandResult::Browsed`] with the
     /// folder first and then the programs. Only for agents that report [`FEATURE_HOOKS`].
     ListHooks,
+    /// Restores a few files into a closed folder of the agent's own, compares content, size and
+    /// time with the backup and deletes them again. Answered as [`CommandResult::Restored`], where
+    /// `files` came back the same and `failed` did not. Only for agents that report
+    /// [`FEATURE_TRIAL`].
+    TryRestore {
+        snapshot_id: i64,
+        /// Files only, at most [`crate::ease::MAX_TRIAL_FILES`].
+        paths: Vec<String>,
+        /// See [`RestoreOrder::platform`].
+        platform: Platform,
+    },
 }
 
 /// Writes the image of a snapshot to a file or a device and reads it back to check every block.
@@ -160,8 +171,12 @@ pub const FEATURE_IMAGE: &str = "image";
 pub const FEATURE_HOOKS: &str = "hooks";
 /// Keeps to [`DeviceLimits`]. An older agent passes over them.
 pub const FEATURE_LIMITS: &str = "limits";
+/// Tries out whether a backup restores, see [`Action::TryRestore`] (ADR 0007).
+pub const FEATURE_TRIAL: &str = "trial";
+/// Restores to [`RestoreTarget::Moved`] (ADR 0007).
+pub const FEATURE_MOVED: &str = "moved";
 /// Everything this version of the agent knows, as the poll names it.
-pub const AGENT_FEATURES: &str = "keep_both,image,hooks,limits";
+pub const AGENT_FEATURES: &str = "keep_both,image,hooks,limits,trial,moved";
 
 pub const MAX_RESTORE_PATHS: usize = 1000;
 
@@ -192,6 +207,10 @@ pub enum RestoreTarget {
     Original,
     /// Below this absolute folder.
     Folder { path: String },
+    /// What lies in or below `from` goes in or below `to`, everything else back to where it came
+    /// from. Both are absolute folders of the same platform. Only for agents that report
+    /// [`FEATURE_MOVED`].
+    Moved { from: String, to: String },
 }
 
 /// What happens to a file that is already there.
@@ -467,6 +486,8 @@ mod tests {
             FEATURE_IMAGE,
             FEATURE_HOOKS,
             FEATURE_LIMITS,
+            FEATURE_TRIAL,
+            FEATURE_MOVED,
         ];
         assert_eq!(named, all);
     }

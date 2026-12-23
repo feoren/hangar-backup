@@ -52,8 +52,20 @@ running backup is not stopped. Windows tells a metered connection from version 2
 with NetworkManager, macOS not at all. What a system does not tell counts as neither.
 
 On a network drive Windows cannot end the wait for a file that another program holds back: the run
-stays at that file until it is free. A backup still reports where it stands and can be cancelled; a
-restore does neither until the file is free.
+stays at that file until it is free. Backups and restores of files still report where they stand and
+can be cancelled. A cancelled restore is left waiting, and no other restore of files begins until the
+file is free. A restore of an image reports nothing while it waits. On such a drive, one file that
+becomes held in the moment before it is replaced may still be replaced after the restore was
+cancelled. While such a restore is left waiting, its message to the admin names the file, and the
+agent's process ends only once the file is free, also when the service is stopped. Closing the
+program that holds it or restarting the computer ends the wait.
+
+## Trying out a restore
+
+Now and then the server has the agent try a backup: it restores up to 5 files (200 MiB, or one larger
+file) into the folder `trial` of its own data, which only the system, the administrators and the
+agent's user may open, compares content, size and time with the backup and removes them again. The
+original files are not read. What a cut-off trial left is removed when the agent starts.
 
 ## Programs before and after a backup
 
@@ -89,6 +101,14 @@ agent, which the installation makes:
   The program after runs in any case; when it fails, the run has a warning. A PowerShell script
   fails only with `exit` and another number than 0, or with an error that ends it.
 
+## Moving to a new computer
+
+When a user folder has another name on the new computer, what the backup has in or below the old
+folder is restored in or below the new one, and everything else where it came from. Folder names are
+compared as a whole, on Windows without regard to case. Links in the backup stay as they are: one
+that points into the old folder still does. Owners and permissions come back as on any other device,
+and if two files of the backup would end up in one place, the second is left out and named.
+
 ## What a restore leaves alone
 
 No restore, of files or of an image, writes into the agent's own folders (its data with the hook
@@ -100,6 +120,11 @@ controls what a restore writes.
 On Windows, restoring into a folder that was there and that everyone who can sign in may open (such
 as most folders on a second drive) ends with a warning: what is restored there is open to them too.
 A folder of one account is not warned about.
+
+A restore on Linux and macOS holds every folder on the way open, so it goes only as many folders
+deep as the agent may have files open, less 128 (896 with a limit of 1024, 128 with 256). What lies
+deeper is named and left out; the rest is restored. Backups have no such limit, and a trial takes no
+path of more than 128 names.
 
 ## Earlier versions of a file
 

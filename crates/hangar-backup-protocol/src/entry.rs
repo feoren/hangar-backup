@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 
 use serde::{Deserialize, Serialize};
 
+use crate::agent::Platform;
 use crate::{ChunkRef, MAX_CHUNK_BYTES};
 
 pub const MAX_PATH_BYTES: usize = 32 * 1024;
@@ -157,6 +158,41 @@ pub fn is_below(path: &str, folder: &str) -> bool {
         .is_some_and(|rest| rest.len() > 1 && rest.starts_with('/'))
 }
 
+/// What of `path` lies below `folder`, when it is that folder (then empty) or lies in it, compared
+/// by whole names. Windows does not tell upper and lower case apart there, see [`fold_case`].
+pub fn rest_below<'a>(path: &'a str, folder: &str, platform: Platform) -> Option<&'a str> {
+    let same = |a: &str, b: &str| {
+        a == b || platform == Platform::Windows && a.chars().map(fold).eq(b.chars().map(fold))
+    };
+    let mut rest = Some(path);
+    for name in folder.trim_end_matches('/').split('/') {
+        let left = rest?;
+        let (first, after) = match left.split_once('/') {
+            Some((first, after)) => (first, Some(after)),
+            None => (left, None),
+        };
+        if !same(first, name) {
+            return None;
+        }
+        rest = after;
+    }
+    Some(rest.unwrap_or_default())
+}
+
+/// `text` with every letter in one case, as Windows compares names: only letters that stand in
+/// pairs of one and one. `ß` is not `SS` there, and neither the dotless `ı` nor `İ` is `i`.
+pub fn fold_case(text: &str) -> String {
+    text.chars().map(fold).collect()
+}
+
+fn fold(letter: char) -> char {
+    let mut upper = letter.to_uppercase();
+    match (upper.next(), upper.next()) {
+        (Some(upper), None) if upper.to_lowercase().eq([letter]) => upper,
+        _ => letter,
+    }
+}
+
 impl Entry {
     pub fn validate(&self) -> Result<(), PathError> {
         validate_path(&self.path)?;
@@ -176,6 +212,39 @@ impl Entry {
 mod tests {
     use super::*;
     use crate::ChunkId;
+
+    #[test]
+    fn a_path_lies_below_a_folder_by_whole_names() {
+        use Platform::{Linux, Windows};
+        for (path, folder, platform, rest) in [
+            ("C:/Users/anna", "C:/Users/anna", Windows, Some("")),
+            ("C:/Users/anna/a/b", "C:/Users/anna", Windows, Some("a/b")),
+            ("C:/Users/annabell", "C:/Users/anna", Windows, None),
+            ("C:/Users", "C:/Users/anna", Windows, None),
+            ("c:/users/ANNA/a", "C:/Users/Anna", Windows, Some("a")),
+            ("C:/J\u{dc}RGEN", "C:/j\u{fc}rgen", Windows, Some("")),
+            ("C:/Strau\u{df}/a", "C:/Strauss", Windows, None),
+            ("C:/Strauss/a", "C:/Strau\u{df}", Windows, None),
+            ("C:/STRAU\u{df}/a", "C:/strau\u{df}", Windows, Some("a")),
+            ("C:/\u{130}l/a", "C:/il", Windows, None),
+            ("C:/\u{131}l/a", "C:/il", Windows, None),
+            ("/home/Anna/a", "/home/anna", Linux, None),
+            ("C:/a", "C:", Windows, Some("a")),
+            ("C:", "C:", Windows, Some("")),
+            ("D:/a", "C:", Windows, None),
+            ("/a/b", "/", Linux, Some("a/b")),
+            ("/", "/", Linux, Some("")),
+            ("//nas/share/a", "//nas/share", Windows, Some("a")),
+            ("//nas/shared/a", "//nas/share", Windows, None),
+            ("C:", "/", Linux, None),
+        ] {
+            assert_eq!(
+                rest_below(path, folder, platform),
+                rest,
+                "{path} below {folder}"
+            );
+        }
+    }
 
     #[test]
     fn absolute_paths_of_every_platform_pass() {

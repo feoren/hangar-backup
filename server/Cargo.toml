@@ -72,6 +72,11 @@ fs4 = { version = "1.1", default-features = false, features = ["sync"] }
 getrandom = "0.4"
 # Wipes keys on drop. MIT/Apache-2.0, RustCrypto.
 zeroize = "1"
+# The check value of each file in a ZIP. MIT/Apache-2.0, srijs; small, long maintained, with the
+# processor's own instructions, already in the lock file through the icon's pictures. Alternative: a
+# table of our own, several times slower, or the crate `zip`, which wants a file it can go back in or
+# compresses everything.
+crc32fast = "1"
 # Compression before encryption. BSD-3-Clause, bindings to Meta's maintained C library.
 # Alternative: the Rust ports, which compress clearly worse or slower.
 zstd = { version = "0.14", default-features = false }
@@ -89,3 +94,5 @@ faults = []
 [dev-dependencies]
 # Itself with `faults`, so the tests of a full disk run with every `cargo test`.
 hangar-backup-server = { path = ".", features = ["faults"] }
+# The real agent on two devices, for the move from one to the other.
+hangar-backup-agent = { path = "../agent" }

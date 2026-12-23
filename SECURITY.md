@@ -22,6 +22,10 @@ Only the latest release receives security fixes.
   without files pushes none with files out, and `keep_last` keeps everything younger than 14 days
   however often a device runs. After that the job's own rule applies, also to a device that was
   taken over and keeps backing up.
+- The key of a device alone opens none of its backups: the server hands out files only on an order
+  of the admin. One exception is the trial restore, for which the device is given up to 5 random files
+  of its own newest backup, once a week per job unless set otherwise. A trial finds damage, not a
+  device that lies about the result.
 - The admin, and anyone who takes over the running server, can write files to every connected device
   through a restore, with the rights of the agent. That can be enough to run a program there. Only
   the agent's own folders are closed to restores.

@@ -233,7 +233,7 @@ fn write_secret(path: &Path, data: &[u8]) -> io::Result<()> {
 
 /// The folder of the agent, if it is not there: on Windows for the system, the administrators and
 /// this user alone, whatever the folder above hands on.
-fn make_folder(dir: &Path) -> io::Result<()> {
+pub(crate) fn make_folder(dir: &Path) -> io::Result<()> {
     #[cfg(windows)]
     if !dir.exists() {
         if let Some(parent) = dir.parent() {

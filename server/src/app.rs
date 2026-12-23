@@ -33,6 +33,8 @@ const MAX_BODIES: usize = 32;
 const MAX_BODIES_PER_DEVICE: usize = 8;
 /// Programs sent at the same time, the installer included; more get 503 (ADR 0004).
 pub const MAX_PROGRAM_DOWNLOADS: usize = 16;
+/// Folders sent as a ZIP at the same time; more get 503 (ADR 0007).
+pub const MAX_ZIP_DOWNLOADS: usize = 2;
 /// What a run that broke off has sent is kept this long for the next one to go on with.
 const BROKEN_LIFE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -56,6 +58,8 @@ pub struct App {
     pub agents: Agents,
     /// One place per program being sent: the route is public, and each holds memory and a file.
     pub program_downloads: Arc<Semaphore>,
+    /// One place per folder being sent as a ZIP: each reads the store as fast as it can.
+    pub zip_downloads: Arc<Semaphore>,
     /// How long a poll is held open without anything to say.
     pub poll_hold: Duration,
     /// Turns true when the server stops; ends the polls.
@@ -244,6 +248,7 @@ impl App {
             pin: identity.map(|own| own.pin().to_owned()),
             agents: Agents::new(config.agents.clone()),
             program_downloads: Arc::new(Semaphore::new(MAX_PROGRAM_DOWNLOADS)),
+            zip_downloads: Arc::new(Semaphore::new(MAX_ZIP_DOWNLOADS)),
             poll_hold: Duration::from_secs(25),
             stopping: watch::Sender::new(false),
             changes: watch::Sender::new(()),
@@ -318,6 +323,13 @@ impl App {
             self.measure_daily().await;
             if let Err(error) = self.check.recheck(self.around(), false).await {
                 eprintln!("error: looking at what is damaged again: {error}");
+            }
+            match self.commands.try_next(&self.store, now_ms()).await {
+                Ok(true) => {
+                    self.changes.send_replace(());
+                }
+                Ok(false) => {}
+                Err(error) => eprintln!("error: trying out a restore: {error}"),
             }
         }
     }

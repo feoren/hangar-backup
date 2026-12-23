@@ -11,20 +11,23 @@ use hangar_backup_protocol::admin::{
     CommandStatus, ImageRestoreRequest, RestoreRequest, SnapshotEntry, SnapshotFolder,
     SnapshotSearch, DEFAULT_SEARCH_ENTRIES, MAX_SEARCH_CHARS, MAX_SEARCH_ENTRIES,
 };
+use hangar_backup_protocol::ease::{ChangesPage, DeviceSearch};
 use hangar_backup_protocol::watch::{DeleteSnapshots, DeletedSnapshots, KeepRequest};
 use serde::Deserialize;
 
 use crate::app::App;
 use crate::clock::now_ms;
 use crate::http::error::{ApiError, ApiResult};
-use crate::http::{download, Body};
+use crate::http::{download, preview as show, zip as archive, Body};
 use crate::store::Search;
 
 pub(super) async fn remove_snapshot(
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<StatusCode> {
-    app.store.delete_snapshot(path?.0).await?;
+    let id = path?.0;
+    app.commands.withdraw_trials(&[id], now_ms()).await?;
+    app.store.delete_snapshot(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -32,6 +35,7 @@ pub(super) async fn remove_snapshots(
     State(app): State<Arc<App>>,
     Body(request): Body<DeleteSnapshots>,
 ) -> ApiResult<Json<DeletedSnapshots>> {
+    app.commands.withdraw_trials(&request.ids, now_ms()).await?;
     Ok(Json(app.store.delete_snapshots(&request.ids).await?))
 }
 
@@ -95,14 +99,8 @@ pub(super) struct SearchQuery {
     limit: Option<usize>,
 }
 
-/// Looks through a whole snapshot for names that hold a text.
-pub(super) async fn search(
-    State(app): State<Arc<App>>,
-    path: Result<Path<i64>, PathRejection>,
-    query: Result<Query<SearchQuery>, QueryRejection>,
-) -> ApiResult<Json<SnapshotSearch>> {
-    let (snapshot, Query(query)) = (path?.0, query?);
-    let text = query.q.trim();
+fn searched_for(text: &str) -> ApiResult<&str> {
+    let text = text.trim();
     if text.is_empty() || text.chars().count() > MAX_SEARCH_CHARS {
         let message = "the text to search for has 1 to 255 characters";
         return Err(ApiError::new(
@@ -111,6 +109,55 @@ pub(super) async fn search(
             message,
         ));
     }
+    Ok(text)
+}
+
+#[derive(Deserialize)]
+pub(super) struct DeviceSearchQuery {
+    q: String,
+    cursor: Option<String>,
+}
+
+/// Looks through all backups of a device, a piece with each request.
+pub(super) async fn device_search(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    query: Result<Query<DeviceSearchQuery>, QueryRejection>,
+) -> ApiResult<Json<DeviceSearch>> {
+    let (device, Query(query)) = (path?.0, query?);
+    let text = searched_for(&query.q)?;
+    let found = app
+        .store
+        .search_device(device, text, query.cursor.as_deref());
+    Ok(Json(found.await?))
+}
+
+#[derive(Deserialize)]
+pub(super) struct ChangesQuery {
+    since: i64,
+    cursor: Option<String>,
+}
+
+pub(super) async fn changes(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    query: Result<Query<ChangesQuery>, QueryRejection>,
+) -> ApiResult<Json<ChangesPage>> {
+    let (snapshot, Query(query)) = (path?.0, query?);
+    let changes = app
+        .store
+        .changes(query.since, snapshot, query.cursor.as_deref());
+    Ok(Json(changes.await?))
+}
+
+/// Looks through a whole snapshot for names that hold a text.
+pub(super) async fn search(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    query: Result<Query<SearchQuery>, QueryRejection>,
+) -> ApiResult<Json<SnapshotSearch>> {
+    let (snapshot, Query(query)) = (path?.0, query?);
+    let text = searched_for(&query.q)?;
     let limit = query
         .limit
         .unwrap_or(DEFAULT_SEARCH_ENTRIES)
@@ -145,6 +192,36 @@ pub(super) async fn file(
 ) -> ApiResult<Response> {
     let entry = app.store.entry(path?.0, &query?.path).await?;
     Ok(download::answer(app, entry).await?)
+}
+
+pub(super) async fn preview(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    query: Result<Query<FileQuery>, QueryRejection>,
+) -> ApiResult<Response> {
+    let entry = app.store.entry(path?.0, &query?.path).await?;
+    show::answer(app, entry).await
+}
+
+#[derive(Deserialize)]
+pub(super) struct ZipQuery {
+    path: Option<String>,
+    #[serde(default)]
+    offset_minutes: i32,
+}
+
+pub(super) async fn zip(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    query: Result<Query<ZipQuery>, QueryRejection>,
+) -> ApiResult<Response> {
+    let (snapshot, Query(query)) = (path?.0, query?);
+    let order = archive::Order {
+        snapshot,
+        folder: query.path,
+        offset_minutes: query.offset_minutes,
+    };
+    archive::answer(app, order).await
 }
 
 pub(super) async fn restore(

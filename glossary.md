@@ -35,6 +35,11 @@ One English term per German domain term. Code, comments and documentation use th
 | Beide behalten | keep both | `Existing::KeepBoth`: what is there stays, the file from the backup comes beside it as a copy |
 | Kopie (beim Wiederherstellen) | copy | the file from the backup under a new name such as `Report (restored 2026-12-17).docx`, made by keep both; the word is the interface's language, the day is that of the order |
 | Suche | search | looks through the names of a whole snapshot |
+| Probe | trial | a few files are restored into a closed folder of the agent, compared with the backup and deleted again; one that could not run says nothing about the backup |
+| Änderung | change | what is new, changed or deleted between two snapshots of a job |
+| Vorschau | preview | shows a picture, a PDF or a text from a snapshot without a download |
+| Umzug | move | the jobs of a device go to another one, with their files if wanted; the old device and its backups stay as they are |
+| Angehaltener Auftrag | held job | off after a move until its files are restored |
 | Verzeichnis einer Sicherung | manifest | encrypted file with all the database knows about a snapshot |
 | Dienst | service | the agent started by the system, with system rights, for the files of every user |
 | Symbol | icon | beside the clock, `tray/`; shows the status |

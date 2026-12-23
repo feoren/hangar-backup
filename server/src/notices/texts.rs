@@ -22,6 +22,9 @@ pub struct Texts {
     damaged: Words,
     copy: Words,
     disk: Words,
+    tried: Words,
+    /// The same event when the device could not even try.
+    untried: Words,
 }
 
 impl Texts {
@@ -33,7 +36,7 @@ impl Texts {
             .map(|(_, texts)| texts)
     }
 
-    pub fn words(&self, event: NoticeEvent) -> &Words {
+    pub fn words(&self, event: NoticeEvent, untried: bool) -> &Words {
         match event {
             NoticeEvent::BackupFailed => &self.failed,
             NoticeEvent::BackupGaps => &self.gaps,
@@ -42,6 +45,8 @@ impl Texts {
             NoticeEvent::StoreDamaged => &self.damaged,
             NoticeEvent::CopyFailed => &self.copy,
             NoticeEvent::DiskLow => &self.disk,
+            NoticeEvent::TrialFailed if untried => &self.untried,
+            NoticeEvent::TrialFailed => &self.tried,
         }
     }
 }
@@ -101,6 +106,16 @@ const EN: Texts = Texts {
         over: "There is enough storage space again",
         hint: "Without space the server takes no more backups. Free some space or keep fewer backups.",
     },
+    tried: Words {
+        wrong: "A trial restore failed",
+        over: "The trial restore works again",
+        hint: "A few files of the newest backup did not come back as they were backed up. The job in the web interface shows why. Make a new backup and try again.",
+    },
+    untried: Words {
+        wrong: "A trial restore could not be made three times in a row",
+        over: "Trial restores are possible again",
+        hint: "Whether the newest backup comes back could not be checked. That does not mean it is damaged. The job in the web interface shows why, such as too little free space on the computer.",
+    },
 };
 
 const DE: Texts = Texts {
@@ -142,6 +157,16 @@ const DE: Texts = Texts {
         wrong: "Der Speicherplatz wird knapp",
         over: "Es ist wieder genug Speicherplatz frei",
         hint: "Ohne Platz nimmt der Server keine Backups mehr an. Schaffe Platz oder behalte weniger Backups.",
+    },
+    tried: Words {
+        wrong: "Eine Probe-Wiederherstellung ist fehlgeschlagen",
+        over: "Die Probe-Wiederherstellung klappt wieder",
+        hint: "Einige Dateien aus dem neuesten Backup kamen nicht so zurück, wie sie gesichert wurden. Den Grund zeigt der Auftrag in der Weboberfläche. Mach ein neues Backup und starte die Probe noch einmal.",
+    },
+    untried: Words {
+        wrong: "Das Backup konnte dreimal in Folge nicht geprüft werden",
+        over: "Das Backup kann wieder geprüft werden",
+        hint: "Die Probe-Wiederherstellung war nicht möglich. Das heißt nicht, dass das Backup beschädigt ist. Den Grund zeigt der Auftrag in der Weboberfläche, zum Beispiel zu wenig freier Platz auf dem Computer.",
     },
 };
 
@@ -185,6 +210,16 @@ const EL: Texts = Texts {
         over: "Υπάρχει ξανά αρκετός χώρος αποθήκευσης",
         hint: "Χωρίς χώρο ο διακομιστής δεν δέχεται άλλα αντίγραφα. Ελευθέρωσε χώρο ή κράτα λιγότερα αντίγραφα.",
     },
+    tried: Words {
+        wrong: "Μια δοκιμαστική επαναφορά απέτυχε",
+        over: "Η δοκιμαστική επαναφορά λειτουργεί ξανά",
+        hint: "Μερικά αρχεία του νεότερου αντιγράφου δεν επανήλθαν όπως αποθηκεύτηκαν. Η εργασία στη διεπαφή ιστού δείχνει την αιτία. Κάνε νέο αντίγραφο και δοκίμασε ξανά.",
+    },
+    untried: Words {
+        wrong: "Το αντίγραφο δεν μπόρεσε να ελεγχθεί τρεις φορές στη σειρά",
+        over: "Το αντίγραφο μπορεί να ελεγχθεί ξανά",
+        hint: "Η δοκιμαστική επαναφορά δεν ήταν δυνατή. Αυτό δεν σημαίνει ότι το αντίγραφο είναι κατεστραμμένο. Η εργασία στη διεπαφή ιστού δείχνει την αιτία, για παράδειγμα λίγο ελεύθερο χώρο στον υπολογιστή.",
+    },
 };
 
 const ES: Texts = Texts {
@@ -226,6 +261,16 @@ const ES: Texts = Texts {
         wrong: "Queda poco espacio de almacenamiento",
         over: "Vuelve a haber espacio suficiente",
         hint: "Sin espacio, el servidor no acepta más copias. Libera espacio o conserva menos copias.",
+    },
+    tried: Words {
+        wrong: "Una restauración de prueba ha fallado",
+        over: "La restauración de prueba vuelve a funcionar",
+        hint: "Algunos archivos de la copia más reciente no volvieron tal como se guardaron. La tarea en la interfaz web muestra el motivo. Haz una copia nueva y repite la prueba.",
+    },
+    untried: Words {
+        wrong: "No se pudo comprobar la copia tres veces seguidas",
+        over: "La copia se puede comprobar de nuevo",
+        hint: "La restauración de prueba no fue posible. Eso no significa que la copia esté dañada. La tarea en la interfaz web muestra el motivo, por ejemplo, poco espacio libre en el equipo.",
     },
 };
 
@@ -269,6 +314,16 @@ const FR: Texts = Texts {
         over: "Il y a de nouveau assez d'espace de stockage",
         hint: "Sans espace, le serveur n'accepte plus de sauvegardes. Libère de l'espace ou conserve moins de sauvegardes.",
     },
+    tried: Words {
+        wrong: "Une restauration d'essai a échoué",
+        over: "La restauration d'essai fonctionne de nouveau",
+        hint: "Quelques fichiers de la sauvegarde la plus récente ne sont pas revenus tels qu'ils avaient été sauvegardés. La tâche dans l'interface web indique la raison. Fais une nouvelle sauvegarde et recommence l'essai.",
+    },
+    untried: Words {
+        wrong: "La sauvegarde n'a pas pu être vérifiée trois fois de suite",
+        over: "La sauvegarde peut de nouveau être vérifiée",
+        hint: "La restauration d'essai n'a pas été possible. Cela ne veut pas dire que la sauvegarde est endommagée. La tâche dans l'interface web indique la raison, par exemple trop peu d'espace libre sur l'ordinateur.",
+    },
 };
 
 const IT: Texts = Texts {
@@ -310,6 +365,16 @@ const IT: Texts = Texts {
         wrong: "Lo spazio di archiviazione sta finendo",
         over: "C'è di nuovo spazio sufficiente",
         hint: "Senza spazio il server non accetta altri backup. Libera spazio o conserva meno backup.",
+    },
+    tried: Words {
+        wrong: "Un ripristino di prova non è riuscito",
+        over: "Il ripristino di prova funziona di nuovo",
+        hint: "Alcuni file del backup più recente non sono tornati come erano stati salvati. L'attività nell'interfaccia web mostra il motivo. Fai un nuovo backup e ripeti la prova.",
+    },
+    untried: Words {
+        wrong: "Non è stato possibile controllare il backup per tre volte di seguito",
+        over: "Il backup può di nuovo essere controllato",
+        hint: "Il ripristino di prova non è stato possibile. Questo non significa che il backup sia danneggiato. L'attività nell'interfaccia web mostra il motivo, per esempio poco spazio libero sul computer.",
     },
 };
 
@@ -353,6 +418,16 @@ const JA: Texts = Texts {
         over: "空き容量は再び十分です",
         hint: "空き容量がなくなると、サーバーはバックアップを受け付けません。容量を空けるか、残すバックアップを減らしてください。",
     },
+    tried: Words {
+        wrong: "復元テストに失敗しました",
+        over: "復元テストが再び成功しました",
+        hint: "最新のバックアップの一部のファイルが、保存したときと同じ状態に戻りませんでした。理由はウェブ画面のジョブに表示されます。新しいバックアップを作成して、もう一度テストしてください。",
+    },
+    untried: Words {
+        wrong: "バックアップを3回続けて確認できませんでした",
+        over: "バックアップを再び確認できるようになりました",
+        hint: "復元テストを実行できませんでした。バックアップが壊れているという意味ではありません。コンピューターの空き容量不足などの理由は、ウェブ画面のジョブに表示されます。",
+    },
 };
 
 const PL: Texts = Texts {
@@ -394,6 +469,16 @@ const PL: Texts = Texts {
         wrong: "Kończy się miejsce na dysku",
         over: "Znów jest dość miejsca na dysku",
         hint: "Bez miejsca serwer nie przyjmuje kolejnych kopii. Zwolnij miejsce albo przechowuj mniej kopii.",
+    },
+    tried: Words {
+        wrong: "Próbne przywracanie się nie powiodło",
+        over: "Próbne przywracanie znów działa",
+        hint: "Niektóre pliki z najnowszej kopii nie wróciły takie, jakie zostały zapisane. Przyczynę pokazuje zadanie w interfejsie WWW. Zrób nową kopię i powtórz próbę.",
+    },
+    untried: Words {
+        wrong: "Trzy razy z rzędu nie udało się sprawdzić kopii",
+        over: "Kopię można znów sprawdzać",
+        hint: "Próbne przywracanie nie było możliwe. To nie znaczy, że kopia jest uszkodzona. Przyczynę pokazuje zadanie w interfejsie WWW, na przykład za mało wolnego miejsca na komputerze.",
     },
 };
 
@@ -437,6 +522,16 @@ const PT: Texts = Texts {
         over: "Há de novo espaço de armazenamento suficiente",
         hint: "Sem espaço, o servidor não aceita mais cópias. Liberta espaço ou guarda menos cópias.",
     },
+    tried: Words {
+        wrong: "Um restauro de teste falhou",
+        over: "O restauro de teste volta a funcionar",
+        hint: "Alguns ficheiros da cópia mais recente não voltaram tal como foram guardados. A tarefa na interface web mostra o motivo. Faz uma nova cópia e repete o teste.",
+    },
+    untried: Words {
+        wrong: "Não foi possível verificar a cópia três vezes seguidas",
+        over: "A cópia pode ser verificada de novo",
+        hint: "O restauro de teste não foi possível. Isso não significa que a cópia esteja danificada. A tarefa na interface web mostra o motivo, por exemplo, pouco espaço livre no computador.",
+    },
 };
 
 const RU: Texts = Texts {
@@ -478,6 +573,16 @@ const RU: Texts = Texts {
         wrong: "Заканчивается место на диске",
         over: "Места на диске снова достаточно",
         hint: "Без свободного места сервер не принимает новые копии. Освободи место или храни меньше копий.",
+    },
+    tried: Words {
+        wrong: "Пробное восстановление не удалось",
+        over: "Пробное восстановление снова работает",
+        hint: "Некоторые файлы из последней копии восстановились не такими, какими были сохранены. Причина указана в задании в веб-интерфейсе. Сделай новую копию и повтори проверку.",
+    },
+    untried: Words {
+        wrong: "Копию не удалось проверить три раза подряд",
+        over: "Копию снова можно проверять",
+        hint: "Пробное восстановление было невозможно. Это не значит, что копия повреждена. Причина указана в задании в веб-интерфейсе, например мало свободного места на компьютере.",
     },
 };
 
@@ -521,6 +626,16 @@ const TR: Texts = Texts {
         over: "Yeniden yeterli depolama alanı var",
         hint: "Alan kalmazsa sunucu yeni yedek kabul etmez. Alan aç ya da daha az yedek sakla.",
     },
+    tried: Words {
+        wrong: "Deneme geri yüklemesi başarısız oldu",
+        over: "Deneme geri yüklemesi yeniden çalışıyor",
+        hint: "En yeni yedekteki bazı dosyalar yedeklendikleri gibi geri gelmedi. Nedeni web arayüzündeki görevde yazar. Yeni bir yedek al ve yeniden dene.",
+    },
+    untried: Words {
+        wrong: "Yedek art arda üç kez denetlenemedi",
+        over: "Yedek yeniden denetlenebiliyor",
+        hint: "Deneme geri yüklemesi yapılamadı. Bu, yedeğin bozuk olduğu anlamına gelmez. Nedeni web arayüzündeki görevde yazar, örneğin bilgisayarda yeterli boş alan olmaması.",
+    },
 };
 
 const ZH: Texts = Texts {
@@ -563,6 +678,16 @@ const ZH: Texts = Texts {
         over: "存储空间重新充足",
         hint: "没有空间时，服务器不再接受备份。请释放空间或保留更少的备份。",
     },
+    tried: Words {
+        wrong: "试恢复失败",
+        over: "试恢复已恢复正常",
+        hint: "最新备份中的一些文件恢复后与备份时不一致。原因请查看网页界面中的任务。请创建新的备份，然后再试一次。",
+    },
+    untried: Words {
+        wrong: "连续三次无法检查备份",
+        over: "又可以检查备份了",
+        hint: "未能进行试恢复。这并不表示备份已损坏。原因请查看网页界面中的任务，例如电脑的可用空间不足。",
+    },
 };
 
 #[cfg(test)]
@@ -581,6 +706,8 @@ mod tests {
                 &texts.damaged,
                 &texts.copy,
                 &texts.disk,
+                &texts.tried,
+                &texts.untried,
             ];
             for (index, words) in kinds.iter().enumerate() {
                 assert_ne!(words.wrong, words.over, "{code}");

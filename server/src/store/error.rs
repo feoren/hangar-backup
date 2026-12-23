@@ -36,6 +36,8 @@ pub enum StoreError {
     NotRunning(i64),
     #[error("the admin cancelled the run this one would go on with")]
     Cancelled,
+    #[error("the files of this job are still being restored to the device")]
+    RestoringFiles,
     #[error("{0} is not a snapshot")]
     NoSnapshot(i64),
     #[error("a device restores from snapshot {0}")]
@@ -46,8 +48,16 @@ pub enum StoreError {
     KeepLabel,
     #[error("at most 1000 snapshots are deleted at once")]
     TooManyIds,
+    #[error("no file with content that can be tried was found among the parts of the list that were looked at")]
+    NothingToTry,
     #[error("the snapshot has no such file or folder")]
     NotListed,
+    #[error("two backups of one job are compared, the older one first")]
+    NotComparable,
+    #[error("this is the backup of an image and has no files")]
+    NoFiles,
+    #[error("this is not where a search goes on")]
+    Cursor,
     #[error("the file list is not in order, names something twice or leaves the paths of the job")]
     Order,
     #[error("page {page} of run {run} was already stored with other content")]
@@ -108,6 +118,18 @@ impl StoreError {
             Self::Database(error) => is_database_full(error),
             _ => false,
         }
+    }
+
+    /// Whether something stored is damaged or gone: asking again does not help.
+    pub fn is_damage(&self) -> bool {
+        matches!(
+            self,
+            Self::Object(ObjectError::Damaged(_) | ObjectError::Missing(_))
+                | Self::FileList {
+                    source: ObjectError::Damaged(_) | ObjectError::Missing(_),
+                    ..
+                }
+        )
     }
 
     /// The snapshot that keeps the sweep from deleting anything, if the admin can see and delete it.

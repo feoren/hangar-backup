@@ -24,7 +24,8 @@ use crate::power::{self, Conditions};
 use crate::schedule::{thoroughness, Clock};
 use crate::status::{write_server, Board, Held, Outcome, Server};
 use crate::system::own_places;
-use crate::{browse, hooks, image_restore, log, restore, Settings};
+use crate::trial::Trial;
+use crate::{browse, hooks, image_restore, log, restore, trial, Settings};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
@@ -127,6 +128,8 @@ const MAX_RUNS: u32 = 5;
 enum Restoring {
     Files(RestoreOrder),
     Image(ImageRestoreOrder),
+    /// A trial restore, which goes to a folder of the agent's own.
+    Trial(Trial),
 }
 
 enum Task {
@@ -143,6 +146,8 @@ struct Shared {
     status_dir: PathBuf,
     /// Told after every poll the server answered.
     answered: watch::Sender<()>,
+    /// Held by the thread that writes a restore, also one that was left behind.
+    restoring: restore::Lane,
 }
 
 impl Shared {
@@ -465,6 +470,7 @@ pub async fn run(
         log("the access file can be read by others than the system and the administrators".into());
     }
     let _lock = lock_folder(&settings.dir)?;
+    trial::sweep(&settings.dir);
     let timing = settings.timing;
     let origin = access.origin();
     let public = settings.status_dir != settings.dir;
@@ -505,6 +511,7 @@ pub async fn run(
         }),
         wake: Notify::new(),
         answered: watch::channel(()).0,
+        restoring: Default::default(),
     });
     if let Err(error) = write_server(&settings.status_dir, public, &server) {
         log(format!("the icon cannot open the web interface: {error}"));
@@ -621,6 +628,18 @@ async fn answer(
             let listed = tokio::task::spawn_blocking(move || hooks::list(&dir)).await;
             listed.ok()
         }
+        Action::TryRestore {
+            snapshot_id,
+            paths,
+            platform,
+        } => {
+            let trial = Trial {
+                snapshot_id,
+                paths,
+                platform,
+            };
+            shared.enqueue_restore(command.id, Restoring::Trial(trial))
+        }
         Action::Browse { path } => {
             // On its own: a slow drive must not keep the agent from asking the server.
             let mut state = shared.state();
@@ -695,8 +714,15 @@ async fn run_restore(
     log(format!("restore {command} starts"));
     let control = Control::new(shutdown.clone());
     let places = own_places(&shared.dir, &shared.status_dir);
+    let lane = &shared.restoring;
     let ended = match order {
-        Restoring::Files(order) => restore::execute(api, command, order, control, places).await,
+        Restoring::Files(order) => {
+            restore::execute(api, command, order, control, places, lane).await
+        }
+        Restoring::Trial(order) => {
+            let dir = shared.dir.clone();
+            trial::execute(api, command, order, control, dir, lane).await
+        }
         Restoring::Image(order) => {
             image_restore::execute(api, command, order, control, places).await
         }
@@ -924,6 +950,7 @@ mod tests {
             }),
             wake: Notify::new(),
             answered: watch::channel(()).0,
+            restoring: Default::default(),
         };
         shared.set_jobs(vec![job(true)]);
         shared

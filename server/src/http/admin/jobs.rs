@@ -7,6 +7,9 @@ use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use hangar_backup_protocol::admin::{CommandStatus, Restore, Run, RunDetails, RunJobRequest};
+use hangar_backup_protocol::ease::{
+    ListedJob, MoveAnswer, MoveRequest, TrialSettings, TrialStatus,
+};
 use hangar_backup_protocol::{Job, JobSettings, RunState};
 use serde::Deserialize;
 
@@ -16,8 +19,53 @@ use crate::http::error::ApiResult;
 use crate::http::Body;
 use crate::jobs::RunFilter;
 
-pub(super) async fn jobs(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<Job>>> {
-    Ok(Json(app.jobs.list().await?))
+pub(super) async fn jobs(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<ListedJob>>> {
+    // First, so that a job that is turned on in between is not shown as off for no reason.
+    let held = app.jobs.held().await?;
+    let jobs = app.jobs.list().await?.into_iter();
+    let jobs = jobs.map(|job| ListedJob {
+        held: held.get(&job.id).copied().filter(|_| !job.settings.enabled),
+        job,
+    });
+    Ok(Json(jobs.collect()))
+}
+
+/// Takes over jobs on another device.
+pub(super) async fn move_jobs(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    Body(request): Body<MoveRequest>,
+) -> ApiResult<Json<MoveAnswer>> {
+    let moved = app
+        .commands
+        .move_jobs(&app.store, path?.0, request, now_ms());
+    let answer = moved.await?;
+    app.changes.send_replace(());
+    Ok(Json(answer))
+}
+
+pub(super) async fn trials(State(app): State<Arc<App>>) -> ApiResult<Json<TrialStatus>> {
+    Ok(Json(app.commands.trials().await?))
+}
+
+pub(super) async fn save_trials(
+    State(app): State<Arc<App>>,
+    Body(settings): Body<TrialSettings>,
+) -> ApiResult<StatusCode> {
+    app.commands.save_trials(settings).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(super) async fn try_job(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+) -> ApiResult<Json<CommandStatus>> {
+    let status = app
+        .commands
+        .order_trial(&app.store, path?.0, now_ms())
+        .await?;
+    app.changes.send_replace(());
+    Ok(Json(status))
 }
 
 pub(super) async fn create_job(
@@ -44,7 +92,9 @@ pub(super) async fn remove_job(
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<StatusCode> {
-    app.jobs.remove(path?.0).await?;
+    let id = path?.0;
+    app.commands.withdraw_trials_of(id, now_ms()).await?;
+    app.jobs.remove(id).await?;
     app.changes.send_replace(());
     Ok(StatusCode::NO_CONTENT)
 }

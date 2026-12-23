@@ -190,6 +190,8 @@ async fn command_result(
         .answer(device.0, id, parse(bytes).await?, now_ms())
         .await?;
     app.restores.forget(device.0);
+    // The end of a restore may turn jobs on.
+    app.changes.send_replace(());
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -1,6 +1,9 @@
 //! What devices are asked to do, and what they answered. Both name files, so they are encrypted in
 //! the database.
 
+mod moving;
+pub(crate) mod trials;
+
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
@@ -9,8 +12,8 @@ use hangar_backup_protocol::admin::{
 };
 use hangar_backup_protocol::agent::{
     Action, BrowseEntry, Command, CommandResult, Existing, ImageRestoreOrder, Platform,
-    RestoreOrder, RestoreTarget, FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_KEEP_BOTH,
-    MAX_BROWSE_ENTRIES, MAX_RESTORE_PATHS,
+    RestoreOrder, RestoreTarget, FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_KEEP_BOTH, FEATURE_MOVED,
+    FEATURE_TRIAL, MAX_BROWSE_ENTRIES, MAX_RESTORE_PATHS,
 };
 use hangar_backup_protocol::copy::{copy_suffix, is_copy_label, is_copy_suffix};
 use hangar_backup_protocol::image::validate_image_path;
@@ -22,7 +25,7 @@ use tokio::sync::oneshot;
 
 use crate::clock::now_ms;
 use crate::devices::has_feature;
-use crate::jobs::{current, JobsError};
+use crate::jobs::{current, is_being_filled, JobsError};
 use crate::names::{parse, to_json};
 use crate::store::{shortened, Report, Seal};
 
@@ -123,15 +126,18 @@ struct RestoreRow {
 enum Part {
     Action,
     Result,
+    /// How the last trial of a job went; of the job and not of a command.
+    Trial,
 }
 
 impl Part {
-    fn context(self, command: i64) -> Vec<u8> {
+    fn context(self, id: i64) -> Vec<u8> {
         let part = match self {
             Self::Action => b'a',
             Self::Result => b'r',
+            Self::Trial => b't',
         };
-        [&[part], command.to_be_bytes().as_slice()].concat()
+        [&[part], id.to_be_bytes().as_slice()].concat()
     }
 }
 
@@ -172,6 +178,9 @@ impl Commands {
         let (device, settings) = current(&mut tx, job).await?;
         if !settings.method.allows(kind) || (settings.image.is_some() && kind != BackupKind::Full) {
             return Err(JobsError::Method);
+        }
+        if is_being_filled(&mut tx, job).await? {
+            return Err(JobsError::RestoringFiles);
         }
         let running: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM runs WHERE job_id = ? AND state = 'running')",
@@ -242,6 +251,8 @@ impl Commands {
                     return Err(JobsError::Target);
                 }
             }
+            // Only the move of a whole device makes it, after checks of its own.
+            RestoreTarget::Moved { .. } => return Err(JobsError::Target),
         }
         let action = Action::Restore(RestoreOrder {
             snapshot_id: snapshot,
@@ -424,6 +435,7 @@ impl Commands {
                     }),
                     Action::Restore(_)
                     | Action::RestoreImage(_)
+                    | Action::TryRestore { .. }
                     | Action::Browse { .. }
                     | Action::ListHooks => None,
                 }
@@ -448,7 +460,7 @@ impl Commands {
                     started_ms, devices.name AS device_name, created_ms, result
              FROM commands JOIN runs ON runs.id = snapshot_id JOIN jobs ON jobs.id = job_id
                JOIN devices ON devices.id = commands.device_id
-             WHERE ?1 IS NULL OR commands.id = ?1
+             WHERE trial = 0 AND (?1 IS NULL OR commands.id = ?1)
              ORDER BY commands.id DESC LIMIT ?2",
         )
         .bind(only)
@@ -502,24 +514,27 @@ impl Commands {
         let snapshot = match action {
             Action::Restore(order) => Some(order.snapshot_id),
             Action::RestoreImage(order) => Some(order.snapshot_id),
-            _ => None,
+            Action::TryRestore { snapshot_id, .. } => Some(*snapshot_id),
+            Action::RunJob { .. } | Action::Browse { .. } | Action::ListHooks => None,
         };
+        let trial = matches!(action, Action::TryRestore { .. });
         let restores = open
             .iter()
             .filter(|command| {
                 matches!(command.action, Action::Restore(_) | Action::RestoreImage(_))
             })
             .count();
-        if snapshot.is_some() && restores >= MAX_RESTORES {
+        if snapshot.is_some() && !trial && restores >= MAX_RESTORES {
             return Err(JobsError::TooMany);
         }
         // The id is part of the encryption, so the row comes first.
         let id = sqlx::query(
-            "INSERT INTO commands (device_id, action, snapshot_id, created_ms)
-             VALUES (?, x'', ?, ?)",
+            "INSERT INTO commands (device_id, action, snapshot_id, trial, created_ms)
+             VALUES (?, x'', ?, ?, ?)",
         )
         .bind(device)
         .bind(snapshot)
+        .bind(trial)
         .bind(now_ms)
         .execute(&mut *tx)
         .await?
@@ -646,6 +661,20 @@ impl Commands {
         match self.unlock(Part::Action, command, &action.ok_or(JobsError::Over)?)? {
             Action::Restore(order) => Ok(Opened::Files(order)),
             Action::RestoreImage(order) => Ok(Opened::Image(order)),
+            // It reads as a restore does; where to is the device's own affair.
+            Action::TryRestore {
+                snapshot_id,
+                paths,
+                platform,
+            } => Ok(Opened::Files(RestoreOrder {
+                snapshot_id,
+                paths,
+                target: RestoreTarget::Original,
+                existing: Existing::Keep,
+                platform,
+                same_device: true,
+                copy_suffix: None,
+            })),
             Action::RunJob { .. } | Action::Browse { .. } | Action::ListHooks => {
                 Err(JobsError::Over)
             }
@@ -690,7 +719,10 @@ impl Commands {
             }
         }
         let silent: Vec<i64> = sqlx::query_scalar(
-            "SELECT id FROM commands WHERE result IS NULL AND COALESCE(sign_ms, created_ms) <= ?",
+            // A trial is a matter of minutes. However often its device says that it is at it, it does
+            // not hold a backup for longer.
+            "SELECT id FROM commands
+             WHERE result IS NULL AND IIF(trial = 1, created_ms, COALESCE(sign_ms, created_ms)) <= ?",
         )
         .bind(now_ms - COMMAND_LIFE_MS)
         .fetch_all(&self.pool)
@@ -729,10 +761,15 @@ impl Commands {
         let starts = matches!(result, CommandResult::Done);
         // One that is over may be so because its order cannot be read.
         if !over {
-            if !answers(&result, &self.unlock(Part::Action, command, &action)?) {
+            let action = self.unlock(Part::Action, command, &action)?;
+            if !answers(&result, &action) {
                 return Err(JobsError::Answer);
             }
-            if self.close(command, &cut(result), now_ms).await? {
+            let result = cut(result);
+            if self
+                .close_by(command, &result, Some(&action), now_ms)
+                .await?
+            {
                 return Ok(());
             }
         }
@@ -746,17 +783,43 @@ impl Commands {
         }
     }
 
-    /// `false` when there is a result already.
+    /// Ends a command without its device. `false` when there is a result already.
     async fn close(&self, id: i64, result: &CommandResult, now_ms: i64) -> Result<bool, JobsError> {
+        self.close_by(id, result, None, now_ms).await
+    }
+
+    /// `answered`: what the device was asked, when the result is its answer. Only that says anything
+    /// about a trial.
+    async fn close_by(
+        &self,
+        id: i64,
+        result: &CommandResult,
+        answered: Option<&Action>,
+        now_ms: i64,
+    ) -> Result<bool, JobsError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let closed = sqlx::query(
             "UPDATE commands SET result = ?, answered_ms = ? WHERE id = ? AND result IS NULL",
         )
         .bind(self.lock(Part::Result, id, result)?)
         .bind(now_ms)
         .bind(id)
-        .execute(&self.pool)
+        .execute(&mut *tx)
         .await?;
-        Ok(closed.rows_affected() == 1)
+        if closed.rows_affected() == 0 {
+            return Ok(false);
+        }
+        // In one with the result, so that a crash in between loses neither.
+        if let Some(Action::TryRestore {
+            snapshot_id, paths, ..
+        }) = answered
+        {
+            self.trial_answered(&mut tx, *snapshot_id, paths.len(), result, now_ms)
+                .await?;
+        }
+        self.restore_over(&mut tx, id, result, now_ms).await?;
+        tx.commit().await?;
+        Ok(true)
     }
 }
 
@@ -770,11 +833,20 @@ fn lacks_feature(command: &Command, features: &str) -> Option<&'static str> {
         {
             Some("the agent cannot keep both versions; update it and give the order again")
         }
+        Action::Restore(order)
+            if matches!(order.target, RestoreTarget::Moved { .. })
+                && !has_feature(features, FEATURE_MOVED) =>
+        {
+            Some("the agent cannot restore a folder under another name; update it")
+        }
         Action::RestoreImage(_) if !has_feature(features, FEATURE_IMAGE) => {
             Some("the agent cannot restore an image; update it and give the order again")
         }
         Action::ListHooks if !has_feature(features, FEATURE_HOOKS) => {
             Some("the agent does not know programs around a backup")
+        }
+        Action::TryRestore { .. } if !has_feature(features, FEATURE_TRIAL) => {
+            Some("the agent cannot try out a restore")
         }
         _ => None,
     }
@@ -792,7 +864,10 @@ fn answers(result: &CommandResult, action: &Action) -> bool {
     match result {
         CommandResult::Done => matches!(action, Action::RunJob { .. }),
         CommandResult::Restored { .. } => {
-            matches!(action, Action::Restore(_) | Action::RestoreImage(_))
+            matches!(
+                action,
+                Action::Restore(_) | Action::RestoreImage(_) | Action::TryRestore { .. }
+            )
         }
         // Never in the database.
         CommandResult::Browsed { .. } => false,

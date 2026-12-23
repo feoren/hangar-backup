@@ -53,7 +53,7 @@ impl HttpBody for Download {
     }
 }
 
-async fn piece(app: &App, chunk: ChunkRef) -> Piece {
+pub(super) async fn piece(app: &App, chunk: ChunkRef) -> Piece {
     let bytes = app.store.chunk(chunk.id).await?;
     // The size was promised from the list.
     if bytes.len() != chunk.len as usize {
@@ -64,7 +64,28 @@ async fn piece(app: &App, chunk: ChunkRef) -> Piece {
 
 /// The whole file. Damage in its first chunk is an error, further on the download breaks off.
 pub async fn answer(app: Arc<App>, entry: Entry) -> Result<Response, StoreError> {
-    let EntryKind::File { size, chunks } = entry.kind else {
+    let mut response = stream(app, entry.kind).await?;
+    let headers = response.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/octet-stream"),
+    );
+    // Whatever the file holds, the browser must not show it as a page of this server.
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; sandbox"),
+    );
+    headers.insert(header::CONTENT_DISPOSITION, attachment(&entry.path));
+    Ok(response)
+}
+
+/// The content of a file, without a word about how to take it.
+pub(super) async fn stream(app: Arc<App>, kind: EntryKind) -> Result<Response, StoreError> {
+    let EntryKind::File { size, chunks } = kind else {
         return Err(StoreError::NotListed);
     };
     let mut chunks = chunks.into_iter();
@@ -91,30 +112,24 @@ pub async fn answer(app: Arc<App>, entry: Entry) -> Result<Response, StoreError>
             }
         }
     });
-    let mut response = Response::new(Body::new(Download { pieces, left: size }));
-    let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/octet-stream"),
-    );
-    // Whatever the file holds, the browser must not show it as a page of this server.
-    headers.insert(
-        header::X_CONTENT_TYPE_OPTIONS,
-        HeaderValue::from_static("nosniff"),
-    );
-    headers.insert(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("default-src 'none'; sandbox"),
-    );
-    headers.insert(header::CONTENT_DISPOSITION, disposition(&entry.path));
-    Ok(response)
+    Ok(Response::new(Body::new(Download { pieces, left: size })))
 }
 
-/// `attachment` with the file's name in the form of RFC 8187, where every byte that could mean
+/// To be saved.
+pub(super) fn attachment(path: &str) -> HeaderValue {
+    disposition("attachment", path)
+}
+
+/// To be shown, with the name for whoever saves it from there.
+pub(super) fn inline(path: &str) -> HeaderValue {
+    disposition("inline", path)
+}
+
+/// The kind with the file's name in the form of RFC 8187, where every byte that could mean
 /// something in a header is written in hex.
-fn disposition(path: &str) -> HeaderValue {
+fn disposition(kind: &'static str, path: &str) -> HeaderValue {
     let name = path.rsplit('/').next().unwrap_or_default();
-    let mut text = String::from("attachment; filename*=UTF-8''");
+    let mut text = format!("{kind}; filename*=UTF-8''");
     for byte in name.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._".contains(&byte) {
             text.push(char::from(byte));
@@ -122,7 +137,7 @@ fn disposition(path: &str) -> HeaderValue {
             text.push_str(&format!("%{byte:02X}"));
         }
     }
-    HeaderValue::from_str(&text).unwrap_or(HeaderValue::from_static("attachment"))
+    HeaderValue::from_str(&text).unwrap_or(HeaderValue::from_static(kind))
 }
 
 #[cfg(test)]
@@ -132,7 +147,7 @@ mod tests {
     #[test]
     fn a_name_cannot_break_out_of_its_header() {
         assert_eq!(
-            disposition("/home/me/Ä \"x\"\r\nSet-Cookie: a;.txt"),
+            attachment("/home/me/Ä \"x\"\r\nSet-Cookie: a;.txt"),
             "attachment; filename*=UTF-8''%C3%84%20%22x%22%0D%0ASet-Cookie%3A%20a%3B.txt"
         );
     }

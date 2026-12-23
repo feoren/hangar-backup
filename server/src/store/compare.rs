@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::sync::{MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use hangar_backup_protocol::ease::{Change, ChangeKind, ChangesPage, MAX_CHANGES};
 use hangar_backup_protocol::watch::Alarm;
 use hangar_backup_protocol::{compare_paths, Entry, EntryKind};
 use sqlx::SqliteConnection;
@@ -26,6 +27,8 @@ const BASE_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// long each time.
 const COMPARE_AGAIN: Duration = Duration::from_secs(60);
 const MAX_COMPARE_AGAIN: Duration = Duration::from_secs(60 * 60);
+/// Pages of both lists that one answer with changes reads, so no request holds the server for long.
+const MAX_LISTS_READ: usize = 100;
 
 /// One path that is not the same in both backups.
 #[derive(Debug, Clone, Copy)]
@@ -36,16 +39,18 @@ pub enum Difference<'a> {
 }
 
 /// The file list of one backup, page after page.
-struct List<'a> {
+pub(super) struct List<'a> {
     store: &'a Store,
     snapshot: i64,
     pages: std::vec::IntoIter<(ObjectName, Option<u32>)>,
     /// What is left of the page read last.
     open: std::vec::IntoIter<Entry>,
+    /// Pages read so far.
+    reads: usize,
 }
 
 impl<'a> List<'a> {
-    async fn open(
+    pub(super) async fn open(
         store: &'a Store,
         connection: &mut SqliteConnection,
         snapshot: i64,
@@ -73,7 +78,36 @@ impl<'a> List<'a> {
             snapshot,
             pages: pages.into_iter(),
             open: Vec::new().into_iter(),
+            reads: 0,
         })
+    }
+
+    /// Goes to the first entry that is not `before`, which must be true up to some place in the
+    /// list and false from there on.
+    pub(super) async fn seek(
+        &mut self,
+        before: &(impl Fn(&str) -> bool + Sync),
+    ) -> Result<(), StoreError> {
+        let (mut low, mut high) = (0, self.pages.len());
+        while low < high {
+            let middle = low + (high - low) / 2;
+            let page = self.pages.as_slice()[middle].0;
+            match self.read(page).await?.last() {
+                Some(last) if !before(&last.path) => high = middle,
+                _ => low = middle + 1,
+            }
+        }
+        self.pages.by_ref().take(low).for_each(drop);
+        self.fill().await?;
+        while self.first().is_some_and(|entry| before(&entry.path)) {
+            self.open.next();
+        }
+        Ok(())
+    }
+
+    pub(super) async fn next(&mut self) -> Result<Option<Entry>, StoreError> {
+        self.fill().await?;
+        Ok(self.open.next())
     }
 
     /// The page that comes next, when the last one is read to its end.
@@ -92,17 +126,18 @@ impl<'a> List<'a> {
     }
 
     /// Reads on until there is an entry to look at or the list ends.
-    async fn fill(&mut self) -> Result<(), StoreError> {
+    pub(super) async fn fill(&mut self) -> Result<(), StoreError> {
         while self.open.as_slice().is_empty() {
             let Some((page, _)) = self.pages.next() else {
                 return Ok(());
             };
             self.open = self.read(page).await?.into_iter();
+            self.reads += 1;
         }
         Ok(())
     }
 
-    fn first(&self) -> Option<&Entry> {
+    pub(super) fn first(&self) -> Option<&Entry> {
         self.open.as_slice().first()
     }
 }
@@ -121,6 +156,87 @@ fn is_file(entry: &Entry) -> bool {
     matches!(entry.kind, EntryKind::File { .. })
 }
 
+/// Two backups side by side.
+struct Pairs<'a> {
+    old: List<'a>,
+    new: List<'a>,
+}
+
+enum Step {
+    /// A page both have, passed over, with the number of its files where that is known.
+    Shared(ObjectName, Option<u32>),
+    /// What the earlier and the later one have at the same path; one of the two is there.
+    Pair(Option<Entry>, Option<Entry>),
+    End,
+}
+
+impl<'a> Pairs<'a> {
+    async fn open(store: &'a Store, before: i64, after: i64) -> Result<Self, StoreError> {
+        // Both as they are at one moment: a backup deleted in between must not look damaged.
+        let mut tx = store.db.pool.begin().await?;
+        Ok(Self {
+            old: List::open(store, &mut tx, before).await?,
+            new: List::open(store, &mut tx, after).await?,
+        })
+    }
+
+    async fn next(&mut self) -> Result<Step, StoreError> {
+        // Backups share the pages that did not change.
+        if let (Some((page, count)), Some((same, _))) = (self.old.next_page(), self.new.next_page())
+        {
+            if page == same {
+                self.old.pages.next();
+                self.new.pages.next();
+                return Ok(Step::Shared(page, count));
+            }
+        }
+        self.old.fill().await?;
+        self.new.fill().await?;
+        let order = match (self.old.first(), self.new.first()) {
+            (None, None) => return Ok(Step::End),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (Some(a), Some(b)) => compare_paths(&a.path, &b.path),
+        };
+        let gone = order.is_le().then(|| self.old.open.next()).flatten();
+        let come = order.is_ge().then(|| self.new.open.next()).flatten();
+        Ok(Step::Pair(gone, come))
+    }
+}
+
+fn difference<'a>(gone: Option<&'a Entry>, come: Option<&'a Entry>) -> Option<Difference<'a>> {
+    match (gone, come) {
+        (Some(before), Some(after)) => {
+            differs(&before.kind, &after.kind).then_some(Difference::Changed { before, after })
+        }
+        (Some(before), None) => Some(Difference::Removed(before)),
+        (None, Some(after)) => Some(Difference::Added(after)),
+        (None, None) => None,
+    }
+}
+
+fn change(difference: Difference<'_>) -> Change {
+    let (what, entry) = match difference {
+        Difference::Added(entry) => (ChangeKind::Added, entry),
+        Difference::Changed { after, .. } => (ChangeKind::Changed, after),
+        Difference::Removed(entry) => (ChangeKind::Removed, entry),
+    };
+    let size_before = match difference {
+        Difference::Changed { before, .. } => match before.kind {
+            EntryKind::File { size, .. } => Some(size),
+            EntryKind::Directory | EntryKind::Symlink { .. } => None,
+        },
+        Difference::Added(_) | Difference::Removed(_) => None,
+    };
+    Change {
+        path: entry.path.clone(),
+        what,
+        kind: (&entry.kind).into(),
+        size_before,
+        modified_ns: entry.modified_ns,
+    }
+}
+
 impl Store {
     /// Tells every difference between two backups of files, in the order of their lists, and
     /// returns how many files the earlier one has.
@@ -130,43 +246,83 @@ impl Store {
         after: i64,
         mut tell: impl FnMut(Difference<'_>) + Send,
     ) -> Result<u64, StoreError> {
-        // Both as they are at one moment: a backup deleted in between must not look damaged.
-        let mut tx = self.db.pool.begin().await?;
-        let mut old = List::open(self, &mut tx, before).await?;
-        let mut new = List::open(self, &mut tx, after).await?;
-        drop(tx);
+        let mut pairs = Pairs::open(self, before, after).await?;
         let mut files = 0;
         loop {
-            // Backups share the pages that did not change.
-            if let (Some((page, count)), Some((same, _))) = (old.next_page(), new.next_page()) {
-                if page == same {
+            match pairs.next().await? {
+                Step::End => return Ok(files),
+                Step::Shared(page, count) => {
                     files += u64::from(match count {
                         Some(count) => count,
-                        None => count_files(&old.read(page).await?),
+                        None => count_files(&pairs.old.read(page).await?),
                     });
-                    old.pages.next();
-                    new.pages.next();
-                    continue;
+                }
+                Step::Pair(gone, come) => {
+                    files += u64::from(gone.as_ref().is_some_and(is_file));
+                    if let Some(difference) = difference(gone.as_ref(), come.as_ref()) {
+                        tell(difference);
+                    }
                 }
             }
-            old.fill().await?;
-            new.fill().await?;
-            let order = match (old.first(), new.first()) {
-                (None, None) => return Ok(files),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (Some(a), Some(b)) => compare_paths(&a.path, &b.path),
+        }
+    }
+
+    /// The differences between two backups of one job for the web interface, from behind `after` on,
+    /// which an earlier answer named as `next`. Times and rights alone are no change.
+    pub async fn changes(
+        &self,
+        since: i64,
+        snapshot: i64,
+        after: Option<&str>,
+    ) -> Result<ChangesPage, StoreError> {
+        let mut jobs = Vec::new();
+        for id in [since, snapshot] {
+            let row: Option<(i64, bool)> = sqlx::query_as(
+                "SELECT job_id, json_type(settings, '$.image') IS NOT NULL
+                 FROM runs JOIN jobs ON jobs.id = job_id WHERE runs.id = ? AND has_snapshot = 1",
+            )
+            .bind(id)
+            .fetch_optional(&self.db.pool)
+            .await?;
+            let (job, image) = row.ok_or(StoreError::NoSnapshot(id))?;
+            if image {
+                return Err(StoreError::NoFiles);
+            }
+            jobs.push(job);
+        }
+        if since >= snapshot || jobs[0] != jobs[1] {
+            return Err(StoreError::NotComparable);
+        }
+        let _turn = self
+            .searches
+            .acquire()
+            .await
+            .map_err(|_| StoreError::Stopping)?;
+        let mut pairs = Pairs::open(self, since, snapshot).await?;
+        if let Some(after) = after {
+            let passed = |path: &str| compare_paths(path, after).is_le();
+            pairs.old.seek(&passed).await?;
+            pairs.new.seek(&passed).await?;
+        }
+        let begin = pairs.old.reads + pairs.new.reads;
+        let mut page = ChangesPage {
+            changes: Vec::new(),
+            next: None,
+        };
+        loop {
+            let (gone, come) = match pairs.next().await? {
+                Step::End => return Ok(page),
+                Step::Shared(..) => continue,
+                Step::Pair(gone, come) => (gone, come),
             };
-            let gone = order.is_le().then(|| old.open.next()).flatten();
-            let come = order.is_ge().then(|| new.open.next()).flatten();
-            files += u64::from(gone.as_ref().is_some_and(is_file));
-            match (&gone, &come) {
-                (Some(before), Some(after)) if differs(&before.kind, &after.kind) => {
-                    tell(Difference::Changed { before, after });
-                }
-                (Some(before), None) => tell(Difference::Removed(before)),
-                (None, Some(after)) => tell(Difference::Added(after)),
-                (Some(_), Some(_)) | (None, None) => {}
+            let told = difference(gone.as_ref(), come.as_ref()).map(change);
+            page.changes.extend(told);
+            let reads = pairs.old.reads + pairs.new.reads - begin;
+            let read_through = pairs.old.first().is_none() || pairs.new.first().is_none();
+            if page.changes.len() >= MAX_CHANGES || (reads >= MAX_LISTS_READ && read_through) {
+                // Everything up to here is passed in both lists.
+                page.next = gone.or(come).map(|entry| entry.path);
+                return Ok(page);
             }
         }
     }

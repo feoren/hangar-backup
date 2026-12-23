@@ -3,7 +3,7 @@
 use hangar_backup_protocol::admin::Device;
 use hangar_backup_protocol::agent::{
     DeviceLimits, DeviceToken, EnrollRequest, EnrollResponse, FEATURE_HOOKS, FEATURE_IMAGE,
-    FEATURE_KEEP_BOTH, FEATURE_LIMITS,
+    FEATURE_KEEP_BOTH, FEATURE_LIMITS, FEATURE_MOVED, FEATURE_TRIAL,
 };
 use sqlx::SqlitePool;
 use zeroize::Zeroizing;
@@ -247,17 +247,20 @@ impl Row {
             can_image: has_feature(&self.features, FEATURE_IMAGE),
             can_hooks: has_feature(&self.features, FEATURE_HOOKS),
             can_limit: has_feature(&self.features, FEATURE_LIMITS),
+            can_try: has_feature(&self.features, FEATURE_TRIAL),
             limits: limits_of(&self.limits)?,
         })
     }
 }
 
 /// What a poll may name; the rest is not kept.
-const KNOWN_FEATURES: [&str; 4] = [
+const KNOWN_FEATURES: [&str; 6] = [
     FEATURE_KEEP_BOTH,
     FEATURE_IMAGE,
     FEATURE_HOOKS,
     FEATURE_LIMITS,
+    FEATURE_TRIAL,
+    FEATURE_MOVED,
 ];
 
 /// As the database has them; a device that never got any has none.

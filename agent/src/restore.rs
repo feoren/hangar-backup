@@ -14,22 +14,24 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, Write as _};
 use std::ops::Range;
-use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use hangar_backup_protocol::agent::{
     select, CommandResult, Existing, Platform, RestoreCount, RestoreOrder, RestoreTarget, Selection,
 };
 use hangar_backup_protocol::copy::{copy_name, is_copy_suffix, MAX_COPIES};
 use hangar_backup_protocol::{
-    compare_paths, is_below, ChunkRef, Entry, EntryKind, Warning, MAX_WARNINGS,
+    compare_paths, fold_case, is_below, rest_below, validate_path, ChunkId, ChunkRef, Entry,
+    EntryKind, Warning, MAX_WARNINGS,
 };
 use tokio::runtime::Handle;
+use tokio::sync::oneshot;
 
 use crate::api::{Api, ApiError};
-use crate::control::Control;
+use crate::control::{Control, Halt};
 use crate::device::platform;
 use crate::fetch::{FetchError, Fetcher};
+use crate::log::log;
 use crate::paths;
 use crate::place::{self, Dir, Found, Handover, Key, Kind, Lacking, PlaceError};
 
@@ -69,6 +71,21 @@ impl From<io::Error> for Trouble {
     }
 }
 
+/// Shared with the thread that writes: while one that was left behind lives, no other restore of
+/// files begins. It names the file that thread is at.
+pub type Lane = Arc<Mutex<String>>;
+
+/// What the admin is told then. The file is named here and never in the log.
+pub(crate) fn still_waiting(lane: &Lane) -> Option<String> {
+    (Arc::strong_count(lane) > 1).then(|| {
+        let file = lane.lock().unwrap_or_else(PoisonError::into_inner);
+        format!(
+            "An earlier restore still waits for \"{file}\", which another program holds. Close that \
+             program, or restart the computer, and give the order again."
+        )
+    })
+}
+
 /// Runs an order to its end. `Ok(None)` when there is nobody to tell: the order was withdrawn, or
 /// the agent stops and gets the order again when it is back.
 pub async fn execute(
@@ -77,6 +94,7 @@ pub async fn execute(
     order: RestoreOrder,
     control: Arc<Control>,
     places: place::Places,
+    lane: &Lane,
 ) -> Result<Option<CommandResult>, ApiError> {
     let failed = |message: &str| {
         Ok(Some(CommandResult::Failed {
@@ -85,46 +103,153 @@ pub async fn execute(
         }))
     };
     match &order.target {
-        RestoreTarget::Original if order.platform != platform() => {
+        RestoreTarget::Original | RestoreTarget::Moved { .. } if order.platform != platform() => {
             return failed("The files are from another platform and have no original place here.");
         }
         RestoreTarget::Folder { path } if place::split(path).is_none() => {
             return failed("The folder is not a path of this device.");
         }
-        RestoreTarget::Original | RestoreTarget::Folder { .. } => {}
+        RestoreTarget::Moved { from, to }
+            if [from, to]
+                .iter()
+                .any(|path| validate_path(path).is_err() || place::split(path).is_none()) =>
+        {
+            return failed("The folders to move are not paths of this device.");
+        }
+        RestoreTarget::Original | RestoreTarget::Folder { .. } | RestoreTarget::Moved { .. } => {}
     }
+    if let Some(message) = still_waiting(lane) {
+        return failed(&message);
+    }
+    let budget = move || place::Budget::keeping_out(&places);
+    let work = (order, Listing::Asked);
+    let written = write(api, command, work, control, budget, Some(api), lane).await?;
+    let Some(written) = written else {
+        return Ok(None);
+    };
+    Ok(match written {
+        Written::Done(tally) => Some(tally.result()),
+        Written::Failed(end, mut tally) => Some(CommandResult::Failed {
+            message: format!(
+                "Ended early: {end}. {} files were restored before.",
+                tally.files
+            ),
+            warnings: tally.all_warnings(),
+        }),
+    })
+}
+
+/// Where the thread that writes gets the file list from.
+pub(crate) enum Listing {
+    /// Page by page from the server.
+    Asked,
+    /// These entries and nothing else, sorted: what the caller has checked is what gets written.
+    Given(Vec<Entry>),
+}
+
+/// How the thread that writes ended.
+pub(crate) enum Written {
+    Done(Tally),
+    Failed(String, Tally),
+}
+
+/// Writes what the order names on a thread of its own, and tells `tell` meanwhile how far that is,
+/// also while the thread waits for the system. `Ok(None)` when there is nobody to answer.
+pub(crate) async fn write(
+    api: &Api,
+    command: i64,
+    (order, listing): (RestoreOrder, Listing),
+    control: Arc<Control>,
+    budget: impl FnOnce() -> place::Budget + Send + 'static,
+    tell: Option<&Api>,
+    lane: &Lane,
+) -> Result<Option<Written>, ApiError> {
     let handle = Handle::current();
     let fetcher = Fetcher::new(api.clone(), control.clone(), handle.clone(), command);
     let source = Source {
         api: api.clone(),
-        control,
+        control: control.clone(),
         handle,
         command,
     };
-    let writer = tokio::task::spawn_blocking(move || {
-        let budget = place::Budget::keeping_out(&places);
-        let mut restorer = Restorer::new(order, fetcher, source.clone(), budget);
-        let end = restorer.run(&source);
-        (end, restorer.tally)
-    });
-    let Ok((end, mut tally)) = writer.await else {
-        return failed("The thread that writes the files failed.");
+    let count = Arc::new(Mutex::new(RestoreCount {
+        files: 0,
+        bytes: 0,
+        kept: 0,
+        failed: 0,
+    }));
+    let (sender, mut ended) = oneshot::channel();
+    let (shared, held) = (count.clone(), lane.clone());
+    // Not one of the runtime's threads, so a stop of the agent does not wait for one that the
+    // system does not let go of. Windows still ends the process only once that wait is over.
+    let started = std::thread::Builder::new()
+        .name("restore".into())
+        .spawn(move || {
+            let mut restorer = Restorer::new(order, fetcher, shared, &source, budget());
+            restorer.lane = held;
+            let end = restorer.run(&source, listing);
+            let tally = std::mem::take(&mut restorer.tally);
+            // Free before the answer is, so the next order finds the lane empty.
+            drop(restorer);
+            let _ = sender.send((end, tally));
+        });
+    let lost = || {
+        Written::Failed(
+            "the thread that writes the files failed".to_owned(),
+            Tally::default(),
+        )
+    };
+    if started.is_err() {
+        return Ok(Some(lost()));
+    }
+    let mut ticks = tokio::time::interval(api.timing().progress_interval);
+    ticks.tick().await;
+    let mut tell = tell;
+    let done = loop {
+        tokio::select! {
+            done = &mut ended => break done,
+            _ = control.wait() => {
+                // A moment to close what is open; a thread the system holds is left behind.
+                let limit = api.timing().final_limit;
+                match tokio::time::timeout(limit, &mut ended).await {
+                    Ok(done) => break done,
+                    Err(_) => {
+                        log(format!("restore {command} is left waiting for a file that is held"));
+                        return Ok(None);
+                    }
+                }
+            }
+            _ = ticks.tick() => {
+                let Some(api) = tell else {
+                    continue;
+                };
+                let now = *count.lock().unwrap_or_else(PoisonError::into_inner);
+                match api.restore_progress(command, &now, &control).await {
+                    // Withdrawn: it ends here and now instead of with the next chunk.
+                    Err(error) if error.status() == Some(409) => control.halt(Halt::Cancelled),
+                    // A server without the route; the progress is a courtesy.
+                    Err(error) if matches!(error.status(), Some(404 | 405)) => tell = None,
+                    Err(ApiError::Removed) => {
+                        control.halt(Halt::Cancelled);
+                        return Err(ApiError::Removed);
+                    }
+                    Ok(()) | Err(_) => {}
+                }
+            }
+        }
+    };
+    let Ok((end, tally)) = done else {
+        return Ok(Some(lost()));
     };
     match end {
-        Ok(()) => Ok(Some(tally.result())),
+        Ok(()) => Ok(Some(Written::Done(tally))),
         Err(End::Api(ApiError::Halted(_))) => Ok(None),
         // Withdrawn or answered: the server does not wait for anything.
         Err(End::Api(error)) if error.status() == Some(409) => Ok(None),
         // The server speaks another version now. The order waits until the two fit again.
         Err(End::Api(ApiError::Protocol)) => Ok(None),
         Err(End::Api(error @ ApiError::Removed)) => Err(error),
-        Err(end) => Ok(Some(CommandResult::Failed {
-            message: format!(
-                "Ended early: {end}. {} files were restored before.",
-                tally.files
-            ),
-            warnings: tally.all_warnings(),
-        })),
+        Err(end) => Ok(Some(Written::Failed(end.to_string(), tally))),
     }
 }
 
@@ -145,16 +270,23 @@ struct Note {
 }
 
 #[derive(Default)]
-struct Tally {
-    files: u64,
+pub(crate) struct Tally {
+    pub(crate) files: u64,
     bytes: u64,
     kept: u64,
     failed: u64,
-    warnings: Vec<Warning>,
+    pub(crate) warnings: Vec<Warning>,
     owners: Note,
     specials: Note,
     exposed: Note,
 }
+
+/// A folder on the way to the original place, or to a new home, was missing.
+const MADE_ABOVE: &str = if cfg!(windows) {
+    "A folder above this was missing. It was made with the permissions of the one it is in; check them."
+} else {
+    "A folder above this was missing. It was made for the agent's user only; check its permissions."
+};
 
 /// A folder that was there before the restore: on Windows one that is open to whoever signs in,
 /// which a folder of one account is not; on Unix one of another user.
@@ -318,18 +450,11 @@ enum Place {
     In(String),
 }
 
-/// Tells the server how far the restore is, now and then.
-struct Reporter {
-    source: Source,
-    every: Duration,
-    last: Instant,
-    /// Not any more once the server has no route for it: an older one.
-    active: bool,
-}
-
 struct Restorer {
     order: RestoreOrder,
-    reporter: Reporter,
+    /// Where the thread that tells the server reads how far this is.
+    count: Arc<Mutex<RestoreCount>>,
+    control: Arc<Control>,
     fetcher: Fetcher,
     tally: Tally,
     stack: Vec<Frame>,
@@ -337,41 +462,56 @@ struct Restorer {
     missing: HashSet<String>,
     /// The last entry, and whether it was a folder.
     last: Option<(String, bool)>,
-    /// A folder that could not be opened: nothing below it can be restored. With what each entry
-    /// below is told, if anything.
-    blocked: Option<(String, Option<String>)>,
+    /// The folders that could not be opened and that the list is still in: nothing below them can
+    /// be restored. With what each entry below is told, if anything.
+    blocked: Vec<(String, Option<String>)>,
     /// A page was damaged, so folders may be missing from the list.
     gap: bool,
     /// What waiting for files that other programs hold has cost so far.
     budget: place::Budget,
+    /// Where files and links go in or below the folder that others are moved to. A file that was
+    /// there in the backup and one that is moved there must not become one.
+    met: HashSet<[u8; 16]>,
+    lane: Lane,
 }
 
 impl Restorer {
-    fn new(order: RestoreOrder, fetcher: Fetcher, source: Source, budget: place::Budget) -> Self {
+    fn new(
+        order: RestoreOrder,
+        fetcher: Fetcher,
+        count: Arc<Mutex<RestoreCount>>,
+        source: &Source,
+        budget: place::Budget,
+    ) -> Self {
         Self {
             missing: order.paths.iter().cloned().collect(),
             order,
-            reporter: Reporter {
-                every: source.api.timing().progress_interval,
-                source,
-                last: Instant::now(),
-                active: true,
-            },
+            count,
+            control: source.control.clone(),
             fetcher,
             tally: Tally::default(),
             stack: Vec::new(),
             last: None,
-            blocked: None,
+            blocked: Vec::new(),
             gap: false,
             budget,
+            met: HashSet::new(),
+            lane: Lane::default(),
         }
     }
 
-    fn run(&mut self, source: &Source) -> Result<(), End> {
-        let end = self.pages(source);
+    fn run(&mut self, source: &Source, listing: Listing) -> Result<(), End> {
+        let end = match listing {
+            Listing::Asked => self.pages(source),
+            Listing::Given(entries) => self.page(0, &entries),
+        };
         // Also after an early end: the folders made so far get what belongs to them. But when the
         // order comes again, they stay marked and open for what is still missing in them.
-        let comes_again = matches!(end, Err(End::Api(ApiError::Halted(_) | ApiError::Protocol)));
+        let comes_again = match &end {
+            Err(End::Api(ApiError::Halted(reason))) => *reason != Halt::Cancelled,
+            Err(End::Api(ApiError::Protocol)) => true,
+            _ => false,
+        };
         while let Some(frame) = self.stack.pop() {
             if !(comes_again && frame.marked) {
                 self.close(frame);
@@ -390,30 +530,18 @@ impl Restorer {
         Ok(())
     }
 
-    /// Says how far the restore is when it is time to. The server answers 409 when the order is
-    /// withdrawn, which ends the restore here and now instead of with the next chunk.
+    /// Notes how far the restore is, and ends it when it is to stop.
     fn report(&mut self) -> Result<(), End> {
-        if !self.reporter.active || self.reporter.last.elapsed() < self.reporter.every {
-            return Ok(());
-        }
-        self.reporter.last = Instant::now();
-        let Source {
-            api,
-            control,
-            handle,
-            command,
-        } = &self.reporter.source;
-        let sent = handle.block_on(api.restore_progress(*command, &self.tally.count(), control));
-        match sent {
-            Ok(()) => Ok(()),
-            Err(error @ ApiError::Halted(_)) => Err(error.into()),
-            Err(error) if error.status() == Some(409) => Err(error.into()),
-            // A server without the route; the progress is a courtesy.
-            Err(error) if matches!(error.status(), Some(404 | 405)) => {
-                self.reporter.active = false;
-                Ok(())
-            }
-            Err(_) => Ok(()),
+        *self.count.lock().unwrap_or_else(PoisonError::into_inner) = self.tally.count();
+        self.halted()
+    }
+
+    /// Asked again right before something is written: the wait before may have been long, and the
+    /// order withdrawn meanwhile.
+    fn halted(&self) -> Result<(), End> {
+        match self.control.halted() {
+            Some(reason) => Err(ApiError::Halted(reason).into()),
+            None => Ok(()),
         }
     }
 
@@ -511,14 +639,13 @@ impl Restorer {
 
     /// Whether the entry lies in a folder that could not be opened, and what to say of it.
     fn blocked_by(&mut self, path: &str) -> Option<Option<String>> {
-        let blocked = self.blocked.as_ref();
-        let told = blocked
-            .filter(|(folder, _)| is_below(path, folder))
-            .map(|(_, told)| told.clone());
-        if told.is_none() {
-            self.blocked = None;
-        }
-        told
+        // The list is sorted: what it has left it does not come back to.
+        self.blocked.retain(|(folder, _)| is_below(path, folder));
+        // A folder that failed on the way to what is moved does not stand in the way of that.
+        let moved = self.moved(path).is_some();
+        let mut inner = self.blocked.iter().rev();
+        let found = inner.find(|(folder, _)| !moved || self.moved(folder).is_some());
+        found.map(|(_, told)| told.clone())
     }
 
     /// `chunks` starts with those of the entry and ends where the next ones may not be needed.
@@ -528,6 +655,8 @@ impl Restorer {
         selection: Selection,
         chunks: Range<usize>,
     ) -> Result<(), End> {
+        let target = self.target(&entry.path);
+        *self.lane.lock().unwrap_or_else(PoisonError::into_inner) = target;
         let Err(trouble) = self.write(entry, selection, chunks) else {
             return self.report();
         };
@@ -541,7 +670,8 @@ impl Restorer {
         };
         self.tally.fail(&entry.path, message.clone());
         if entry.kind == EntryKind::Directory {
-            self.blocked = Some((entry.path.clone(), own.then_some(message)));
+            self.blocked
+                .push((entry.path.clone(), own.then_some(message)));
         }
         self.report()
     }
@@ -552,6 +682,9 @@ impl Restorer {
         selection: Selection,
         chunks: Range<usize>,
     ) -> Result<(), Trouble> {
+        if entry.kind == EntryKind::Directory && self.stack.len() >= place::deepest() {
+            return Err(PlaceError::Deep.into());
+        }
         let name = match self.locate(&entry.path)? {
             Place::In(name) if is_own_name(&name) => return Err(PlaceError::Name.into()),
             Place::In(name) => name,
@@ -573,7 +706,10 @@ impl Restorer {
 
     /// The open folder an entry belongs into is on top of the stack afterwards.
     fn locate(&mut self, path: &str) -> Result<Place, Trouble> {
-        if let (Some(top), Some(parent)) = (self.stack.last(), parent(path)) {
+        let moved = self.moved(path);
+        // The folder that is moved is not in the one its path names.
+        let root = moved.as_ref().is_some_and(Vec::is_empty);
+        if let (Some(top), Some(parent), false) = (self.stack.last(), parent(path), root) {
             if top.path == parent {
                 return Ok(Place::In(paths::file_name(path).to_owned()));
             }
@@ -584,27 +720,41 @@ impl Restorer {
         }
         // What lies above the first entry does not come with the list.
         let target = self.target(path);
-        let (start, names) = match &self.order.target {
+        // A folder that the admin named and `path` goes below; none at its original place.
+        let chosen = match &self.order.target {
+            RestoreTarget::Folder { path } => Some(path),
+            RestoreTarget::Moved { to, .. } if moved.is_some() => Some(to),
+            RestoreTarget::Original | RestoreTarget::Moved { .. } => None,
+        };
+        let (start, names) = match chosen {
             // Only the chosen folder is the admin's word, the rest is from the list.
-            RestoreTarget::Folder { path } => {
-                let names = target[path.len()..].split('/');
-                (path, names.filter(|name| !name.is_empty()).collect())
+            Some(folder) => {
+                let names = target[folder.len()..].split('/');
+                (
+                    folder.clone(),
+                    names.filter(|name| !name.is_empty()).collect(),
+                )
             }
-            RestoreTarget::Original => {
+            None => {
                 let (start, names) = place::split(&target).ok_or(PlaceError::Name)?;
-                (&start.to_owned(), names)
+                (start.to_owned(), names)
             }
         };
-        let original = self.order.target == RestoreTarget::Original;
+        let elsewhere = chosen.is_some();
+        // A folder to restore into is made for the agent's user; a new home is not.
+        let private = matches!(self.order.target, RestoreTarget::Folder { .. });
         let Some((name, above)) = names.split_last() else {
             // A drive, or the folder that was chosen as the target.
-            let resolved = place::resolve(start, !original, &self.budget)?;
-            if resolved.exposed && !original {
+            let resolved = place::resolve(&start, private, &self.budget)?;
+            if resolved.exposed && elsewhere {
                 self.tally.exposed.add(path);
+            }
+            if resolved.made_above && !private {
+                self.tally.warn(path, MADE_ABOVE);
             }
             return Ok(Place::Start(resolved.dir, resolved.new));
         };
-        let resolved = if original && self.order.same_device {
+        let resolved = if !elsewhere && self.same_device() {
             // The device's own way to its files, such as `/var` on macOS, may be a link, but only
             // above what the admin chose.
             let (way, listed) = above.split_at(self.way_to(path).min(above.len()));
@@ -612,18 +762,14 @@ impl Restorer {
             let way = way.fold(start.clone(), |path, name| paths::join(&path, name));
             place::resolve(&way, false, &self.budget)?.descend(listed)?
         } else {
-            place::resolve(start, !original, &self.budget)?.descend(above)?
+            place::resolve(&start, private, &self.budget)?.descend(above)?
         };
         // At the original place the folders are whose they were.
-        if resolved.exposed && !original {
+        if resolved.exposed && elsewhere {
             self.tally.exposed.add(path);
         }
-        if resolved.made && original {
-            let text = match cfg!(windows) {
-                true => "A folder above this was missing. It was made with the permissions of the one it is in; check them.",
-                false => "A folder above this was missing. It was made for the agent's user only; check its permissions.",
-            };
-            self.tally.warn(path, text);
+        if resolved.made && !private {
+            self.tally.warn(path, MADE_ABOVE);
         }
         let _ = resolved.dir.remove(TEMPORARY);
         self.stack.push(Frame {
@@ -651,17 +797,54 @@ impl Restorer {
     /// Where a path of the snapshot goes. Below a folder the whole path is kept, so nothing can
     /// meet: `C:/a` becomes `<folder>/C/a`, `//nas/share/a` becomes `<folder>/nas/share/a`.
     fn target(&self, path: &str) -> String {
-        let RestoreTarget::Folder { path: folder } = &self.order.target else {
-            return path.to_owned();
+        match &self.order.target {
+            RestoreTarget::Folder { path: folder } => below(folder, self.order.platform, path),
+            RestoreTarget::Original => path.to_owned(),
+            RestoreTarget::Moved { to, .. } => match self.moved(path) {
+                Some(names) => names
+                    .into_iter()
+                    .fold(to.clone(), |target, name| paths::join(&target, name)),
+                None => path.to_owned(),
+            },
+        }
+    }
+
+    /// The names of `path` below the folder that is moved, when it is that folder or lies in it.
+    fn moved<'a>(&self, path: &'a str) -> Option<Vec<&'a str>> {
+        let RestoreTarget::Moved { from, .. } = &self.order.target else {
+            return None;
         };
-        let has_drive = self.order.platform == Platform::Windows && !path.starts_with('/');
-        let names = path.split('/').filter(|name| !name.is_empty());
-        names
-            .enumerate()
-            .fold(folder.clone(), |target, (index, name)| {
-                let drive = has_drive && index == 0;
-                paths::join(&target, if drive { &name[..1] } else { name })
-            })
+        let rest = rest_below(path, from, self.order.platform)?;
+        Some(rest.split('/').filter(|name| !name.is_empty()).collect())
+    }
+
+    /// Another device also when it is this one: what is moved is not where its owner left it.
+    fn same_device(&self) -> bool {
+        self.order.same_device && !matches!(self.order.target, RestoreTarget::Moved { .. })
+    }
+
+    /// Fails for the second entry of the backup that goes to one place.
+    fn claim(&mut self, path: &str) -> Result<(), Trouble> {
+        let RestoreTarget::Moved { to, .. } = &self.order.target else {
+            return Ok(());
+        };
+        let target = self.target(path);
+        if rest_below(&target, to, self.order.platform).is_none() {
+            return Ok(());
+        }
+        let place = match self.order.platform {
+            Platform::Windows | Platform::Macos => fold_case(&target),
+            Platform::Linux => target,
+        };
+        // Half of a hash stands for the path: a whole computer has millions.
+        let mut key = [0; 16];
+        key.copy_from_slice(&ChunkId::of(place.as_bytes()).as_bytes()[..16]);
+        match self.met.insert(key) {
+            true => Ok(()),
+            false => Err(Trouble::Text(
+                "Not restored: the move puts another file of the backup in the same place.",
+            )),
+        }
     }
 
     fn top(&mut self) -> Result<&mut Frame, Trouble> {
@@ -706,7 +889,7 @@ impl Restorer {
 
     fn folder(&mut self, entry: &Entry, selection: Selection, name: &str) -> Result<(), Trouble> {
         let overwrites = self.overwrites(selection);
-        let numbers_mean_the_same = self.order.same_device;
+        let numbers_mean_the_same = self.same_device();
         let mut exposed = false;
         let top = self.top()?;
         let (new, finish) = match top.look(name)? {
@@ -833,9 +1016,11 @@ impl Restorer {
         own: usize,
         chunks: Range<usize>,
     ) -> Result<(), Trouble> {
+        self.claim(&entry.path)?;
         let Some(slot) = self.may_write(entry, name)? else {
             return Ok(());
         };
+        self.halted().map_err(Trouble::End)?;
         let mut file = self.top()?.dir.create(TEMPORARY)?;
         let filled = self.fill(&mut file, entry, &slot, own, chunks);
         if filled.is_err() {
@@ -894,6 +1079,7 @@ impl Restorer {
             let text = "Not restored: a link from another platform leads nowhere here.";
             return Err(Trouble::Text(text));
         }
+        self.claim(&entry.path)?;
         let Some(slot) = self.may_write(entry, name)? else {
             return Ok(());
         };
@@ -918,9 +1104,25 @@ impl Restorer {
 
     /// Moves what was written to its name.
     fn put(&mut self, slot: &Slot) -> Result<(), Trouble> {
+        self.halted().map_err(Trouble::End)?;
         let existing = self.order.existing;
+        #[cfg(windows)]
+        let control = self.control.clone();
         let top = self.top()?;
         match existing {
+            // On a share nothing ends the wait for a file that a program holds, and a rename that
+            // waits there still happens once it is free, though the order may be withdrawn by then.
+            // So the wait comes first and the question is asked again before the rename. A file that
+            // becomes held between the two can still be replaced late: at most that one.
+            #[cfg(windows)]
+            Existing::Overwrite => {
+                top.dir
+                    .replace_once_free(TEMPORARY, &slot.name, || match control.halted() {
+                        Some(reason) => Err(Trouble::End(ApiError::Halted(reason).into())),
+                        None => Ok(()),
+                    })?;
+            }
+            #[cfg(not(windows))]
             Existing::Overwrite => top.dir.replace(TEMPORARY, &slot.name)?,
             // Fails when something has come to the name since it was looked at.
             Existing::Keep | Existing::KeepBoth => top.dir.place(TEMPORARY, &slot.name)?,
@@ -937,10 +1139,10 @@ impl Restorer {
     /// original place of another device is for moving to a new computer, where they are wanted all
     /// the same; in any other folder a stranger would get the files.
     fn handover(&self) -> Handover {
-        let original = self.order.target == RestoreTarget::Original;
+        let folder = matches!(self.order.target, RestoreTarget::Folder { .. });
         Handover {
-            owner: original || self.order.same_device,
-            special: original && self.order.same_device,
+            owner: !folder || self.same_device(),
+            special: !folder && self.same_device(),
         }
     }
 
@@ -964,6 +1166,18 @@ impl Restorer {
         }
         frame.dir.sync();
     }
+}
+
+/// Where a restore below `folder` puts `path` of a snapshot from `platform`.
+pub(crate) fn below(folder: &str, platform: Platform, path: &str) -> String {
+    let has_drive = platform == Platform::Windows && !path.starts_with('/');
+    let names = path.split('/').filter(|name| !name.is_empty());
+    names
+        .enumerate()
+        .fold(folder.to_owned(), |target, (index, name)| {
+            let drive = has_drive && index == 0;
+            paths::join(&target, if drive { &name[..1] } else { name })
+        })
 }
 
 /// A name every restore needs for itself.

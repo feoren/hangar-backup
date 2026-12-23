@@ -91,7 +91,11 @@ impl Store {
         }
     }
 
-    async fn read_page(&self, snapshot: i64, name: ObjectName) -> Result<Vec<Entry>, StoreError> {
+    pub(super) async fn read_page(
+        &self,
+        snapshot: i64,
+        name: ObjectName,
+    ) -> Result<Vec<Entry>, StoreError> {
         let pages = self.pages.clone();
         self.work(move || read_page(&pages, snapshot, name)).await
     }

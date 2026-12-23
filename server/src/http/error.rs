@@ -190,6 +190,9 @@ impl From<JobsError> for ApiError {
             JobsError::NotImage => (StatusCode::CONFLICT, "not_image"),
             JobsError::InUse => (StatusCode::CONFLICT, "in_use"),
             JobsError::Running => (StatusCode::CONFLICT, "already_running"),
+            JobsError::NoBackup => (StatusCode::CONFLICT, "no_backup"),
+            JobsError::TrialDays => (StatusCode::UNPROCESSABLE_ENTITY, "trials"),
+            JobsError::Move => (StatusCode::UNPROCESSABLE_ENTITY, "move"),
             JobsError::Paths => (StatusCode::UNPROCESSABLE_ENTITY, "paths"),
             JobsError::Target => (StatusCode::UNPROCESSABLE_ENTITY, "target"),
             JobsError::Platform => (StatusCode::CONFLICT, "platform"),
@@ -198,6 +201,7 @@ impl From<JobsError> for ApiError {
             JobsError::TooMany => (StatusCode::CONFLICT, "too_many_restores"),
             JobsError::Over => (StatusCode::CONFLICT, "over"),
             JobsError::Restoring => (StatusCode::CONFLICT, "restoring"),
+            JobsError::RestoringFiles => (StatusCode::CONFLICT, "restoring_files"),
             JobsError::Answer => (StatusCode::UNPROCESSABLE_ENTITY, "answer"),
             JobsError::Database(_) | JobsError::Damaged(_) | JobsError::Seal(_) => {
                 return Self::internal(&error)
@@ -242,12 +246,12 @@ impl From<StoreError> for ApiError {
             );
         }
         let (status, code) = match &error {
-            StoreError::Object(ObjectError::Damaged(_) | ObjectError::Missing(_))
-            | StoreError::FileList {
-                source: ObjectError::Damaged(_) | ObjectError::Missing(_),
-                ..
-            } => return damaged(&error),
+            error if error.is_damage() => return damaged(error),
             StoreError::NotListed => (StatusCode::NOT_FOUND, "not_found"),
+            StoreError::NothingToTry => (StatusCode::CONFLICT, "no_backup"),
+            StoreError::NotComparable => (StatusCode::UNPROCESSABLE_ENTITY, "snapshots"),
+            StoreError::NoFiles => (StatusCode::CONFLICT, "content"),
+            StoreError::Cursor => (StatusCode::UNPROCESSABLE_ENTITY, "query"),
             StoreError::Restoring(_) => (StatusCode::CONFLICT, "restoring"),
             StoreError::Kept(_) => (StatusCode::CONFLICT, "kept"),
             StoreError::KeepLabel => (StatusCode::UNPROCESSABLE_ENTITY, "label"),
@@ -259,6 +263,7 @@ impl From<StoreError> for ApiError {
             StoreError::NoJob(_) => (StatusCode::NOT_FOUND, "not_found"),
             StoreError::NotRunning(_) => (StatusCode::CONFLICT, "not_running"),
             StoreError::Cancelled => (StatusCode::CONFLICT, "cancelled"),
+            StoreError::RestoringFiles => (StatusCode::CONFLICT, "restoring_files"),
             StoreError::PageConflict { .. } => (StatusCode::CONFLICT, "page_conflict"),
             StoreError::NoSnapshot(_) => (StatusCode::NOT_FOUND, "not_found"),
             StoreError::ChunksMissing => (StatusCode::UNPROCESSABLE_ENTITY, "chunks_missing"),

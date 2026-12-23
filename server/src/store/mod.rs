@@ -32,11 +32,14 @@ mod reading;
 mod report;
 mod retention;
 mod runs;
+mod sample;
 mod seal;
+mod seek;
 mod sweep;
 mod turns;
 mod usage;
 mod versions;
+mod walk;
 
 use std::collections::HashMap;
 use std::path::Path;
@@ -70,6 +73,7 @@ pub use runs::{NewRun, RunOf};
 pub use seal::{Seal, SealError};
 pub use sweep::{Sweep, Swept};
 use turns::blocking;
+pub use walk::{Case, Walk};
 
 const DATABASE_FILE: &str = "hangar-backup.db";
 const LOCK_FILE: &str = "hangar-backup.lock";
@@ -104,6 +108,8 @@ pub struct Store {
     work: Arc<Semaphore>,
     /// Searches that read the file list at the same time; the rest wait.
     searches: Semaphore,
+    /// What each search over all backups of a device has told already.
+    told: std::sync::Mutex<seek::Sessions>,
     device_work: std::sync::Mutex<HashMap<i64, Arc<Semaphore>>>,
     /// How far the file list of each running run is. Only in memory, because it names files; a run
     /// ends with the server anyway.
@@ -185,6 +191,7 @@ impl Store {
             key,
             work: Arc::new(Semaphore::new(MAX_WORK)),
             searches: Semaphore::new(MAX_SEARCHES),
+            told: std::sync::Mutex::default(),
             device_work: std::sync::Mutex::default(),
             lists: std::sync::Mutex::default(),
             counted_up_to: std::sync::Mutex::default(),

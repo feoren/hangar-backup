@@ -60,6 +60,8 @@ pub enum PlaceError {
     Name,
     #[error("on this system it is the short name of something else")]
     Short,
+    #[error("the folders are nested too deeply for this system")]
+    Deep,
     #[error("{}", reason(.0))]
     Io(#[from] io::Error),
 }
@@ -169,6 +171,24 @@ fn split_for(path: &str, windows: bool) -> Option<(&str, Vec<&str>)> {
     Some((&path[..start], names.collect()))
 }
 
+/// Folders inside each other that a restore goes into. On Unix it holds every one on the way open,
+/// and a process has only so many of those; some stay free for everything else.
+pub fn deepest() -> usize {
+    #[cfg(unix)]
+    {
+        use rustix::process::{getrlimit, Resource};
+        let open = getrlimit(Resource::Nofile).current;
+        let open = open.and_then(|open| usize::try_from(open).ok());
+        open.unwrap_or(usize::MAX)
+            .saturating_sub(128)
+            .clamp(64, 4096)
+    }
+    #[cfg(not(unix))]
+    {
+        usize::MAX
+    }
+}
+
 /// Links in front of a restored path that may be followed, one after the other.
 const MAX_LINKS: u32 = 40;
 
@@ -196,6 +216,8 @@ pub struct Resolved {
     pub dir: Dir,
     /// Folders that were not there and were made, only for the agent's own user.
     pub made: bool,
+    /// One above the last is among them.
+    pub made_above: bool,
     /// The last one is among them.
     pub new: bool,
     /// It, or one it was reached through by [`Resolved::descend`], belongs to somebody else than
@@ -209,9 +231,12 @@ pub struct Resolved {
 /// restore with the agent's rights to a place of their choice.
 pub fn resolve(path: &str, private: bool, budget: &Budget) -> Result<Resolved, PlaceError> {
     let (start, names) = split(path).ok_or(PlaceError::Name)?;
+    if names.len() > deepest() {
+        return Err(PlaceError::Deep);
+    }
     let mut dirs = vec![Dir::start(start, budget)?];
     let mut names: Vec<String> = names.into_iter().rev().map(str::to_owned).collect();
-    let (mut made, mut new, mut links) = (false, false, 0);
+    let (mut made, mut made_above, mut new, mut links) = (false, false, false, 0);
     while let Some(name) = names.pop() {
         // Only the target of a link can say these.
         match name.as_str() {
@@ -237,6 +262,7 @@ pub fn resolve(path: &str, private: bool, budget: &Budget) -> Result<Resolved, P
                     false => dir.make(&name)?,
                 }
                 (made, new) = (true, true);
+                made_above |= !names.is_empty();
                 dir.open(&name)?
             }
             Some(Kind::Link) => {
@@ -259,6 +285,7 @@ pub fn resolve(path: &str, private: bool, budget: &Budget) -> Result<Resolved, P
     Ok(Resolved {
         dir,
         made,
+        made_above,
         new,
         exposed,
     })

@@ -44,6 +44,7 @@ pub mod system;
 #[cfg(feature = "test-hooks")]
 pub mod testing;
 mod timing;
+mod trial;
 mod upload;
 mod versions;
 mod walk;

@@ -1112,26 +1112,31 @@ mod tests {
     #[test]
     fn a_wait_that_begins_after_the_deadline_is_cut_off_too() {
         let dir = TempDir::new("real-bounded-late");
-        let held = dir.path().join("held");
-        std::fs::write(&held, "theirs").unwrap();
-        let holder = crate::testutil::oplock::Holder::new(&held);
         let patience = Duration::from_millis(200);
-        let begun = Instant::now();
-        let error = bounded(patience, || {
-            std::thread::sleep(patience * 2);
-            OpenOptions::new().read(true).open(&held)
-        })
-        .unwrap_err();
-        assert_eq!(
-            error.raw_os_error(),
-            Some(ERROR_SHARING_VIOLATION.cast_signed())
-        );
-        assert!(
-            begun.elapsed() < Duration::from_secs(5),
-            "{:?}",
-            begun.elapsed()
-        );
-        assert!(holder.is_asked(0));
+        // A busy machine can let the cut-off hit the open before it reaches the file, see the next
+        // test, so it gets more than one try to get there.
+        let asked = (0..5).any(|n| {
+            let held = dir.path().join(format!("held{n}"));
+            std::fs::write(&held, "theirs").unwrap();
+            let holder = crate::testutil::oplock::Holder::new(&held);
+            let begun = Instant::now();
+            let error = bounded(patience, || {
+                std::thread::sleep(patience * 2);
+                OpenOptions::new().read(true).open(&held)
+            })
+            .unwrap_err();
+            assert_eq!(
+                error.raw_os_error(),
+                Some(ERROR_SHARING_VIOLATION.cast_signed())
+            );
+            assert!(
+                begun.elapsed() < Duration::from_secs(5),
+                "{:?}",
+                begun.elapsed()
+            );
+            holder.is_asked(0)
+        });
+        assert!(asked, "no open reached the file");
     }
 
     /// The cut-off must hit a wait, not an open that is still on its way to the file: cut there,

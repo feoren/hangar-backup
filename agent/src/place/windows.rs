@@ -298,6 +298,43 @@ impl Dir {
         Ok(file)
     }
 
+    /// Waits, within the patience, until no program holds `name` back with an oplock: an open that
+    /// shares nothing has to wait for one of any kind, one for reading only for some. Fails only
+    /// when that wait was in vain. Where a program merely has the file open the open fails at once,
+    /// which says nothing of whether the file can be replaced.
+    fn await_free(&self, name: &str) -> io::Result<()> {
+        // What was waited in vain is added to the account, and nothing else is.
+        let before = self.spent.spent.load(std::sync::atomic::Ordering::Relaxed);
+        let opened = self.wait(|| {
+            OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(self.path.join(name))
+        });
+        match opened {
+            Err(error) if self.spent.spent.load(std::sync::atomic::Ordering::Relaxed) > before => {
+                Err(error)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// Takes the place of `to` as [`Dir::replace`] does, but waits for what holds it first and
+    /// asks `still` in between.
+    pub fn replace_once_free<E: From<io::Error>>(
+        &self,
+        from: &str,
+        to: &str,
+        still: impl FnOnce() -> Result<(), E>,
+    ) -> Result<(), E> {
+        let free = self.await_free(to);
+        still()?;
+        // Waiting again in `replace` would cost the budget twice.
+        free?;
+        Ok(self.replace(from, to)?)
+    }
+
     /// A file or link, never a folder.
     pub fn remove(&self, name: &str) -> io::Result<()> {
         self.spare(name)?;
@@ -593,6 +630,65 @@ mod tests {
 
     /// A hard link in the target to a read-only file of somebody else: replacing it must not take
     /// the mark off that file, which all its names share.
+    /// Waiting for a held file is paid once: otherwise a few of them use up the budget, and one
+    /// that is let go of in a moment is no longer waited for.
+    #[test]
+    fn a_held_file_costs_the_budget_one_wait_only() {
+        use crate::testutil::{oplock::Holder, TempDir};
+        let temp = TempDir::new("place-once");
+        let path = |name: &str| temp.path().join(name);
+        for name in ["held1", "held2", "soon"] {
+            fs::write(path(name), "theirs").unwrap();
+        }
+        fs::write(path("new"), "restored").unwrap();
+        let mut dir = Dir::hold(temp.path().to_owned()).unwrap();
+        (dir.patience, dir.budget) = (Duration::from_secs(2), Duration::from_secs(6));
+        let holders = [Holder::new(&path("held1")), Holder::new(&path("held2"))];
+        let go = || Ok::<(), io::Error>(());
+        for name in ["held1", "held2"] {
+            let failed = dir.replace_once_free("new", name, go).unwrap_err();
+            assert_eq!(failed.raw_os_error(), Some(32), "{failed:?}");
+        }
+        let soon = path("soon");
+        let (ready, waiting) = std::sync::mpsc::channel();
+        let other = std::thread::spawn(move || {
+            let holder = Holder::new(&soon);
+            ready.send(()).unwrap();
+            assert!(holder.is_asked(10_000));
+            std::thread::sleep(Duration::from_millis(800));
+            holder.release();
+        });
+        waiting.recv().unwrap();
+        dir.replace_once_free("new", "soon", go).unwrap();
+        other.join().unwrap();
+        drop(holders);
+        assert_eq!(fs::read_to_string(path("soon")).unwrap(), "restored");
+        assert_eq!(fs::read_to_string(path("held1")).unwrap(), "theirs");
+    }
+
+    #[test]
+    fn a_file_that_a_program_merely_has_open_is_replaced_all_the_same() {
+        let temp = crate::testutil::TempDir::new("windows-await-free");
+        let folder = paths::to_protocol(temp.path()).unwrap();
+        let dir = crate::place::resolve(&folder, false, &Budget::default())
+            .unwrap()
+            .dir;
+        std::fs::write(temp.path().join("new"), "new").unwrap();
+        std::fs::write(temp.path().join("old"), "old").unwrap();
+        // It shares everything, as scanners and indexers do.
+        let open = File::open(temp.path().join("old")).unwrap();
+        let begun = std::time::Instant::now();
+        dir.await_free("old").unwrap();
+        assert!(
+            begun.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            begun.elapsed()
+        );
+        dir.replace("new", "old").unwrap();
+        drop(open);
+        assert_eq!(std::fs::read(temp.path().join("old")).unwrap(), b"new");
+    }
+
     #[test]
     fn replacing_a_name_of_a_shared_file_leaves_the_other_names_alone() {
         let temp = crate::testutil::TempDir::new("place-hard-link");

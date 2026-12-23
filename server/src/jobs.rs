@@ -1,9 +1,12 @@
 //! Jobs and the history of runs.
 
+use std::collections::HashMap;
+
 use hangar_backup_protocol::admin::{
     DayFigures, Overview, PastRun, Run, HISTORY_DAYS, MAX_STATISTICS_DAYS,
 };
 use hangar_backup_protocol::agent::{AgentConfig, Command, FEATURE_HOOKS, FEATURE_IMAGE};
+use hangar_backup_protocol::ease::HeldJob;
 use hangar_backup_protocol::watch::{JobStorage, StorageDay, StorageFigures};
 use hangar_backup_protocol::{BackupKind, Job, JobError, JobSettings, Trigger};
 use sqlx::SqlitePool;
@@ -48,6 +51,12 @@ pub enum JobsError {
     InUse,
     #[error("the job is already running")]
     Running,
+    #[error("there is no backup of this job with a file in it yet")]
+    NoBackup,
+    #[error("a trial is made every 1 to 365 days")]
+    TrialDays,
+    #[error("jobs move to another device of the same platform, all of them from the one named, and a folder is an absolute path there")]
+    Move,
     #[error("a restore takes at most 1000 valid paths")]
     Paths,
     #[error("the folder to restore to is not an absolute path on that device")]
@@ -64,6 +73,8 @@ pub enum JobsError {
     Over,
     #[error("a backup of this job is being restored")]
     Restoring,
+    #[error("the files of this job are still being restored to the device")]
+    RestoringFiles,
     #[error("this is no answer to that command")]
     Answer,
     #[error("command {0} cannot be read")]
@@ -120,6 +131,17 @@ impl Jobs {
         rows.into_iter().map(job).collect()
     }
 
+    /// The jobs that wait for the restore of a move, or stayed off because it was not complete.
+    pub async fn held(&self) -> Result<HashMap<i64, HeldJob>, JobsError> {
+        let rows: Vec<(i64, String)> =
+            sqlx::query_as("SELECT job_id, state FROM held_jobs WHERE state <> 'restoring_off'")
+                .fetch_all(&self.pool)
+                .await?;
+        rows.into_iter()
+            .map(|(job, state)| Ok((job, parse(&state)?)))
+            .collect()
+    }
+
     pub async fn create(&self, device: i64, settings: JobSettings) -> Result<Job, JobsError> {
         settings.validate()?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -127,16 +149,7 @@ impl Jobs {
         if !raise_revision(&mut tx, device).await? {
             return Err(JobsError::Unknown);
         }
-        let id = sqlx::query(
-            "INSERT INTO jobs (device_id, settings, chosen_ms, scheduled_ms)
-             VALUES (?1, ?2, ?3, ?3)",
-        )
-        .bind(device)
-        .bind(to_json(&settings)?)
-        .bind(now_ms())
-        .execute(&mut *tx)
-        .await?
-        .last_insert_rowid();
+        let id = insert(&mut tx, device, &settings, now_ms()).await?;
         tx.commit().await?;
         Ok(Job {
             id,
@@ -172,6 +185,9 @@ impl Jobs {
         if before.image.is_some() != settings.image.is_some() {
             return Err(JobsError::Content);
         }
+        if settings.enabled && is_being_filled(&mut tx, id).await? {
+            return Err(JobsError::RestoringFiles);
+        }
         check_features(&mut tx, device, settings).await?;
         let chosen_anew = before.paths != settings.paths || before.excludes != settings.excludes;
         // Under a new plan nothing was due before now.
@@ -189,6 +205,13 @@ impl Jobs {
         .bind(id)
         .execute(&mut *tx)
         .await?;
+        // The admin decides about it from here on.
+        if settings.enabled {
+            sqlx::query("DELETE FROM held_jobs WHERE job_id = ?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
         raise_revision(&mut tx, device).await?;
         tx.commit().await?;
         Ok(())
@@ -475,8 +498,59 @@ pub fn runs_by_itself(settings: &JobSettings) -> bool {
     settings.enabled && !settings.schedules.is_empty()
 }
 
+/// Writes a new job; the caller raises the revision of its device.
+pub async fn insert(
+    tx: &mut sqlx::SqliteConnection,
+    device: i64,
+    settings: &JobSettings,
+    now_ms: i64,
+) -> Result<i64, JobsError> {
+    let row = sqlx::query(
+        "INSERT INTO jobs (device_id, settings, chosen_ms, scheduled_ms) VALUES (?1, ?2, ?3, ?3)",
+    )
+    .bind(device)
+    .bind(to_json(settings)?)
+    .bind(now_ms)
+    .execute(tx)
+    .await?;
+    Ok(row.last_insert_rowid())
+}
+
+/// Turns a job on. Nothing was due before now.
+pub async fn switch_on(
+    tx: &mut sqlx::SqliteConnection,
+    job: i64,
+    now_ms: i64,
+) -> Result<(), JobsError> {
+    let (device, mut settings) = current(tx, job).await?;
+    settings.enabled = true;
+    sqlx::query("UPDATE jobs SET settings = ?, scheduled_ms = ? WHERE id = ?")
+        .bind(to_json(&settings)?)
+        .bind(now_ms)
+        .bind(job)
+        .execute(&mut *tx)
+        .await?;
+    raise_revision(tx, device).await?;
+    Ok(())
+}
+
+/// Whether the restore a job was moved with still goes on. A backup of half a folder looks as if the
+/// rest was deleted, and pushes the good ones out.
+pub async fn is_being_filled(
+    connection: &mut sqlx::SqliteConnection,
+    job: i64,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM held_jobs
+                        WHERE job_id = ? AND state IN ('restoring', 'restoring_off'))",
+    )
+    .bind(job)
+    .fetch_one(connection)
+    .await
+}
+
 /// An agent that does not know images or programs around a backup could not read the job.
-async fn check_features(
+pub async fn check_features(
     tx: &mut sqlx::SqliteConnection,
     device: i64,
     settings: &JobSettings,
@@ -498,7 +572,10 @@ async fn check_features(
 }
 
 /// `false` when there is no such device.
-async fn raise_revision(tx: &mut sqlx::SqliteConnection, device: i64) -> Result<bool, sqlx::Error> {
+pub async fn raise_revision(
+    tx: &mut sqlx::SqliteConnection,
+    device: i64,
+) -> Result<bool, sqlx::Error> {
     let changed =
         sqlx::query("UPDATE devices SET config_revision = config_revision + 1 WHERE id = ?")
             .bind(device)

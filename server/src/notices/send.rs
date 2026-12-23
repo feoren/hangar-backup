@@ -60,6 +60,7 @@ struct Waiting {
     days: Option<i64>,
     tries: i64,
     next_ms: i64,
+    untried: bool,
 }
 
 impl Notices {
@@ -131,6 +132,7 @@ async fn deliver_queue(
             at_ms: row.created_ms,
             days: row.days,
             trial: false,
+            untried: row.untried,
         };
         let sent = send(out, channel, settings, &notice, now_ms).await;
         let kind = match channel {
@@ -183,7 +185,7 @@ pub(super) fn written(settings: &NoticeSettings, notice: &Notice) -> Option<(Str
     if notice.trial {
         return Some((texts.trial.to_owned(), texts.trial_text.to_owned()));
     }
-    let words = texts.words(notice.event);
+    let words = texts.words(notice.event, notice.untried);
     let what = if notice.over { words.over } else { words.wrong };
     let days = notice.days.unwrap_or(settings.overdue_days.into());
     let what = what.replace("{days}", &days.to_string());

@@ -24,8 +24,8 @@ use super::setup;
 use crate::app::App;
 use devices::{browse, devices, hooks, invite, remove_device, rename_device, set_limits, versions};
 use jobs::{
-    cancel_command, cancel_run, change_job, command, create_job, jobs, remove_job, restore_status,
-    restores, run, run_job, runs,
+    cancel_command, cancel_run, change_job, command, create_job, jobs, move_jobs, remove_job,
+    restore_status, restores, run, run_job, runs, save_trials, trials, try_job,
 };
 use overview::{overview, resume_retention, statistics, storage};
 use sign_in::{
@@ -33,7 +33,8 @@ use sign_in::{
     log_out, recovery_key, recovery_key_saved, require_session, second_factor, session, set_up,
 };
 use snapshots::{
-    file, folder, keep, release, remove_snapshot, remove_snapshots, restore, restore_image, search,
+    changes, device_search, file, folder, keep, preview, release, remove_snapshot,
+    remove_snapshots, restore, restore_image, search, zip,
 };
 use watch::{
     check, copy, dismiss_alarm, notices, prepare_copy, save_check, save_copy, save_notices,
@@ -67,6 +68,10 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/devices/{id}/jobs", post(create_job))
         .route("/jobs/{id}", put(change_job).delete(remove_job))
         .route("/jobs/{id}/run", post(run_job))
+        .route("/jobs/{id}/trial", post(try_job))
+        .route("/trials", get(trials).put(save_trials))
+        .route("/devices/{id}/move", post(move_jobs))
+        .route("/devices/{id}/search", get(device_search))
         .route("/runs", get(runs))
         .route("/runs/{id}", get(run))
         .route("/runs/{id}/cancel", post(cancel_run))
@@ -92,6 +97,9 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/snapshots/{id}/entries", get(folder))
         .route("/snapshots/{id}/search", get(search))
         .route("/snapshots/{id}/file", get(file))
+        .route("/snapshots/{id}/changes", get(changes))
+        .route("/snapshots/{id}/preview", get(preview))
+        .route("/snapshots/{id}/zip", get(zip))
         .route("/snapshots/{id}/restore", post(restore))
         .route("/snapshots/{id}/restore-image", post(restore_image))
         .route("/restores", get(restores))

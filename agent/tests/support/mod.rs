@@ -104,7 +104,98 @@ impl TempDir {
 
 impl Drop for TempDir {
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        #[cfg(unix)]
+        make_writable(&self.0);
+        // A thread of the agent may still be writing its status: the folder goes a moment later.
+        for _ in 0..200 {
+            match std::fs::remove_dir_all(&self.0) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                _ => return,
+            }
+        }
+    }
+}
+
+/// A restore gives folders their permissions back, and nothing goes from one nobody may write to.
+#[cfg(unix)]
+fn make_writable(folder: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let Ok(meta) = std::fs::symlink_metadata(folder) else {
+        return;
+    };
+    if !meta.is_dir() {
+        return;
+    }
+    let mode = meta.permissions().mode() | 0o700;
+    let _ = std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode));
+    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        make_writable(&entry.path());
+    }
+}
+
+/// Folders inside each other below `top`, each named `d`, with the file `f` in the last one. Made
+/// one after the other: the path soon gets longer than some systems take.
+#[allow(dead_code)]
+pub fn make_deep(top: &Path, levels: usize) {
+    #[cfg(unix)]
+    {
+        use rustix::fs::{mkdirat, open, openat, Mode, OFlags};
+        std::fs::create_dir_all(top).unwrap();
+        let flags = OFlags::RDONLY | OFlags::DIRECTORY;
+        let mut at = open(top, flags, Mode::empty()).unwrap();
+        for _ in 0..levels {
+            mkdirat(&at, "d", Mode::RWXU).unwrap();
+            at = openat(&at, "d", flags, Mode::empty()).unwrap();
+        }
+        let how = OFlags::WRONLY | OFlags::CREATE;
+        let file = openat(&at, "f", how, Mode::RUSR | Mode::WUSR).unwrap();
+        std::io::Write::write_all(&mut std::fs::File::from(file), b"deep").unwrap();
+    }
+    #[cfg(windows)]
+    {
+        let mut at = top.canonicalize().unwrap_or_else(|_| {
+            std::fs::create_dir_all(top).unwrap();
+            top.canonicalize().unwrap()
+        });
+        for _ in 0..levels {
+            at.push("d");
+            std::fs::create_dir(&at).unwrap();
+        }
+        std::fs::write(at.join("f"), "deep").unwrap();
+    }
+}
+
+/// Removes what [`make_deep`] made, or a restore of it: the standard library calls itself once for
+/// every level, which the stack of a test does not hold.
+#[allow(dead_code)]
+pub fn remove_deep(top: &Path) {
+    #[cfg(unix)]
+    {
+        let removed = std::process::Command::new("rm")
+            .arg("-rf")
+            .arg(top)
+            .status();
+        assert!(removed.unwrap().success());
+    }
+    #[cfg(windows)]
+    {
+        let Ok(mut at) = top.canonicalize() else {
+            return;
+        };
+        let top = at.clone();
+        while at.join("d").is_dir() {
+            at.push("d");
+        }
+        loop {
+            let _ = std::fs::remove_file(at.join("f"));
+            std::fs::remove_dir(&at).unwrap();
+            if at == top {
+                return;
+            }
+            at.pop();
+        }
     }
 }
 
@@ -128,6 +219,8 @@ pub struct State {
     pub missing_delay: Duration,
     /// What a restore finds: the pages of the list, and content in place of a chunk's own.
     pub restore_pages: Vec<Vec<Entry>>,
+    /// How often a page of the list was asked for.
+    pub restore_page_asks: u32,
     pub swapped: HashMap<ChunkId, Vec<u8>>,
     /// A page of the list that gets this status instead.
     pub restore_page_error: Option<(u32, u16)>,
@@ -412,6 +505,7 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
                     status(state.restore_page_error.map_or(500, |(_, code)| code))
                 }
                 None => {
+                    state.restore_page_asks += 1;
                     let entries = state.restore_pages.get(page as usize).cloned();
                     json(&EntryPageResponse {
                         page,

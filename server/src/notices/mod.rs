@@ -28,7 +28,7 @@ const SETTINGS_KEY: &str = "notices";
 const MAX_SETTINGS_BYTES: usize = 256 * 1024;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const DEFAULT_OVERDUE_DAYS: u32 = 5;
-const EVENTS: [NoticeEvent; 7] = [
+const EVENTS: [NoticeEvent; 8] = [
     NoticeEvent::BackupFailed,
     NoticeEvent::BackupGaps,
     NoticeEvent::BackupOverdue,
@@ -36,6 +36,7 @@ const EVENTS: [NoticeEvent; 7] = [
     NoticeEvent::StoreDamaged,
     NoticeEvent::CopyFailed,
     NoticeEvent::DiskLow,
+    NoticeEvent::TrialFailed,
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -136,6 +137,7 @@ impl Notices {
             at_ms: now_ms,
             days: None,
             trial: true,
+            untried: false,
         };
         let mut sending = JoinSet::new();
         for (index, channel) in settings.channels.iter().cloned().enumerate() {

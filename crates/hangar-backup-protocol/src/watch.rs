@@ -24,6 +24,8 @@ pub enum NoticeEvent {
     CopyFailed,
     /// Less than a tenth of the disk, or less than 10 GiB, is free.
     DiskLow,
+    /// A trial could not restore a file, or it was not the same.
+    TrialFailed,
 }
 
 /// `GET` and `PUT /api/v1/notices`.

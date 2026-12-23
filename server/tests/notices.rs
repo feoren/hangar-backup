@@ -25,7 +25,7 @@ fn settings(channels: Value) -> NoticeSettings {
         "channels": channels,
         "events": [
             "backup_failed", "backup_gaps", "backup_overdue", "mass_change", "store_damaged",
-            "copy_failed", "disk_low"
+            "copy_failed", "disk_low", "trial_failed"
         ],
         "overdue_days": 5, "language": "de"
     }))

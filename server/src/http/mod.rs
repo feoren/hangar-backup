@@ -5,7 +5,9 @@ mod admin;
 mod agent;
 mod download;
 mod error;
+mod preview;
 mod setup;
+mod zip;
 
 use std::net::IpAddr;
 use std::sync::Arc;

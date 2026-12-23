@@ -10,6 +10,7 @@ use sha2::Sha256;
 
 use super::send::is_urgent;
 use super::{Disk, NoticeError, Notices, DAY_MS};
+use crate::commands::trials::UNTRIED_IS_WRONG;
 use crate::jobs::runs_by_itself;
 use crate::names::{from_json, name, parse};
 
@@ -24,6 +25,8 @@ const GIB: u64 = 1024 * 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
     Wrong,
+    /// Nobody could look for some time, which is told in other words. Known trouble stays known.
+    Untried,
     /// Wrong, and since the last time that was told there is one more.
     Again,
     /// Fine again; worth a word when it was wrong before.
@@ -48,6 +51,9 @@ struct JobRow {
     alarmed: bool,
     /// One of the open alarms was not told yet.
     alarmed_anew: bool,
+    /// How the last trial went, and how often in a row it could not be made; without one nobody knows.
+    trial: Option<String>,
+    trial_untried_times: Option<i64>,
 }
 
 /// What one notice says.
@@ -61,6 +67,8 @@ pub(super) struct Notice {
     /// How long a job that is overdue may go without a backup.
     pub(super) days: Option<i64>,
     pub(super) trial: bool,
+    /// The trial restores could not be made, instead of having gone wrong.
+    pub(super) untried: bool,
 }
 
 impl Notices {
@@ -68,13 +76,15 @@ impl Notices {
     pub async fn look(&self, disk: Option<Disk>, now_ms: i64) -> Result<(), NoticeError> {
         let settings = self.stored().await?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let known: Vec<(String, Subject, i64)> =
-            sqlx::query_as("SELECT event, subject, since_ms FROM troubles")
+        let known: Vec<(String, Subject, i64, bool)> =
+            sqlx::query_as("SELECT event, subject, since_ms, untried FROM troubles")
                 .fetch_all(&mut *tx)
                 .await?;
-        let mut known: HashMap<(NoticeEvent, Subject), i64> = known
+        let mut known: HashMap<(NoticeEvent, Subject), (i64, bool)> = known
             .into_iter()
-            .map(|(event, subject, since)| Ok(((parse(&event)?, subject), since)))
+            .map(|(event, subject, since, untried)| {
+                Ok(((parse(&event)?, subject), (since, untried)))
+            })
             .collect::<Result<_, sqlx::Error>>()?;
         if settings.channels.is_empty() && known.is_empty() {
             return Ok(());
@@ -91,8 +101,10 @@ impl Notices {
                        WHERE job_id = jobs.id AND dismissed_ms IS NULL) AS alarmed,
                EXISTS (SELECT 1 FROM alarms JOIN runs ON runs.id = run_id
                        WHERE job_id = jobs.id AND dismissed_ms IS NULL AND told = 0)
-                 AS alarmed_anew
-             FROM jobs JOIN devices ON devices.id = device_id",
+                 AS alarmed_anew,
+               trials.outcome AS trial, untried_times AS trial_untried_times
+             FROM jobs JOIN devices ON devices.id = device_id
+               LEFT JOIN trials ON trials.job_id = jobs.id",
         )
         .fetch_all(&mut *tx)
         .await?;
@@ -101,7 +113,9 @@ impl Notices {
         let mut names = HashMap::new();
         for row in jobs {
             let job: JobSettings = from_json(&row.settings)?;
-            let overdue_since = known.get(&(NoticeEvent::BackupOverdue, row.id)).copied();
+            let overdue_since = known
+                .get(&(NoticeEvent::BackupOverdue, row.id))
+                .map(|(since, _)| *since);
             for (event, state) in
                 about_job(&row, &job, settings.overdue_days, overdue_since, now_ms)?
             {
@@ -131,31 +145,42 @@ impl Notices {
         for (key, state) in found {
             let (event, subject) = key;
             let wanted = !settings.channels.is_empty() && settings.events.contains(&event);
-            let was_wrong = known.remove(&key).is_some();
+            let before = known.remove(&key).map(|(_, untried)| untried);
+            let was_wrong = before.is_some();
+            let state = match (state, before) {
+                // That nobody could look was told, but not that it is wrong.
+                (State::Wrong, Some(true)) => State::Again,
+                _ => state,
+            };
             if (!wanted || state == State::Moot) && told.remove(&key) {
                 forget_time(&mut tx, event, subject).await?;
             }
             let over = match (wanted, state, was_wrong) {
                 // Looked at again each round, so it is told late when it stays wrong.
-                (true, State::Wrong, false) if told.contains(&key) => continue,
-                (true, State::Wrong, false) | (true, State::Again, _) => false,
+                (true, State::Wrong | State::Untried, false) if told.contains(&key) => continue,
+                (true, State::Wrong | State::Untried, false) | (true, State::Again, _) => false,
                 (true, State::Fine, true) => true,
-                (true, State::Unknown | State::Wrong, _) | (_, _, false) => continue,
+                (true, State::Unknown | State::Wrong | State::Untried, _) | (_, _, false) => {
+                    continue
+                }
                 // Nobody wants to hear of it: switched on again later, it is told anew.
                 (false, _, true) | (true, State::Moot, true) => {
                     forget(&mut tx, event, subject).await?;
                     continue;
                 }
             };
+            let untried = state == State::Untried || (over && before == Some(true));
             if over {
                 forget(&mut tx, event, subject).await?;
             } else {
                 sqlx::query(
-                    "INSERT OR REPLACE INTO troubles (event, subject, since_ms) VALUES (?, ?, ?)",
+                    "INSERT OR REPLACE INTO troubles (event, subject, since_ms, untried)
+                     VALUES (?, ?, ?, ?)",
                 )
                 .bind(name(event)?)
                 .bind(subject)
                 .bind(now_ms)
+                .bind(untried)
                 .execute(&mut *tx)
                 .await?;
                 if event == NoticeEvent::MassChange {
@@ -184,8 +209,9 @@ impl Notices {
                 let days = days.filter(|_| event == NoticeEvent::BackupOverdue && !over);
                 sqlx::query(
                     "INSERT INTO notice_outbox
-                       (channel, event, over, device_name, job_name, created_ms, next_ms, days)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7)",
+                       (channel, event, over, device_name, job_name, created_ms, next_ms, days,
+                        untried)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8)",
                 )
                 .bind(self.channel_id(channel))
                 .bind(name(event)?)
@@ -194,6 +220,7 @@ impl Notices {
                 .bind(names.map(|names| &names.1))
                 .bind(now_ms)
                 .bind(days)
+                .bind(untried)
                 .execute(&mut *tx)
                 .await?;
             }
@@ -301,7 +328,7 @@ fn about_job(
     overdue_days: u32,
     overdue_since: Option<i64>,
     now_ms: i64,
-) -> Result<[(NoticeEvent, State); 4], sqlx::Error> {
+) -> Result<[(NoticeEvent, State); 5], sqlx::Error> {
     let last: Option<RunState> = row.last_state.as_deref().map(parse).transpose()?;
     let (failed, gaps) = match last {
         _ if !job.enabled => (State::Moot, State::Moot),
@@ -331,6 +358,16 @@ fn about_job(
         (NoticeEvent::BackupGaps, gaps),
         (NoticeEvent::BackupOverdue, overdue),
         (NoticeEvent::MassChange, alarm),
+        // Also of a job that is off: its backups are still what somebody counts on.
+        (
+            NoticeEvent::TrialFailed,
+            match (row.trial.as_deref(), row.trial_untried_times) {
+                (Some("wrong"), _) => State::Wrong,
+                (Some("good"), _) => State::Fine,
+                (_, Some(times)) if times >= UNTRIED_IS_WRONG => State::Untried,
+                _ => State::Unknown,
+            },
+        ),
     ])
 }
 

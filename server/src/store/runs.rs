@@ -12,6 +12,7 @@ use super::manifest::{self, Manifests};
 use super::objects::ObjectName;
 use super::{blocking, StoreError};
 use crate::clock::now_ms;
+use crate::jobs::is_being_filled;
 use crate::names::{from_json, name, parse, to_json};
 
 /// Who starts a run for what.
@@ -53,6 +54,9 @@ impl Db {
         after: Option<i64>,
     ) -> Result<Registered, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if is_being_filled(&mut tx, new.job).await? {
+            return Err(StoreError::RestoringFiles);
+        }
         let dead: Vec<i64> = sqlx::query_scalar(
             "UPDATE runs SET state = iif(cancel, 'cancelled', 'failed'), finished_ms = ?
              WHERE state = 'running' AND job_id = ? AND device_id = ? RETURNING id",

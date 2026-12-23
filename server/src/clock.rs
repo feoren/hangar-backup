@@ -45,7 +45,7 @@ impl Civil {
         }
     }
 
-    fn time(self) -> (i64, i64, i64) {
+    pub fn time(self) -> (i64, i64, i64) {
         (
             self.seconds / 3600,
             self.seconds / 60 % 60,
