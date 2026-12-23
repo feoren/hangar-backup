@@ -408,7 +408,9 @@ async fn a_folder_others_can_change_is_named() {
         .await;
         let (files, failed, warnings) = restored(setup.result().await);
         assert_eq!((files, failed), (1, 0), "{warnings:?}");
-        let named = warnings.iter().filter(|text| text.contains("others than"));
+        let named = warnings
+            .iter()
+            .filter(|text| text.contains("everyone who can sign in"));
         assert_eq!(named.count(), usize::from(open), "{warnings:?}");
         setup.agent.stop().await.unwrap();
     }

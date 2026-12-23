@@ -51,7 +51,7 @@ impl Default for Timing {
             poll_min_gap: Duration::from_secs(1),
             progress_interval: Duration::from_secs(5),
             schedule_interval: Duration::from_secs(15),
-            final_limit: Duration::from_secs(15),
+            final_limit: Duration::from_secs(10),
             settle: Duration::from_secs(60),
         }
     }

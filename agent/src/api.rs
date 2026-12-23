@@ -27,6 +27,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use crate::control::{Control, Halt};
+use crate::pace::Pace;
 use crate::timing::Timing;
 
 /// No answer of the server is larger; a bigger one is not the server's. A page of a file list comes
@@ -99,6 +100,7 @@ struct Inner {
     origin: String,
     token: Option<DeviceToken>,
     timing: Timing,
+    pace: Pace,
 }
 
 struct Spec {
@@ -161,12 +163,18 @@ impl Api {
                 origin: address.to_owned(),
                 token,
                 timing,
+                pace: Pace::default(),
             }),
         })
     }
 
     pub fn timing(&self) -> &Timing {
         &self.inner.timing
+    }
+
+    /// How fast backups may send; `None` for as fast as it goes.
+    pub fn limit_upload(&self, kib_per_second: Option<u32>) {
+        self.inner.pace.set(kib_per_second);
     }
 
     pub async fn enroll(&self, request: &EnrollRequest) -> Result<EnrollResponse, ApiError> {
@@ -310,6 +318,8 @@ impl Api {
             body: data,
             content_type: "application/octet-stream",
         };
+        let paced = self.inner.pace.wait(spec.body.len(), control).await;
+        paced.map_err(ApiError::Halted)?;
         self.exchange(&spec, self.retry(), control).await.map(drop)
     }
 
@@ -444,7 +454,10 @@ impl Api {
         loop {
             let attempt_timeout = match tries {
                 Tries::Once(timeout) => timeout,
-                Tries::Within(_) => timing.attempt_timeout,
+                // Also the one try ends with the time all of them have.
+                Tries::Within(limit) => timing
+                    .attempt_timeout
+                    .min(limit.saturating_sub(started.elapsed())),
             };
             let outcome = tokio::select! {
                 outcome = self.attempt(spec, attempt_timeout) => outcome,
@@ -614,6 +627,36 @@ mod tests {
             retry_after: None,
             body: Bytes::from(body.to_owned()),
         }
+    }
+
+    /// A server that takes the request and never answers: one try alone must not outlast the time
+    /// all of them have together.
+    #[tokio::test]
+    async fn a_try_is_no_longer_than_the_time_that_is_left() {
+        let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = format!("http://{}", silent.local_addr().unwrap());
+        let timing = Timing {
+            attempt_timeout: Duration::from_secs(60),
+            ..Timing::default()
+        };
+        let api = Api::new(&address, None, None, timing).unwrap();
+        let begun = Instant::now();
+        use hangar_backup_protocol::RunState;
+        let finish = FinishRun {
+            state: RunState::Failed,
+            pages: 0,
+            stats: Default::default(),
+            warnings: Vec::new(),
+            message: None,
+        };
+        let limit = Some(Duration::from_millis(300));
+        let sent = api.finish(1, &finish, limit, &Control::idle()).await;
+        assert!(matches!(sent, Err(ApiError::Timeout)), "{sent:?}");
+        assert!(
+            begun.elapsed() < Duration::from_secs(5),
+            "{:?}",
+            begun.elapsed()
+        );
     }
 
     #[test]

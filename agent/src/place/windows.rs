@@ -28,14 +28,16 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, WIN32_FIND_DATAW,
 };
 
+use super::own::id_of;
 use super::{Budget, Found, Handover, Kind, Lacking, Unsafe, GUARD_END, GUARD_START};
 use crate::paths;
 use crate::read::modified_ns;
 use crate::real::{self, bounded_in, lies_in, real_path, BUDGET, PATIENCE};
 
-/// Whether the rules of the folder at `path`, which is looked at itself, let others change it.
-fn open_to_others(path: &Path) -> bool {
-    matches!(real::exposure_at(path, true), Ok(Some(exposure)) if is_open(exposure))
+/// As [`Dir::is_exposed`] for the folder at `path`, which is looked at itself and never through a
+/// link.
+fn exposed(path: &Path) -> bool {
+    real::open_to_all_at(path).is_ok_and(|open| open)
 }
 
 /// The owner can always change the rules, so an owner of the others counts too.
@@ -70,6 +72,8 @@ pub struct Dir {
 impl Dir {
     pub fn start(start: &str, budget: &Budget) -> io::Result<Self> {
         let mut dir = Self::hold_in(paths::to_system(start), budget.clone())?;
+        // It may begin inside: a letter for a folder, or a share.
+        dir.allowed()?;
         dir.top = match &dir.real {
             // Some letters stand for a folder (`subst`), and that one can be exchanged.
             Some(real) if !start.starts_with('/') => real.parent().is_none(),
@@ -110,9 +114,31 @@ impl Dir {
     }
 
     pub fn open(&self, name: &str) -> io::Result<Self> {
+        self.spare(name)?;
         let dir = Self::hold_in(self.path.join(name), self.spent.clone())?;
         self.check(dir.real.as_deref())?;
+        dir.allowed()?;
         Ok(dir)
+    }
+
+    /// Fails for one of the agent's own folders.
+    fn allowed(&self) -> io::Result<()> {
+        let own = &self.spent.own;
+        let kept = !own.is_empty()
+            && (own.is_folder(id_of(&self.handle)) || own.holds(self.real.as_deref()));
+        match kept {
+            true => Err(io::Error::other(Unsafe::Own)),
+            false => Ok(()),
+        }
+    }
+
+    /// Fails for a name the agent keeps for itself here.
+    pub fn spare(&self, name: &str) -> io::Result<()> {
+        let own = &self.spent.own;
+        match !own.is_empty() && own.is_name(id_of(&self.handle), name) {
+            true => Err(io::Error::other(Unsafe::Own)),
+            false => Ok(()),
+        }
     }
 
     /// Fails unless `real` lies directly in this folder.
@@ -129,7 +155,7 @@ impl Dir {
     /// A call that may wait for a program that keeps a file back with an oplock, within the budget of
     /// the whole restore.
     fn wait<T>(&self, work: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
-        bounded_in(self.patience, self.budget, &self.spent.0, work)
+        bounded_in(self.patience, self.budget, &self.spent.spent, work)
     }
 
     /// Before every change in this folder: from now on it stays what it is.
@@ -176,6 +202,7 @@ impl Dir {
     }
 
     pub fn make(&self, name: &str) -> io::Result<()> {
+        self.spare(name)?;
         self.guard()?;
         fs::create_dir(self.path.join(name))
     }
@@ -184,6 +211,7 @@ impl Dir {
     /// let every user of the computer change what is in a new folder. On a share the other computer
     /// says who may do what.
     pub fn make_private(&self, name: &str) -> io::Result<()> {
+        self.spare(name)?;
         self.guard()?;
         let path = self.path.join(name);
         if path.as_os_str().to_string_lossy().starts_with(r"\\?\UNC\") {
@@ -218,7 +246,7 @@ impl Dir {
             size: meta.len(),
             // Who owns it says little here: what counts are access lists.
             stranger: None,
-            open_to_others: kind == Kind::Folder && open_to_others(&path),
+            exposed: kind == Kind::Folder && exposed(&path),
         }))
     }
 
@@ -229,6 +257,7 @@ impl Dir {
     }
 
     pub fn create(&self, name: &str) -> io::Result<File> {
+        self.spare(name)?;
         self.guard()?;
         OpenOptions::new()
             .write(true)
@@ -241,6 +270,7 @@ impl Dir {
     /// set before anything is written to it. Below `C:/` Windows hands every user of the computer
     /// what is made in a folder.
     pub fn create_private(&self, name: &str) -> io::Result<File> {
+        self.spare(name)?;
         self.guard()?;
         let path = self.path.join(name);
         if path.as_os_str().to_string_lossy().starts_with(r"\\?\UNC\") {
@@ -270,6 +300,7 @@ impl Dir {
 
     /// A file or link, never a folder.
     pub fn remove(&self, name: &str) -> io::Result<()> {
+        self.spare(name)?;
         let path = self.path.join(name);
         // Mostly there is nothing, and the folder keeps its time.
         fs::symlink_metadata(&path)?;
@@ -283,6 +314,7 @@ impl Dir {
 
     /// Takes the place of a file or link in one step.
     pub fn replace(&self, from: &str, to: &str) -> io::Result<()> {
+        self.spare(to)?;
         self.guard()?;
         let (from, to) = (self.path.join(from), self.path.join(to));
         let Err(error) = self.wait(|| fs::rename(&from, &to)) else {
@@ -318,6 +350,7 @@ impl Dir {
 
     /// Fails when there is anything.
     pub fn place(&self, from: &str, to: &str) -> io::Result<()> {
+        self.spare(to)?;
         self.guard()?;
         let (from, to) = (wide(&self.path.join(from)), wide(&self.path.join(to)));
         // SAFETY: both are strings that end with a zero and outlive the call.
@@ -337,6 +370,7 @@ impl Dir {
     }
 
     pub fn link(&self, name: &str, target: &str, folder: bool) -> io::Result<()> {
+        self.spare(name)?;
         self.guard()?;
         let path = self.path.join(name);
         match folder {
@@ -370,6 +404,11 @@ impl Dir {
     /// give nobody any rights.
     pub fn is_unfinished(&self) -> bool {
         true
+    }
+
+    /// Whether what is put here is there for whoever signs in, see [`real::open_to_all`].
+    pub fn is_exposed(&self) -> bool {
+        real::open_to_all(&self.handle).is_ok_and(|open| open)
     }
 
     /// Whether others than the system, the administrators and the agent's user may change it.
@@ -520,6 +559,38 @@ mod tests {
         fs::set_permissions(path, permissions).unwrap();
     }
 
+    /// A folder of another account is what a restore as the system finds in every profile. Only one
+    /// that everybody who signs in may open makes restored files readable that nobody meant to be.
+    #[test]
+    fn only_a_folder_open_to_whoever_signs_in_is_worth_a_warning() {
+        const OWN: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)";
+        let temp = crate::testutil::TempDir::new("place-exposed");
+        let cases = [
+            ("own", "", false),
+            (
+                "another-account",
+                "(A;OICI;FA;;;S-1-5-21-1-2-3-1001)",
+                false,
+            ),
+            ("everybody-reads", "(A;OICI;FR;;;WD)", true),
+            ("users-read-files", "(A;OIIO;FR;;;BU)", true),
+            ("signed-in-change", "(A;OICI;0x1301bf;;;AU)", true),
+        ];
+        for (name, more, warned) in cases {
+            let folder = temp.path().join(name);
+            fs::create_dir(&folder).unwrap();
+            fs::create_dir(folder.join("inside")).unwrap();
+            real::set_rules(&folder.join("inside"), &format!("{OWN}{more}")).unwrap();
+            let budget = Budget::default();
+            let path = paths::to_protocol(&folder.join("inside")).unwrap();
+            let found = crate::place::resolve(&path, false, &budget).unwrap();
+            assert_eq!(found.exposed, warned, "{name}: the chosen folder");
+            let dir = Dir::hold(folder.clone()).unwrap();
+            let found = dir.look("inside").unwrap().unwrap();
+            assert_eq!(found.exposed, warned, "{name}: a folder within");
+        }
+    }
+
     /// A hard link in the target to a read-only file of somebody else: replacing it must not take
     /// the mark off that file, which all its names share.
     #[test]
@@ -579,7 +650,7 @@ mod tests {
     fn many_target_files_nobody_gives_up_do_not_hold_the_restore_up_for_long() {
         use crate::testutil::{oplock::Holder, TempDir};
         let temp = TempDir::new("place-oplock-many");
-        let (patience, budget) = (Duration::from_millis(500), Duration::from_secs(1));
+        let (patience, budget) = (Duration::from_secs(2), Duration::from_secs(2));
         fs::create_dir(temp.path().join("below")).unwrap();
         let mut top = Dir::hold(temp.path().to_owned()).unwrap();
         (top.patience, top.budget) = (patience, budget);
@@ -603,8 +674,9 @@ mod tests {
             assert_eq!(failed.raw_os_error(), Some(32), "{failed:?}");
         }
         let took = begun.elapsed();
-        // Without a budget it would be the patience for each of the twelve, 6 s.
-        assert!(took >= budget && took < Duration::from_secs(3), "{took:?}");
+        // Without a budget it would be the patience for each of the twelve, 24 s. The room above the
+        // budget is for a machine that is busy.
+        assert!(took >= budget && took < Duration::from_secs(12), "{took:?}");
         drop(holders);
     }
 

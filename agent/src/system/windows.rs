@@ -43,7 +43,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetShellWindow, GetWindowThreadProcessId, SW_SHOWNORMAL,
 };
 
-use super::{failed, Layout, SystemError};
+use super::{failed, menu, Layout, SystemError};
 use crate::{log::log, real, ApiError, ServiceError};
 
 const NAME: &str = "HangarBackupAgent";
@@ -205,10 +205,12 @@ pub fn stop() -> Result<(), SystemError> {
 
 pub fn make_folders(layout: &Layout) -> Result<(), SystemError> {
     let service = layout.agent.parent().unwrap_or(&layout.base);
+    let hooks = layout.data.join(crate::hooks::FOLDER);
     for (folder, rules) in [
         (layout.base.as_path(), PUBLIC),
         (&layout.status, PUBLIC),
         (&layout.data, SECRET),
+        (&hooks, SECRET),
         (service, SECRET),
     ] {
         let made = match real::make_folder(folder, rules) {
@@ -272,6 +274,10 @@ pub fn register(layout: &Layout) -> Result<(), SystemError> {
         .map_err(refused)?;
     if let Some(tray) = layout.tray.as_ref().filter(|tray| tray.exists()) {
         start_with_windows(tray).map_err(failed("the icon beside the clock"))?;
+        // The backups need no entry in a menu.
+        if let Err(error) = menu::add(HKEY_LOCAL_MACHINE, menu::KEY, tray, menu::label()) {
+            log(format!("the entry in the Explorer's menu: {error}"));
+        }
     }
     Ok(())
 }
@@ -391,6 +397,9 @@ pub fn unregister() -> Result<bool, SystemError> {
     // SAFETY: both strings end with a zero and outlive the call. That there is no such value is
     // fine.
     unsafe { RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), value.as_ptr()) };
+    if let Err(error) = menu::remove(HKEY_LOCAL_MACHINE, menu::KEY) {
+        log(format!("the entry in the Explorer's menu: {error}"));
+    }
     let service = installed(ServiceAccess::DELETE)?;
     if let Some(service) = &service {
         service.delete().map_err(refused)?;
@@ -463,7 +472,7 @@ fn run_service(layout: &Layout) -> Result<(), SystemError> {
                 let _ = stopped.await;
             }));
             // A thread stuck in a read of a dead drive must not keep the service from ending.
-            runtime.shutdown_timeout(Duration::from_secs(5));
+            runtime.shutdown_timeout(crate::RUNTIME_GRACE);
             result
         });
     let exit_code = match &ended {

@@ -95,6 +95,7 @@ pub async fn execute(
     command: i64,
     order: ImageRestoreOrder,
     control: Arc<Control>,
+    places: place::Places,
 ) -> Result<Option<CommandResult>, ApiError> {
     let source = Source {
         api: api.clone(),
@@ -102,7 +103,10 @@ pub async fn execute(
         handle: Handle::current(),
         command,
     };
-    let writer = tokio::task::spawn_blocking(move || Restorer::new(&order, source).run());
+    let writer = tokio::task::spawn_blocking(move || {
+        let budget = place::Budget::keeping_out(&places);
+        Restorer::new(&order, source, budget).run()
+    });
     let Ok(end) = writer.await else {
         return Ok(Some(failed("The thread that writes the image failed.")));
     };
@@ -168,7 +172,12 @@ impl Target {
     /// Only a file: a device would be written without anyone having locked it, asked the system
     /// whether it is mounted or in use, or checked that it is not the disk the system runs from.
     /// That is left for a slice that does.
-    fn prepare(path: &str, overwrite: bool, need: u64) -> Result<Self, TargetError> {
+    fn prepare(
+        path: &str,
+        overwrite: bool,
+        need: u64,
+        budget: &place::Budget,
+    ) -> Result<Self, TargetError> {
         // The server checks this too; a relative name would lead wherever the agent runs.
         if !validate_image_path(path) {
             return Err(TargetError::Relative);
@@ -179,7 +188,7 @@ impl Target {
         if is_being_read(path) {
             return Err(TargetError::Active);
         }
-        let (dir, name) = locate(path).map_err(TargetError::Place)?;
+        let (dir, name) = locate(path, budget).map_err(TargetError::Place)?;
         let found = place::find(&dir, &name).map_err(TargetError::Place)?;
         let mut replaces = None;
         if let Some(found) = found {
@@ -314,6 +323,7 @@ impl Target {
 }
 
 struct Restorer {
+    budget: place::Budget,
     order: ImageRestoreOrder,
     source: Source,
     fetcher: Fetcher,
@@ -323,7 +333,7 @@ struct Restorer {
 }
 
 impl Restorer {
-    fn new(order: &ImageRestoreOrder, source: Source) -> Self {
+    fn new(order: &ImageRestoreOrder, source: Source, budget: place::Budget) -> Self {
         let fetcher = Fetcher::new(
             source.api.clone(),
             source.control.clone(),
@@ -331,6 +341,7 @@ impl Restorer {
             source.command,
         );
         Self {
+            budget,
             order: order.clone(),
             source,
             fetcher,
@@ -344,7 +355,12 @@ impl Restorer {
         let first = self.page(0)?;
         let parts = first.parts.clone();
         let bytes = total_bytes(&parts).ok_or(End::List)?;
-        let mut target = Target::prepare(&self.order.target, self.order.overwrite, bytes)?;
+        let mut target = Target::prepare(
+            &self.order.target,
+            self.order.overwrite,
+            bytes,
+            &self.budget,
+        )?;
         let listed = first.clone();
         let result = self.write_all(&mut target, &parts, first).and_then(|()| {
             target.copy_rest(bytes)?;
@@ -550,7 +566,7 @@ mod tests {
             target: String::new(),
             overwrite: false,
         };
-        Restorer::new(&order, source)
+        Restorer::new(&order, source, place::Budget::default())
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -607,28 +623,28 @@ mod tests {
         let path = path_of(&place);
         let reading = crate::image::Reading::begin(path);
         assert!(matches!(
-            Target::prepare(path, true, 10),
+            Target::prepare(path, true, 10, &Default::default()),
             Err(TargetError::Active)
         ));
         assert_eq!(std::fs::read(&place).unwrap(), vec![1u8; 100]);
         drop(reading);
         // Written over, a file stays whole until the new one is moved there.
-        let target = Target::prepare(path, true, 10).unwrap();
+        let target = Target::prepare(path, true, 10, &Default::default()).unwrap();
         assert_eq!(std::fs::read(&place).unwrap(), vec![1u8; 100]);
         target.discard();
         assert_eq!(std::fs::read(&place).unwrap(), vec![1u8; 100]);
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
         // Without a yes, what is there stays, and too little room is no room.
         assert!(matches!(
-            Target::prepare(path, false, 10),
+            Target::prepare(path, false, 10, &Default::default()),
             Err(TargetError::Exists)
         ));
         assert!(matches!(
-            Target::prepare("disk.img", true, 10),
+            Target::prepare("disk.img", true, 10, &Default::default()),
             Err(TargetError::Relative)
         ));
         assert!(matches!(
-            Target::prepare(path, true, 101),
+            Target::prepare(path, true, 101, &Default::default()),
             Err(TargetError::TooSmall {
                 have: 100,
                 need: 101
@@ -649,7 +665,10 @@ mod tests {
             "//dev//null",
         ] {
             assert!(
-                matches!(Target::prepare(device, true, 1), Err(TargetError::Device)),
+                matches!(
+                    Target::prepare(device, true, 1, &Default::default()),
+                    Err(TargetError::Device)
+                ),
                 "{device}"
             );
         }
@@ -662,17 +681,20 @@ mod tests {
             r"\\?\GLOBALROOT\Device\HarddiskVolume1",
             "//?/GLOBALROOT/Device/Harddisk0/Partition0",
         ] {
-            assert!(Target::prepare(device, true, 1).is_err(), "{device}");
+            assert!(
+                Target::prepare(device, true, 1, &Default::default()).is_err(),
+                "{device}"
+            );
         }
         let folder = dir.path().join("folder");
         std::fs::create_dir(&folder).unwrap();
         assert!(matches!(
-            Target::prepare(path_of(&folder), true, 1),
+            Target::prepare(path_of(&folder), true, 1, &Default::default()),
             Err(TargetError::Kind)
         ));
         // A folder that is not there is not made.
         let nowhere = dir.path().join("no").join("a.img");
-        assert!(Target::prepare(path_of(&nowhere), true, 1).is_err());
+        assert!(Target::prepare(path_of(&nowhere), true, 1, &Default::default()).is_err());
         assert!(!dir.path().join("no").exists());
         // A link is not followed to what it names, which stays as it is.
         let real = dir.path().join("real.img");
@@ -680,13 +702,13 @@ mod tests {
         let link = dir.path().join("link.img");
         if link_to(&real, &link) {
             assert!(matches!(
-                Target::prepare(path_of(&link), true, 1),
+                Target::prepare(path_of(&link), true, 1, &Default::default()),
                 Err(TargetError::Link)
             ));
             assert_eq!(std::fs::read(&real).unwrap(), vec![5u8; 10]);
             // Nor is a new file put where a link leads: the name is taken by it.
             assert!(matches!(
-                Target::prepare(path_of(&link), false, 1),
+                Target::prepare(path_of(&link), false, 1, &Default::default()),
                 Err(TargetError::Exists)
             ));
         }
@@ -709,7 +731,7 @@ mod tests {
         let place = dir.path().join("disk.img");
         let old: Vec<u8> = (0..100u8).collect();
         std::fs::write(&place, &old).unwrap();
-        let mut target = Target::prepare(path_of(&place), true, 40).unwrap();
+        let mut target = Target::prepare(path_of(&place), true, 40, &Default::default()).unwrap();
         target.file.write_all(&[7u8; 40]).unwrap();
         target.copy_rest(40).unwrap();
         target.file.sync_all().unwrap();
@@ -723,7 +745,7 @@ mod tests {
 
         // A new file goes where nothing is, and does not push aside what appears meanwhile.
         let fresh = dir.path().join("new.img");
-        let target = Target::prepare(path_of(&fresh), false, 4).unwrap();
+        let target = Target::prepare(path_of(&fresh), false, 4, &Default::default()).unwrap();
         std::fs::write(&fresh, b"theirs").unwrap();
         assert!(matches!(
             target.finish(),
@@ -739,7 +761,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = TempDir::new("image-mode");
         let place = dir.path().join("disk.img");
-        let target = Target::prepare(path_of(&place), false, 4).unwrap();
+        let target = Target::prepare(path_of(&place), false, 4, &Default::default()).unwrap();
         target.file.sync_all().unwrap();
         target.finish().unwrap();
         let mode = std::fs::metadata(&place).unwrap().permissions().mode();
@@ -753,7 +775,7 @@ mod tests {
     fn a_new_image_is_for_the_system_the_administrators_and_its_user_alone() {
         let dir = TempDir::new("image-acl");
         let place = dir.path().join("disk.img");
-        let target = Target::prepare(path_of(&place), false, 4).unwrap();
+        let target = Target::prepare(path_of(&place), false, 4, &Default::default()).unwrap();
         let temporary = dir.path().join("disk.img.hangar-backup-image.tmp");
         // Open, and not moved yet.
         let shown = std::process::Command::new("icacls")

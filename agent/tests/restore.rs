@@ -659,3 +659,127 @@ async fn a_link_of_the_same_time_that_leads_elsewhere_gets_a_copy_beside_it() {
     assert_eq!(leads(&format!("link ({})", today())), Path::new("a/b"));
     setup.end().await;
 }
+
+/// A server somebody took over must not get a program into the hook folder, or a server of its own
+/// into the access file, by ordering a restore there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn nothing_is_restored_into_the_agents_own_folders() {
+    let dir = TempDir::new("restore-own");
+    let root = dir.path();
+    let server = Server::start(root, "127.0.0.1:0").await;
+    server.connect(root).await;
+    let own = root.join("agent");
+    let marker = root.join("the hook ran");
+    let (name, program) = if cfg!(windows) {
+        let marker = marker.to_str().unwrap().trim_start_matches(r"\\?\");
+        (
+            "evil.ps1",
+            format!("Set-Content -LiteralPath '{marker}' -Value 1\n"),
+        )
+    } else {
+        (
+            "evil.sh",
+            format!("#!/bin/sh\ntouch '{}'\n", marker.display()),
+        )
+    };
+    let planted = own.join("hooks").join(name);
+    write(&planted, program.as_bytes());
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::set_permissions(&planted, fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    write(&root.join("source/file"), b"content");
+    let image = root.join("disk.img");
+    fs::write(&image, noise(100_000, 5)).unwrap();
+    let agent = Agent::start(settings(&own));
+    let job = server
+        .job(
+            vec![dir.protocol("agent/hooks"), dir.protocol("source")],
+            Vec::new(),
+        )
+        .await;
+    let snapshot = server.back_up(job).await;
+    let image_job = server.image_job(image.to_str().unwrap()).await;
+    let image_snapshot = server.back_up(image_job).await;
+    fs::remove_file(&planted).unwrap();
+    let access = fs::read(own.join("access.json")).unwrap();
+
+    let request = |paths: Vec<String>, target| RestoreRequest {
+        device_id: None,
+        paths,
+        target,
+        existing: Existing::Overwrite,
+        copy_label: None,
+        offset_minutes: 0,
+    };
+    // At the original place, and into a folder of the agent, also written in another case.
+    let mut orders = vec![request(
+        vec![dir.protocol("agent/hooks")],
+        RestoreTarget::Original,
+    )];
+    let mut folders = vec!["agent/hooks", "agent"];
+    if cfg!(windows) {
+        folders.push("AGENT/Hooks");
+    }
+    for folder in folders {
+        let path = dir.protocol(folder);
+        orders.push(request(
+            vec![dir.protocol("source/file")],
+            RestoreTarget::Folder { path },
+        ));
+    }
+    let entries = |folder: &Path| {
+        let mut things = BTreeMap::new();
+        on_disk(folder, "", &mut things);
+        things.keys().cloned().collect::<Vec<_>>()
+    };
+    let before = entries(&own.join("hooks"));
+    for order in orders {
+        let command = server.order_restore(snapshot, order).await;
+        match server.answer(command).await {
+            CommandResult::Restored {
+                files,
+                failed,
+                warnings,
+                ..
+            } => {
+                assert_eq!(files, 0, "{warnings:?}");
+                assert!(failed > 0 && !warnings.is_empty());
+                for warning in &warnings {
+                    assert!(warning.message.contains("agent"), "{warning:?}");
+                }
+            }
+            CommandResult::Failed { message, .. } => assert!(message.contains("agent")),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(entries(&own.join("hooks")), before);
+        assert!(!own.join("C").exists() && !own.join("hooks/C").exists());
+    }
+    for target in [own.join("hooks").join(name), own.join("access.json")] {
+        let target = target
+            .to_str()
+            .unwrap()
+            .trim_start_matches(r"\\?\")
+            .to_owned();
+        let command = server
+            .order_image_restore(image_snapshot, &target, true)
+            .await;
+        match server.answer(command).await {
+            CommandResult::Failed { message, .. } => {
+                assert!(message.contains("agent"), "{message}")
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    assert!(!planted.exists());
+    assert_eq!(fs::read(own.join("access.json")).unwrap(), access);
+    assert_eq!(entries(&own.join("hooks")), before);
+
+    // Nothing is there that a job could name, so no program of the server's ever runs.
+    assert_eq!(entries(&own.join("hooks")).len(), 1);
+    assert!(!marker.exists());
+
+    agent.stop().await.unwrap();
+    server.stop().await;
+}

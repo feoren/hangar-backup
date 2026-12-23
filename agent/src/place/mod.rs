@@ -6,6 +6,7 @@
 //! standard library only takes whole paths, but an open folder can be neither renamed nor deleted,
 //! nor can the ones above it.
 
+mod own;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -15,6 +16,7 @@ use std::io;
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
+pub use own::{Own, Places};
 #[cfg(unix)]
 pub use unix::{Dir, Key};
 #[cfg(windows)]
@@ -43,9 +45,9 @@ pub struct Found {
     pub size: u64,
     /// On Unix the owner, when it is neither root nor the agent's user.
     pub stranger: Option<u32>,
-    /// On Windows a folder that others than the system, the administrators and the agent's user
-    /// may change or whose rules they may change.
-    pub open_to_others: bool,
+    /// On Windows a folder that whoever signs in may read or change; `false` on Unix, where
+    /// `stranger` tells.
+    pub exposed: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -70,6 +72,12 @@ impl PlaceError {
             io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
         ))
     }
+
+    /// It is one of the agent's own folders or files.
+    pub fn is_own(&self) -> bool {
+        matches!(self, Self::Io(error) if error.get_ref().and_then(|inner| inner.downcast_ref())
+            == Some(&Unsafe::Own))
+    }
 }
 
 /// Why a folder cannot be used safely. Travels inside an [`io::Error`] to [`reason`].
@@ -79,11 +87,13 @@ impl PlaceError {
 pub enum Unsafe {
     Exchanged,
     Nowhere,
+    Own,
 }
 
 impl Unsafe {
     fn text(self) -> &'static str {
         match self {
+            Self::Own => "it belongs to the Hangar Backup agent, which no restore writes to",
             Self::Exchanged => "the folder was exchanged for another one during the restore",
             Self::Nowhere => {
                 "this drive does not say where its folders lie, so nothing can be restored there safely"
@@ -162,10 +172,25 @@ fn split_for(path: &str, windows: bool) -> Option<(&str, Vec<&str>)> {
 /// Links in front of a restored path that may be followed, one after the other.
 const MAX_LINKS: u32 = 40;
 
-/// What waiting in vain for files that other programs hold has cost one restore so far, shared by
-/// all its folders; only Windows has such files.
+/// What all folders of one restore share.
 #[derive(Clone, Default)]
-pub struct Budget(#[cfg_attr(not(windows), allow(dead_code))] Arc<AtomicU64>);
+pub struct Budget {
+    /// What waiting in vain for files that other programs hold has cost so far; only Windows has
+    /// such files.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    spent: Arc<AtomicU64>,
+    own: Arc<Own>,
+}
+
+impl Budget {
+    /// For a restore, which must leave the agent's own things alone.
+    pub fn keeping_out(places: &Places) -> Self {
+        Self {
+            own: Arc::new(Own::new(places)),
+            ..Self::default()
+        }
+    }
+}
 
 pub struct Resolved {
     pub dir: Dir,
@@ -174,8 +199,8 @@ pub struct Resolved {
     /// The last one is among them.
     pub new: bool,
     /// It, or one it was reached through by [`Resolved::descend`], belongs to somebody else than
-    /// root or the agent's user (Unix), or others may change it (Windows).
-    pub strange: bool,
+    /// root or the agent's user (Unix), or whoever signs in may read or change it (Windows).
+    pub exposed: bool,
 }
 
 /// Opens a folder the admin or the system named, never one only the file list names, and makes what
@@ -230,12 +255,12 @@ pub fn resolve(path: &str, private: bool, budget: &Budget) -> Result<Resolved, P
         dirs.push(next);
     }
     let dir = dirs.pop().ok_or(PlaceError::NotFolder)?;
-    let strange = dir.is_strange();
+    let exposed = dir.is_exposed();
     Ok(Resolved {
         dir,
         made,
         new,
-        strange,
+        exposed,
     })
 }
 
@@ -255,7 +280,7 @@ impl Resolved {
                 }
             }
             self.dir = self.dir.open(name)?;
-            self.strange |= self.dir.is_strange();
+            self.exposed |= self.dir.is_exposed();
         }
         Ok(self)
     }
@@ -275,6 +300,7 @@ pub fn find(dir: &Dir, name: &str) -> Result<Option<Found>, PlaceError> {
     if !name_ok(name) {
         return Err(PlaceError::Name);
     }
+    dir.spare(name)?;
     match dir.look(name)? {
         Some(found) if found.short => Err(PlaceError::Short),
         found => Ok(found),
@@ -308,7 +334,131 @@ fn windows_name_ok(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::Path;
+
     use super::*;
+    use crate::paths;
+    use crate::testutil::TempDir;
+
+    /// `<test>/agent/hooks`, with `agent` kept out of the restore.
+    fn kept(test: &str) -> (TempDir, Budget) {
+        let temp = TempDir::new(test);
+        fs::create_dir_all(temp.path().join("agent/hooks")).unwrap();
+        // Unix follows a link only in a folder nobody else can write to.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let budget = Budget::keeping_out(&Places {
+            folders: vec![temp.path().join("agent")],
+            files: Vec::new(),
+        });
+        (temp, budget)
+    }
+
+    fn enter(path: &Path, budget: &Budget) -> Result<(), PlaceError> {
+        resolve(&paths::to_protocol(path).unwrap(), false, budget).map(drop)
+    }
+
+    fn assert_own(path: &Path, budget: &Budget) {
+        let ended = enter(path, budget);
+        assert!(
+            ended.as_ref().is_err_and(PlaceError::is_own),
+            "{path:?}: {ended:?}"
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_short_name_does_not_lead_into_the_agents_folders() {
+        use std::os::windows::ffi::{OsStrExt as _, OsStringExt as _};
+        use windows_sys::Win32::Storage::FileSystem::GetShortPathNameW;
+        let temp = TempDir::new("own-short");
+        let long = temp.path().join("agent folder with a long name");
+        fs::create_dir_all(long.join("hooks")).unwrap();
+        let budget = Budget::keeping_out(&Places {
+            folders: vec![long.clone()],
+            files: Vec::new(),
+        });
+        let wide: Vec<u16> = long.as_os_str().encode_wide().chain([0]).collect();
+        let mut short = [0_u16; 1024];
+        // SAFETY: the path ends with a zero, and the call writes at most the length of `short`.
+        let length =
+            unsafe { GetShortPathNameW(wide.as_ptr(), short.as_mut_ptr(), short.len() as u32) };
+        let short = std::ffi::OsString::from_wide(&short[..length as usize]);
+        let short = Path::new(&short);
+        if length == 0 || short.file_name() == long.file_name() {
+            eprintln!("skipped: this drive keeps no short names");
+            return;
+        }
+        assert_own(short, &budget);
+        assert_own(&short.join("hooks"), &budget);
+    }
+
+    /// A junction is never followed on Windows; a link of one's own is on Unix, and then the folder
+    /// it leads to is known.
+    #[test]
+    fn a_link_does_not_lead_into_the_agents_folders() {
+        let (temp, budget) = kept("own-link");
+        let (hooks, link) = (temp.path().join("agent/hooks"), temp.path().join("link"));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&hooks, &link).unwrap();
+            assert_own(&link, &budget);
+        }
+        #[cfg(windows)]
+        {
+            let plain = |path: &Path| path.to_str().unwrap().replace(r"\\?\", "");
+            let made = std::process::Command::new("cmd")
+                .args(["/C", "mklink", "/J", &plain(&link), &plain(&hooks)])
+                .output()
+                .unwrap();
+            assert!(made.status.success());
+            let ended = enter(&link, &budget);
+            assert!(matches!(ended, Err(PlaceError::Link)), "{ended:?}");
+            fs::remove_dir(&link).unwrap();
+        }
+    }
+
+    /// The own drive as a share: the system names another path, the folders are the same ones.
+    #[cfg(windows)]
+    #[test]
+    fn a_share_of_the_own_drive_does_not_lead_into_the_agents_folders() {
+        let (temp, budget) = kept("own-share");
+        let real = temp.path().to_str().unwrap().replace(r"\\?\", "");
+        let (drive, rest) = real.split_at(2);
+        let share = format!(r"\\localhost\{}${rest}", &drive[..1]);
+        if fs::metadata(&share).is_err() {
+            eprintln!("skipped: the drive cannot be reached as a share by this user");
+            return;
+        }
+        let share = Path::new(&share);
+        assert_own(&share.join("agent"), &budget);
+        assert_own(&share.join(r"agent\hooks"), &budget);
+    }
+
+    #[test]
+    fn a_folder_made_after_the_restore_began_is_kept_out_too() {
+        let temp = TempDir::new("own-later");
+        let later = temp.path().join("later");
+        let budget = Budget::keeping_out(&Places {
+            folders: vec![later.clone()],
+            files: vec![temp.path().join("service")],
+        });
+        let top = paths::to_protocol(temp.path()).unwrap();
+        let top = resolve(&top, false, &budget).unwrap();
+        // Not there yet: the restore may not make it either.
+        for name in ["later", "service"] {
+            assert!(top.dir.make(name).is_err(), "{name}");
+            assert!(top.dir.create(name).is_err(), "{name}");
+        }
+        fs::create_dir_all(later.join("inside")).unwrap();
+        assert_own(&later, &budget);
+        assert_own(&later.join("inside"), &budget);
+        assert!(find(&top.dir, "later").is_err_and(|error| error.is_own()));
+    }
 
     #[test]
     fn a_path_starts_where_its_system_starts() {

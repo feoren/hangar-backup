@@ -12,6 +12,12 @@ pub use super::unix::own;
 
 const UNIT: &str = "hangar-backup-agent.service";
 const UNIT_FILE: &str = "/etc/systemd/system/hangar-backup-agent.service";
+/// What makes systemd start the agent, and what could change how.
+pub const SERVICE_FILES: [&str; 2] = [
+    UNIT_FILE,
+    "/etc/systemd/system/multi-user.target.wants/hangar-backup-agent.service",
+];
+pub const DROP_INS: &str = "/etc/systemd/system/hangar-backup-agent.service.d";
 
 pub fn layout() -> Result<Layout, SystemError> {
     let data = PathBuf::from("/var/lib/hangar-backup-agent");
@@ -83,7 +89,8 @@ pub fn stop() -> Result<(), SystemError> {
 }
 
 pub fn make_folders(layout: &Layout) -> Result<(), SystemError> {
-    make_folder(&layout.data, 0o700)
+    make_folder(&layout.data, 0o700)?;
+    make_folder(&layout.data.join(crate::hooks::FOLDER), 0o700)
 }
 
 pub fn register(layout: &Layout) -> Result<(), SystemError> {

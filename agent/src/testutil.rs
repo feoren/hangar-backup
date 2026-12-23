@@ -131,6 +131,12 @@ impl TempDir {
             .join(unique);
         let _ = std::fs::remove_dir_all(&path);
         std::fs::create_dir_all(&path).unwrap();
+        // Whatever the umask says: the agent refuses a folder that a group can change.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
         Self(path.canonicalize().unwrap())
     }
 

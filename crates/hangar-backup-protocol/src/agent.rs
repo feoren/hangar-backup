@@ -161,7 +161,7 @@ pub const FEATURE_HOOKS: &str = "hooks";
 /// Keeps to [`DeviceLimits`]. An older agent passes over them.
 pub const FEATURE_LIMITS: &str = "limits";
 /// Everything this version of the agent knows, as the poll names it.
-pub const AGENT_FEATURES: &str = "keep_both,image";
+pub const AGENT_FEATURES: &str = "keep_both,image,hooks,limits";
 
 pub const MAX_RESTORE_PATHS: usize = 1000;
 
@@ -462,7 +462,13 @@ mod tests {
     #[test]
     fn the_agent_names_every_feature_it_has() {
         let named: Vec<_> = AGENT_FEATURES.split(',').collect();
-        assert_eq!(named, [FEATURE_KEEP_BOTH, FEATURE_IMAGE]);
+        let all = [
+            FEATURE_KEEP_BOTH,
+            FEATURE_IMAGE,
+            FEATURE_HOOKS,
+            FEATURE_LIMITS,
+        ];
+        assert_eq!(named, all);
     }
 
     #[test]

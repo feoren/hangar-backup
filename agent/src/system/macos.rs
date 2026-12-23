@@ -16,6 +16,8 @@ const DAEMON: &str = "com.feoren.hangar-backup.agent";
 const DAEMON_FILE: &str = "/Library/LaunchDaemons/com.feoren.hangar-backup.agent.plist";
 const ICON: &str = "com.feoren.hangar-backup.tray";
 const ICON_FILE: &str = "/Library/LaunchAgents/com.feoren.hangar-backup.tray.plist";
+/// What makes launchd start the agent and the icon.
+pub const SERVICE_FILES: [&str; 2] = [DAEMON_FILE, ICON_FILE];
 
 pub fn layout() -> Result<Layout, SystemError> {
     let base = PathBuf::from("/Library/Application Support/Hangar Backup");
@@ -80,14 +82,16 @@ pub fn stop() -> Result<(), SystemError> {
 pub fn make_folders(layout: &Layout) -> Result<(), SystemError> {
     make_folder(&layout.base, 0o755)?;
     make_folder(&layout.status, 0o755)?;
-    make_folder(&layout.data, 0o700)
+    make_folder(&layout.data, 0o700)?;
+    make_folder(&layout.data.join(crate::hooks::FOLDER), 0o700)
 }
 
 pub fn register(layout: &Layout) -> Result<(), SystemError> {
     // Again after a failure, not when the server has removed the device.
     let options =
         "  <key>KeepAlive</key>\n  <dict>\n    <key>SuccessfulExit</key>\n    <false/>\n  \
-                   </dict>\n  <key>ThrottleInterval</key>\n  <integer>60</integer>\n";
+                   </dict>\n  <key>ThrottleInterval</key>\n  <integer>60</integer>\n  \
+                   <key>ExitTimeOut</key>\n  <integer>60</integer>\n";
     let agent = plist(DAEMON, &layout.agent, &["service"], options);
     write_public(DAEMON_FILE.as_ref(), &agent)?;
     if let Some(tray) = layout.tray.as_ref().filter(|tray| tray.exists()) {

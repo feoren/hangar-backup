@@ -16,6 +16,8 @@ anyhow.workspace = true
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 # The status file and the agent's folder.
 hangar-backup-agent = { path = "../agent" }
+# The states a backup ends in, for the reminder.
+hangar-backup-protocol = { path = "../crates/hangar-backup-protocol" }
 # `rwh_06`: the handle of a window, for the web view.
 tao = { version = "0.37", default-features = false, features = ["rwh_06"] }
 tray-icon = { version = "0.25", default-features = false }
@@ -30,6 +32,12 @@ serde.workspace = true
 serde_json.workspace = true
 # The language of the system. MIT/Apache-2.0, 1Password. Alternative: one system call per platform.
 sys-locale = "0.3"
+
+# The notice of the icon, the browser and a message box: `tray-icon` offers none of them. MIT/Apache-2.0,
+# Microsoft; already in the tree through tray-icon. Alternative: notify-rust for the notice, which
+# needs an application registered with Windows.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 # Draws the logo with its dot at build time, as in Hangar Drive. Apache-2.0/MIT, linebender.

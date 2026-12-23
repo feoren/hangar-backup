@@ -2,6 +2,7 @@
 
 use std::convert::Infallible;
 use std::future::pending;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -15,6 +16,7 @@ use crate::api::{Api, ApiError};
 use crate::control::{Control, Halt};
 use crate::earlier::{Earlier, Failure, Remote};
 use crate::exclude::{ExcludeError, Excludes};
+use crate::hooks;
 use crate::image::{self, ReadError, Reading, Source};
 use crate::shared::Shared;
 use crate::upload::{ChannelSink, Uploader, BUDGET_KIB, QUEUE_ITEMS};
@@ -49,6 +51,8 @@ pub struct Order {
     pub after: Option<i64>,
     /// How many runs broke off before this one.
     pub broken: u32,
+    /// Somebody asked for it: it never waits for the device's limits.
+    pub hand: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -65,6 +69,8 @@ enum Walked {
     Files(Summary),
     /// The source of an image was read to its end, or this is why it was not.
     Image(Result<(), String>),
+    /// The program before the backup did not allow it, with this message.
+    Refused(String),
 }
 
 /// What a run ends with, before the server is told.
@@ -87,12 +93,13 @@ impl End {
     }
 }
 
-/// Calls `begun` once the server knows the run.
+/// Calls `begun` once the server knows the run. `dir` is the agent's folder with its hooks.
 pub async fn execute(
     api: &Api,
     job: &Job,
     order: Order,
     control: Arc<Control>,
+    dir: &Path,
     begun: impl FnOnce(),
 ) -> Result<Finished, RunError> {
     let timing = *api.timing();
@@ -149,7 +156,7 @@ pub async fn execute(
             return Err(error.into());
         }
     };
-    let progress = tokio::spawn(report(
+    let mut progress = tokio::spawn(report(
         api.clone(),
         run_id,
         shared.clone(),
@@ -157,81 +164,109 @@ pub async fn execute(
         timing.progress_interval,
     ));
 
-    let failure = Failure::default();
-    let mut earlier = Earlier::default();
-    // What was read last is the likeliest to be unchanged.
-    for run in [started.resumes, started.baseline].into_iter().flatten() {
-        earlier.add(Box::new(Remote::new(
-            api.clone(),
-            control.clone(),
-            Handle::current(),
-            run_id,
-            run,
-            failure.clone(),
-        )));
-    }
-    let (tx, queue) = mpsc::channel(QUEUE_ITEMS);
-    let reader = {
-        let (shared, control) = (shared.clone(), control.clone());
-        let paths = job.settings.paths.clone();
-        let image_source = job
-            .settings
-            .image
-            .as_ref()
-            .map(|image| image.source.clone());
-        let sink = ChannelSink {
-            tx,
-            budget: Arc::new(Semaphore::new(BUDGET_KIB)),
-            handle: Handle::current(),
-            control: control.clone(),
-        };
-        tokio::task::spawn_blocking(move || {
-            let mut sink = sink;
-            let halted = || control.halted().is_some();
-            if let Some(source) = image_source {
-                return read_image(&mut sink, &source, &shared, &halted);
+    let hooked = job.settings.hooks.clone().unwrap_or_default();
+    let before = match &hooked.before {
+        None => Ok(Ok(())),
+        Some(name) => {
+            let variables = [(JOB_VARIABLE, job.settings.name.as_str())];
+            let stop = async {
+                control.wait().await;
+            };
+            // Dropped, the program ends: the server gave the run up.
+            tokio::select! {
+                ran = hooks::run(dir, name, &variables, hooks::LIMIT, stop) => Ok(ran),
+                ended = &mut progress => Err(ended.unwrap_or(ApiError::Halted(Halt::Failed))),
             }
-            let seed = started.chunk_seed;
-            let settle = timing.settle;
-            Walker::new(
-                &mut sink, &shared, &excludes, earlier, seed, settle, &halted,
-            )
-            .run(&paths)
-            .map(Walked::Files)
-        })
+        }
     };
-    let uploader = Uploader::new(api.clone(), run_id, shared.clone(), control.clone());
+    let (piped, walked) = match before {
+        Err(error) => (Err(error), Ok(Ok(Err(Stopped)))),
+        Ok(Err(error)) => {
+            let message = match control.halted() {
+                Some(Halt::Shutdown) => "The agent was stopped.".to_owned(),
+                _ => format!("The program before the backup failed: {error}."),
+            };
+            (Ok(0), Ok(Ok(Ok(Walked::Refused(message)))))
+        }
+        Ok(Ok(())) => {
+            let failure = Failure::default();
+            let mut earlier = Earlier::default();
+            // What was read last is the likeliest to be unchanged.
+            for run in [started.resumes, started.baseline].into_iter().flatten() {
+                earlier.add(Box::new(Remote::new(
+                    api.clone(),
+                    control.clone(),
+                    Handle::current(),
+                    run_id,
+                    run,
+                    failure.clone(),
+                )));
+            }
+            let (tx, queue) = mpsc::channel(QUEUE_ITEMS);
+            let reader = {
+                let (shared, control) = (shared.clone(), control.clone());
+                let paths = job.settings.paths.clone();
+                let image_source = job
+                    .settings
+                    .image
+                    .as_ref()
+                    .map(|image| image.source.clone());
+                let sink = ChannelSink {
+                    tx,
+                    budget: Arc::new(Semaphore::new(BUDGET_KIB)),
+                    handle: Handle::current(),
+                    control: control.clone(),
+                };
+                tokio::task::spawn_blocking(move || {
+                    let mut sink = sink;
+                    let halted = || control.halted().is_some();
+                    if let Some(source) = image_source {
+                        return read_image(&mut sink, &source, &shared, &halted);
+                    }
+                    let seed = started.chunk_seed;
+                    let settle = timing.settle;
+                    Walker::new(
+                        &mut sink, &shared, &excludes, earlier, seed, settle, &halted,
+                    )
+                    .run(&paths)
+                    .map(Walked::Files)
+                })
+            };
+            let uploader = Uploader::new(api.clone(), run_id, shared.clone(), control.clone());
 
-    let mut progress = progress;
-    let piped = tokio::select! {
-        done = uploader.drive(queue) => done,
-        ended = &mut progress => Err(match ended {
-            Ok(error) => error,
-            Err(_) => ApiError::Halted(Halt::Failed),
-        }),
+            let piped = tokio::select! {
+                done = uploader.drive(queue) => done,
+                ended = &mut progress => Err(match ended {
+                    Ok(error) => error,
+                    Err(_) => ApiError::Halted(Halt::Failed),
+                }),
+            };
+            if piped.is_err() {
+                control.halt(Halt::Failed);
+            }
+            // A thread stuck in a read of a dead network drive cannot be stopped; it is left behind
+            // after the time a last word is given, and the next run uses another thread.
+            let walked = tokio::time::timeout(timing.final_limit, reader).await;
+            let piped = match failure.take() {
+                Some(error) => piped.and(Err(error)),
+                None => piped,
+            };
+            (piped, walked)
+        }
     };
     progress.abort();
-    if piped.is_err() {
-        control.halt(Halt::Failed);
-    }
-    // A thread stuck in a read of a dead network drive cannot be stopped; it is left behind
-    // after the time a last word is given, and the next run uses another thread.
-    let walked = tokio::time::timeout(timing.final_limit, reader).await;
-    let piped = match failure.take() {
-        Some(error) => piped.and(Err(error)),
-        None => piped,
-    };
-
     let mut broken = None;
-    let end = match piped {
+    let end: Result<End, RunError> = match piped {
         Ok(pages) => match walked {
             Ok(Ok(Ok(walked))) => {
                 let (state, message) = match walked {
                     Walked::Files(summary) => judge(summary, &shared),
                     Walked::Image(Ok(())) => (RunState::Succeeded, None),
-                    Walked::Image(Err(message)) => (RunState::Failed, Some(message)),
+                    Walked::Image(Err(message)) | Walked::Refused(message) => {
+                        (RunState::Failed, Some(message))
+                    }
                 };
-                if control.halted() == Some(Halt::Cancelled) {
+                Ok(if control.halted() == Some(Halt::Cancelled) {
                     End {
                         state: RunState::Cancelled,
                         pages,
@@ -245,33 +280,63 @@ pub async fn execute(
                         message,
                         urgent: false,
                     }
-                }
+                })
             }
-            Ok(Ok(Err(_))) => End::failed("The reading of the files was stopped."),
-            Ok(Err(_)) => End::failed("The thread that reads the files failed."),
-            Err(_) => End::failed("The reading of the files did not stop."),
+            Ok(Ok(Err(_))) => Ok(End::failed("The reading of the files was stopped.")),
+            Ok(Err(_)) => Ok(End::failed("The thread that reads the files failed.")),
+            Err(_) => Ok(End::failed("The reading of the files did not stop.")),
         },
-        Err(ApiError::Halted(Halt::Cancelled)) => End {
+        Err(ApiError::Halted(Halt::Cancelled)) => Ok(End {
             state: RunState::Cancelled,
             pages: 0,
             message: Some("Cancelled by the admin.".into()),
             urgent: true,
-        },
+        }),
         // The server already knows the run is over, or the device is gone.
-        Err(error @ (ApiError::Removed | ApiError::Protocol)) => return Err(error.into()),
-        Err(error) if error.status() == Some(409) => {
-            return Err(match error.is_break() {
-                true => broke_off(error),
-                false => error.into(),
-            })
-        }
-        Err(ApiError::Halted(Halt::Shutdown)) => End::failed("The agent was stopped."),
+        Err(error @ (ApiError::Removed | ApiError::Protocol)) => Err(error.into()),
+        Err(error) if error.status() == Some(409) => Err(match error.is_break() {
+            true => broke_off(error),
+            false => error.into(),
+        }),
+        Err(ApiError::Halted(Halt::Shutdown)) => Ok(End::failed("The agent was stopped.")),
         Err(error) => {
             let end = End::failed(error.to_string());
             broken = error.is_break().then_some(error);
-            end
+            Ok(end)
         }
     };
+    let mut end = end;
+    // Also when the backup failed or the server gave the run up: what the program before has
+    // stopped has to start again.
+    if let Some(name) = &hooked.after {
+        let result = end.as_ref().map_or(RunState::Failed, |end| end.state);
+        let variables = [
+            (JOB_VARIABLE, job.settings.name.as_str()),
+            (RESULT_VARIABLE, result_name(result)),
+        ];
+        let alive = tokio::spawn(keep_alive(
+            api.clone(),
+            run_id,
+            shared.clone(),
+            timing.progress_interval,
+        ));
+        let stop = async {
+            control.shutdown().await;
+            tokio::time::sleep(hooks::LAST_CHANCE).await;
+        };
+        let ran = hooks::run(dir, name, &variables, hooks::LIMIT, stop).await;
+        alive.abort();
+        if let Err(error) = ran {
+            let message = format!("The program after the backup failed: {error}.");
+            shared.warn(&hooks::path_of(dir, name), &message, false);
+            if let Ok(end) = &mut end {
+                if end.state == RunState::Succeeded {
+                    end.state = RunState::Warnings;
+                }
+            }
+        }
+    }
+    let end = end?;
     // A run that ends because the agent stops has little time; so has one that already failed.
     let short = control.halted().is_some() || end.urgent;
     let limit = short.then_some(timing.final_limit);
@@ -293,7 +358,9 @@ pub async fn execute(
         (None, Err(error)) => {
             // The server refused the end it was given (a missing chunk or page, say): the run
             // must not stay open.
-            if end.state != RunState::Failed && error.status() != Some(409) {
+            // A server that does not answer is not asked again while the agent stops.
+            let gone = error.is_break() && control.halted() == Some(Halt::Shutdown);
+            if end.state != RunState::Failed && error.status() != Some(409) && !gone {
                 let again = End::failed(format!("The server did not accept the end: {error}"));
                 let _ = send(&again, Some(timing.final_limit), last_word.clone()).await;
             }
@@ -337,6 +404,33 @@ fn judge(summary: Summary, shared: &Shared) -> (RunState, Option<String>) {
         (RunState::Warnings, None)
     } else {
         (RunState::Succeeded, None)
+    }
+}
+
+const JOB_VARIABLE: &str = "HANGAR_BACKUP_JOB";
+const RESULT_VARIABLE: &str = "HANGAR_BACKUP_RESULT";
+
+/// As the protocol writes the state.
+fn result_name(state: RunState) -> &'static str {
+    match state {
+        RunState::Running => "running",
+        RunState::Succeeded => "succeeded",
+        RunState::Warnings => "warnings",
+        RunState::Failed => "failed",
+        RunState::Cancelled => "cancelled",
+    }
+}
+
+/// While the program after the backup runs: the run is not over, so the server must keep hearing of
+/// it. A cancel no longer stops anything.
+async fn keep_alive(api: Api, run_id: i64, shared: Arc<Shared>, interval: Duration) {
+    loop {
+        tokio::time::sleep(interval).await;
+        let progress = Progress {
+            stats: shared.stats(),
+            current_path: None,
+        };
+        let _ = api.progress(run_id, &progress, &Control::idle()).await;
     }
 }
 

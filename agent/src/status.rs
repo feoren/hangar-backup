@@ -4,14 +4,14 @@
 //! the jobs and how their last backups ended, never a path or the name of a file. What the state
 //! follows from stays in the agent's own folder.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use hangar_backup_protocol::{BackupKind, ChunkId, Job, RunState, RunStats};
+use hangar_backup_protocol::{BackupKind, ChunkId, Job, RunState, RunStats, Schedule};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -22,14 +22,34 @@ use crate::log::Trouble;
 const FILE_NAME: &str = "status.json";
 /// For the icon's window.
 const JOURNAL: &str = "journal.json";
+/// For the icon: where the web interface is.
+const SERVER: &str = "server.json";
 /// How many ended backups the journal keeps.
 const KEPT: usize = 60;
 /// For the agent itself, after its next start.
 const NOTES: &str = "board.json";
+/// No job is called overdue sooner, in seconds.
+const OVERDUE_AT_LEAST: i64 = 5 * DAY;
+const DAY: i64 = 24 * 60 * 60;
 /// An agent that runs writes the file more often than this.
 const ALIVE: Duration = Duration::from_secs(90);
 /// How long the end of the agent waits for the last word to the icon.
-const LAST_WORD: Duration = Duration::from_secs(2);
+pub(crate) const LAST_WORD: Duration = Duration::from_secs(2);
+
+/// Why the schedule waits although a backup is due.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Held {
+    Battery,
+    Metered,
+}
+
+/// What the icon needs to open the web interface, and nothing else of the access.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Server {
+    pub address: String,
+    pub device_id: i64,
+}
 
 /// What the icon shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -62,6 +82,15 @@ struct Stored {
     /// The last ended backups, the newest last.
     #[serde(default)]
     recent: VecDeque<Entry>,
+    /// When the last backup of a job that left a snapshot ended.
+    #[serde(default)]
+    good: BTreeMap<i64, i64>,
+    /// Since when each job that is switched on is known here.
+    #[serde(default)]
+    since: BTreeMap<i64, i64>,
+    /// How old the last good backup of a job may get, see [`overdue_after`].
+    #[serde(default)]
+    overdue: BTreeMap<i64, i64>,
 }
 
 /// How a backup ended.
@@ -96,6 +125,9 @@ pub struct Journal {
     /// The agent takes [`crate::ask_for_backup`]; one of an earlier version does not say so.
     #[serde(default)]
     pub can_start: bool,
+    /// A backup is due and waits for this to end.
+    #[serde(default)]
+    pub held: Option<Held>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -110,6 +142,16 @@ pub struct JobLine {
     /// Its next backup begins after what runs now.
     #[serde(default)]
     pub waiting: bool,
+    /// When the last backup that left a snapshot ended, in seconds since 1970.
+    #[serde(default)]
+    pub good: Option<i64>,
+    /// Since when it is switched on here; 0 when an earlier agent wrote the journal.
+    #[serde(default)]
+    pub since: i64,
+    /// Seconds after which the last good backup is too old; `None` when age says nothing about
+    /// this job: it is switched off or has no schedule.
+    #[serde(default)]
+    pub overdue_after: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -146,6 +188,7 @@ pub struct Board {
     waiting: Vec<i64>,
     /// The icon can ask for a backup.
     can_start: bool,
+    held: Option<Held>,
 }
 
 impl Board {
@@ -170,6 +213,7 @@ impl Board {
             started: None,
             waiting: Vec::new(),
             can_start: false,
+            held: None,
         })
     }
 
@@ -186,6 +230,13 @@ impl Board {
         }
     }
 
+    pub fn set_held(&mut self, held: Option<Held>) {
+        if self.held != held {
+            self.held = held;
+            self.tell();
+        }
+    }
+
     pub fn is_running(&self, job: i64) -> bool {
         self.running && self.started.is_some_and(|(id, _)| id == job)
     }
@@ -196,6 +247,17 @@ impl Board {
         let known = |id: &i64| jobs.iter().any(|job| job.id == *id);
         self.stored.jobs.retain(|id, _| known(id));
         self.stored.recent.retain(|entry| known(&entry.job));
+        self.stored.good.retain(|id, _| known(id));
+        let limits = jobs.iter().filter(|job| job.settings.enabled);
+        self.stored.overdue = limits
+            .filter_map(|job| Some((job.id, overdue_after(&job.settings.schedules)?)))
+            .collect();
+        let active = &self.stored.active;
+        self.stored.since.retain(|id, _| active.contains_key(id));
+        for id in active.keys() {
+            let now = Timestamp::now().as_second();
+            self.stored.since.entry(*id).or_insert(now);
+        }
         self.stored.names = jobs
             .iter()
             .map(|job| (job.id, job.settings.name.clone()))
@@ -234,6 +296,9 @@ impl Board {
                 bytes_uploaded: stats.bytes_uploaded,
                 files_skipped: stats.files_skipped,
             });
+            if outcome.state.has_snapshot() {
+                self.stored.good.insert(job.id, ended);
+            }
             while self.stored.recent.len() > KEPT {
                 self.stored.recent.pop_front();
             }
@@ -255,7 +320,11 @@ impl Board {
 
     /// The agent ends: from now on nobody knows how things stand.
     pub fn leave(&self) {
-        self.sign.show(Status::Idle, self.journal(false));
+        let journal = Journal {
+            held: None,
+            ..self.journal(false)
+        };
+        self.sign.show(Status::Idle, journal);
         // If it takes longer, the file gets old and says the same.
         self.sign.wait(LAST_WORD);
     }
@@ -275,9 +344,13 @@ impl Board {
             last: self.stored.jobs.get(id).and_then(|last| last.result),
             running: running == Some(*id),
             waiting: self.waiting.contains(id),
+            good: self.stored.good.get(id).copied(),
+            since: self.stored.since.get(id).copied().unwrap_or(0),
+            overdue_after: self.stored.overdue.get(id).copied(),
         });
         Journal {
             can_start: self.can_start,
+            held: self.held,
             jobs: jobs.collect(),
             runs: self.stored.recent.iter().cloned().collect(),
         }
@@ -446,12 +519,44 @@ fn put(path: &Path, public: bool, text: &[u8]) -> io::Result<()> {
     fs::rename(&temporary, path)
 }
 
+/// How old the last good backup of a job with these schedules may get before somebody should hear
+/// of it: the longest time between two of its times and a day, and at least five days. The times of
+/// a week repeat, and a change of the clocks is well within the day.
+fn overdue_after(schedules: &[Schedule]) -> Option<i64> {
+    const WEEK: i64 = 7 * DAY;
+    let times: BTreeSet<i64> = schedules
+        .iter()
+        .flat_map(|schedule| {
+            let minute = i64::from(schedule.minute) * 60;
+            let days = schedule.weekdays.iter();
+            days.map(move |day| i64::from(*day) * DAY + minute)
+        })
+        .collect();
+    let mut before = times.last()? - WEEK;
+    let mut longest = 0;
+    for time in times {
+        longest = longest.max(time - before);
+        before = time;
+    }
+    Some(OVERDUE_AT_LEAST.max(longest + DAY))
+}
+
 /// Differs when a job backs up something else. A hash, because the paths are names.
 fn contents(job: &Job) -> String {
     let named = (&job.settings.paths, &job.settings.excludes);
     let mut hash = ChunkId::of(format!("{named:?}").as_bytes()).to_string();
     hash.truncate(16);
     hash
+}
+
+/// Tells the icon where the web interface is, in a file every user may read with `public`.
+pub fn write_server(dir: &Path, public: bool, server: &Server) -> io::Result<()> {
+    put(&dir.join(SERVER), public, &serde_json::to_vec(server)?)
+}
+
+/// The icon's side of [`write_server`].
+pub fn read_server(dir: &Path) -> Option<Server> {
+    load(&dir.join(SERVER))
 }
 
 /// The icon's side: what the agent of this folder says, `Idle` when it is not running.
@@ -521,6 +626,17 @@ mod tests {
     fn shown(board: &Board) -> Status {
         assert!(board.sign.wait(Duration::from_secs(20)));
         read(board.path.parent().unwrap(), SystemTime::now())
+    }
+
+    /// An agent that has ended holds nothing back.
+    #[test]
+    fn the_last_word_names_no_reason_to_wait() {
+        let dir = TempDir::new("status-leave");
+        let mut own = board(&dir, "here");
+        own.set_jobs(&[job(1, true)]);
+        own.set_held(Some(Held::Battery));
+        own.leave();
+        assert_eq!(read_journal(dir.path()).unwrap().held, None);
     }
 
     #[test]
@@ -698,6 +814,89 @@ mod tests {
         again.refresh(Vec::new());
         shown(&again);
         assert_eq!(read_journal(dir.path()).unwrap().runs.len(), KEPT - 1);
+    }
+
+    #[test]
+    fn the_journal_says_when_a_job_was_last_good_and_why_it_waits() {
+        let dir = TempDir::new("status-good");
+        let mut own = board(&dir, "here");
+        let one = job(1, true);
+        own.set_jobs(std::slice::from_ref(&one));
+        own.set_held(Some(Held::Battery));
+        shown(&own);
+        let journal = read_journal(dir.path()).unwrap();
+        assert_eq!(journal.held, Some(Held::Battery));
+        assert!(journal.jobs[0].since > 0 && journal.jobs[0].good.is_none());
+        own.end(&one, done(RunState::Warnings));
+        own.end(&one, done(RunState::Failed));
+        own.set_held(None);
+        shown(&own);
+        let journal = read_journal(dir.path()).unwrap();
+        assert_eq!(journal.held, None);
+        assert!(
+            journal.jobs[0].good.is_some(),
+            "a failure takes nothing back"
+        );
+        own.set_jobs(&[job(1, false)]);
+        shown(&own);
+        assert_eq!(read_journal(dir.path()).unwrap().jobs[0].since, 0);
+    }
+
+    #[test]
+    fn how_old_a_backup_may_get_follows_the_schedule() {
+        let at = |weekdays: &[u8], hour: u16| Schedule {
+            kind: BackupKind::Incremental,
+            weekdays: weekdays.to_vec(),
+            minute: hour * 60,
+        };
+        let daily = at(&[0, 1, 2, 3, 4, 5, 6], 2);
+        assert_eq!(overdue_after(std::slice::from_ref(&daily)), Some(5 * DAY));
+        // Once a week: a week and a day.
+        assert_eq!(overdue_after(&[at(&[3], 2)]), Some(8 * DAY));
+        // Monday and Tuesday: from Tuesday it is six days to the next one.
+        assert_eq!(overdue_after(&[at(&[0, 1], 2)]), Some(7 * DAY));
+        // Two schedules fill each other's gaps.
+        assert_eq!(overdue_after(&[at(&[0], 2), at(&[3], 2)]), Some(5 * DAY));
+        assert_eq!(overdue_after(&[at(&[0], 2), daily]), Some(5 * DAY));
+        assert_eq!(overdue_after(&[]), None);
+    }
+
+    #[test]
+    fn a_job_without_a_schedule_or_switched_off_has_no_age_limit() {
+        let dir = TempDir::new("status-overdue");
+        let mut own = board(&dir, "here");
+        let weekly = |id, enabled| {
+            let mut job = job(id, enabled);
+            job.settings.schedules = vec![Schedule {
+                kind: BackupKind::Full,
+                weekdays: vec![6],
+                minute: 0,
+            }];
+            job
+        };
+        own.set_jobs(&[weekly(1, true), weekly(2, false), job(3, true)]);
+        shown(&own);
+        let journal = read_journal(dir.path()).unwrap();
+        let limits: Vec<_> = journal.jobs.iter().map(|job| job.overdue_after).collect();
+        assert_eq!(limits, [Some(8 * DAY), None, None]);
+    }
+
+    /// The address and the number of the device, and nothing else of the access.
+    #[test]
+    fn the_icon_is_told_where_the_web_interface_is() {
+        let dir = TempDir::new("status-server");
+        assert_eq!(read_server(dir.path()), None);
+        let server = Server {
+            address: "https://nas.local:8480".into(),
+            device_id: 7,
+        };
+        write_server(dir.path(), false, &server).unwrap();
+        assert_eq!(read_server(dir.path()), Some(server));
+        let text = fs::read_to_string(dir.path().join(SERVER)).unwrap();
+        assert_eq!(
+            text,
+            r#"{"address":"https://nas.local:8480","device_id":7}"#
+        );
     }
 
     /// As when a user makes the system hold back whoever writes the file.

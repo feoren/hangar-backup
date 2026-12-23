@@ -20,13 +20,16 @@ mod disk;
 mod earlier;
 mod exclude;
 mod fetch;
+mod hooks;
 mod image;
 mod image_restore;
 mod log;
 mod numbers;
+mod pace;
 mod page;
 pub mod paths;
 mod place;
+mod power;
 mod read;
 #[cfg(windows)]
 mod real;
@@ -42,6 +45,7 @@ pub mod system;
 pub mod testing;
 mod timing;
 mod upload;
+mod versions;
 mod walk;
 mod within;
 
@@ -53,6 +57,9 @@ use std::time::Duration;
 
 use log::log;
 
+/// What threads stuck in a read still get once everything else is done.
+const RUNTIME_GRACE: Duration = Duration::from_secs(5);
+
 pub use access::{default_dir, Access, AccessError, DIR_VARIABLE};
 pub use api::ApiError;
 pub use ask::{ask_for_backup, Asked};
@@ -60,8 +67,11 @@ pub use backup::RunError;
 pub use connect::{connect, ConnectError, Connected};
 pub use device::platform;
 pub use service::{run, ServiceError};
-pub use status::{read as read_status, read_journal, Entry, JobLine, Journal, Status};
+pub use status::{
+    read as read_status, read_journal, read_server, Entry, Held, JobLine, Journal, Server, Status,
+};
 pub use timing::Timing;
+pub use versions::{address as versions_address, VersionsError};
 
 #[derive(Debug, Clone)]
 pub struct Settings {
@@ -96,7 +106,7 @@ pub fn run_in_foreground(settings: &Settings) -> Result<(), ServiceError> {
         .build()?;
     let result = runtime.block_on(run(settings, shutdown_signal()));
     // A thread stuck in a read of a dead drive must not keep the agent from ending.
-    runtime.shutdown_timeout(Duration::from_secs(5));
+    runtime.shutdown_timeout(RUNTIME_GRACE);
     result
 }
 
@@ -114,4 +124,26 @@ async fn shutdown_signal() {
         }
     }
     let _ = tokio::signal::ctrl_c().await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The service of Windows and launchd wait 60 seconds for the agent to end, see
+    /// `system/windows.rs` and `system/macos.rs`.
+    #[test]
+    fn everything_waited_for_at_a_stop_fits_into_what_the_system_gives() {
+        // The reading of a dead drive or a hook before the backup, the one after it, the last word
+        // of the run, the note for the icon and the runtime.
+        let timing = Timing::default();
+        let longest = timing.final_limit
+            + hooks::REAP
+            + hooks::LAST_CHANCE
+            + hooks::REAP
+            + timing.final_limit
+            + status::LAST_WORD
+            + RUNTIME_GRACE;
+        assert!(longest < Duration::from_secs(60), "{longest:?}");
+    }
 }

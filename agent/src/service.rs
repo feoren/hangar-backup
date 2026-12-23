@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use hangar_backup_protocol::agent::{
-    Action, Command, CommandResult, ImageRestoreOrder, RestoreOrder,
+    Action, Command, CommandResult, DeviceLimits, ImageRestoreOrder, RestoreOrder,
 };
 use hangar_backup_protocol::{BackupKind, Job, RunState, Trigger};
 use jiff::tz::TimeZone;
@@ -20,9 +20,11 @@ use crate::api::{Api, ApiError};
 use crate::ask::{Asked, Channel};
 use crate::backup::{self, Order, RunError};
 use crate::control::Control;
+use crate::power::{self, Conditions};
 use crate::schedule::{thoroughness, Clock};
-use crate::status::{Board, Outcome};
-use crate::{browse, image_restore, log, restore, Settings};
+use crate::status::{write_server, Board, Held, Outcome, Server};
+use crate::system::own_places;
+use crate::{browse, hooks, image_restore, log, restore, Settings};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
@@ -72,6 +74,12 @@ struct State {
     taken: VecDeque<i64>,
     /// When somebody at this computer last started a backup of a job.
     asked: HashMap<i64, Instant>,
+    /// When the last run of a job ended.
+    ran: HashMap<i64, Instant>,
+    /// How much the device holds back.
+    limits: DeviceLimits,
+    /// What keeps the schedule waiting now.
+    held: Option<Held>,
 }
 
 impl State {
@@ -85,12 +93,30 @@ impl State {
             .collect();
         self.board.set_waiting(waiting);
     }
+
+    /// Takes what only the schedule wants out of the queue while the schedule waits. It is due
+    /// again, once, when the reason is gone.
+    fn drop_held(&mut self) {
+        if self.held.is_none() {
+            return;
+        }
+        let clock = &mut self.clock;
+        self.queue.retain(|(_, order)| {
+            if !order.hand {
+                clock.drop(order.job_id);
+            }
+            order.hand
+        });
+    }
 }
 
 const MAX_TAKEN: usize = 1000;
 /// Between two backups of a job that somebody at the computer asks for: any program of any user may
 /// ask, and each one makes a snapshot on the server.
 const ASK_GAP: Duration = Duration::from_secs(60);
+/// Between the end of a run and the next one of a job with programs before or after it, when
+/// somebody at the computer asks: the programs run with the rights of the agent.
+const HOOK_GAP: Duration = Duration::from_secs(15 * 60);
 /// Between two tries to open the channel to the icon while somebody else holds its name.
 const LISTEN_AGAIN: Duration = Duration::from_secs(30);
 /// Runs of one order, when one after the other breaks off. Each one waits for the server for a
@@ -111,6 +137,10 @@ enum Task {
 struct Shared {
     state: Mutex<State>,
     wake: Notify,
+    /// The agent's folder, where the hooks lie.
+    dir: PathBuf,
+    /// Where the icon reads.
+    status_dir: PathBuf,
     /// Told after every poll the server answered.
     answered: watch::Sender<()>,
 }
@@ -146,6 +176,7 @@ impl Shared {
         };
         if let Some((_, order)) = state.queue.iter_mut().find(waits) {
             order.trigger = Trigger::Manual;
+            order.hand = true;
             return Some(CommandResult::Done);
         }
         state.working.push(command);
@@ -156,6 +187,7 @@ impl Shared {
             until: None,
             after: None,
             broken: 0,
+            hand: true,
         };
         state.queue.push_back((Some(command), order));
         self.wake.notify_one();
@@ -172,9 +204,15 @@ impl Shared {
         };
         let method = job.settings.method.kind();
         let whole = job.settings.image.is_some();
+        let hooks = job.settings.hooks.as_ref();
+        let hooked = hooks.is_some_and(|hooks| hooks.before.is_some() || hooks.after.is_some());
         let waits = state.queue.iter().any(|(_, order)| order.job_id == job_id);
         if waits || state.current == Some(job_id) {
             return Asked::Busy;
+        }
+        let ran = state.ran.get(&job_id);
+        if hooked && ran.is_some_and(|ran| now.saturating_duration_since(*ran) < HOOK_GAP) {
+            return Asked::HooksSoon;
         }
         let last = state.asked.get(&job_id);
         if last.is_some_and(|last| now.duration_since(*last) < ASK_GAP) {
@@ -189,6 +227,7 @@ impl Shared {
             until: None,
             after: None,
             broken: 0,
+            hand: true,
         };
         state.queue.push_back((None, order));
         state.note_waiting();
@@ -203,14 +242,39 @@ impl Shared {
         state
             .asked
             .retain(|id, _| jobs.iter().any(|job| job.id == *id));
+        state
+            .ran
+            .retain(|id, _| jobs.iter().any(|job| job.id == *id));
         state.jobs = jobs;
+    }
+
+    /// A run of the job is over, however it ended.
+    fn ended(&self, job_id: i64, now: Instant) {
+        self.state().ran.insert(job_id, now);
+    }
+
+    fn set_limits(&self, limits: DeviceLimits) {
+        self.state().limits = limits;
+    }
+
+    /// Notes what keeps the schedule waiting, and tells the icon when a backup waits for it.
+    fn hold(&self, held: Option<Held>) {
+        let mut state = self.state();
+        if let Some(note) = held_note(state.held, held) {
+            log(note.to_owned());
+        }
+        state.held = held;
+        state.drop_held();
+        let due = state.clock.has_due(Timestamp::now(), &TimeZone::system());
+        state.board.set_held(held.filter(|_| due));
     }
 
     /// Takes the backups whose time has come into the queue.
     fn enqueue_due(&self) {
         let mut state = self.state();
         // Until the server has named the jobs nothing can begin. They are late meanwhile.
-        if state.jobs.is_empty() {
+        // While the schedule waits, the times stay open and count as one later.
+        if state.jobs.is_empty() || state.held.is_some() {
             return;
         }
         for due in state.clock.due(Timestamp::now(), &TimeZone::system()) {
@@ -233,6 +297,7 @@ impl Shared {
                 until: Some(due.until),
                 after: None,
                 broken: 0,
+                hand: false,
             };
             state.queue.push_back((None, order));
             self.wake.notify_one();
@@ -289,7 +354,9 @@ impl Shared {
         if let Some((command, order)) = state.restores.pop_front() {
             return Some(Task::Restore(command, order));
         }
-        while let Some((command, order)) = state.queue.pop_front() {
+        // Also a run of the schedule that broke off and was to go on.
+        state.drop_held();
+        while let Some((command, mut order)) = state.queue.pop_front() {
             // Disabled meanwhile: that stops the schedule and whoever sits at the device, not what
             // the admin orders.
             let wanted = |job: &&Job| {
@@ -297,6 +364,15 @@ impl Shared {
             };
             let job = state.jobs.iter().find(wanted);
             if let Some(job) = job.cloned() {
+                // Ordered by hand, perhaps while the schedule waits or before it was looked at.
+                if order.until.is_none() {
+                    let (now, zone) = (Timestamp::now(), TimeZone::system());
+                    order.until = state.clock.claim(job.id, order.kind, now, &zone);
+                    // Its snapshot is one of the schedule then and counts like the others.
+                    if order.until.is_some() && order.trigger == Trigger::Local {
+                        order.trigger = Trigger::Schedule;
+                    }
+                }
                 return Some(Task::Backup(command, job, order));
             }
             state.clock.drop(order.job_id);
@@ -306,6 +382,18 @@ impl Shared {
         }
         None
     }
+}
+
+/// The line of the log when what keeps the schedule waiting changes. No job is named.
+fn held_note(before: Option<Held>, now: Option<Held>) -> Option<&'static str> {
+    if before == now {
+        return None;
+    }
+    Some(match now {
+        Some(Held::Battery) => "scheduled backups wait: the computer runs on battery",
+        Some(Held::Metered) => "scheduled backups wait: the connection is metered",
+        None => "scheduled backups no longer wait",
+    })
 }
 
 /// Without the note a missed time is not caught up after the next start; the backups go on.
@@ -347,6 +435,15 @@ async fn keep_schedule(shared: Arc<Shared>, interval: Duration, shutdown: watch:
         .await
         .is_err()
     {
+        let limits = shared.state().limits;
+        let now = match limits.wait_on_battery || limits.wait_on_metered {
+            // Asking the system may take a moment.
+            true => tokio::task::spawn_blocking(power::conditions)
+                .await
+                .unwrap_or_default(),
+            false => Conditions::default(),
+        };
+        shared.hold(power::holds(limits, now));
         shared.enqueue_due();
         let mut state = shared.state();
         state.note_waiting();
@@ -384,7 +481,13 @@ pub async fn run(
         stop.await;
         forward.send_replace(true);
     });
+    let server = Server {
+        address: access.address.clone(),
+        device_id: access.device_id,
+    };
     let shared = Arc::new(Shared {
+        dir: settings.dir.clone(),
+        status_dir: settings.status_dir.clone(),
         state: Mutex::new(State {
             jobs: Vec::new(),
             clock: Clock::load(&settings.dir, &origin),
@@ -396,10 +499,16 @@ pub async fn run(
             undelivered: HashMap::new(),
             taken: VecDeque::new(),
             asked: HashMap::new(),
+            ran: HashMap::new(),
+            limits: DeviceLimits::default(),
+            held: None,
         }),
         wake: Notify::new(),
         answered: watch::channel(()).0,
     });
+    if let Err(error) = write_server(&settings.status_dir, public, &server) {
+        log(format!("the icon cannot open the web interface: {error}"));
+    }
     // Linux has no icon, so its service opens nothing to other users that nobody needs.
     let asking = (!(cfg!(target_os = "linux") && public)).then(|| {
         let dir = settings.status_dir.clone();
@@ -459,6 +568,9 @@ async fn poll_loop(
                 error_wait = timing.poll_error_first;
                 if let Some(config) = response.config {
                     revision = config.revision;
+                    let rate = config.limits.is_valid();
+                    api.limit_upload(config.limits.upload_kib_per_second.filter(|_| rate));
+                    shared.set_limits(config.limits);
                     shared.set_jobs(config.jobs);
                 }
                 shared.answered.send_replace(());
@@ -504,8 +616,11 @@ async fn answer(
         Action::RunJob { job_id, kind } => shared.enqueue(command.id, job_id, kind),
         Action::Restore(order) => shared.enqueue_restore(command.id, Restoring::Files(order)),
         Action::RestoreImage(order) => shared.enqueue_restore(command.id, Restoring::Image(order)),
-        // Not named among the features yet, so no server asks.
-        Action::ListHooks => None,
+        Action::ListHooks => {
+            let dir = shared.dir.clone();
+            let listed = tokio::task::spawn_blocking(move || hooks::list(&dir)).await;
+            listed.ok()
+        }
         Action::Browse { path } => {
             // On its own: a slow drive must not keep the agent from asking the server.
             let mut state = shared.state();
@@ -579,9 +694,12 @@ async fn run_restore(
 ) {
     log(format!("restore {command} starts"));
     let control = Control::new(shutdown.clone());
+    let places = own_places(&shared.dir, &shared.status_dir);
     let ended = match order {
-        Restoring::Files(order) => restore::execute(api, command, order, control).await,
-        Restoring::Image(order) => image_restore::execute(api, command, order, control).await,
+        Restoring::Files(order) => restore::execute(api, command, order, control, places).await,
+        Restoring::Image(order) => {
+            image_restore::execute(api, command, order, control, places).await
+        }
     };
     match ended {
         Ok(Some(result)) => {
@@ -694,7 +812,8 @@ async fn runner(
         log(format!("run of job {} starts", job.id));
         let control = Control::new(shutdown.clone());
         let begun = || shared.state().board.begin(&job);
-        let ended = backup::execute(&api, &job, order, control, begun).await;
+        let ended = backup::execute(&api, &job, order, control, &shared.dir, begun).await;
+        shared.ended(job.id, Instant::now());
         // A backup that was complete before the agent stopped counts.
         let complete = matches!(&ended, Ok(finished) if finished.state.has_snapshot());
         let stopped = !complete && *shutdown.borrow();
@@ -753,7 +872,7 @@ async fn runner(
 
 #[cfg(test)]
 mod tests {
-    use hangar_backup_protocol::{JobSettings, Retention, Schedule};
+    use hangar_backup_protocol::{Hooks, JobSettings, Retention, Schedule};
 
     use super::*;
     use crate::testutil::TempDir;
@@ -786,6 +905,8 @@ mod tests {
         let mut clock = Clock::load(dir.path(), "here");
         clock.set_jobs(&[job(true)], long_ago).unwrap();
         let shared = Shared {
+            dir: dir.path().to_owned(),
+            status_dir: dir.path().to_owned(),
             state: Mutex::new(State {
                 jobs: Vec::new(),
                 clock,
@@ -797,6 +918,9 @@ mod tests {
                 undelivered: HashMap::new(),
                 taken: VecDeque::new(),
                 asked: HashMap::new(),
+                ran: HashMap::new(),
+                limits: DeviceLimits::default(),
+                held: None,
             }),
             wake: Notify::new(),
             answered: watch::channel(()).0,
@@ -869,6 +993,98 @@ mod tests {
         assert_eq!(shared.ask(1, now + ASK_GAP * 9), Asked::Unknown);
     }
 
+    /// Whoever sits at the computer must not be able to run the administrator's programs as often
+    /// as they like.
+    #[test]
+    fn a_job_with_programs_is_started_here_a_quarter_hour_after_its_last_run_at_the_soonest() {
+        let dir = TempDir::new("service-ask-hooks");
+        let shared = late(&dir);
+        let mut hooked = job(true);
+        hooked.settings.hooks = Some(Hooks {
+            before: None,
+            after: Some("after.ps1".into()),
+        });
+        shared.set_jobs(vec![hooked]);
+        let now = Instant::now();
+        assert_eq!(shared.ask(1, now), Asked::Queued, "never run before");
+        assert!(shared.next().is_some());
+        let ran = now + HOOK_GAP * 3;
+        shared.ended(1, ran);
+        assert!(shared.next().is_none());
+        for soon in [ran, ran + ASK_GAP, ran + HOOK_GAP - Duration::from_secs(1)] {
+            assert_eq!(shared.ask(1, soon), Asked::HooksSoon);
+        }
+        assert_eq!(shared.ask(1, ran + HOOK_GAP), Asked::Queued);
+        // Without programs the minute between two wishes is all.
+        assert!(shared.next().is_some());
+        assert!(shared.next().is_none());
+        shared.set_jobs(vec![job(true)]);
+        shared.ended(1, ran + HOOK_GAP);
+        assert_eq!(shared.ask(1, ran + HOOK_GAP + ASK_GAP), Asked::Queued);
+    }
+
+    /// The missed time is full. A backup by hand while the schedule waits, also one that begins before
+    /// the schedule is looked at again, stands for it when it reads as much.
+    #[test]
+    fn a_backup_by_hand_that_reads_as_much_stands_for_the_missed_time() {
+        for held in [None, Some(Held::Battery)] {
+            let dir = TempDir::new("service-hand-full");
+            let shared = late(&dir);
+            shared.hold(held);
+            assert_eq!(shared.enqueue(7, 1, BackupKind::Full), None);
+            let Some(Task::Backup(Some(7), _, order)) = shared.next() else {
+                panic!("the order waits");
+            };
+            assert!(order.until.is_some(), "{held:?}");
+            shared.settle(order, false);
+            shared.hold(None);
+            shared.enqueue_due();
+            assert!(shared.next().is_none(), "nothing is left to make up");
+        }
+    }
+
+    #[test]
+    fn a_backup_by_hand_that_reads_less_leaves_the_missed_time() {
+        let dir = TempDir::new("service-hand-less");
+        let shared = late(&dir);
+        assert_eq!(shared.enqueue(7, 1, BackupKind::Incremental), None);
+        let Some(Task::Backup(Some(7), _, order)) = shared.next() else {
+            panic!("the order waits");
+        };
+        assert_eq!(order.until, None);
+        shared.settle(order, false);
+        shared.enqueue_due();
+        assert_eq!(shared.state().queue.len(), 1);
+    }
+
+    #[test]
+    fn a_withdrawn_order_leaves_the_missed_time_due() {
+        let dir = TempDir::new("service-hand-withdrawn");
+        let shared = late(&dir);
+        shared.hold(Some(Held::Metered));
+        assert_eq!(shared.enqueue(7, 1, BackupKind::Full), None);
+        let Some(Task::Backup(Some(7), _, order)) = shared.next() else {
+            panic!("the order waits");
+        };
+        assert!(order.until.is_some());
+        // The server says at its beginning that the admin took it back.
+        shared.settle(order, true);
+        shared.hold(None);
+        shared.enqueue_due();
+        assert_eq!(shared.state().queue.len(), 1);
+    }
+
+    #[test]
+    fn a_change_of_why_the_schedule_waits_is_noted_once() {
+        let battery = Some(Held::Battery);
+        let began = held_note(None, battery).unwrap();
+        assert!(began.contains("battery"), "{began}");
+        assert_eq!(held_note(battery, battery), None);
+        assert_eq!(held_note(None, None), None);
+        assert!(held_note(battery, Some(Held::Metered)).is_some());
+        assert!(held_note(battery, None).is_some());
+    }
+
     /// Its snapshot must count like every other one of the schedule.
     #[test]
     fn a_missed_time_makes_a_wish_that_waits_one_of_the_schedule() {
@@ -884,6 +1100,38 @@ mod tests {
         };
         assert_eq!(order.trigger, Trigger::Schedule);
         assert!(order.until.is_some());
+    }
+
+    #[test]
+    fn the_schedule_waits_while_the_device_holds_back_and_is_made_up_once() {
+        let dir = TempDir::new("service-held");
+        let shared = late(&dir);
+        // Queued before the computer went on its battery.
+        shared.enqueue_due();
+        shared.hold(Some(Held::Battery));
+        assert!(shared.next().is_none());
+        shared.enqueue_due();
+        assert!(shared.next().is_none(), "nothing of the schedule begins");
+        assert_eq!(shared.ask(1, Instant::now()), Asked::Queued);
+        let Some(Task::Backup(None, _, order)) = shared.next() else {
+            panic!("what is ordered by hand begins at once");
+        };
+        assert_eq!(order.trigger, Trigger::Local);
+        shared.hold(None);
+        shared.enqueue_due();
+        shared.enqueue_due();
+        assert_eq!(shared.state().queue.len(), 1);
+    }
+
+    #[test]
+    fn an_order_of_the_admin_that_takes_in_a_missed_time_does_not_wait() {
+        let dir = TempDir::new("service-held-admin");
+        let shared = late(&dir);
+        shared.enqueue_due();
+        let taken = shared.enqueue(7, 1, BackupKind::Full);
+        assert_eq!(taken, Some(CommandResult::Done));
+        shared.hold(Some(Held::Metered));
+        assert!(shared.next().is_some());
     }
 
     #[test]

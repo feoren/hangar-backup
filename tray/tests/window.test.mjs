@@ -127,7 +127,7 @@ test("no start is offered without an agent that takes it, or without a job", () 
 
 test("a wish that came to nothing is explained", () => {
   const { window, document } = page();
-  for (const note of ["noteSoon", "noteUnknown", "noteFailed"]) {
+  for (const note of ["noteSoon", "noteHooksSoon", "noteUnknown", "noteFailed"]) {
     withJobs(window, JOBS, { note: [2, note] });
     assert.equal(document.getElementById("note").textContent, `Photos: ${TEXTS.en[note]}`);
     withJobs(window, [JOBS[0]], { note: [1, note] });
@@ -239,4 +239,11 @@ test("names from the journal stay text and are never markup", () => {
   show(window, [], { journal });
   assert.equal(document.querySelector("#jobs img"), null);
   assert.equal(document.querySelector("#jobs .name").textContent, "<img src=x onerror=alert(1)>");
+});
+
+test("the German texts call a backup a backup", () => {
+  const texts = JSON.parse(readFileSync(new URL("../src/window/texts.json", import.meta.url)));
+  for (const [key, text] of Object.entries(texts.de)) {
+    assert.ok(!text.includes("Sicherung"), `${key}: ${text}`);
+  }
 });

@@ -19,6 +19,9 @@ pub enum ConnectError {
     Refused,
     #[error("{0}")]
     Api(ApiError),
+    /// As `run` would say it, before the invite is used.
+    #[error("{0}")]
+    Folder(AccessError),
     #[error("the device is enrolled on the server, but its access could not be kept: {0}")]
     Access(#[from] AccessError),
 }
@@ -56,6 +59,8 @@ pub async fn connect(
     }
     let api = Api::new(&invite.address, invite.fingerprint, None, settings.timing)
         .map_err(ConnectError::Api)?;
+    // The invite works only once: a folder `run` would refuse must not use it up.
+    Access::prepare(&settings.dir).map_err(ConnectError::Folder)?;
     let response = api
         .enroll(&EnrollRequest {
             code: invite.code,

@@ -55,6 +55,14 @@ impl Control {
         });
     }
 
+    /// Until the agent is told to end, whatever happens to the run.
+    pub async fn shutdown(&self) {
+        let mut shutdown = self.shutdown.clone();
+        if shutdown.wait_for(|stop| *stop).await.is_err() {
+            pending::<()>().await;
+        }
+    }
+
     pub async fn wait(&self) -> Halt {
         let mut halt = self.halt.subscribe();
         let mut shutdown = self.shutdown.clone();

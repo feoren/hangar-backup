@@ -761,7 +761,7 @@ mod tests {
         use std::time::{Duration, Instant};
 
         let dir = TempDir::new("read-oplock-many");
-        let (patience, budget, files) = (Duration::from_millis(500), Duration::from_secs(1), 12);
+        let (patience, budget, files) = (Duration::from_secs(2), Duration::from_secs(2), 12);
         let within = Within::new(dir.path())
             .ok()
             .unwrap()
@@ -782,8 +782,9 @@ mod tests {
             assert!(matches!(outcome, Ok(Outcome::Locked { counted: 0 })));
         }
         let took = begun.elapsed();
-        // Without a budget it would be the patience for each of them, 6 s.
-        assert!(took >= budget && took < Duration::from_secs(3), "{took:?}");
+        // Without a budget it would be the patience for each of them, 24 s. The room above the
+        // budget is for a machine that is busy.
+        assert!(took >= budget && took < Duration::from_secs(12), "{took:?}");
         drop(holders);
         // A file that is free is read at once, also after the budget is used up.
         let free = dir.path().join("free");

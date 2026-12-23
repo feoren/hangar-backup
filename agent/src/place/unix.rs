@@ -12,7 +12,7 @@ use rustix::fs::{
 };
 use rustix::io::Errno;
 
-use super::{Found, Handover, Kind, Lacking};
+use super::{Budget, Found, Handover, Kind, Lacking, Unsafe};
 
 /// Device and inode.
 pub type Key = (u64, u64);
@@ -22,7 +22,7 @@ const NEW_FOLDER: Mode = Mode::from_raw_mode(0o700);
 /// A program with these runs as its owner or group.
 const SPECIAL: RawMode = 0o6000;
 
-pub struct Dir(OwnedFd);
+pub struct Dir(OwnedFd, Budget);
 
 // The types of these differ between the systems.
 #[allow(clippy::unnecessary_cast)]
@@ -36,24 +36,50 @@ fn is_own(uid: u32) -> bool {
 }
 
 impl Dir {
-    pub fn start(start: &str, _budget: &super::Budget) -> io::Result<Self> {
+    pub fn start(start: &str, budget: &Budget) -> io::Result<Self> {
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        Ok(Self(fs::open(start, flags, Mode::empty())?))
+        Self(fs::open(start, flags, Mode::empty())?, budget.clone()).allowed()
+    }
+
+    fn id(&self) -> Option<Key> {
+        // Nothing is asked when there is nothing to keep out.
+        match self.1.own.is_empty() {
+            true => None,
+            false => fs::fstat(&self.0).ok().map(|stat| key(&stat)),
+        }
+    }
+
+    /// Unless it is one of the agent's own.
+    fn allowed(self) -> io::Result<Self> {
+        match self.1.own.is_folder(self.id()) {
+            true => Err(io::Error::other(Unsafe::Own)),
+            false => Ok(self),
+        }
+    }
+
+    /// Fails for a name the agent keeps for itself here.
+    pub fn spare(&self, name: &str) -> io::Result<()> {
+        match self.1.own.is_name(self.id(), name) {
+            true => Err(io::Error::other(Unsafe::Own)),
+            false => Ok(()),
+        }
     }
 
     /// Fails for a link.
     pub fn open(&self, name: &str) -> io::Result<Self> {
+        self.spare(name)?;
         let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         let open = |how| fs::openat(&self.0, name, flags | how, Mode::empty());
         match open(OFlags::RDONLY) {
             // Passing through needs less than listing, as in `/home` of some systems.
             #[cfg(target_os = "linux")]
-            Err(Errno::ACCESS) => Ok(Self(open(OFlags::PATH)?)),
-            opened => Ok(Self(opened?)),
+            Err(Errno::ACCESS) => Self(open(OFlags::PATH)?, self.1.clone()).allowed(),
+            opened => Self(opened?, self.1.clone()).allowed(),
         }
     }
 
     pub fn make(&self, name: &str) -> io::Result<()> {
+        self.spare(name)?;
         Ok(fs::mkdirat(&self.0, name, NEW_FOLDER)?)
     }
 
@@ -85,7 +111,7 @@ impl Dir {
                 .saturating_add(stat.st_mtime_nsec as i64),
             size: u64::try_from(stat.st_size).unwrap_or_default(),
             stranger: (!is_own(stat.st_uid)).then_some(stat.st_uid),
-            open_to_others: false,
+            exposed: false,
         }))
     }
 
@@ -110,6 +136,7 @@ impl Dir {
 
     /// A new file only the agent's user may read.
     pub fn create(&self, name: &str) -> io::Result<File> {
+        self.spare(name)?;
         let flags =
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
         Ok(fs::openat(&self.0, name, flags, NEW_FILE)?.into())
@@ -134,16 +161,19 @@ impl Dir {
 
     /// A file or link, never a folder.
     pub fn remove(&self, name: &str) -> io::Result<()> {
+        self.spare(name)?;
         Ok(fs::unlinkat(&self.0, name, AtFlags::empty())?)
     }
 
     /// Takes the place of a file or link in one step.
     pub fn replace(&self, from: &str, to: &str) -> io::Result<()> {
+        self.spare(to)?;
         Ok(fs::renameat(&self.0, from, &self.0, to)?)
     }
 
     /// Fails when there is anything.
     pub fn place(&self, from: &str, to: &str) -> io::Result<()> {
+        self.spare(to)?;
         let flags = RenameFlags::NOREPLACE;
         match fs::renameat_with(&self.0, from, &self.0, to, flags) {
             // Not every file system can do it in one step. A new hard link fails with `EEXIST`
@@ -161,6 +191,7 @@ impl Dir {
     }
 
     pub fn link(&self, name: &str, target: &str, _folder: bool) -> io::Result<()> {
+        self.spare(name)?;
         Ok(fs::symlinkat(target, &self.0, name)?)
     }
 
@@ -185,6 +216,11 @@ impl Dir {
     }
 
     /// Whether somebody else than root or the agent's user owns it.
+    /// On Unix a folder of another user is worth the warning.
+    pub fn is_exposed(&self) -> bool {
+        self.is_strange()
+    }
+
     pub fn is_strange(&self) -> bool {
         fs::fstat(&self.0).is_ok_and(|stat| !is_own(stat.st_uid))
     }

@@ -14,9 +14,12 @@ use hangar_backup_protocol::agent::Platform;
 use hangar_backup_protocol::Target;
 
 use crate::api::Api;
+use crate::place::Places;
 use crate::setup::tag_of;
 use crate::{connect, log, Access, ConnectError, Settings};
 
+#[cfg(windows)]
+mod menu;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 mod unix;
 #[cfg(windows)]
@@ -125,6 +128,32 @@ impl Layout {
     fn log(&self) -> PathBuf {
         self.data.join("agent.log")
     }
+}
+
+/// What no restore may write to: the agent's folders, the installed programs and the files that
+/// make the system start them, also of a service when this agent runs by hand.
+pub(crate) fn own_places(dir: &Path, status_dir: &Path) -> Places {
+    let mut places = Places {
+        folders: vec![dir.to_owned(), status_dir.to_owned()],
+        files: std::env::current_exe().into_iter().collect(),
+    };
+    if let Ok(layout) = Layout::system() {
+        // On Linux the programs lie in folders of the system, the rest of which is not the agent's.
+        match cfg!(target_os = "linux") {
+            true => places.folders.push(layout.data),
+            false => places.folders.push(layout.base),
+        }
+        places.files.push(layout.agent);
+        places.files.extend(layout.tray);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        places.folders.push(os::DROP_INS.into());
+        places.files.extend(os::SERVICE_FILES.map(PathBuf::from));
+    }
+    #[cfg(target_os = "macos")]
+    places.files.extend(os::SERVICE_FILES.map(PathBuf::from));
+    places
 }
 
 /// Installs this program as a service and starts it. An installed one is replaced by this version
@@ -516,6 +545,37 @@ mod tests {
 
     use super::*;
     use crate::testutil::TempDir;
+
+    /// Paths only: nothing is made or written.
+    #[test]
+    fn a_restore_keeps_out_of_the_agents_folders_the_programs_and_the_service_files() {
+        let (dir, status) = (Path::new("data-folder"), Path::new("status-folder"));
+        let places = own_places(dir, status);
+        let layout = Layout::system().unwrap();
+        let own = std::env::current_exe().unwrap();
+        let mut folders = vec![dir.to_owned(), status.to_owned()];
+        let mut files = vec![own, layout.agent];
+        files.extend(layout.tray);
+        #[cfg(windows)]
+        folders.push(layout.base);
+        #[cfg(target_os = "macos")]
+        {
+            folders.push(layout.base);
+            files.push("/Library/LaunchDaemons/com.feoren.hangar-backup.agent.plist".into());
+            files.push("/Library/LaunchAgents/com.feoren.hangar-backup.tray.plist".into());
+        }
+        #[cfg(target_os = "linux")]
+        {
+            folders.push("/var/lib/hangar-backup-agent".into());
+            folders.push("/etc/systemd/system/hangar-backup-agent.service.d".into());
+            files.push("/etc/systemd/system/hangar-backup-agent.service".into());
+            files.push(
+                "/etc/systemd/system/multi-user.target.wants/hangar-backup-agent.service".into(),
+            );
+        }
+        assert_eq!(places.folders, folders);
+        assert_eq!(places.files, files);
+    }
 
     fn names(dir: &TempDir) -> Vec<String> {
         let mut names: Vec<String> = fs::read_dir(dir.path())

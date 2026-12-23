@@ -120,3 +120,49 @@ async fn tls_accepts_exactly_the_pinned_certificate() {
     assert_eq!(access.fingerprint, Some(fingerprint));
     assert_eq!(access.address, address);
 }
+
+/// `run` refuses a folder that others can change. The invite works only once, so `connect` has to
+/// refuse it before it uses the invite.
+#[tokio::test]
+async fn a_folder_others_can_change_is_refused_and_the_invite_stays() {
+    let dir = TempDir::new("connect-open");
+    let mock = Mock::start().await;
+    mock.state().invite_code = Some("c0de".into());
+    let open = dir.path().join("open");
+    std::fs::create_dir(&open).unwrap();
+    open_to_everybody(&open);
+    let text = invite(&mock.address, "c0de", None);
+    let mut in_the_open = settings(dir.path());
+    in_the_open.dir = open.clone();
+    let refused = connect(&in_the_open, &text, None, false).await.unwrap_err();
+    let refused = refused.to_string();
+    assert!(
+        refused.starts_with("the access file is not safe: the folder"),
+        "{refused}"
+    );
+    assert!(mock.state().enrolled.is_empty());
+    assert!(!Access::exists(&open));
+
+    // A folder that is not there is made as `run` accepts it.
+    let mut fresh = settings(dir.path());
+    fresh.dir = dir.path().join("fresh");
+    connect(&fresh, &text, None, false).await.unwrap();
+    Access::check_protected(&fresh.dir).unwrap();
+}
+
+fn open_to_everybody(folder: &std::path::Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(0o777)).unwrap();
+    }
+    #[cfg(windows)]
+    {
+        let granted = std::process::Command::new("icacls")
+            .arg(folder)
+            .args(["/grant", "*S-1-1-0:(OI)(CI)M"])
+            .output()
+            .unwrap();
+        assert!(granted.status.success());
+    }
+}

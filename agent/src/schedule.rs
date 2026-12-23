@@ -122,6 +122,34 @@ impl Clock {
         due
     }
 
+    /// A backup of this kind that somebody ordered begins: it stands for the job's missed time when
+    /// it reads as much as that wants, and then this is what [`Clock::done`] is given.
+    pub fn claim(
+        &mut self,
+        job_id: i64,
+        kind: BackupKind,
+        now: Timestamp,
+        zone: &TimeZone,
+    ) -> Option<Timestamp> {
+        let times = self.jobs.get_mut(&job_id).filter(|times| !times.ordered)?;
+        let passed = times
+            .schedules
+            .iter()
+            .filter(|schedule| has_passed(schedule, times.done, now, zone))
+            .map(|schedule| thoroughness(schedule.kind))
+            .max()?;
+        times.ordered = thoroughness(kind) >= passed;
+        times.ordered.then_some(now)
+    }
+
+    /// Whether a time has come that no backup was ordered for yet.
+    pub fn has_due(&self, now: Timestamp, zone: &TimeZone) -> bool {
+        self.jobs.values().any(|times| {
+            let mut schedules = times.schedules.iter();
+            !times.ordered && schedules.any(|one| has_passed(one, times.done, now, zone))
+        })
+    }
+
     /// The jobs whose backup should long have been made, whatever keeps it: the device was off, or
     /// the server does not answer.
     pub fn late(&self, now: Timestamp, zone: &TimeZone) -> Vec<i64> {

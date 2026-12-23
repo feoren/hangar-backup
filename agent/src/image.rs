@@ -102,7 +102,8 @@ impl Source {
         } else {
             // Links in front of the name are followed only where nobody else could have put them,
             // and the name itself never: what a link names is not what the admin named.
-            let (folder, name) = locate(path).map_err(SourceError::Place)?;
+            let budget = place::Budget::default();
+            let (folder, name) = locate(path, &budget).map_err(SourceError::Place)?;
             folder.open_file(&name).map_err(SourceError::Open)?
         };
         let meta = file.metadata().map_err(SourceError::Open)?;
@@ -254,7 +255,7 @@ pub fn is_device_path(path: &str) -> bool {
 
 /// The folder of a file the admin named, held open, and the name in it: the file itself is then
 /// opened by that name alone, so a link put there meanwhile is not followed. Makes no folder.
-pub fn locate(path: &str) -> Result<(Dir, String), PlaceError> {
+pub fn locate(path: &str, budget: &place::Budget) -> Result<(Dir, String), PlaceError> {
     let protocol = if cfg!(windows) {
         paths::windows_protocol(path)
     } else {
@@ -269,7 +270,7 @@ pub fn locate(path: &str) -> Result<(Dir, String), PlaceError> {
     if !std::fs::metadata(paths::to_system(folder)).is_ok_and(|meta| meta.is_dir()) {
         return Err(PlaceError::NotFolder);
     }
-    let resolved = place::resolve(folder, false, &place::Budget::default())?;
+    let resolved = place::resolve(folder, false, budget)?;
     if resolved.made {
         return Err(PlaceError::NotFolder);
     }

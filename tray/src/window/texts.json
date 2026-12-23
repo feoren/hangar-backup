@@ -24,6 +24,7 @@
     "new": "{size} neu",
     "older": "Ältere anzeigen",
     "noteSoon": "Gerade erst gestartet. Versuch es in einer Minute noch einmal.",
+    "noteHooksSoon": "Dieser Auftrag führt Programme aus. Von hier lässt er sich frühestens 15 Minuten nach dem letzten Backup wieder starten.",
     "noteUnknown": "Dieser Auftrag lässt sich gerade nicht starten. Warte kurz und versuch es noch einmal.",
     "noteFailed": "Der Agent antwortet nicht. Das Backup wurde nicht gestartet.",
     "good": "{good} von {all} erfolgreich"
@@ -53,6 +54,7 @@
     "new": "{size} new",
     "older": "Show older ones",
     "noteSoon": "Started only just now. Try again in a minute.",
+    "noteHooksSoon": "This job runs programs. It can be started here again 15 minutes after its last backup at the soonest.",
     "noteUnknown": "This job cannot be started right now. Wait a moment and try again.",
     "noteFailed": "The agent does not answer. The backup was not started.",
     "good": "{good} of {all} succeeded"
@@ -82,6 +84,7 @@
     "new": "{size} νέα",
     "older": "Εμφάνιση παλαιότερων",
     "noteSoon": "Μόλις ξεκίνησε. Δοκιμάστε ξανά σε ένα λεπτό.",
+    "noteHooksSoon": "Αυτή η εργασία εκτελεί προγράμματα. Από εδώ μπορεί να ξεκινήσει ξανά το νωρίτερο 15 λεπτά μετά το τελευταίο αντίγραφο.",
     "noteUnknown": "Αυτή η εργασία δεν μπορεί να ξεκινήσει τώρα. Περιμένετε λίγο και δοκιμάστε ξανά.",
     "noteFailed": "Ο agent δεν απαντά. Το αντίγραφο δεν ξεκίνησε.",
     "good": "{good} από {all} επιτυχή"
@@ -111,6 +114,7 @@
     "new": "{size} nuevos",
     "older": "Mostrar anteriores",
     "noteSoon": "Se acaba de iniciar. Inténtalo de nuevo en un minuto.",
+    "noteHooksSoon": "Esta tarea ejecuta programas. Desde aquí se puede volver a iniciar como pronto 15 minutos después de la última copia.",
     "noteUnknown": "Esta tarea no se puede iniciar ahora. Espera un momento e inténtalo de nuevo.",
     "noteFailed": "El agente no responde. La copia no se ha iniciado.",
     "good": "{good} de {all} correctas"
@@ -140,6 +144,7 @@
     "new": "{size} de nouveau",
     "older": "Afficher les précédentes",
     "noteSoon": "Elle vient d'être lancée. Réessaie dans une minute.",
+    "noteHooksSoon": "Cette tâche lance des programmes. Elle peut être relancée d'ici au plus tôt 15 minutes après la dernière sauvegarde.",
     "noteUnknown": "Cette tâche ne peut pas démarrer pour le moment. Attends un peu et réessaie.",
     "noteFailed": "L'agent ne répond pas. La sauvegarde n'a pas démarré.",
     "good": "{good} sur {all} réussies"
@@ -169,6 +174,7 @@
     "new": "{size} nuovi",
     "older": "Mostra precedenti",
     "noteSoon": "Appena avviato. Riprova tra un minuto.",
+    "noteHooksSoon": "Questa attività esegue programmi. Da qui si può riavviare non prima di 15 minuti dall'ultimo backup.",
     "noteUnknown": "Questa attività non si può avviare ora. Aspetta un momento e riprova.",
     "noteFailed": "L'agente non risponde. Il backup non è stato avviato.",
     "good": "{good} su {all} riusciti"
@@ -198,6 +204,7 @@
     "new": "新規 {size}",
     "older": "以前のものを表示",
     "noteSoon": "開始したばかりです。1 分後にもう一度お試しください。",
+    "noteHooksSoon": "このジョブはプログラムを実行します。ここから再び開始できるのは、前回のバックアップから 15 分後です。",
     "noteUnknown": "このジョブは今は開始できません。少し待ってからもう一度お試しください。",
     "noteFailed": "エージェントが応答しません。バックアップは開始されませんでした。",
     "good": "{all} 件中 {good} 件成功"
@@ -227,6 +234,7 @@
     "new": "{size} nowych",
     "older": "Pokaż starsze",
     "noteSoon": "Dopiero co uruchomiono. Spróbuj ponownie za minutę.",
+    "noteHooksSoon": "To zadanie uruchamia programy. Stąd można je uruchomić ponownie najwcześniej 15 minut po ostatniej kopii.",
     "noteUnknown": "Tego zadania nie można teraz uruchomić. Poczekaj chwilę i spróbuj ponownie.",
     "noteFailed": "Agent nie odpowiada. Kopia nie została uruchomiona.",
     "good": "Udane: {good} z {all}"
@@ -256,6 +264,7 @@
     "new": "{size} novos",
     "older": "Mostrar anteriores",
     "noteSoon": "Acabou de ser iniciada. Tenta de novo dentro de um minuto.",
+    "noteHooksSoon": "Esta tarefa executa programas. A partir daqui só pode ser iniciada de novo 15 minutos depois da última cópia.",
     "noteUnknown": "Esta tarefa não pode ser iniciada agora. Espera um pouco e tenta de novo.",
     "noteFailed": "O agente não responde. A cópia não foi iniciada.",
     "good": "{good} de {all} bem-sucedidas"
@@ -285,6 +294,7 @@
     "new": "{size} новых",
     "older": "Показать более старые",
     "noteSoon": "Копирование только что запускалось. Попробуйте через минуту.",
+    "noteHooksSoon": "Это задание запускает программы. Отсюда его можно снова запустить не раньше чем через 15 минут после последнего копирования.",
     "noteUnknown": "Это задание сейчас нельзя запустить. Подождите немного и попробуйте снова.",
     "noteFailed": "Агент не отвечает. Копирование не запущено.",
     "good": "Успешно: {good} из {all}"
@@ -314,6 +324,7 @@
     "new": "{size} yeni",
     "older": "Daha eskileri göster",
     "noteSoon": "Az önce başlatıldı. Bir dakika sonra yeniden dene.",
+    "noteHooksSoon": "Bu görev programlar çalıştırıyor. Buradan en erken son yedeklemeden 15 dakika sonra yeniden başlatılabilir.",
     "noteUnknown": "Bu görev şu anda başlatılamıyor. Biraz bekleyip yeniden dene.",
     "noteFailed": "Ajan yanıt vermiyor. Yedekleme başlatılmadı.",
     "good": "{all} yedekten {good} tanesi başarılı"
@@ -343,6 +354,7 @@
     "new": "新增 {size}",
     "older": "显示更早的备份",
     "noteSoon": "刚刚已启动。请一分钟后再试。",
+    "noteHooksSoon": "此任务会运行程序。最早在上次备份 15 分钟后才能从这里再次启动。",
     "noteUnknown": "现在无法启动此任务。请稍等片刻再试。",
     "noteFailed": "代理没有响应。备份未启动。",
     "good": "{all} 次中 {good} 次成功"

@@ -1376,6 +1376,7 @@ dependencies = [
  "rustls-native-certs",
  "serde",
  "serde_json",
+ "sys-locale",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
@@ -1443,12 +1444,14 @@ version = "0.2.0"
 dependencies = [
  "anyhow",
  "hangar-backup-agent",
+ "hangar-backup-protocol",
  "resvg",
  "serde",
  "serde_json",
  "sys-locale",
  "tao",
  "tray-icon",
+ "windows-sys 0.61.2",
  "wry",
 ]
 

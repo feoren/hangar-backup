@@ -76,6 +76,7 @@ pub async fn execute(
     command: i64,
     order: RestoreOrder,
     control: Arc<Control>,
+    places: place::Places,
 ) -> Result<Option<CommandResult>, ApiError> {
     let failed = |message: &str| {
         Ok(Some(CommandResult::Failed {
@@ -101,7 +102,8 @@ pub async fn execute(
         command,
     };
     let writer = tokio::task::spawn_blocking(move || {
-        let mut restorer = Restorer::new(order, fetcher, source.clone());
+        let budget = place::Budget::keeping_out(&places);
+        let mut restorer = Restorer::new(order, fetcher, source.clone(), budget);
         let end = restorer.run(&source);
         (end, restorer.tally)
     });
@@ -151,12 +153,13 @@ struct Tally {
     warnings: Vec<Warning>,
     owners: Note,
     specials: Note,
-    strangers: Note,
+    exposed: Note,
 }
 
-/// A folder that was there before the restore and that others may change.
-const STRANGERS: &str = if cfg!(windows) {
-    "The folder was there and others than the system, the administrators and the agent's user can change what is in it."
+/// A folder that was there before the restore: on Windows one that is open to whoever signs in,
+/// which a folder of one account is not; on Unix one of another user.
+const EXPOSED: &str = if cfg!(windows) {
+    "The folder was there and everyone who can sign in to this computer may open it, so they can read what was restored into it. Restore into a folder of your own, or restrict who may open this one."
 } else {
     "The folder was there and belongs to another user, who can change what is in it."
 };
@@ -204,7 +207,7 @@ impl Tally {
                 std::mem::take(&mut self.specials),
                 "The permission to run as its owner or group was left out for safety.",
             ),
-            (std::mem::take(&mut self.strangers), STRANGERS),
+            (std::mem::take(&mut self.exposed), EXPOSED),
         ];
         // They stand for many, so they must not fall off the end.
         self.warnings.truncate(MAX_WARNINGS - notes.len());
@@ -334,8 +337,9 @@ struct Restorer {
     missing: HashSet<String>,
     /// The last entry, and whether it was a folder.
     last: Option<(String, bool)>,
-    /// A folder that could not be opened: nothing below it can be restored.
-    blocked: Option<String>,
+    /// A folder that could not be opened: nothing below it can be restored. With what each entry
+    /// below is told, if anything.
+    blocked: Option<(String, Option<String>)>,
     /// A page was damaged, so folders may be missing from the list.
     gap: bool,
     /// What waiting for files that other programs hold has cost so far.
@@ -343,7 +347,7 @@ struct Restorer {
 }
 
 impl Restorer {
-    fn new(order: RestoreOrder, fetcher: Fetcher, source: Source) -> Self {
+    fn new(order: RestoreOrder, fetcher: Fetcher, source: Source, budget: place::Budget) -> Self {
         Self {
             missing: order.paths.iter().cloned().collect(),
             order,
@@ -359,7 +363,7 @@ impl Restorer {
             last: None,
             blocked: None,
             gap: false,
-            budget: place::Budget::default(),
+            budget,
         }
     }
 
@@ -453,8 +457,11 @@ impl Restorer {
         self.fetcher.turn_to(page, chunks);
         for (index, entry) in entries.iter().enumerate() {
             let selection = self.check(entry)?;
-            if self.is_blocked(&entry.path) {
-                self.tally.failed += 1;
+            if let Some(told) = self.blocked_by(&entry.path) {
+                match told {
+                    Some(told) => self.tally.fail(&entry.path, told),
+                    None => self.tally.failed += 1,
+                }
                 continue;
             }
             while let Some(frame) = self
@@ -502,13 +509,16 @@ impl Restorer {
         Ok(selection)
     }
 
-    fn is_blocked(&mut self, path: &str) -> bool {
+    /// Whether the entry lies in a folder that could not be opened, and what to say of it.
+    fn blocked_by(&mut self, path: &str) -> Option<Option<String>> {
         let blocked = self.blocked.as_ref();
-        let is = blocked.is_some_and(|folder| is_below(path, folder));
-        if !is {
+        let told = blocked
+            .filter(|(folder, _)| is_below(path, folder))
+            .map(|(_, told)| told.clone());
+        if told.is_none() {
             self.blocked = None;
         }
-        is
+        told
     }
 
     /// `chunks` starts with those of the entry and ends where the next ones may not be needed.
@@ -521,15 +531,17 @@ impl Restorer {
         let Err(trouble) = self.write(entry, selection, chunks) else {
             return self.report();
         };
+        // Each entry below is told as well, not only the folder.
+        let own = matches!(&trouble, Trouble::Place(error) if error.is_own());
         let message = match trouble {
             Trouble::End(end) => return Err(end),
             Trouble::Place(error) if error.is_full() => return Err(End::DiskFull),
             Trouble::Place(error) => format!("Not restored: {error}."),
             Trouble::Text(text) => text.to_owned(),
         };
-        self.tally.fail(&entry.path, message);
+        self.tally.fail(&entry.path, message.clone());
         if entry.kind == EntryKind::Directory {
-            self.blocked = Some(entry.path.clone());
+            self.blocked = Some((entry.path.clone(), own.then_some(message)));
         }
         self.report()
     }
@@ -587,8 +599,8 @@ impl Restorer {
         let Some((name, above)) = names.split_last() else {
             // A drive, or the folder that was chosen as the target.
             let resolved = place::resolve(start, !original, &self.budget)?;
-            if resolved.strange && !original {
-                self.tally.strangers.add(path);
+            if resolved.exposed && !original {
+                self.tally.exposed.add(path);
             }
             return Ok(Place::Start(resolved.dir, resolved.new));
         };
@@ -603,8 +615,8 @@ impl Restorer {
             place::resolve(start, !original, &self.budget)?.descend(above)?
         };
         // At the original place the folders are whose they were.
-        if resolved.strange && !original {
-            self.tally.strangers.add(path);
+        if resolved.exposed && !original {
+            self.tally.exposed.add(path);
         }
         if resolved.made && original {
             let text = match cfg!(windows) {
@@ -695,7 +707,7 @@ impl Restorer {
     fn folder(&mut self, entry: &Entry, selection: Selection, name: &str) -> Result<(), Trouble> {
         let overwrites = self.overwrites(selection);
         let numbers_mean_the_same = self.order.same_device;
-        let mut stranger = false;
+        let mut exposed = false;
         let top = self.top()?;
         let (new, finish) = match top.look(name)? {
             None => {
@@ -703,10 +715,10 @@ impl Restorer {
                 (true, Finish::Everything)
             }
             Some(found) if found.kind == Kind::Folder => {
-                stranger = found
+                exposed = found
                     .stranger
                     .is_some_and(|uid| !numbers_mean_the_same || entry.uid != Some(uid))
-                    || found.open_to_others;
+                    || found.exposed;
                 let same = found.modified_ns == entry.modified_ns;
                 let finish = match overwrites {
                     true => Finish::Everything,
@@ -720,8 +732,8 @@ impl Restorer {
         };
         let dir = top.dir.open(name)?;
         top.remember(name)?;
-        if stranger {
-            self.tally.strangers.add(&entry.path);
+        if exposed {
+            self.tally.exposed.add(&entry.path);
         }
         self.push(entry, dir, new, finish)
     }

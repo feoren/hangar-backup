@@ -87,6 +87,16 @@ impl Access {
         origin
     }
 
+    /// Makes the folder of the agent if it is not there, and tells whether it is one the agent
+    /// starts in: before anything is done that cannot be done a second time.
+    pub fn prepare(dir: &Path) -> Result<(), AccessError> {
+        make_folder(dir)?;
+        match folder_weakness(dir)? {
+            Some(weakness) => Err(AccessError::Unprotected(weakness)),
+            None => Ok(()),
+        }
+    }
+
     /// Whether the access file in `dir`, and the folder it lies in, are where only the system, the
     /// administrators and the user of this program decide, and who else can read it. The agent
     /// refuses to start with a file that others can change; a file others can read, which holds the
@@ -235,6 +245,19 @@ fn make_folder(dir: &Path) -> io::Result<()> {
             made => made,
         };
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt as _;
+        if let Some(parent) = dir.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        // Whatever the umask says, `run` refuses a folder that a group can change.
+        match fs::DirBuilder::new().mode(0o700).create(dir) {
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists && dir.is_dir() => Ok(()),
+            made => made,
+        }
+    }
+    #[cfg(not(unix))]
     fs::create_dir_all(dir)
 }
 
@@ -425,7 +448,9 @@ mod platform {
     }
 }
 
-use platform::{folder_weakness, harden, is_link_error, open_file, protection};
+/// Also for the programs in the hook folder.
+pub(crate) use platform::{folder_weakness, protection};
+use platform::{harden, is_link_error, open_file};
 
 /// The agent's folder: `HANGAR_BACKUP_AGENT_DIR`, else the place the platform keeps state.
 pub fn default_dir(platform: Platform, var: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {

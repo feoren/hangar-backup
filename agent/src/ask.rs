@@ -29,18 +29,27 @@ pub enum Asked {
     Busy,
     /// The last one asked for here is less than a minute ago.
     Soon,
+    /// The job runs programs, and its last run ended less than a quarter of an hour ago.
+    HooksSoon,
     /// The agent has no such job that is switched on.
     Unknown,
 }
 
 impl Asked {
-    const ALL: [Self; 4] = [Self::Queued, Self::Busy, Self::Soon, Self::Unknown];
+    const ALL: [Self; 5] = [
+        Self::Queued,
+        Self::Busy,
+        Self::Soon,
+        Self::HooksSoon,
+        Self::Unknown,
+    ];
 
     fn word(self) -> &'static str {
         match self {
             Self::Queued => "queued",
             Self::Busy => "busy",
             Self::Soon => "soon",
+            Self::HooksSoon => "hooks-soon",
             Self::Unknown => "unknown",
         }
     }

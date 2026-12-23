@@ -15,6 +15,8 @@ use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use wry::WebContext;
 
+use crate::desktop;
+use crate::reminder::{self, Memory};
 use crate::texts::Texts;
 use crate::window::Window;
 
@@ -24,6 +26,8 @@ const APP: &str = "Hangar Backup";
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// How long the agent may take to answer, and a backup it took to show in the journal.
 const SHOWS_WITHIN: Duration = Duration::from_secs(10);
+/// After the start of the icon the agent gets this long to catch up before anything is reminded of.
+const CATCH_UP: Duration = Duration::from_secs(10 * 60);
 
 /// What the loop hears of besides time and the window.
 pub enum Signal {
@@ -80,6 +84,7 @@ impl Wishes {
             // It runs or waits, as was wished.
             Some(Asked::Busy) => None,
             Some(Asked::Soon) => Some("noteSoon"),
+            Some(Asked::HooksSoon) => Some("noteHooksSoon"),
             Some(Asked::Unknown) => Some("noteUnknown"),
             None => Some("noteFailed"),
         };
@@ -137,6 +142,9 @@ pub fn show() -> anyhow::Result<()> {
         return Ok(());
     };
     let service = system::Layout::system().map(|layout| layout.status).ok();
+    let notes = own.clone();
+    let mut memory = Memory::load(&notes);
+    let started = Instant::now();
     // The web view keeps its own files beside the agent's, not beside the program.
     let mut context = WebContext::new(Some(own.join("window")));
     let state = move || {
@@ -256,10 +264,19 @@ pub fn show() -> anyhow::Result<()> {
         if look {
             let (status, journal, _) = state();
             wishes.look(journal.as_ref(), Instant::now());
+            let held = journal.as_ref().and_then(|journal| journal.held);
+            let text = texts.line(status, held);
             let drawn = match &mut shown {
-                Some(shown) => shown.change(status, texts, size),
-                None => Shown::new(status, texts, size, windowed).map(|new| shown = Some(new)),
+                Some(shown) => shown.change(status, text, size),
+                None => {
+                    Shown::new(status, text, texts, size, windowed).map(|new| shown = Some(new))
+                }
             };
+            if let (Some(shown), Some(journal)) = (&shown, &journal) {
+                if reminder::may_speak(status) && started.elapsed() >= CATCH_UP {
+                    remind(shown, journal, texts, &mut memory, &notes);
+                }
+            }
             // Windows without its taskbar, for one: tried again with the next look.
             if let Err(error) = drawn {
                 eprintln!("hangar-backup-tray: {error:#}");
@@ -268,7 +285,7 @@ pub fn show() -> anyhow::Result<()> {
                 let told = window.show(
                     &language,
                     status,
-                    texts.of(status),
+                    text,
                     journal.as_ref(),
                     &wishes.jobs(),
                     wishes.note,
@@ -279,6 +296,34 @@ pub fn show() -> anyhow::Result<()> {
             }
         }
     })
+}
+
+/// Shows the reminder that is due, if any, and notes that it was, once it could be shown.
+fn remind(shown: &Shown, journal: &Journal, texts: &Texts, memory: &mut Memory, dir: &Path) {
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |now| i64::try_from(now.as_secs()).unwrap_or(i64::MAX));
+    let changed = reminder::remind(journal, now, memory, |due| {
+        let lines = [
+            (&due.failed, texts.remind_failed),
+            (&due.overdue, texts.remind_overdue),
+        ];
+        let text: Vec<String> = lines
+            .into_iter()
+            .filter(|(jobs, _)| !jobs.is_empty())
+            .map(|(jobs, line)| line.replace("{jobs}", &jobs.join(", ")))
+            .collect();
+        desktop::notify(&shown.tray, APP, &text.join("\n"))
+    });
+    match changed {
+        Ok(true) => {
+            if let Err(error) = memory.save(dir) {
+                eprintln!("hangar-backup-tray: the reminder cannot be noted: {error}");
+            }
+        }
+        Ok(false) => {}
+        Err(error) => eprintln!("hangar-backup-tray: {error}"),
+    }
 }
 
 /// The logo in the title of the window.
@@ -296,6 +341,8 @@ fn without_dock_entry(mut events: EventLoop<Signal>) -> EventLoop<Signal> {
 
 struct Shown {
     status: Status,
+    /// What the menu and the tooltip say about it.
+    text: &'static str,
     tray: TrayIcon,
     line: MenuItem,
     /// `None` where there is no window to open.
@@ -304,8 +351,14 @@ struct Shown {
 }
 
 impl Shown {
-    fn new(status: Status, texts: &Texts, size: u32, windowed: bool) -> anyhow::Result<Self> {
-        let line = MenuItem::new(texts.of(status), false, None);
+    fn new(
+        status: Status,
+        text: &'static str,
+        texts: &Texts,
+        size: u32,
+        windowed: bool,
+    ) -> anyhow::Result<Self> {
+        let line = MenuItem::new(text, false, None);
         // Only what works is offered: without a web view there is no window to show.
         let open = windowed.then(|| MenuItem::new(texts.open, true, None));
         let quit = MenuItem::new(texts.quit, true, None);
@@ -321,10 +374,11 @@ impl Shown {
             // The left button opens the window, the right one the menu.
             .with_menu_on_left_click(false)
             .with_icon(icon(status, size)?)
-            .with_tooltip(tooltip(status, texts))
+            .with_tooltip(tooltip(text))
             .build()?;
         Ok(Self {
             status,
+            text,
             tray,
             line,
             open: open.map(|open| open.id().clone()),
@@ -332,21 +386,21 @@ impl Shown {
         })
     }
 
-    fn change(&mut self, status: Status, texts: &Texts, size: u32) -> anyhow::Result<()> {
-        if status == self.status {
+    fn change(&mut self, status: Status, text: &'static str, size: u32) -> anyhow::Result<()> {
+        if status == self.status && text == self.text {
             return Ok(());
         }
         self.tray.set_icon(Some(icon(status, size)?))?;
         // The color is never the only sign.
-        self.tray.set_tooltip(Some(tooltip(status, texts)))?;
-        self.line.set_text(texts.of(status));
-        self.status = status;
+        self.tray.set_tooltip(Some(tooltip(text)))?;
+        self.line.set_text(text);
+        (self.status, self.text) = (status, text);
         Ok(())
     }
 }
 
-fn tooltip(status: Status, texts: &Texts) -> String {
-    format!("{APP}: {}", texts.of(status))
+fn tooltip(text: &str) -> String {
+    format!("{APP}: {text}")
 }
 
 /// `None` when another icon holds it.
@@ -412,6 +466,9 @@ mod tests {
                 last: None,
                 running: false,
                 waiting: false,
+                good: None,
+                since: 0,
+                overdue_after: None,
             }],
             ..Journal::default()
         };
@@ -435,6 +492,7 @@ mod tests {
         for (answer, note) in [
             (Asked::Busy, None),
             (Asked::Soon, Some("noteSoon")),
+            (Asked::HooksSoon, Some("noteHooksSoon")),
             (Asked::Unknown, Some("noteUnknown")),
         ] {
             wishes.add(1, now);

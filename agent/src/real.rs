@@ -53,6 +53,7 @@ use windows_sys::Win32::System::SystemServices::{
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentThread, OpenProcessToken,
 };
+use windows_sys::Win32::System::WindowsProgramming::QueryThreadCycleTime;
 use windows_sys::Win32::System::IO::{CancelSynchronousIo, DeviceIoControl};
 
 /// Whether `path` is one name below `folder`. The start of a share has no slash at its end, the
@@ -272,18 +273,70 @@ pub fn exposure(file: &File, folder: bool) -> io::Result<Exposure> {
     })
 }
 
-/// As [`exposure`] for what lies at `path`, which is looked at itself and never through a link:
-/// `None` when it is one.
-pub fn exposure_at(path: &Path, folder: bool) -> io::Result<Option<Exposure>> {
+/// Opens what lies at `path` itself to ask about its rules, never through a link: `None` when it
+/// is one.
+fn open_itself(path: &Path) -> io::Result<Option<File>> {
     const REPARSE_POINT: u32 = 0x400;
     let file = OpenOptions::new()
         .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
-    if file.metadata()?.file_attributes() & REPARSE_POINT != 0 {
-        return Ok(None);
-    }
-    exposure(&file, folder).map(Some)
+    let link = file.metadata()?.file_attributes() & REPARSE_POINT != 0;
+    Ok((!link).then_some(file))
+}
+
+/// As [`exposure`] for what lies at `path`, which is looked at itself and never through a link:
+/// `None` when it is one.
+#[cfg(test)]
+pub fn exposure_at(path: &Path, folder: bool) -> io::Result<Option<Exposure>> {
+    open_itself(path)?
+        .map(|file| exposure(&file, folder))
+        .transpose()
+}
+
+/// Whether whoever signs in to this computer, or comes over the network, may read or change the
+/// folder or what is made in it: what lies there is for everybody then, not for some account. A
+/// single other account does not count, the user of a profile is one for the agent as a service.
+pub fn open_to_all(folder: &File) -> io::Result<bool> {
+    with_security(folder, |_, list| {
+        // SAFETY: the list points into the descriptor, which `with_security` frees after this.
+        let closed = unsafe {
+            all_granted_to(list, READS | FOLDER_CHANGES, true, |sid| {
+                // SAFETY: the SID lies in the list.
+                Ok(text_of(sid).is_none_or(|sid| !is_everybody(&sid)))
+            })?
+        };
+        Ok(!closed)
+    })
+}
+
+/// As [`open_to_all`] for the folder at `path`, which is looked at itself: a link is not one.
+pub fn open_to_all_at(path: &Path) -> io::Result<bool> {
+    open_itself(path)?.map_or(Ok(false), |folder| open_to_all(&folder))
+}
+
+/// The groups that stand for whoever is there: everyone, local, network, interactive, anonymous,
+/// authenticated users, remote interactive, users, guests and the users and guests of a domain.
+fn is_everybody(sid: &str) -> bool {
+    const GROUPS: [&str; 13] = [
+        "S-1-1-0",
+        "S-1-2-0",
+        "S-1-5-2",
+        "S-1-5-4",
+        "S-1-5-7",
+        "S-1-5-11",
+        "S-1-5-14",
+        "S-1-5-32-545",
+        "S-1-5-32-546",
+        // Any local account, this organization, whoever is at the console, and the group that
+        // older domains give everybody.
+        "S-1-5-113",
+        "S-1-5-15",
+        "S-1-2-1",
+        "S-1-5-32-554",
+    ];
+    let domain = sid.starts_with("S-1-5-21-") && (sid.ends_with("-513") || sid.ends_with("-514"));
+    domain || GROUPS.contains(&sid)
 }
 
 /// How many names a file has: more than one when it is a hard link. The handle needs
@@ -305,18 +358,57 @@ pub fn names_of(file: &File) -> io::Result<u32> {
 struct Watch {
     waiting: Mutex<Vec<Waiting>>,
     changed: Condvar,
+    /// A cancel has come back.
+    returned: Condvar,
+    /// How soon a wait that is past its time is looked at again.
+    again: Duration,
 }
 
 struct Waiting {
     id: u64,
     /// A handle of the thread that waits, which is open for as long as this entry is here.
     thread: usize,
-    deadline: Instant,
+    /// From then on it is cancelled.
+    due: Instant,
+    /// When it is looked at next.
+    look: Instant,
+    /// The processor time of the thread, and since when it has not grown.
+    quiet: Option<(u64, Instant)>,
+    /// Cancels that have not come back yet, and when the last one went out.
+    out: u32,
+    asked: Instant,
     cancelled: bool,
+    /// The work is done, and only cancels that are out are waited for.
+    over: bool,
 }
 
-/// How soon a cancel that found nothing waiting is tried again.
-const AGAIN: Duration = Duration::from_millis(50);
+/// How soon a wait that is due is looked at again.
+const AGAIN: Duration = Duration::from_millis(10);
+/// How long a thread must not have run to count as waiting. A cancel hits whatever the system is
+/// doing for the thread at that moment: an open that is still on its way to the file would end before
+/// whoever holds it was ever asked to let go, and be reported as held by another program. A thread
+/// that is ready but not scheduled gets no time either, so on a very busy machine that can still
+/// happen; the file is then reported as held, never read in part.
+const STILL: Duration = Duration::from_millis(20);
+/// Then it is cancelled whatever its processor time says. Only a wait that the system does not end,
+/// as on a share, lasts longer.
+const HARD: Duration = Duration::from_secs(1);
+/// A cancel that has not come back by then is followed by another one.
+const UNANSWERED: Duration = Duration::from_millis(500);
+
+/// The processor time the thread has had. One that waits gets none.
+fn processor_time(thread: usize) -> u64 {
+    let mut cycles = 0;
+    // SAFETY: the handle is open as long as its entry is there, see `Watched::end`, and the call
+    // writes into `cycles`.
+    let read = unsafe { QueryThreadCycleTime(thread as HANDLE, &raw mut cycles) };
+    // Without an answer it counts as waiting.
+    if read == 0 {
+        0
+    } else {
+        cycles
+    }
+}
 
 fn lock(waiting: &Mutex<Vec<Waiting>>) -> MutexGuard<'_, Vec<Waiting>> {
     waiting.lock().unwrap_or_else(PoisonError::into_inner)
@@ -333,9 +425,19 @@ impl Watched {
     /// Takes the entry away. Whether the wait was cancelled; `false` once it is gone.
     fn end(&self) -> bool {
         let mut waiting = lock(&self.watch.waiting);
-        let at = waiting.iter().position(|entry| entry.id == self.id);
-        at.map(|at| waiting.swap_remove(at))
-            .is_some_and(|entry| entry.cancelled)
+        // A cancel that is still out would hit whatever this thread does next.
+        while let Some(at) = waiting.iter().position(|entry| entry.id == self.id) {
+            waiting[at].over = true;
+            if waiting[at].out == 0 {
+                return waiting.swap_remove(at).cancelled;
+            }
+            waiting = self
+                .watch
+                .returned
+                .wait(waiting)
+                .unwrap_or_else(PoisonError::into_inner);
+        }
+        false
     }
 }
 
@@ -348,42 +450,85 @@ impl Drop for Watched {
 /// The thread that cancels what waits too long, `None` when there is none and nothing can be cut off.
 fn watch() -> Option<&'static Watch> {
     static WATCH: OnceLock<Option<&'static Watch>> = OnceLock::new();
-    *WATCH.get_or_init(|| {
-        let watch: &'static Watch = Box::leak(Box::new(Watch {
-            waiting: Mutex::new(Vec::new()),
-            changed: Condvar::new(),
-        }));
-        let started = std::thread::Builder::new()
-            .name("oplock-watch".into())
-            .spawn(|| watch_over(watch));
-        started.ok().map(|_| watch)
-    })
+    *WATCH.get_or_init(|| start_watch(AGAIN))
 }
 
-fn watch_over(watch: &Watch) {
+/// A thread of its own that cancels what waits too long.
+fn start_watch(again: Duration) -> Option<&'static Watch> {
+    let watch: &'static Watch = Box::leak(Box::new(Watch {
+        waiting: Mutex::new(Vec::new()),
+        changed: Condvar::new(),
+        returned: Condvar::new(),
+        again,
+    }));
+    let started = std::thread::Builder::new()
+        .name("oplock-watch".into())
+        .spawn(move || watch_over(watch));
+    started.ok().map(|_| watch)
+}
+
+/// Cancels on a thread of its own: the call does not come back while the system cannot end the
+/// wait, and nothing else may stand still meanwhile.
+fn cancel(watch: &'static Watch, id: u64, thread: usize) -> bool {
+    let cancelling = move || {
+        // SAFETY: the handle stays open while its entry is there, which `Watched::end` keeps until
+        // this cancel has come back. A thread that is not waiting for the system is not touched.
+        let hit = unsafe { CancelSynchronousIo(thread as HANDLE) } != 0;
+        let mut waiting = lock(&watch.waiting);
+        if let Some(entry) = waiting.iter_mut().find(|entry| entry.id == id) {
+            entry.out -= 1;
+            entry.cancelled |= hit;
+        }
+        drop(waiting);
+        watch.returned.notify_all();
+    };
+    let started = std::thread::Builder::new()
+        .name("oplock-cancel".into())
+        .stack_size(64 * 1024)
+        .spawn(cancelling);
+    started.is_ok()
+}
+
+fn watch_over(watch: &'static Watch) {
     let mut waiting = lock(&watch.waiting);
     loop {
         let now = Instant::now();
         let mut next: Option<Instant> = None;
-        for entry in waiting.iter_mut().filter(|entry| !entry.cancelled) {
-            if entry.deadline <= now {
-                // SAFETY: the thread's handle stays open until its entry is gone, which its owner
-                // does under this lock, also when it unwinds. A thread that is not waiting by now is
-                // not touched.
-                let hit = unsafe { CancelSynchronousIo(entry.thread as HANDLE) } != 0;
-                // Between two steps of `work` nothing waits, and the next step may wait again:
-                // then it is tried once more shortly.
-                match hit {
-                    true => entry.cancelled = true,
-                    false => entry.deadline = now + AGAIN,
+        // Also after a cancel: `work` may wait again, as a rename that opens first.
+        for entry in waiting.iter_mut() {
+            if entry.look <= now {
+                let time = processor_time(entry.thread);
+                let since = match entry.quiet {
+                    Some((before, since)) if before == time => since,
+                    _ => {
+                        entry.quiet = Some((time, now));
+                        now
+                    }
+                };
+                // The second also when the thread has run at every look.
+                let waits = now.duration_since(since) >= STILL || now >= entry.due + HARD;
+                // A cancel that does not come back keeps its thread. A second one has released
+                // such a first one; more would only pile up, on a share without end.
+                // Once the work is done a new one has nothing left to end, and the thread would wait
+                // for it as well; only one that is stuck still gets its second.
+                let free = match entry.out {
+                    0 => !entry.over,
+                    1 => now >= entry.asked + UNANSWERED,
+                    _ => false,
+                };
+                if now >= entry.due && waits && free && cancel(watch, entry.id, entry.thread) {
+                    entry.out += 1;
+                    entry.asked = now;
+                    entry.quiet = None;
                 }
+                entry.look = now + watch.again;
             }
-            if !entry.cancelled {
-                next = Some(next.map_or(entry.deadline, |at| at.min(entry.deadline)));
-            }
+            next = Some(next.map_or(entry.look, |at| at.min(entry.look)));
         }
         waiting = match next {
-            Some(at) => watch.changed.wait_timeout(waiting, at - now),
+            Some(at) => watch
+                .changed
+                .wait_timeout(waiting, at.saturating_duration_since(now)),
             None => watch
                 .changed
                 .wait_timeout(waiting, Duration::from_secs(3600)),
@@ -451,8 +596,16 @@ pub fn bounded_in<T>(
 /// waits for another program longer than `patience` the wait is cancelled and the result is the
 /// error of a file that another program holds (`ERROR_SHARING_VIOLATION`), which is what it is.
 pub fn bounded<T>(patience: Duration, work: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    bounded_by(watch(), patience, work)
+}
+
+fn bounded_by<T>(
+    watch: Option<&'static Watch>,
+    patience: Duration,
+    work: impl FnOnce() -> io::Result<T>,
+) -> io::Result<T> {
     static COUNT: AtomicU64 = AtomicU64::new(0);
-    let Some(watch) = watch() else {
+    let Some(watch) = watch else {
         return work();
     };
     let thread =
@@ -463,11 +616,18 @@ pub fn bounded<T>(patience: Duration, work: impl FnOnce() -> io::Result<T>) -> i
     let id = COUNT.fetch_add(1, Ordering::Relaxed);
     let watched = {
         let mut waiting = lock(&watch.waiting);
+        let now = Instant::now();
         waiting.push(Waiting {
             id,
             thread: thread as usize,
-            deadline: Instant::now() + patience,
+            due: now + patience,
+            // Looked at a little before, so the cut-off is not late.
+            look: now + patience.saturating_sub(STILL),
+            quiet: None,
+            out: 0,
+            asked: now,
             cancelled: false,
+            over: false,
         });
         watch.changed.notify_one();
         Watched { watch, id }
@@ -500,6 +660,27 @@ const CREATOR_OWNER: &str = "S-1-3-0";
 /// # Safety
 /// `list` has to be null or a valid list.
 unsafe fn is_closed(list: *const ACL, rights: u32, inherited: bool) -> io::Result<bool> {
+    // SAFETY: the caller vouches for the list, and the SIDs handed on lie in it.
+    unsafe {
+        all_granted_to(list, rights, inherited, |sid| {
+            // SAFETY: as above.
+            let text = text_of(sid);
+            let own = matches!(text.as_deref(), Some(OWNER_RIGHTS | CREATOR_OWNER));
+            Ok(own || is_trusted(sid)?)
+        })
+    }
+}
+
+/// Whether `list` grants none of `rights` to anybody but those `fine` accepts.
+///
+/// # Safety
+/// `list` has to be null or a valid list.
+unsafe fn all_granted_to(
+    list: *const ACL,
+    rights: u32,
+    inherited: bool,
+    fine: impl Fn(PSID) -> io::Result<bool>,
+) -> io::Result<bool> {
     // Without a list everybody may do everything.
     if list.is_null() {
         return Ok(false);
@@ -531,13 +712,7 @@ unsafe fn is_closed(list: *const ACL, rights: u32, inherited: bool) -> io::Resul
             let mask = (&raw const (*entry).Mask).read_unaligned();
             (mask, (&raw mut (*entry).SidStart).cast())
         };
-        // SAFETY: the SID lies in the list.
-        let trusted = || unsafe {
-            let text = text_of(sid);
-            let own = matches!(text.as_deref(), Some(OWNER_RIGHTS | CREATOR_OWNER));
-            Ok::<_, io::Error>(own || is_trusted(sid)?)
-        };
-        if mask & rights != 0 && !trusted()? {
+        if mask & rights != 0 && !fine(sid)? {
             return Ok(false);
         }
     }
@@ -959,6 +1134,204 @@ mod tests {
         assert!(holder.is_asked(0));
     }
 
+    /// The cut-off must hit a wait, not an open that is still on its way to the file: cut there,
+    /// nobody was ever asked to let go. A watch that looks without a pause hits that moment every
+    /// time.
+    #[test]
+    fn an_open_that_is_still_on_its_way_is_not_cancelled() {
+        let dir = TempDir::new("real-bounded-on-the-way");
+        let eager = start_watch(Duration::ZERO);
+        let mut unasked = 0;
+        for n in 0..500 {
+            let held = dir.path().join(format!("held{n}"));
+            std::fs::write(&held, "theirs").unwrap();
+            let holder = crate::testutil::oplock::Holder::new(&held);
+            let patience = Duration::from_millis(1);
+            let error = bounded_by(eager, patience, || {
+                std::thread::sleep(patience * 2);
+                OpenOptions::new().read(true).open(&held)
+            })
+            .unwrap_err();
+            assert_eq!(
+                error.raw_os_error(),
+                Some(ERROR_SHARING_VIOLATION.cast_signed())
+            );
+            unasked += u32::from(!holder.is_asked(0));
+        }
+        // A thread that a busy machine does not let run looks as if it waited, so a few may happen.
+        // Without the look at the processor time it is a third to a half of them.
+        assert!(
+            unasked <= 25,
+            "{unasked} of 500 opens never reached the file"
+        );
+    }
+
+    /// Work may wait more than once, as a rename that opens first: a cancel that ended one wait
+    /// does not use up the cut-off for the next.
+    #[test]
+    fn every_wait_of_the_work_is_cut_off() {
+        let (done, ended) = std::sync::mpsc::channel();
+        let dir = TempDir::new("real-bounded-twice");
+        let held = dir.path().join("held");
+        std::fs::write(&held, "theirs").unwrap();
+        std::thread::spawn(move || {
+            let holder = crate::testutil::oplock::Holder::new(&held);
+            let (mut empty, _writer) = std::io::pipe().unwrap();
+            let result = bounded(Duration::from_millis(100), || {
+                let _ = std::io::Read::read(&mut empty, &mut [0]);
+                OpenOptions::new().read(true).open(&held)
+            });
+            done.send(result.map(drop).map_err(|e| e.raw_os_error()))
+                .unwrap();
+            drop(holder);
+        });
+        let result = ended.recv_timeout(Duration::from_secs(10));
+        assert_eq!(
+            result.expect("the second wait was never cut off"),
+            Err(Some(ERROR_SHARING_VIOLATION.cast_signed()))
+        );
+    }
+
+    /// The thread that waits for its cancels looks like one that waits for a file. It must not get
+    /// more and more of them, but one that is stuck needs its second all the same.
+    #[test]
+    fn work_that_is_done_gets_no_new_cancel() {
+        let watch = start_watch(Duration::from_millis(1)).unwrap();
+        let (stop, stopped) = std::sync::mpsc::channel::<()>();
+        // Waits for nothing a cancel could end.
+        let idle = std::thread::spawn(move || stopped.recv());
+        let entry = |out| {
+            let now = Instant::now();
+            let entry = Waiting {
+                id: 0,
+                thread: idle.as_raw_handle() as usize,
+                due: now,
+                look: now,
+                quiet: None,
+                out,
+                asked: now,
+                cancelled: false,
+                over: true,
+            };
+            *lock(&watch.waiting) = vec![entry];
+            watch.changed.notify_one();
+            now
+        };
+        let asked = |watch: &Watch| lock(&watch.waiting)[0].asked;
+
+        let begun = entry(0);
+        std::thread::sleep(STILL * 10);
+        assert_eq!(asked(watch), begun, "work that is done was cancelled");
+
+        let begun = entry(1);
+        let mut second = begun;
+        while second == begun && begun.elapsed() < Duration::from_secs(30) {
+            std::thread::sleep(AGAIN);
+            second = asked(watch);
+        }
+        assert!(
+            second >= begun + UNANSWERED,
+            "no second cancel, or too soon"
+        );
+        // The handle may close only once no cancel uses it.
+        while lock(&watch.waiting)[0].out > 1 {
+            std::thread::sleep(AGAIN);
+        }
+        lock(&watch.waiting).clear();
+        drop(stop);
+        let _ = idle.join().unwrap();
+    }
+
+    /// On a share a cancel does not end the wait for a held file and does not come back either:
+    /// each one is a thread that stands still, and there may never be more than two for one wait.
+    #[test]
+    fn a_wait_that_cannot_be_cancelled_does_not_pile_up_threads() {
+        let dir = TempDir::new("real-share-cancel");
+        let held = dir.path().join("held");
+        std::fs::write(&held, "theirs").unwrap();
+        let local = held.to_str().unwrap().replace(r"\\?\", "");
+        let (drive, rest) = local.split_at(2);
+        let share = PathBuf::from(format!(r"\\localhost\{}${rest}", &drive[..1]));
+        if std::fs::metadata(&share).is_err() {
+            eprintln!("skipped: the drive cannot be reached as a share by this user");
+            return;
+        }
+        let holder = crate::testutil::oplock::Holder::new(&held);
+        let watch = start_watch(AGAIN).unwrap();
+        let work = std::thread::spawn(move || {
+            bounded_by(Some(watch), Duration::from_millis(50), || {
+                OpenOptions::new().read(true).open(&share)
+            })
+            .map(drop)
+        });
+        let begun = Instant::now();
+        let mut most = 0;
+        while begun.elapsed() < Duration::from_secs(4) && !work.is_finished() {
+            let out = lock(&watch.waiting).iter().map(|entry| entry.out).max();
+            most = most.max(out.unwrap_or(0));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        holder.release();
+        // Whether it was cut off or got the file once that was free does not matter here.
+        let _ = work.join().unwrap();
+        assert!(most <= 2, "{most} cancels were out at once");
+    }
+
+    /// Work that waits only for a moment at a time never looks as if it stood still. It is cut off
+    /// all the same, a while after its time.
+    #[test]
+    fn work_that_never_stands_still_is_cut_off_too() {
+        let (mut reader, mut writer) = std::io::pipe().unwrap();
+        let feeding = std::thread::spawn(move || {
+            while std::io::Write::write_all(&mut writer, &[0]).is_ok() {
+                let fed = Instant::now();
+                while fed.elapsed() < Duration::from_millis(1) {
+                    std::hint::spin_loop();
+                }
+            }
+        });
+        let patience = Duration::from_millis(100);
+        let begun = Instant::now();
+        let result = bounded(patience, || {
+            while begun.elapsed() < Duration::from_secs(10) {
+                std::io::Read::read_exact(&mut reader, &mut [0])?;
+            }
+            Ok(())
+        });
+        let took = begun.elapsed();
+        drop(reader);
+        feeding.join().unwrap();
+        assert!(took < patience + HARD + Duration::from_secs(3), "{took:?}");
+        assert_eq!(
+            result.unwrap_err().raw_os_error(),
+            Some(ERROR_SHARING_VIOLATION.cast_signed())
+        );
+    }
+
+    #[test]
+    fn the_groups_of_whoever_is_there_are_known() {
+        for sid in [
+            "S-1-1-0",
+            "S-1-5-11",
+            "S-1-5-113",
+            "S-1-5-15",
+            "S-1-2-1",
+            "S-1-5-32-545",
+            "S-1-5-32-554",
+            "S-1-5-21-1-2-3-513",
+        ] {
+            assert!(is_everybody(sid), "{sid}");
+        }
+        for sid in [
+            "S-1-5-18",
+            "S-1-5-32-544",
+            "S-1-5-21-1-2-3-1001",
+            "S-1-5-114",
+        ] {
+            assert!(!is_everybody(sid), "{sid}");
+        }
+    }
+
     /// The watch must not keep the handle of a thread whose work has panicked.
     #[test]
     fn a_panic_in_the_work_leaves_no_entry_behind() {
@@ -973,7 +1346,7 @@ mod tests {
         // Other tests may have entries of their own, but none of a thread that has ended.
         let left = lock(&watch.waiting)
             .iter()
-            .filter(|entry| entry.deadline > Instant::now() + Duration::from_secs(30))
+            .filter(|entry| entry.due > Instant::now() + Duration::from_secs(30))
             .count();
         assert_eq!(left, 0);
     }

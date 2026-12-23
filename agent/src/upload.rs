@@ -272,8 +272,19 @@ mod tests {
             }
         });
         // Nobody takes the data off the queue: the reader stops at the budget.
-        tokio::time::sleep(Duration::from_millis(400)).await;
-        assert_eq!(queue.len(), BUDGET_KIB / 4096);
+        let full = BUDGET_KIB / 4096;
+        let filled = tokio::time::timeout(Duration::from_secs(30), async {
+            while queue.len() < full {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        });
+        filled.await.expect("the reader never used up the budget");
+        // And it stays there.
+        let watched = std::time::Instant::now();
+        while watched.elapsed() < Duration::from_millis(300) {
+            assert_eq!(queue.len(), full);
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         // Whoever frees data lets it go on.
         for _ in 0..20 {
             drop(queue.recv().await.unwrap());
