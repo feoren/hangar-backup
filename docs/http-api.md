@@ -146,6 +146,18 @@ session the answer is 401. A session ends 24 hours after its last use and 30 day
 | ✓ `DELETE /snapshots/{id}` | 409 `restoring` while it is being restored; the run stays in the history, the space comes back with the next sweep |
 | ✓ `GET /restores`, `GET /restores/{id}` | `Restore`, the newest 20 that are open or were answered in the last 7 days, newest first; one by the id of its command, 404 when it is gone. While a restore runs, `progress` says how far: `files`, `bytes`, `kept` and `failed` from its agent, and `total_files` and `total_bytes` (files and links the order takes, size of the files) once the server has counted them in the file list, which it does once after the first word. Done are `files + kept + failed` of `total_files`. `progress` is `null` while it waits, once it is over (`GET /commands/{id}` has the figures) and for an agent that says nothing. Only in memory: a restart of the server drops it until the agent's next word. `state` is `cancelled` when the admin withdrew it |
 | ✓ `GET /commands/{id}`, `POST /commands/{id}/cancel` | `CommandStatus`, kept for 7 days after the answer; withdraws the command, the device hears of it with its next request, and its result is `cancelled` |
+| `POST /login` (new form) | `LoginRequest`; 401 `code_needed` when the password is right and the second factor is on but `code` is missing, 401 `code` when it is wrong; wrong codes count like wrong passwords |
+| `GET /second-factor`, `POST /second-factor/begin`, `POST /second-factor/confirm`, `POST /second-factor/disable` | `SecondFactor`; `PasswordRequest`, `SecondFactorSecret`; `SecondFactorCode`, `RecoveryCodes`; `LoginRequest` |
+| `GET /notices`, `PUT /notices`, `POST /notices/test` | `NoticeSettings`; `NoticeSettings`, `NoticeTest`; 422 `notices` |
+| `GET /check`, `PUT /check`, `POST /check/start` | `CheckStatus`, `CheckSettings`; 409 `running` |
+| `GET /copy`, `PUT /copy`, `POST /copy/prepare`, `POST /copy/start` | `CopyStatus`, `CopySettings`; 422 `copy_target`, 409 `running`, 409 `foreign` |
+| `POST /alarms/{id}/dismiss` | none; retention of the job goes on. `Overview.alarms` lists the open ones |
+| `PUT /snapshots/{id}/keep`, `DELETE /snapshots/{id}/keep` | `KeepRequest`; `Run.kept` is the label; deleting a kept one is 409 `kept` |
+| `POST /snapshots/delete` | `DeleteSnapshots`, `DeletedSnapshots` |
+| `GET /statistics/storage?days=&offset_minutes=` | `StorageFigures` |
+| `GET /devices/{id}/versions?path=` | `FileVersions` |
+| `PUT /devices/{id}/limits` | `DeviceLimits`; `Device.limits` and `Device.can_limit`, `Device.can_hooks`; 409 `unsupported`, 422 `limits` |
+| `POST /devices/{id}/hooks` | `HookList`; 409 `unsupported`, 504 `silent` |
 
 Search measured on the server's code in a release build (`server/tests/search.rs`, `cargo test -p hangar-backup-server --release --test search -- --ignored --nocapture`,
 entries of about 100 characters of path and 3 chunks each, 2000 to a page, Windows, one answer reads pages one after the other):

@@ -504,6 +504,8 @@ async fn answer(
         Action::RunJob { job_id, kind } => shared.enqueue(command.id, job_id, kind),
         Action::Restore(order) => shared.enqueue_restore(command.id, Restoring::Files(order)),
         Action::RestoreImage(order) => shared.enqueue_restore(command.id, Restoring::Image(order)),
+        // Not named among the features yet, so no server asks.
+        Action::ListHooks => None,
         Action::Browse { path } => {
             // On its own: a slow drive must not keep the agent from asking the server.
             let mut state = shared.state();
@@ -773,6 +775,7 @@ mod tests {
                 }],
                 retention: Retention::default(),
                 image: None,
+                hooks: None,
             },
         }
     }

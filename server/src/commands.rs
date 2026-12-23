@@ -384,7 +384,10 @@ impl Commands {
                         kind,
                         taken,
                     }),
-                    Action::Restore(_) | Action::RestoreImage(_) | Action::Browse { .. } => None,
+                    Action::Restore(_)
+                    | Action::RestoreImage(_)
+                    | Action::Browse { .. }
+                    | Action::ListHooks => None,
                 }
             })
             .collect())
@@ -605,7 +608,9 @@ impl Commands {
         match self.unlock(Part::Action, command, &action.ok_or(JobsError::Over)?)? {
             Action::Restore(order) => Ok(Opened::Files(order)),
             Action::RestoreImage(order) => Ok(Opened::Image(order)),
-            Action::RunJob { .. } | Action::Browse { .. } => Err(JobsError::Over),
+            Action::RunJob { .. } | Action::Browse { .. } | Action::ListHooks => {
+                Err(JobsError::Over)
+            }
         }
     }
 

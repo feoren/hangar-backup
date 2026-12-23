@@ -12,6 +12,7 @@ pub mod image;
 mod invite;
 mod job;
 mod setup;
+pub mod watch;
 
 pub use chunk::{
     ChunkId, ChunkIdError, ChunkRef, MAX_CHUNK_BYTES, MIN_CHUNK_BYTES, TARGET_CHUNK_BYTES,
@@ -21,8 +22,8 @@ pub use entry::{
 };
 pub use invite::{validate_address, Fingerprint, Invite, InviteError};
 pub use job::{
-    BackupKind, ImageSettings, Job, JobError, JobSettings, Method, Retention, RunState, RunStats,
-    Schedule, Trigger, Warning, MAX_MESSAGE_CHARS, MAX_WARNINGS,
+    is_hook_name, BackupKind, Hooks, ImageSettings, Job, JobError, JobSettings, Method, Retention,
+    RunState, RunStats, Schedule, Trigger, Warning, MAX_MESSAGE_CHARS, MAX_WARNINGS,
 };
 
 pub use setup::{

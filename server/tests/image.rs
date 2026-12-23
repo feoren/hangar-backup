@@ -52,6 +52,7 @@ fn settings(source: &str, keep_last: Option<u32>) -> JobSettings {
         image: Some(ImageSettings {
             source: source.into(),
         }),
+        hooks: None,
     }
 }
 

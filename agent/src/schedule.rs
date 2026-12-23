@@ -241,6 +241,7 @@ mod tests {
                 schedules,
                 retention: Retention::default(),
                 image: None,
+                hooks: None,
             },
         }
     }

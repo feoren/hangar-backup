@@ -3,7 +3,7 @@
 use hangar_backup_protocol::admin::{
     DayFigures, Overview, PastRun, Run, HISTORY_DAYS, MAX_STATISTICS_DAYS,
 };
-use hangar_backup_protocol::agent::{AgentConfig, Command, FEATURE_IMAGE};
+use hangar_backup_protocol::agent::{AgentConfig, Command, FEATURE_HOOKS, FEATURE_IMAGE};
 use hangar_backup_protocol::{BackupKind, Job, JobError, JobSettings, Trigger};
 use sqlx::SqlitePool;
 
@@ -243,9 +243,13 @@ impl Jobs {
             if !has_feature(&features, FEATURE_IMAGE) {
                 jobs.retain(|job| job.settings.image.is_none());
             }
+            if !has_feature(&features, FEATURE_HOOKS) {
+                jobs.retain(|job| job.settings.hooks.is_none());
+            }
             Some(AgentConfig {
                 revision: current,
                 jobs,
+                ..AgentConfig::default()
             })
         };
         let commands = commands.for_device(&mut tx, device, working).await?;

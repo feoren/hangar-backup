@@ -61,6 +61,31 @@ pub struct PollResponse {
 pub struct AgentConfig {
     pub revision: i64,
     pub jobs: Vec<Job>,
+    #[serde(default)]
+    pub limits: DeviceLimits,
+}
+
+/// How much a device holds back, also `PUT /api/v1/devices/{id}/limits`. What somebody orders by
+/// hand begins at once; the two conditions only put off what the schedule starts.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeviceLimits {
+    /// Of what backups send, 64 to 10,000,000; `None` for as fast as it goes.
+    pub upload_kib_per_second: Option<u32>,
+    pub wait_on_battery: bool,
+    /// Whether the schedule waits while the system calls its connection metered. Systems that do
+    /// not tell count as not metered.
+    pub wait_on_metered: bool,
+}
+
+pub const MIN_UPLOAD_KIB: u32 = 64;
+pub const MAX_UPLOAD_KIB: u32 = 10_000_000;
+
+impl DeviceLimits {
+    pub fn is_valid(&self) -> bool {
+        self.upload_kib_per_second
+            .is_none_or(|rate| (MIN_UPLOAD_KIB..=MAX_UPLOAD_KIB).contains(&rate))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +111,9 @@ pub enum Action {
     Restore(RestoreOrder),
     /// Writes an image back, byte for byte. Only agents that report [`FEATURE_IMAGE`] are given it.
     RestoreImage(ImageRestoreOrder),
+    /// Lists the programs in the hook folder, answered as [`CommandResult::Browsed`] with the
+    /// folder first and then the programs. Only for agents that report [`FEATURE_HOOKS`].
+    ListHooks,
 }
 
 /// Writes the image of a snapshot to a file or a device and reads it back to check every block.
@@ -128,6 +156,10 @@ pub const FEATURE_KEEP_BOTH: &str = "keep_both";
 /// Backs up the image of a source and writes it back (ADR 0005). Jobs with an image and restores of
 /// one are offered to no other agent: it could not read them.
 pub const FEATURE_IMAGE: &str = "image";
+/// Runs programs before and after a backup (ADR 0006). Jobs with one are offered to no other agent.
+pub const FEATURE_HOOKS: &str = "hooks";
+/// Keeps to [`DeviceLimits`]. An older agent passes over them.
+pub const FEATURE_LIMITS: &str = "limits";
 /// Everything this version of the agent knows, as the poll names it.
 pub const AGENT_FEATURES: &str = "keep_both,image";
 

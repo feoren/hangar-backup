@@ -70,6 +70,28 @@ pub struct ImageSettings {
     pub source: String,
 }
 
+/// Programs the device runs before and after each backup of a job, such as an export of a database.
+/// They are named and never described: only somebody with administrator rights at the device can put
+/// one into its hook folder, so whoever takes over the server cannot run what they like (ADR 0006).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Hooks {
+    /// When it fails, the backup does not begin and counts as failed.
+    pub before: Option<String>,
+    /// Runs also when the backup failed; its own failure is a warning.
+    pub after: Option<String>,
+}
+
+/// Whether this can be the name of a program in the hook folder: a plain file name of ASCII letters,
+/// digits, `-`, `_` and `.`, up to 100, that begins with a letter or digit.
+pub fn is_hook_name(name: &str) -> bool {
+    let plain = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+    (1..=100).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && !name.ends_with('.')
+        && name.chars().all(plain)
+}
+
 /// What the admin sets.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "GivenSettings")]
@@ -89,6 +111,9 @@ pub struct JobSettings {
     /// whole source again.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<ImageSettings>,
+    /// Only for devices whose agent names [`crate::agent::FEATURE_HOOKS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hooks: Option<Hooks>,
 }
 
 /// [`JobSettings`] as they are read: those from before there was a method have none.
@@ -104,6 +129,8 @@ struct GivenSettings {
     retention: Retention,
     #[serde(default)]
     image: Option<ImageSettings>,
+    #[serde(default)]
+    hooks: Option<Hooks>,
 }
 
 impl From<GivenSettings> for JobSettings {
@@ -131,6 +158,7 @@ impl From<GivenSettings> for JobSettings {
             schedules,
             retention: given.retention,
             image: given.image,
+            hooks: given.hooks,
         }
     }
 }
@@ -161,6 +189,8 @@ pub enum JobError {
     Retention,
     #[error("an image job names one source, no paths or patterns, and makes full backups only")]
     Image,
+    #[error("a hook is the plain name of a program in the hook folder of the device")]
+    Hooks,
 }
 
 impl JobSettings {
@@ -210,6 +240,12 @@ impl JobSettings {
             .any(|value| !(1..=100_000).contains(&value))
         {
             return Err(JobError::Retention);
+        }
+        if let Some(hooks) = &self.hooks {
+            let mut named = [&hooks.before, &hooks.after].into_iter().flatten();
+            if !named.all(|name| is_hook_name(name)) {
+                return Err(JobError::Hooks);
+            }
         }
         Ok(())
     }
@@ -309,6 +345,7 @@ mod tests {
                 keep_days: None,
             },
             image: None,
+            hooks: None,
         }
     }
 
@@ -382,6 +419,34 @@ mod tests {
         assert!(serde_json::to_value(settings())
             .unwrap()
             .get("image")
+            .is_none());
+    }
+
+    #[test]
+    fn a_hook_is_a_plain_name_and_never_a_path() {
+        for good in ["dump.exe", "db-export_1.ps1", "a"] {
+            assert!(is_hook_name(good), "{good}");
+        }
+        let long = "a".repeat(101);
+        for bad in [
+            "", "..", ".hidden", "a/b", "a\\b", "C:x", "a b", "a.", "ä", &long,
+        ] {
+            assert!(!is_hook_name(bad), "{bad}");
+        }
+        let mut job = settings();
+        job.hooks = Some(Hooks {
+            before: Some("dump.exe".into()),
+            after: None,
+        });
+        assert_eq!(job.validate(), Ok(()));
+        job.hooks = Some(Hooks {
+            before: None,
+            after: Some("../dump".into()),
+        });
+        assert_eq!(job.validate(), Err(JobError::Hooks));
+        assert!(serde_json::to_value(settings())
+            .unwrap()
+            .get("hooks")
             .is_none());
     }
 

@@ -495,6 +495,7 @@ mod tests {
                 schedules: Vec::new(),
                 retention: Retention::default(),
                 image: None,
+                hooks: None,
             },
         }
     }

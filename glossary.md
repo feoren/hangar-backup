@@ -49,3 +49,13 @@ One English term per German domain term. Code, comments and documentation use th
 | Abbildblock | block | a piece of an image of fixed size, 1 MiB, the last of a part shorter; it is a chunk of the store or zeros. Not the German "Block" of a file, which is a chunk |
 | Abbildteil | part | a run of bytes of an image that has a length of its own: one source now, later one partition each |
 | Blockliste | block list | what a file list is to files: the blocks of an image in pages |
+| Benachrichtigung | notice | mail, ntfy or webhook message of the server; never names a file |
+| Prüfung | check | the server reads everything the backups need and names damage |
+| Zweite Kopie | second copy | the encrypted store once more, in a folder or an S3 bucket |
+| Alarm | alarm | unusually many files changed at once; holds back the retention of the job |
+| Festgehaltenes Backup | kept backup | has a label and is never deleted by a rule |
+| Zweiter Faktor | second factor | code of an app beside the password |
+| Notfallcode | recovery code | stands in for the second factor once; not the recovery key |
+| Programm vor oder nach dem Backup | hook | lies in the hook folder of the device, only named in the job |
+| Rücksicht | limits | upload rate, waiting on battery or a metered connection |
+| Frühere Version | version | one state of a file over all backups of a device |

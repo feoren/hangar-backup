@@ -168,3 +168,8 @@ Published with programs for Windows and macOS and the image for two architecture
 a line only macOS compiles did not name its module in full, and CI builds macOS only weekly. Such code can
 be checked elsewhere with `cargo clippy --target aarch64-apple-darwin` and zig as the C compiler.
 Changed: `decisions/0002-roadmap.md`.
+
+## [2026-12-23] decision | ADR 0006
+What 0.2.0 brings: notices, check, second copy, alarm, kept backups, second factor, hooks, limits, earlier
+versions, rework of the web interface. The wire types came first, so server, agent and web go on in parallel.
+Created: `decisions/0006-watching-over-backups.md`.

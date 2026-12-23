@@ -120,6 +120,7 @@ impl Server {
             schedules: Vec::new(),
             retention: Retention::default(),
             image: None,
+            hooks: None,
         };
         let job = self.app.jobs.create(device, settings).await.unwrap().id;
         self.app.changes.send_replace(());
@@ -141,6 +142,7 @@ impl Server {
             image: Some(ImageSettings {
                 source: source.into(),
             }),
+            hooks: None,
         };
         for _ in 0..200 {
             match self.app.jobs.create(device, settings.clone()).await {

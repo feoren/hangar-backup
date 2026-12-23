@@ -364,6 +364,7 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
                     config: (revision != state.revision).then(|| AgentConfig {
                         revision: state.revision,
                         jobs: state.jobs.clone(),
+                        ..AgentConfig::default()
                     }),
                     commands: state
                         .commands
@@ -533,6 +534,7 @@ pub fn job(id: i64, paths: Vec<String>, excludes: &[&str]) -> Job {
             schedules: Vec::new(),
             retention: Retention::default(),
             image: None,
+            hooks: None,
         },
     }
 }
