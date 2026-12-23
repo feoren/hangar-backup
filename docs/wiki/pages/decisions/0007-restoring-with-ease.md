@@ -21,7 +21,8 @@ Four slices, each tested and reviewed on its own.
 **A. Getting files back**
 - **Trial restore:** once a week, per job, the device restores a few random files (at most 5 and
   200 MiB) into its own protected folder, compares them with the list, deletes them and reports. The
-  result stands beside the job; a failure is a notice.
+  result stands beside the job; a failure is a notice. The holder of a stolen device key gets these
+  few files without an order of the admin; accepted and named in `SECURITY.md`.
 - **Compare two backups** of a job on the server, page by page, with the code of the alarm.
 - **Preview** of pictures, PDF and text. Files are untrusted: a fixed list of types told by their first
   bytes, `nosniff`, a policy that runs nothing, a size limit. HTML and SVG are shown as text.

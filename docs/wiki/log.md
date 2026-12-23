@@ -183,3 +183,6 @@ Pausing backups per computer added to slice C on the wish of the owner. Changed:
 
 ## [2026-12-23] update | First wave of 0.2.0 merged
 Server, agent, icon and web interface of ADR 0006 are in `main`, each reviewed. Green on the merged state: web, tray window, fmt, clippy and all tests on Windows; server, agent and protocol on Linux (WSL); Docker build. A run of all parts together follows.
+
+## [2026-12-24] update | Getting files back built
+Slice A of ADR 0007 (trial restore, comparing, preview, ZIP, search over all backups, moving) is in `main`, reviewed for quality and security. Green on the merged state: web, tray window, fmt, clippy and all 749 tests on Windows; server, agent and protocol on Linux (WSL); Docker build. Not checked: macOS at run time, a real NAS, PDF preview in Firefox. Changed: `decisions/0007-restoring-with-ease.md`.
