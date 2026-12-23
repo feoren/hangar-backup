@@ -195,8 +195,25 @@ keeps the backups, which can be restored onto the new device. Set up its jobs ag
 old entry once nothing of it is needed.
 
 A wrong or missing `master.key` keeps the server from starting, with a message in the log that
-says so. A missing database is rebuilt from the manifests with `rebuild-database`, see the
-[README](../README.md#get-started).
+says so.
+
+## Lost the database
+
+If `hangar-backup.db` in the data volume is lost, but not the rest, the server refuses to start instead
+of starting anew. This makes the list of backups again from the manifests:
+
+```sh
+docker compose stop server
+docker compose run --rm server rebuild-database
+docker compose up -d
+```
+
+`rebuild-database` names the computers that may connect again; remove those you had taken out. It also
+names backups whose entry is damaged. The server deletes nothing more until you give such a backup up,
+with the server stopped again: `docker compose run --rm server discard-manifest <number>`.
+
+If you put an older copy of the database back instead, check right after the start what each job
+keeps: the copy may hold older rules.
 
 ## Updating
 
@@ -222,7 +239,23 @@ the admin out of a browser they used before. After 200 wrong passwords in 10 min
 addresses together, only such browsers are let in until the time is over. A new password makes the
 server forget every browser it knew.
 
-Lost the password: see the [README](../README.md#get-started) for `reset-password`.
+## Lost the password
+
+Only access to the server itself helps:
+
+```sh
+docker compose stop server
+docker compose run --rm server reset-password
+docker compose up -d
+```
+
+## Running it without Docker
+
+Without other settings the server keeps its data in `data/` and its key in `config/` of the current
+folder; `HANGAR_BACKUP_DATA` and `HANGAR_BACKUP_CONFIG` name others. `HANGAR_BACKUP_AGENTS` names the
+folder with the agent programs the web interface offers for download when you add a computer; without
+it there are none. The image sets `/agents`, which holds the programs for Windows and macOS and the
+Linux agent of its own architecture.
 
 ## Removing
 
