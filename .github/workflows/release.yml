@@ -265,4 +265,4 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes --verify-tag \
-            --notes "Hangar Backup is in early development: do not rely on it for your only copy yet."
+            --notes "Hangar Backup is in beta: do not rely on it for your only copy yet."

@@ -1,4 +1,4 @@
-# Hangar Backup server, one file, no other files needed. Early development: do not rely on it yet.
+# Hangar Backup server, one file, no other files needed. Beta: do not rely on it for your only copy yet.
 #
 # Docker Compose:   put this file into a folder, then
 #                   docker compose up -d

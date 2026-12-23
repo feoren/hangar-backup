@@ -18,7 +18,7 @@
 <p align="center">
   <a href="https://github.com/feoren/hangar-backup/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/feoren/hangar-backup/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/feoren/hangar-backup/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/feoren/hangar-backup"></a>
-  <a href="#status"><img alt="Status: early development" src="https://img.shields.io/badge/status-early%20development-red"></a>
+  <a href="#status"><img alt="Status: beta" src="https://img.shields.io/badge/status-beta-orange"></a>
   <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
   <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust-b7410e?logo=rust&logoColor=white">
   <a href="https://buymeacoffee.com/feoren"><img alt="Buy me a coffee" src="https://img.shields.io/badge/buy%20me%20a%20coffee-support-ffdd00?logo=buymeacoffee&logoColor=black"></a>
@@ -38,9 +38,9 @@ hardware and is open source under the MIT license.
 
 <a id="status"></a>
 
-> [!WARNING]
-> **Hangar Backup is in early development.** Backing up and restoring work and are tested, but do not
-> rely on it for your only copy yet. Installing the agent as a service is untested on Linux, and on
+> [!NOTE]
+> **Hangar Backup is in beta.** Backing up and restoring work and are tested, but features and settings
+> may still change between versions. Do not rely on it for your only copy yet. Installing the agent as a service is untested on Linux, and on
 > macOS the agent is built but untested. The programs are not signed, so Windows warns before it
 > starts the agent.
 
@@ -294,7 +294,7 @@ All Rust packages form one Cargo workspace. The interface between the parts is i
 
 Hangar Backup is part of the [Hangar](https://github.com/feoren/hangar) family. Hangar, Hangar Note,
 Hangar Drive and Hangar Backup are open source (MIT); Hangar Server is source-available (Elastic
-License 2.0). Hangar Backup is in early development; the others are in beta.
+License 2.0). All of them are in beta.
 
 | Product | What it does | Platforms |
 | --- | --- | --- |
