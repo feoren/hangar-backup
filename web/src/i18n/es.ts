@@ -232,6 +232,8 @@ export const es: Messages = {
 
   "error.wrong_code": "El código de configuración es incorrecto.",
   "error.wrong_password": "La contraseña es incorrecta.",
+  "error.wrong_password.again":
+    "La contraseña es incorrecta o acaba de cambiar algo en tu acceso. Vuelve a escribir tu contraseña.",
   "error.too_many_attempts": "Demasiados intentos fallidos. Espera unos minutos.",
   "error.already_set_up": "Este servidor ya está configurado. Inicia sesión.",
   "error.signed_out": "Se ha cerrado tu sesión. Inicia sesión de nuevo.",
@@ -1095,6 +1097,7 @@ export const es: Messages = {
   activity: "Registro de actividad",
   "activity.text": "Quién hizo qué en los últimos 180 días. Nunca se nombran archivos.",
   "activity.unknown": "Nombre desconocido",
+  "activity.address": "Dirección {address}",
   "activity.none": "Todavía no ha ocurrido nada.",
   lock: "Periodo de bloqueo",
   "lock.text":
@@ -1283,6 +1286,7 @@ export const es: Messages = {
   "rescue.running":
     "El USB de arranque está escribiendo y después comprueba cada bloque. La pantalla del equipo muestra cuánto falta.",
   "restore.by_stick": "con el USB de arranque",
+  "restore.disk": "Disco de destino: {size}, número de serie {serial}",
   "error.image_limit":
     "Esta carpeta es demasiado grande para abrirla aquí. Se recupera con el disco entero.",
   "error.image_damaged": "Esta parte de la unidad está dañada y no se puede leer aquí.",
@@ -1295,4 +1299,5 @@ export const es: Messages = {
   "deed.rescue_failed": "Error al escribir de vuelta con el USB de arranque",
   "deed.rescue_ended": "Acceso del USB de arranque terminado",
   "notices.event.rescue_code": "Se ha creado un código para el USB de arranque",
+  "notices.event.rescue_used": "Un USB de arranque ha usado el código",
 };

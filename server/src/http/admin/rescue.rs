@@ -36,7 +36,7 @@ pub(super) async fn disks(
 
 /// Whoever has the code reads every image of the device, so a session alone is not enough.
 pub(super) async fn make_rescue_code(
-    _: AdminSession,
+    session: AdminSession,
     State(app): State<Arc<App>>,
     client: Client,
     headers: HeaderMap,
@@ -47,11 +47,12 @@ pub(super) async fn make_rescue_code(
     let password = Zeroizing::new(request.password);
     // Nobody has to look for the phone in vain.
     app.rescue.require_images(device).await?;
-    confirm_again(&app, client, &headers, password, request.code.as_deref()).await?;
+    let code = request.code.as_deref();
+    let confirmed = confirm_again(&app, session, client, &headers, password, code).await?;
     let certificate = app.fingerprint.as_ref();
     let code = app
         .rescue
-        .make_code(&app.commands, device, certificate, now_ms());
+        .make_code(&app.commands, &confirmed, device, certificate, now_ms());
     Ok(Json(code.await?))
 }
 

@@ -17,10 +17,11 @@ use crate::agents::{is_newer, Agents, AgentsError};
 use crate::attempts::Attempts;
 use crate::check::{Around, Check};
 use crate::clock::now_ms;
-use crate::commands::{Browsing, Commands};
+use crate::commands::{self, Browsing, Commands};
 use crate::config::Config;
 use crate::copy::SecondCopy;
 use crate::devices::{DeviceError, Devices};
+use crate::image_files::Places;
 use crate::jobs::{Jobs, JobsError};
 pub use crate::limits::Paces;
 use crate::members::Members;
@@ -55,6 +56,8 @@ pub struct App {
     pub restores: Restores,
     pub rescue: Rescue,
     pub attempts: Attempts,
+    /// Wrong codes of boot sticks alone, so guessing them keeps nobody from signing in.
+    pub rescue_attempts: Attempts,
     pub tls: bool,
     pub public_url: Option<String>,
     /// Whose `X-Forwarded-For` counts when the server has no TLS of its own.
@@ -69,6 +72,8 @@ pub struct App {
     pub program_downloads: Arc<Semaphore>,
     /// One place per folder being sent as a ZIP: each reads the store as fast as it can.
     pub zip_downloads: Arc<Semaphore>,
+    /// For reading files out of the images of disks.
+    pub image_files: Places,
     /// How long a poll is held open without anything to say.
     pub poll_hold: Duration,
     /// Turns true when the server stops; ends the polls.
@@ -271,7 +276,7 @@ impl App {
             activity: ActivityLog::new(store.pool()),
             devices: Devices::new(store.pool(), store.lock_clock()),
             jobs: Jobs::new(store.pool(), store.lock_clock()),
-            commands: Commands::new(store.pool(), store.seal("command")),
+            commands: Commands::new(store.pool(), store.seal(commands::PURPOSE)),
             restores: Restores::default(),
             rescue: Rescue::new(store.pool()),
             notices: Notices::of(&store),
@@ -280,6 +285,7 @@ impl App {
             outgoing: Outgoing::default(),
             store,
             attempts: Attempts::default(),
+            rescue_attempts: Attempts::default(),
             tls: config.tls,
             public_url: config.public_url.clone(),
             trusted_proxies: config.trusted_proxies.clone(),
@@ -288,6 +294,7 @@ impl App {
             agents: Agents::new(config.agents.clone()),
             program_downloads: Arc::new(Semaphore::new(MAX_PROGRAM_DOWNLOADS)),
             zip_downloads: Arc::new(Semaphore::new(MAX_ZIP_DOWNLOADS)),
+            image_files: Places::default(),
             poll_hold: Duration::from_secs(25),
             stopping: watch::Sender::new(false),
             changes: watch::Sender::new(()),

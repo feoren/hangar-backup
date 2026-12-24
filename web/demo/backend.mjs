@@ -104,7 +104,12 @@ export function createBackend({
   /** What goes on, each with the time it ends and what is true from then on. */
   let going = [];
   const restored = { result: "restored", files: 412, bytes: 1.9 * GB, kept: 0, failed: 0 };
-  const commands = new Map(restores.map(({ id }) => [id, { ...restored, warnings: [] }]));
+  const commands = new Map(
+    restores.map(({ id, rescue_disk: disk }) => [
+      id,
+      { ...restored, ...(disk && { files: 1, bytes: disk.bytes }), warnings: [] },
+    ]),
+  );
   let nextId = runs[0].id + 1000;
 
   let { members, deeds } = withMembers ? made.people : { members: [], deeds: [] };
@@ -170,6 +175,7 @@ export function createBackend({
       "lock_lowering",
       "clock_jumped",
       "rescue_code",
+      "rescue_used",
     ],
     overdue_days: 3,
     language: "en",
@@ -682,7 +688,7 @@ export function createBackend({
         if (wanted !== null && (wanted < 1 || wanted > 365)) return refused(422, "lock");
         if (lock.days === null || (wanted !== null && wanted >= lock.days)) {
           if (wanted !== lock.days) {
-            if (!body.password) return refused(401, "wrong_password");
+            if (!body.password) return refused(403, "wrong_password");
             if (codeMissing(body)) return codeMissing(body);
             note("lock_raised");
           }

@@ -17,6 +17,8 @@ use sqlx::{SqliteConnection, SqlitePool};
 use zeroize::Zeroizing;
 
 use crate::activity::note;
+use crate::commands::StickRows;
+use crate::jobs::JobsError;
 use crate::person::Person;
 use crate::secret::{self, NoRandomness};
 use crate::store::{Seal, SealError, Store};
@@ -55,6 +57,8 @@ pub enum FactorError {
     Seal(#[from] SealError),
     #[error("the database: {0}")]
     Database(#[from] sqlx::Error),
+    #[error("ending what boot sticks read: {0}")]
+    Sticks(#[from] JobsError),
 }
 
 struct Begun {
@@ -72,6 +76,7 @@ pub struct SecondFactors {
     pool: SqlitePool,
     seal: Seal,
     mac_key: Zeroizing<[u8; 32]>,
+    sticks: StickRows,
     /// Shown and not confirmed yet, one for each person. A restart drops them.
     begun: Mutex<HashMap<Person, Begun>>,
 }
@@ -82,6 +87,7 @@ impl SecondFactors {
             pool: store.pool(),
             seal: store.seal(PURPOSE),
             mac_key: store.mac_key(PURPOSE),
+            sticks: StickRows::of(store),
             begun: Mutex::default(),
         }
     }
@@ -171,7 +177,7 @@ impl SecondFactors {
 
     /// Turns it on, once a code shows that the app has the secret. The answer are the recovery
     /// codes. Every session of this person but `keep` ends, for the password alone was enough for
-    /// them, and with the admin's every open invite. Nothing changes once `keep` itself is over.
+    /// them, and with the admin's every open invite and every access of a boot stick. Nothing changes once `keep` itself is over.
     pub async fn confirm(
         &self,
         who: Person,
@@ -227,20 +233,74 @@ impl SecondFactors {
                 .execute(&mut *tx)
                 .await?;
         }
-        end_others(&mut tx, who, keep).await?;
+        self.end_others(&mut tx, who, keep, now_ms).await?;
         note(&mut tx, who, Deed::SecondFactorOn, None, None, now_ms).await?;
         tx.commit().await?;
         self.begun().remove(&who);
         Ok(codes)
     }
 
-    pub async fn remove(&self, who: Person, now_ms: i64) -> Result<(), FactorError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        if remove(&mut tx, who).await? {
-            note(&mut tx, who, Deed::SecondFactorOff, None, None, now_ms).await?;
+    /// Part of the transaction that checked who asks. With the admin's every access of a boot stick
+    /// ends, as its code was made under the second factor.
+    pub async fn remove(
+        &self,
+        tx: &mut SqliteConnection,
+        who: Person,
+        now_ms: i64,
+    ) -> Result<(), FactorError> {
+        if !remove(&mut *tx, who).await? {
+            return Ok(());
         }
-        tx.commit().await?;
+        if who == Person::Admin {
+            self.end_sticks(&mut *tx, now_ms).await?;
+        }
+        note(tx, who, Deed::SecondFactorOff, None, None, now_ms).await?;
         Ok(())
+    }
+
+    /// Ends every session of a person but `keep`, and with the admin's every open invite.
+    pub async fn end_others(
+        &self,
+        tx: &mut SqliteConnection,
+        who: Person,
+        keep: &[u8; 32],
+        now_ms: i64,
+    ) -> Result<(), FactorError> {
+        sqlx::query("DELETE FROM sessions WHERE member_id IS ? AND token_hash <> ?")
+            .bind(who.member_id())
+            .bind(keep.as_slice())
+            .execute(&mut *tx)
+            .await?;
+        if who == Person::Admin {
+            self.end_invites(tx, now_ms).await?;
+        }
+        Ok(())
+    }
+
+    /// Ends every open invite, for devices and for members, and every access of a boot stick: whoever
+    /// could sign in as the admin before may have made one. The member stays and needs a new one.
+    pub async fn end_invites(
+        &self,
+        tx: &mut SqliteConnection,
+        now_ms: i64,
+    ) -> Result<(), FactorError> {
+        sqlx::query("DELETE FROM invites").execute(&mut *tx).await?;
+        sqlx::query(
+            "UPDATE members SET invite_hash = NULL, invite_expires_ms = NULL
+             WHERE invite_hash IS NOT NULL",
+        )
+        .execute(&mut *tx)
+        .await?;
+        self.end_sticks(tx, now_ms).await
+    }
+
+    /// With what they were reading. [`crate::rescue::Rescue::forget_all`] cuts off the answers that
+    /// are on their way.
+    async fn end_sticks(&self, tx: &mut SqliteConnection, now_ms: i64) -> Result<(), FactorError> {
+        for end in ["DELETE FROM rescue_codes", "DELETE FROM rescue_sessions"] {
+            sqlx::query(end).execute(&mut *tx).await?;
+        }
+        Ok(self.sticks.cancel_all(tx, now_ms).await?)
     }
 
     fn recovery_hash(&self, normalized: &str) -> Vec<u8> {
@@ -259,42 +319,6 @@ fn context(who: Person) -> Vec<u8> {
         context.extend(id.to_be_bytes());
     }
     context
-}
-
-/// Ends every session of a person but `keep`, and with the admin's every open invite.
-pub async fn end_others(
-    tx: &mut SqliteConnection,
-    who: Person,
-    keep: &[u8; 32],
-) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM sessions WHERE member_id IS ? AND token_hash <> ?")
-        .bind(who.member_id())
-        .bind(keep.as_slice())
-        .execute(&mut *tx)
-        .await?;
-    if who == Person::Admin {
-        end_invites(tx).await?;
-    }
-    Ok(())
-}
-
-/// Ends every open invite, for devices and for members, and every access of a boot stick: whoever could
-/// sign in as the admin before may have made one. The member stays and needs a new one.
-pub async fn end_invites(tx: &mut SqliteConnection) -> Result<(), sqlx::Error> {
-    for end in [
-        "DELETE FROM invites",
-        "DELETE FROM rescue_codes",
-        "DELETE FROM rescue_sessions",
-    ] {
-        sqlx::query(end).execute(&mut *tx).await?;
-    }
-    sqlx::query(
-        "UPDATE members SET invite_hash = NULL, invite_expires_ms = NULL
-         WHERE invite_hash IS NOT NULL",
-    )
-    .execute(tx)
-    .await?;
-    Ok(())
 }
 
 /// `false` when there was none.

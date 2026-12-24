@@ -82,7 +82,10 @@ function Deeds({ deeds: newest, nowMs }: Loaded) {
   );
 }
 
-function Row({ at, role, member, deed, about, count: amount }: Activity) {
+/** Who did it when it was no member with a name. */
+const ACTOR = { admin: "admin", member: "activity.unknown", stick: "rescue" } as const;
+
+function Row({ at, role, member, deed, about, count: amount, address }: Activity) {
   return (
     <li className="row">
       <span className="row-time">{clock(at * 1000)}</span>
@@ -94,7 +97,8 @@ function Row({ at, role, member, deed, about, count: amount }: Activity) {
         {about !== null && <small>{about}</small>}
       </span>
       <span className="row-state">
-        {member ?? text(role === "admin" ? "admin" : "activity.unknown")}
+        {member ?? text(ACTOR[role])}
+        {address !== null && <small>{text("activity.address", { address })}</small>}
       </span>
     </li>
   );

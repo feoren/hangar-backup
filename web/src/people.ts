@@ -104,27 +104,34 @@ export const DEEDS = [
 ] as const;
 export type Deed = (typeof DEEDS)[number];
 
+/** A boot stick is nobody who is signed in: somebody else than the admin may hold it. */
+export const ACTORS = ["admin", "member", "stick"] as const;
+
 export interface Activity {
   id: number;
   at: number;
-  role: "admin" | "member";
-  /** As the member was called then; `null` for the admin, and for a sign-in with a name nobody has. */
+  role: (typeof ACTORS)[number];
+  /** As the member was called then; `null` for the admin and a boot stick, and for a sign-in with a
+   * name nobody has. */
   member: string | null;
   deed: Deed;
   /** The device, job or member it was done to, as it was called then. */
   about: string | null;
   /** How many, for deleted backups; how often within the hour, for what a member did again. */
   count: number | null;
+  /** Where a boot stick used its code from. */
+  address: string | null;
 }
 
 const activity: Check<Activity> = (value) => ({
   id: field(value, "id", number),
   at: field(value, "at", number),
-  role: field(value, "role", oneOf(["admin", "member"])),
+  role: field(value, "role", oneOf(ACTORS)),
   member: field(value, "member", optional(text)),
   deed: field(value, "deed", oneOf(DEEDS)),
   about: field(value, "about", optional(text)),
   count: field(value, "count", optional(number)),
+  address: field(value, "address", optional(text)),
 });
 
 export const ACTIVITY_PER_PAGE = 50;

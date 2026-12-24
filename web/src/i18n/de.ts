@@ -230,6 +230,8 @@ export const de: Messages = {
 
   "error.wrong_code": "Der Einrichtungscode ist falsch.",
   "error.wrong_password": "Das Passwort ist falsch.",
+  "error.wrong_password.again":
+    "Das Passwort stimmt nicht, oder an deinem Zugang wurde gerade etwas geändert. Gib dein Passwort bitte noch einmal ein.",
   "error.too_many_attempts": "Zu viele Fehlversuche. Bitte warte ein paar Minuten.",
   "error.already_set_up": "Dieser Server ist schon eingerichtet. Bitte melde dich an.",
   "error.signed_out": "Du bist abgemeldet. Bitte melde dich wieder an.",
@@ -1118,6 +1120,7 @@ export const de: Messages = {
   activity: "Protokoll",
   "activity.text": "Wer in den letzten 180 Tagen was getan hat. Dateien werden nie genannt.",
   "activity.unknown": "Unbekannter Name",
+  "activity.address": "Adresse {address}",
   "activity.none": "Bisher ist nichts passiert.",
   lock: "Schutzfrist",
   "lock.text":
@@ -1311,6 +1314,7 @@ export const de: Messages = {
   "rescue.running":
     "Der Boot-Stick schreibt gerade und prüft danach jeden Block. Wie weit er ist, steht auf dem Bildschirm des Computers.",
   "restore.by_stick": "mit dem Boot-Stick",
+  "restore.disk": "Zielfestplatte: {size}, Seriennummer {serial}",
   "error.image_limit":
     "Dieser Ordner ist zu groß, um ihn hier zu öffnen. Er kommt mit der ganzen Festplatte zurück.",
   "error.image_damaged":
@@ -1324,4 +1328,5 @@ export const de: Messages = {
   "deed.rescue_failed": "Zurückschreiben mit dem Boot-Stick fehlgeschlagen",
   "deed.rescue_ended": "Zugang des Boot-Sticks beendet",
   "notices.event.rescue_code": "Ein Code für den Boot-Stick wurde erzeugt",
+  "notices.event.rescue_used": "Ein Boot-Stick hat den Code benutzt",
 };

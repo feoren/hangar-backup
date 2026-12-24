@@ -2,6 +2,7 @@
 //! computer and nothing else. The database keeps only hashes of both.
 
 use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hangar_backup_protocol::disk::{
@@ -15,9 +16,12 @@ use sqlx::{SqliteConnection, SqlitePool};
 use tokio::sync::watch;
 use zeroize::Zeroizing;
 
-use crate::commands::{note_stick, Commands};
+use crate::activity::{device_name, note, note_stick};
+use crate::commands::Commands;
+use crate::confirmed::Confirmed;
 use crate::jobs::JobsError;
 use crate::names::from_json;
+use crate::person::Person;
 use crate::restores::{chunks_of_image, RestoreError};
 use crate::secret::{self, NoRandomness};
 use crate::store::Store;
@@ -27,6 +31,9 @@ pub enum RescueError {
     /// One answer for all: whoever guesses must not learn which.
     #[error("the rescue code is wrong, used or older than an hour")]
     Code,
+    /// The password, the second factor or the session changed while it was asked for.
+    #[error("the password is wrong")]
+    Unconfirmed,
     #[error("the access of the boot stick is over or not known")]
     Token,
     #[error("there is no such device")]
@@ -60,8 +67,8 @@ struct ReadPage {
 
 pub struct Rescue {
     pool: SqlitePool,
-    /// The last session of each device that asked for anything since the server started.
-    seen: Mutex<HashMap<i64, i64>>,
+    /// The device and the session of whoever asked for anything since the server started.
+    seen: Mutex<HashSet<(i64, i64)>>,
     /// By device.
     pages: Mutex<HashMap<i64, ReadPage>>,
     /// The sessions that were ended; cuts off what they ask for right now. No number is given twice.
@@ -85,10 +92,12 @@ impl Rescue {
         require_images(&mut connection, device).await
     }
 
-    /// Makes the code and ends what an earlier one opened.
+    /// Makes the code and ends what an earlier one opened. [`RescueError::Unconfirmed`] when what the
+    /// admin has shown for it does not count any more.
     pub async fn make_code(
         &self,
         commands: &Commands,
+        confirmed: &Confirmed,
         device: i64,
         certificate: Option<&Fingerprint>,
         now_ms: i64,
@@ -98,6 +107,9 @@ impl Rescue {
         let code = RescueKey::new(*random, certificate).code();
         let expires_ms = now_ms + RESCUE_CODE_MS;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if !confirmed.holds(&mut tx).await? {
+            return Err(RescueError::Unconfirmed);
+        }
         require_images(&mut tx, device).await?;
         close(&mut tx, commands, device, now_ms).await?;
         sqlx::query("INSERT INTO rescue_codes (device_id, code_hash, expires_ms) VALUES (?, ?, ?)")
@@ -110,23 +122,39 @@ impl Rescue {
             .bind(device)
             .execute(&mut *tx)
             .await?;
-        note_stick(&mut tx, device, Deed::RescueCode, now_ms).await?;
+        note_admin(&mut tx, device, Deed::RescueCode, now_ms).await?;
         tx.commit().await?;
         self.forget(device);
         Ok(RescueCode { code, expires_ms })
     }
 
-    /// Takes a code for a session. The code is worthless afterwards.
-    pub async fn begin(&self, typed: &str, now_ms: i64) -> Result<RescueSession, RescueError> {
+    /// Takes a code for a session, for a stick at `address`. The code is worthless afterwards.
+    pub async fn begin(
+        &self,
+        typed: &str,
+        address: IpAddr,
+        now_ms: i64,
+    ) -> Result<RescueSession, RescueError> {
         let key = RescueKey::read(typed).map_err(|_| RescueError::Code)?;
-        let code = Zeroizing::new(key.code());
+        let code = secret::hash(&Zeroizing::new(key.code()));
+        // Only looked for at first: whoever guesses must not hold up those that write.
+        let known: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM rescue_codes WHERE code_hash = ? AND expires_ms > ?)",
+        )
+        .bind(code.as_slice())
+        .bind(now_ms)
+        .fetch_one(&self.pool)
+        .await?;
+        if !known {
+            return Err(RescueError::Code);
+        }
         let token = secret::token()?;
         let expires_ms = now_ms + RESCUE_SESSION_MS;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let device: i64 = sqlx::query_scalar(
             "DELETE FROM rescue_codes WHERE code_hash = ? AND expires_ms > ? RETURNING device_id",
         )
-        .bind(secret::hash(&code).as_slice())
+        .bind(code.as_slice())
         .bind(now_ms)
         .fetch_optional(&mut *tx)
         .await?
@@ -139,11 +167,13 @@ impl Rescue {
         .bind(expires_ms)
         .execute(&mut *tx)
         .await?;
-        let device_name = sqlx::query_scalar("SELECT name FROM devices WHERE id = ?")
-            .bind(device)
-            .fetch_one(&mut *tx)
-            .await?;
-        note_stick(&mut tx, device, Deed::RescueSession, now_ms).await?;
+        let device_name: String =
+            sqlx::query_scalar("UPDATE devices SET stick_told = 0 WHERE id = ? RETURNING name")
+                .bind(device)
+                .fetch_one(&mut *tx)
+                .await?;
+        let deed = Deed::RescueSession;
+        note_stick(&mut tx, deed, Some(&device_name), Some(address), now_ms).await?;
         tx.commit().await?;
         Ok(RescueSession {
             token: RescueToken(token.to_string()),
@@ -153,6 +183,16 @@ impl Rescue {
     }
 
     pub async fn authenticate(&self, token: &str, now_ms: i64) -> Result<Stick, RescueError> {
+        let stick = self.session_of(token, now_ms).await?;
+        // The first time it is looked for twice. If it ended in between, whoever ended it did not
+        // know of it yet and could not cut it off.
+        if locked(&self.seen).insert((stick.device, stick.session)) {
+            self.session_of(token, now_ms).await?;
+        }
+        Ok(stick)
+    }
+
+    async fn session_of(&self, token: &str, now_ms: i64) -> Result<Stick, RescueError> {
         let row: Option<(i64, i64)> = sqlx::query_as(
             "SELECT id, device_id FROM rescue_sessions WHERE token_hash = ? AND expires_ms > ?",
         )
@@ -161,7 +201,6 @@ impl Rescue {
         .fetch_optional(&self.pool)
         .await?;
         let (session, device) = row.ok_or(RescueError::Token)?;
-        locked(&self.seen).insert(device, session);
         Ok(Stick { session, device })
     }
 
@@ -278,7 +317,7 @@ impl Rescue {
             return Err(RescueError::Disk);
         }
         commands
-            .stick_result(stick, snapshot, result.outcome, now_ms)
+            .stick_result(stick, snapshot, result, now_ms)
             .await?;
         locked(&self.pages).remove(&stick.device);
         Ok(())
@@ -300,7 +339,7 @@ impl Rescue {
             return Err(JobsError::Unknown);
         }
         if close(&mut tx, commands, device, now_ms).await? {
-            note_stick(&mut tx, device, Deed::RescueEnded, now_ms).await?;
+            note_admin(&mut tx, device, Deed::RescueEnded, now_ms).await?;
         }
         tx.commit().await?;
         self.forget(device);
@@ -309,32 +348,50 @@ impl Rescue {
 
     /// Cuts off what a stick asks for right now; its session is gone from the database already.
     pub fn forget(&self, device: i64) {
-        locked(&self.pages).remove(&device);
-        if let Some(session) = locked(&self.seen).remove(&device) {
-            self.ended.send_modify(|ended| {
-                ended.insert(session);
-            });
-        }
+        self.cut_off(|(of, _)| of == device);
     }
 
-    /// Forgets codes and sessions whose time is up, and ends what was being read with them.
+    /// The same for every stick.
+    pub fn forget_all(&self) {
+        self.cut_off(|_| true);
+    }
+
+    fn cut_off(&self, goes: impl Fn((i64, i64)) -> bool) {
+        let mut gone = HashSet::new();
+        locked(&self.seen).retain(|seen| {
+            let goes = goes(*seen);
+            if goes {
+                gone.insert(seen.1);
+            }
+            !goes
+        });
+        if gone.is_empty() {
+            return;
+        }
+        locked(&self.pages).retain(|_, read| !gone.contains(&read.session));
+        self.ended.send_modify(|ended| ended.extend(gone));
+    }
+
+    /// Forgets codes and sessions whose time is up, and ends what was being read with them. Also cuts
+    /// off sessions another process ended, which is `reset-password` while the server runs.
     pub async fn tidy(&self, commands: &Commands, now_ms: i64) -> Result<(), JobsError> {
+        // Before the sessions are read, so none that begins now is missing among them.
+        let seen = locked(&self.seen).clone();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("DELETE FROM rescue_codes WHERE expires_ms <= ?")
             .bind(now_ms)
             .execute(&mut *tx)
             .await?;
-        let over: Vec<i64> = sqlx::query_scalar(
-            "DELETE FROM rescue_sessions WHERE expires_ms <= ? RETURNING device_id",
-        )
-        .bind(now_ms)
-        .fetch_all(&mut *tx)
-        .await?;
+        sqlx::query("DELETE FROM rescue_sessions WHERE expires_ms <= ?")
+            .bind(now_ms)
+            .execute(&mut *tx)
+            .await?;
+        let left: Vec<i64> = sqlx::query_scalar("SELECT id FROM rescue_sessions")
+            .fetch_all(&mut *tx)
+            .await?;
         commands.end_lost_sticks(&mut tx, now_ms).await?;
         tx.commit().await?;
-        for device in over {
-            self.forget(device);
-        }
+        self.cut_off(|of| seen.contains(&of) && !left.contains(&of.1));
         Ok(())
     }
 }
@@ -372,6 +429,17 @@ async fn close(
     }
     commands.end_sticks(tx, device, now_ms).await?;
     Ok(ended > 0)
+}
+
+/// What the admin does; what the stick does is its own.
+async fn note_admin(
+    tx: &mut SqliteConnection,
+    device: i64,
+    deed: Deed,
+    now_ms: i64,
+) -> Result<(), sqlx::Error> {
+    let about = device_name(tx, device).await?;
+    note(tx, Person::Admin, deed, about.as_deref(), None, now_ms).await
 }
 
 fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

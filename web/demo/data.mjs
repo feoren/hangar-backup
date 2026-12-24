@@ -106,8 +106,11 @@ function job(id, deviceId, name, paths, minute) {
   };
 }
 
+/** When a boot stick wrote the disk of a computer back. */
+const rescuedAt = (now) => now - 2.3 * DAY;
+
 /** Three invented users and what everybody did in the last weeks, newest first. */
-function makePeople(now) {
+function makePeople(now, disks) {
   const members = [
     {
       id: 1,
@@ -152,19 +155,29 @@ function makePeople(now) {
     [now - 40 * DAY, "Studio help", "second_factor_on", null],
     [now - 43 * DAY, null, "member_added", "Mara"],
   ];
+  if (disks) {
+    const [stick, device] = [[null, "stick"], "Office PC"];
+    done.push(
+      [rescuedAt(now) - 65 * MINUTE, null, "rescue_code", device],
+      [rescuedAt(now) - 52 * MINUTE, null, "rescue_session", device, ...stick, "192.0.2.44"],
+      [rescuedAt(now) - 50 * MINUTE, null, "rescue_read", device, ...stick],
+      [rescuedAt(now) + 48 * MINUTE, null, "rescue_restored", device, ...stick],
+    );
+  }
   // The admin looks in every day.
   for (let day = 1; day < 60; day += 1)
     done.push([now - (day - 0.1) * DAY, null, "signed_in", null]);
   const deeds = done
     .sort(([one], [other]) => other - one)
-    .map(([at, member, deed, about, count = null, role = member ? "member" : "admin"], index) => ({
+    .map(([at, member, deed, about, count = null, role, address], index) => ({
       id: done.length - index,
       at: Math.round(at),
-      role,
+      role: role ?? (member ? "member" : "admin"),
       member,
       deed,
       about,
       count,
+      ...(address && { address }),
     }));
   return { members, deeds };
 }
@@ -673,6 +686,24 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0", disk
     },
   ];
 
+  if (disks) {
+    const image = runs.find((run) => run.image && run.started_at < rescuedAt(now));
+    restores.push({
+      id: 2,
+      snapshot_id: image.id,
+      job_name: image.job_name,
+      snapshot_at: image.started_at,
+      device_id: image.device_id,
+      device_name: image.device_name,
+      ordered_at: rescuedAt(now) - 50 * MINUTE,
+      state: "succeeded",
+      kept: 0,
+      progress: null,
+      rescue: true,
+      rescue_disk: SYSTEM_DISK,
+    });
+  }
+
   const changed = latestOf(ALARM.job);
   const alarm = {
     id: changed.id,
@@ -685,7 +716,7 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0", disk
       .id,
   };
 
-  const people = makePeople(now);
+  const people = makePeople(now, disks);
 
   // Every job proved a few days ago that its files come back.
   const trials = PLANS.map(({ job }, index) => {

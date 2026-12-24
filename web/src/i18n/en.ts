@@ -228,6 +228,8 @@ export const en = {
 
   "error.wrong_code": "The setup code is wrong.",
   "error.wrong_password": "The password is wrong.",
+  "error.wrong_password.again":
+    "The password is wrong, or something about your access has just changed. Please enter your password again.",
   "error.too_many_attempts": "Too many failed attempts. Please wait a few minutes.",
   "error.already_set_up": "This server is already set up. Please sign in.",
   "error.signed_out": "You are signed out. Please sign in again.",
@@ -1086,6 +1088,7 @@ export const en = {
   activity: "Activity",
   "activity.text": "Who did what in the last 180 days. Files are never named.",
   "activity.unknown": "Unknown name",
+  "activity.address": "Address {address}",
   "activity.none": "Nothing has happened yet.",
   lock: "Lock period",
   "lock.text":
@@ -1271,6 +1274,7 @@ export const en = {
   "rescue.running":
     "The rescue stick is writing and then checks every block. The screen of the computer shows how far it is.",
   "restore.by_stick": "with the rescue stick",
+  "restore.disk": "Target disk: {size}, serial number {serial}",
   "error.image_limit": "This folder is too large to open here. It comes back with the whole disk.",
   "error.image_damaged": "This part of the drive is damaged and cannot be read here.",
   "error.image_unsupported":
@@ -1282,4 +1286,5 @@ export const en = {
   "deed.rescue_failed": "Writing back with the rescue stick failed",
   "deed.rescue_ended": "Access of the rescue stick ended",
   "notices.event.rescue_code": "A code for the rescue stick was created",
+  "notices.event.rescue_used": "A rescue stick used the code",
 };

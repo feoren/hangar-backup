@@ -67,21 +67,20 @@ async fn require_stick(
     }
 }
 
-/// Takes the code. A wrong one counts as a wrong password does.
+/// Takes the code. A right one always gets through: whoever guesses must not keep a stick out that
+/// stands in front of a dead computer. The code is 80 random bits, which no pace makes guessable; the
+/// count of the wrong ones, apart from that of the passwords, tells a guesser to stop.
 async fn begin(
     State(app): State<Arc<App>>,
     client: Client,
     Body(request): Body<RescueSessionRequest>,
 ) -> ApiResult<Json<RescueSession>> {
     let code = Zeroizing::new(request.code);
-    let guesser = Guesser::Address(client.0);
-    app.attempts
-        .begin(guesser, now_ms())
-        .map_err(ApiError::too_many_attempts)?;
-    let result = app.rescue.begin(&code, now_ms()).await;
-    // Also after success: a code says nothing about the password, which shares this limit.
-    if !matches!(result, Err(RescueError::Code)) {
-        app.attempts.undo(guesser);
+    let result = app.rescue.begin(&code, client.0, now_ms()).await;
+    if let Err(RescueError::Code) = result {
+        app.rescue_attempts
+            .begin(Guesser::Address(client.0), now_ms())
+            .map_err(ApiError::too_many_attempts)?;
     }
     Ok(Json(result?))
 }

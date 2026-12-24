@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
+use hangar_backup_protocol::is_invisible;
 use hangar_backup_protocol::people::{
     Deed, Member, MemberInvite, MemberSettings, MemberState, ADMIN_NAME, MAX_MEMBERS,
     MAX_MEMBER_NAME_CHARS, MEMBER_INVITE_HOURS,
@@ -336,34 +337,14 @@ pub fn name_key(name: &str) -> String {
 fn checked_name(name: &str) -> Result<&str, MemberError> {
     let name = name.trim();
     let sound = (1..=MAX_MEMBER_NAME_CHARS).contains(&name.chars().count())
-        && !name.chars().any(is_invisible)
+        && !name.chars().any(misleads)
         && name_key(name) != ADMIN_NAME;
     sound.then_some(name).ok_or(MemberError::Name)
 }
 
 /// Shows nothing, or changes how the rest is shown, so that one name could pass for another.
-fn is_invisible(c: char) -> bool {
-    c.is_control()
-        || (c.is_whitespace() && c != ' ')
-        || matches!(
-            c,
-            '\u{AD}'
-                | '\u{34F}'
-                | '\u{61C}'
-                | '\u{115F}'..='\u{1160}'
-                | '\u{17B4}'..='\u{17B5}'
-                | '\u{180B}'..='\u{180F}'
-                | '\u{200B}'..='\u{200F}'
-                | '\u{202A}'..='\u{202E}'
-                | '\u{2060}'..='\u{206F}'
-                | '\u{2800}'
-                | '\u{3164}'
-                | '\u{FE00}'..='\u{FE0F}'
-                | '\u{FEFF}'
-                | '\u{FFA0}'
-                | '\u{FFF0}'..='\u{FFFB}'
-                | '\u{E0000}'..='\u{E0FFF}'
-        )
+fn misleads(c: char) -> bool {
+    is_invisible(c) || (c.is_whitespace() && c != ' ')
 }
 
 #[cfg(test)]

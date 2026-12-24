@@ -16,14 +16,14 @@ use crate::app::App;
 use crate::store::{ObjectError, StoreError};
 
 /// Chunks read ahead of the browser.
-const AHEAD: usize = 2;
+pub(super) const AHEAD: usize = 2;
 
-type Piece = Result<Bytes, StoreError>;
+pub(super) type Piece = Result<Bytes, StoreError>;
 
-struct Download {
-    pieces: mpsc::Receiver<Piece>,
+pub(super) struct Download {
+    pub(super) pieces: mpsc::Receiver<Piece>,
     /// Bytes still to come. The browser knows the size, so one that ends early is no success.
-    left: u64,
+    pub(super) left: u64,
 }
 
 impl HttpBody for Download {
@@ -67,6 +67,12 @@ pub(super) async fn piece(app: &App, chunk: ChunkRef) -> Piece {
 /// when whoever reads it may no longer.
 pub async fn answer(app: Arc<App>, reading: Reading, entry: Entry) -> Result<Response, StoreError> {
     let mut response = stream(app, reading, entry.kind).await?;
+    set_headers(&mut response, &entry.path);
+    Ok(response)
+}
+
+/// Says that the answer is a file to be saved, with the last name of `path`.
+pub(super) fn set_headers(response: &mut Response, path: &str) {
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,
@@ -81,8 +87,7 @@ pub async fn answer(app: Arc<App>, reading: Reading, entry: Entry) -> Result<Res
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'; sandbox"),
     );
-    headers.insert(header::CONTENT_DISPOSITION, attachment(&entry.path));
-    Ok(response)
+    headers.insert(header::CONTENT_DISPOSITION, attachment(path));
 }
 
 /// The content of a file, without a word about how to take it.

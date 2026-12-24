@@ -19,6 +19,8 @@ use zeroize::Zeroizing;
 use crate::activity::note;
 use crate::attempts::BrowserId;
 use crate::browsers::KnownBrowsers;
+use crate::clock::now_ms;
+use crate::confirmed::Confirmed;
 use crate::members::name_key;
 use crate::person::Person;
 use crate::second_factor::{self, FactorError, SecondFactors};
@@ -78,13 +80,19 @@ impl Session {
 
     /// `None` for a member.
     pub fn of_admin(self) -> Option<AdminSession> {
-        (self.person == Person::Admin).then_some(AdminSession(()))
+        (self.person == Person::Admin).then_some(AdminSession(self))
     }
 }
 
 /// Proof that the admin is signed in, for what is closed to members.
 #[derive(Debug, Clone, Copy)]
-pub struct AdminSession(());
+pub struct AdminSession(Session);
+
+impl AdminSession {
+    pub fn session(self) -> Session {
+        self.0
+    }
+}
 
 /// Whoever an attempt to sign in is about, with the password they have now.
 pub struct Claim {
@@ -286,15 +294,29 @@ impl Admin {
         Ok((who, hash, proven))
     }
 
-    /// Before the recovery key is shown: it opens every backup for good.
+    /// Before what a session alone is not enough for. Whoever does it asks [`Confirmed::holds`] in
+    /// its transaction.
     pub async fn confirm_again(
         &self,
+        session: Session,
         claim: Claim,
         password: Zeroizing<String>,
         code: Option<&str>,
         now_ms: i64,
-    ) -> Result<(), AdminError> {
-        self.prove(claim, password, code, now_ms).await.map(drop)
+    ) -> Result<Confirmed, AdminError> {
+        let (who, password_hash, proven) = self.prove(claim, password, code, now_ms).await?;
+        Ok(Confirmed {
+            who,
+            session: session.token_hash,
+            password_hash,
+            proven,
+        })
+    }
+
+    /// For what is only shown and changes nothing.
+    pub async fn require(&self, confirmed: &Confirmed) -> Result<(), AdminError> {
+        let mut connection = self.pool.acquire().await?;
+        require(confirmed, &mut connection).await
     }
 
     pub async fn second_factor(&self, who: Person) -> Result<SecondFactor, AdminError> {
@@ -339,15 +361,23 @@ impl Admin {
         })
     }
 
+    /// With the admin's every access of a boot stick ends too.
     pub async fn disable_second_factor(
         &self,
+        session: Session,
         claim: Claim,
         password: Zeroizing<String>,
         code: Option<&str>,
         now_ms: i64,
     ) -> Result<(), AdminError> {
-        let (who, ..) = self.prove(claim, password, code, now_ms).await?;
-        Ok(self.factors.remove(who, now_ms).await?)
+        let confirmed = self
+            .confirm_again(session, claim, password, code, now_ms)
+            .await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        require(&confirmed, &mut tx).await?;
+        self.factors.remove(&mut tx, confirmed.who, now_ms).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     async fn sign_in(
@@ -415,8 +445,8 @@ impl Admin {
         Ok(())
     }
 
-    /// Ends every other session of the same person, and with the admin's every open invite: whoever
-    /// knew the old password is out.
+    /// Ends every other session of the same person, and with the admin's every open invite and every
+    /// access of a boot stick: whoever knew the old password is out.
     pub async fn change_password(
         &self,
         session: Session,
@@ -428,9 +458,13 @@ impl Admin {
         // First: a password that is too short costs no code.
         check_length(&new)?;
         let claim = self.claim_of(session.person).await?;
-        let (who, old_hash, _) = self.prove(claim, old, code, now_ms).await?;
+        let confirmed = self
+            .confirm_again(session, claim, old, code, now_ms)
+            .await?;
+        let who = confirmed.who;
         let new_hash = self.hash(new).await?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        require(&confirmed, &mut tx).await?;
         let change = match who {
             Person::Admin => sqlx::query(
                 "UPDATE meta SET value = ?1
@@ -442,7 +476,7 @@ impl Admin {
         };
         let changed = change
             .bind(new_hash)
-            .bind(old_hash)
+            .bind(confirmed.password_hash)
             .bind(who.member_id())
             .execute(&mut *tx)
             .await?
@@ -450,14 +484,16 @@ impl Admin {
         if changed == 0 {
             return Err(AdminError::WrongPassword);
         }
-        second_factor::end_others(&mut tx, who, &session.token_hash).await?;
+        self.factors
+            .end_others(&mut tx, who, &session.token_hash, now_ms)
+            .await?;
         note(&mut tx, who, Deed::PasswordChanged, None, None, now_ms).await?;
         tx.commit().await?;
         Ok(())
     }
 
     /// For whoever lost the password but has access to the server itself: back to the setup.
-    /// The second factor and the open invites go as well. Members, devices and backups stay.
+    /// The second factor, the open invites and the accesses of boot sticks go as well. Members, devices and backups stay.
     pub async fn forget_password(&self) -> Result<(), AdminError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("DELETE FROM meta WHERE key = 'admin_password'")
@@ -467,7 +503,7 @@ impl Admin {
             .execute(&mut *tx)
             .await?;
         second_factor::remove(&mut tx, Person::Admin).await?;
-        second_factor::end_invites(&mut tx).await?;
+        self.factors.end_invites(&mut tx, now_ms()).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -600,6 +636,14 @@ fn check_length(password: &str) -> Result<(), AdminError> {
 /// Starts a session, unless the password changed since `password_hash` was read, the member was
 /// locked or the second factor was turned on without having been asked for. One transaction, so
 /// whoever takes the right to sign in away finds every session there is.
+async fn require(
+    confirmed: &Confirmed,
+    connection: &mut SqliteConnection,
+) -> Result<(), AdminError> {
+    let holds = confirmed.holds(connection).await?;
+    holds.then_some(()).ok_or(AdminError::WrongPassword)
+}
+
 async fn start_session(
     tx: &mut SqliteConnection,
     who: Person,

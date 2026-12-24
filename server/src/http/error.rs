@@ -138,6 +138,7 @@ impl From<AdminError> for ApiError {
                 FactorError::Unreadable
                 | FactorError::Random(_)
                 | FactorError::Seal(_)
+                | FactorError::Sticks(_)
                 | FactorError::Database(_) => return Self::internal(error),
             },
             AdminError::Random(_)
@@ -314,6 +315,7 @@ impl From<RescueError> for ApiError {
     fn from(error: RescueError) -> Self {
         let (status, code) = match error {
             RescueError::Code => (StatusCode::FORBIDDEN, "rescue_code"),
+            RescueError::Unconfirmed => (StatusCode::FORBIDDEN, "wrong_password"),
             RescueError::Token => (StatusCode::UNAUTHORIZED, "token"),
             RescueError::Unknown => (StatusCode::NOT_FOUND, "not_found"),
             RescueError::NoImages => (StatusCode::CONFLICT, "no_backup"),

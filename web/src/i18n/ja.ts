@@ -231,6 +231,8 @@ export const ja: Messages = {
 
   "error.wrong_code": "セットアップコードが違います。",
   "error.wrong_password": "パスワードが違います。",
+  "error.wrong_password.again":
+    "パスワードが違うか、アクセスの設定が変更されました。もう一度パスワードを入力してください。",
   "error.too_many_attempts": "失敗した回数が多すぎます。数分お待ちください。",
   "error.already_set_up": "このサーバーはすでにセットアップ済みです。サインインしてください。",
   "error.signed_out": "サインアウトされました。もう一度サインインしてください。",
@@ -1109,6 +1111,7 @@ export const ja: Messages = {
   activity: "操作記録",
   "activity.text": "過去 180 日間に誰が何をしたか。ファイル名は記録されません。",
   "activity.unknown": "不明な名前",
+  "activity.address": "アドレス {address}",
   "activity.none": "まだ何もありません。",
   lock: "削除禁止期間",
   "lock.text":
@@ -1298,6 +1301,7 @@ export const ja: Messages = {
   "rescue.running":
     "起動用 USB が書き込んでいます。その後、すべてのブロックを確認します。進み具合はコンピューターの画面に表示されます。",
   "restore.by_stick": "起動用 USB で",
+  "restore.disk": "書き込み先ディスク: {size}、シリアル番号 {serial}",
   "error.image_limit":
     "このフォルダーは大きすぎて、ここでは開けません。ディスク全体と一緒に戻ります。",
   "error.image_damaged": "ドライブのこの部分は破損していて、ここでは読めません。",
@@ -1309,4 +1313,5 @@ export const ja: Messages = {
   "deed.rescue_failed": "起動用 USB での書き戻しに失敗",
   "deed.rescue_ended": "起動用 USB のアクセスを終了",
   "notices.event.rescue_code": "起動用 USB のコードが作成されました",
+  "notices.event.rescue_used": "起動用 USB がコードを使用しました",
 };

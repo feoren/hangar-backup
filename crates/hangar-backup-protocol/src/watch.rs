@@ -40,6 +40,8 @@ pub enum NoticeEvent {
     ClockJumped,
     /// Somebody made a rescue code: whoever has it can read every image of the computer. It has no end.
     RescueCode,
+    /// A boot stick used the code and reads the images from now on. It has no end.
+    RescueUsed,
     /// The last word to a channel before it is taken out or changed, and to all when nothing is told
     /// of the lock period or of rescue codes any more. Always sent and never one of [`NoticeSettings::events`].
     NoticesChanged,

@@ -230,6 +230,8 @@ export const it: Messages = {
 
   "error.wrong_code": "Il codice di configurazione è errato.",
   "error.wrong_password": "La password è errata.",
+  "error.wrong_password.again":
+    "La password è errata oppure qualcosa nel tuo accesso è appena cambiato. Inserisci di nuovo la password.",
   "error.too_many_attempts": "Troppi tentativi falliti. Attendi qualche minuto.",
   "error.already_set_up": "Questo server è già configurato. Accedi.",
   "error.signed_out": "Sei stato disconnesso. Accedi di nuovo.",
@@ -1106,6 +1108,7 @@ export const it: Messages = {
   activity: "Registro attività",
   "activity.text": "Chi ha fatto cosa negli ultimi 180 giorni. I file non vengono mai nominati.",
   "activity.unknown": "Nome sconosciuto",
+  "activity.address": "Indirizzo {address}",
   "activity.none": "Finora non è successo nulla.",
   lock: "Periodo di protezione",
   "lock.text":
@@ -1295,6 +1298,7 @@ export const it: Messages = {
   "rescue.running":
     "La chiavetta di avvio sta scrivendo e poi controlla ogni blocco. Lo schermo del computer mostra a che punto è.",
   "restore.by_stick": "con la chiavetta di avvio",
+  "restore.disk": "Disco di destinazione: {size}, numero di serie {serial}",
   "error.image_limit":
     "Questa cartella è troppo grande per aprirla qui. Torna con il disco intero.",
   "error.image_damaged": "Questa parte dell'unità è danneggiata e qui non si può leggere.",
@@ -1306,4 +1310,5 @@ export const it: Messages = {
   "deed.rescue_failed": "Riscrittura con la chiavetta di avvio non riuscita",
   "deed.rescue_ended": "Accesso della chiavetta di avvio terminato",
   "notices.event.rescue_code": "È stato creato un codice per la chiavetta di avvio",
+  "notices.event.rescue_used": "Una chiavetta di avvio ha usato il codice",
 };
