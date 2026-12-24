@@ -33,7 +33,7 @@ use tokio::sync::oneshot;
 use crate::activity::{device_name, note};
 use crate::clock::now_ms;
 use crate::devices::{has_feature, is_paused};
-use crate::jobs::{current, is_being_filled, JobsError};
+use crate::jobs::{current, is_being_filled, require_access, JobsError};
 use crate::names::{from_json, parse, to_json};
 use crate::person::{in_scope, Person};
 use crate::store::{is_over_quota, shortened, sound, Report, Seal};
@@ -313,6 +313,7 @@ impl Commands {
         .fetch_optional(&mut *tx)
         .await?;
         let (target, features) = target.ok_or(JobsError::Unknown)?;
+        require_access(&mut tx, device).await?;
         let target: Platform = parse(&target)?;
         let copy_suffix = match request.existing {
             Existing::KeepBoth => {
@@ -387,6 +388,7 @@ impl Commands {
             return Err(JobsError::NotImage);
         }
         let device = request.device_id.unwrap_or(source);
+        require_access(&mut tx, device).await?;
         let device_row: Option<(String, String)> =
             sqlx::query_as("SELECT platform, features FROM devices WHERE id = ?")
                 .bind(device)
@@ -436,11 +438,14 @@ impl Commands {
         path: Option<String>,
         now_ms: i64,
     ) -> Result<Browsing<'_>, JobsError> {
+        let mut connection = self.pool.acquire().await?;
+        require_access(&mut connection, device).await?;
         let platform: Option<String> =
             sqlx::query_scalar("SELECT platform FROM devices WHERE id = ?")
                 .bind(device)
-                .fetch_optional(&self.pool)
+                .fetch_optional(&mut *connection)
                 .await?;
+        drop(connection);
         let platform = parse(&platform.ok_or(JobsError::Unknown)?)?;
         let fits = |path: &String| validate_path(path).is_ok() && is_path_of(platform, path);
         if !path.as_ref().is_none_or(fits) {
@@ -617,6 +622,7 @@ impl Commands {
         action: &Action,
         now_ms: i64,
     ) -> Result<CommandStatus, JobsError> {
+        require_access(tx, device).await?;
         let mut open = self.open(tx, device, &[], usize::MAX).await?;
         open.retain(|open| open.by == by);
         let open = open.iter().map(|open| &open.command);
@@ -947,6 +953,24 @@ impl Commands {
         }
     }
 
+    /// Ends everything a device was asked for that lost its access. A restore that a job waits for
+    /// counts as failed.
+    pub async fn end_all(&self, device: i64, now_ms: i64) -> Result<(), JobsError> {
+        self.browses()
+            .open
+            .retain(|_, asked| asked.device != device);
+        let open: Vec<i64> =
+            sqlx::query_scalar("SELECT id FROM commands WHERE device_id = ? AND result IS NULL")
+                .bind(device)
+                .fetch_all(&self.pool)
+                .await?;
+        let ended = failed("the access of the device was taken away");
+        for id in open {
+            self.close(id, &ended, now_ms).await?;
+        }
+        Ok(())
+    }
+
     /// Withdraws orders nobody took or can read, and forgets old answers.
     pub async fn tidy(&self, now_ms: i64) -> Result<(), JobsError> {
         let open: Vec<(i64, Vec<u8>)> =
@@ -1140,6 +1164,9 @@ fn lacks_feature(command: &Command, features: &str) -> Option<&'static str> {
                 && !has_feature(features, FEATURE_MOVED) =>
         {
             Some("the agent cannot restore a folder under another name; update it")
+        }
+        Action::Restore(order) if order.no_links && !has_feature(features, FEATURE_NO_LINKS) => {
+            Some("the agent cannot keep away from links; update it and give the order again")
         }
         Action::RestoreImage(_) if !has_feature(features, FEATURE_IMAGE) => {
             Some("the agent cannot restore an image; update it and give the order again")

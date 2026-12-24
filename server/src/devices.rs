@@ -1,5 +1,7 @@
 //! Devices and the invites that connect them.
 
+use std::sync::Arc;
+
 use hangar_backup_protocol::admin::Device;
 use hangar_backup_protocol::agent::{
     DeviceLimits, DevicePause, DeviceToken, EnrollRequest, EnrollResponse, FEATURE_DRIVES,
@@ -19,6 +21,7 @@ use crate::clock::now_ms;
 use crate::names;
 use crate::person::{in_scope, Person};
 use crate::secret::{self, NoRandomness};
+use crate::store::{Going, LockClock};
 
 pub const INVITE_LIFE_MS: i64 = 60 * 60 * 1000;
 /// An agent asks at least twice a minute; without a word for longer it counts as offline.
@@ -45,6 +48,11 @@ pub enum DeviceError {
     Unsupported,
     #[error("another device is restoring a backup of this one")]
     Restoring,
+    #[error("a backup of this device is locked; nobody can delete it yet")]
+    Locked {
+        /// Seconds since 1970.
+        until: i64,
+    },
     #[error("the device token is not valid")]
     Token,
     #[error(transparent)]
@@ -55,6 +63,7 @@ pub enum DeviceError {
 
 pub struct Devices {
     pool: SqlitePool,
+    lock_clock: Arc<LockClock>,
 }
 
 #[derive(sqlx::FromRow)]
@@ -74,6 +83,7 @@ struct Row {
     quota_bytes: Option<i64>,
     used_bytes: i64,
     used_ms: Option<i64>,
+    detached: bool,
 }
 
 /// The pause of a device as the database has it.
@@ -118,8 +128,8 @@ pub async fn is_paused(
 }
 
 impl Devices {
-    pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+    pub fn new(pool: SqlitePool, lock_clock: Arc<LockClock>) -> Self {
+        Self { pool, lock_clock }
     }
 
     /// A code that connects one device, and when it expires (milliseconds).
@@ -181,7 +191,7 @@ impl Devices {
 
     /// The device a token belongs to.
     pub async fn authenticate(&self, token: &str) -> Result<i64, DeviceError> {
-        sqlx::query_scalar("SELECT id FROM devices WHERE token_hash = ?")
+        sqlx::query_scalar("SELECT id FROM devices WHERE token_hash = ? AND detached_ms IS NULL")
             .bind(secret::hash(token).as_slice())
             .fetch_optional(&self.pool)
             .await?
@@ -216,7 +226,7 @@ impl Devices {
                   AND COALESCE(json_type(settings, '$.image'),
                                json_type(settings, '$.hooks'),
                                json_type(settings, '$.on_connect')) IS NOT NULL)))
-             WHERE id = ?4",
+             WHERE id = ?4 AND detached_ms IS NULL",
         )
         .bind(now_ms)
         .bind(agent_version)
@@ -238,7 +248,7 @@ impl Devices {
         let rows: Vec<Row> = sqlx::query_as(concat!(
             "SELECT id, name, platform, os_version, agent_version, enrolled_ms, last_seen_ms,
                     features, limits, pause_since_ms, pause_until_ms, paused_by, wake,
-                    quota_bytes, used_bytes, used_ms
+                    quota_bytes, used_bytes, used_ms, detached_ms IS NOT NULL AS detached
              FROM devices WHERE ",
             in_scope!("id", "?1"),
             " ORDER BY name COLLATE NOCASE, id",
@@ -309,11 +319,12 @@ impl Devices {
         let ago_ms = i64::try_from(change.seconds_ago).unwrap_or(i64::MAX);
         let changed_ms = now_ms.saturating_sub(ago_ms.saturating_mul(1000)).max(0);
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let last_ms: Option<i64> =
-            sqlx::query_scalar("SELECT pause_changed_ms FROM devices WHERE id = ?")
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?;
+        let last_ms: Option<i64> = sqlx::query_scalar(
+            "SELECT pause_changed_ms FROM devices WHERE id = ? AND detached_ms IS NULL",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
         // One from the future is of a clock that was wrong.
         let last_ms = last_ms.ok_or(DeviceError::Unknown)?.min(now_ms);
         if changed_ms < last_ms {
@@ -391,9 +402,12 @@ impl Devices {
         Ok(())
     }
 
-    /// Its token is worthless from now on.
+    /// Its token is worthless from now on, and its backups are gone. None of them may be locked.
     pub async fn remove(&self, id: i64) -> Result<(), DeviceError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if let Some(until) = self.lock_clock.hold(&mut tx, Going::Device(id)).await? {
+            return Err(DeviceError::Locked { until });
+        }
         // What the device itself restores goes with it.
         let restoring: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM commands JOIN runs ON runs.id = snapshot_id
@@ -423,7 +437,7 @@ impl Row {
     fn device(self, now_ms: i64) -> Result<Device, DeviceError> {
         Ok(Device {
             can_no_links: has_feature(&self.features, FEATURE_NO_LINKS),
-            detached: false,
+            detached: self.detached,
             id: self.id,
             name: self.name,
             platform: names::parse(&self.platform)?,
@@ -431,7 +445,7 @@ impl Row {
             agent_version: self.agent_version,
             enrolled_at: self.enrolled_ms / 1000,
             last_seen_at: self.last_seen_ms.map(|ms| ms / 1000),
-            online: self.last_seen_ms.is_some_and(|ms| now_ms - ms < ONLINE_MS),
+            online: !self.detached && self.last_seen_ms.is_some_and(|ms| now_ms - ms < ONLINE_MS),
             can_keep_both: has_feature(&self.features, FEATURE_KEEP_BOTH),
             can_image: has_feature(&self.features, FEATURE_IMAGE),
             can_hooks: has_feature(&self.features, FEATURE_HOOKS),

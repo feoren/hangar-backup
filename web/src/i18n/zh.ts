@@ -978,6 +978,7 @@ export const zh: Messages = {
   "error.admin_only": "只有管理员可以执行此操作。",
   "error.member": "此名称不可用。请使用 1 到 40 个字符，且不能是“admin”。",
   "error.lock": "请选择 1 到 365 天。",
+  "error.detached": "这台电脑已断开，无法再对它执行此操作。",
   "error.locked": "锁定期尚未结束，暂时无法删除。",
   "error.locked.until": "锁定期尚未结束，{when} 起可以删除。",
   "delete.why.locked": "锁定期尚未结束。",

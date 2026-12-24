@@ -228,7 +228,8 @@ pub const FEATURE_WAKE: &str = "wake";
 /// The agent holds the public key of the releases and can replace itself.
 pub const FEATURE_UPDATE: &str = "update";
 /// Everything this version of the agent knows everywhere, as the poll names it.
-pub const AGENT_FEATURES: &str = "keep_both,image,hooks,limits,trial,moved,folders,drives,pause";
+pub const AGENT_FEATURES: &str =
+    "keep_both,image,hooks,limits,trial,moved,no_links,folders,drives,pause";
 
 pub const MAX_RESTORE_PATHS: usize = 1000;
 
@@ -562,6 +563,7 @@ mod tests {
             FEATURE_LIMITS,
             FEATURE_TRIAL,
             FEATURE_MOVED,
+            FEATURE_NO_LINKS,
             FEATURE_FOLDERS,
             FEATURE_DRIVES,
             FEATURE_PAUSE,

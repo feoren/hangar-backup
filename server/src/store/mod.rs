@@ -27,12 +27,14 @@ mod keep;
 mod key;
 mod large;
 mod lists;
+mod lock;
 mod manifest;
 mod objects;
 mod reading;
 mod report;
 mod retention;
 mod runs;
+mod safeguards;
 mod sample;
 mod scope;
 mod seal;
@@ -63,17 +65,20 @@ pub use compare::Difference;
 use db::Db;
 use error::folder_error;
 pub use error::StoreError;
+use keep::note_deleted;
 use key::MasterKey;
 pub use key::{KeyError, KEY_FILE};
 use lists::{with_upper_drive, RunList};
+pub use lock::{Going, LockClock};
 use manifest::Manifests;
 use objects::Objects;
 pub use objects::{ObjectError, ObjectKind, ObjectName, Removed, Stored};
 use reading::{count_files, parse_listing, read_listing, read_page};
 pub use report::{shortened, sound, Report};
-use runs::GivenUp;
-pub(crate) use runs::{is_over_quota, use_holds};
+use runs::{forget_snapshot, GivenUp};
+pub(crate) use runs::{is_detached, is_over_quota, use_holds};
 pub use runs::{NewRun, RunOf};
+use safeguards::SafeguardsFile;
 pub use seal::{Seal, SealError};
 pub use sweep::{Sweep, Swept};
 use turns::blocking;
@@ -100,6 +105,8 @@ pub struct Store {
     pages: Arc<Objects>,
     manifests: Arc<Manifests>,
     key: MasterKey,
+    lock_clock: Arc<LockClock>,
+    safeguards: Arc<SafeguardsFile>,
     /// Held while a run is registered and during a whole sweep: a run counts on chunks that no
     /// snapshot names yet, so the two must not overlap.
     gate: Arc<Mutex<()>>,
@@ -184,6 +191,8 @@ impl Store {
         // Cut off by the end of the last server.
         db.fail_runs(i64::MAX, GivenUp::ServerStopped).await?;
         db.skip_used_ids(now_ms()).await?;
+        let lock_clock = LockClock::open(&db.pool, now_ms()).await?;
+        let safeguards = SafeguardsFile::new(data, &key);
         let [chunks, pages] = roots;
         let chunks = Objects::open(chunks, &key, "chunk", MAX_CHUNK_BYTES as usize)
             .map_err(folder_error(data))?;
@@ -196,6 +205,8 @@ impl Store {
             pages: Arc::new(pages),
             manifests: Arc::new(manifests),
             key,
+            lock_clock: Arc::new(lock_clock),
+            safeguards: Arc::new(safeguards),
             work: Arc::new(Semaphore::new(MAX_WORK)),
             searches: Semaphore::new(MAX_SEARCHES),
             told: std::sync::Mutex::default(),
@@ -218,6 +229,12 @@ impl Store {
             }
             adopted => adopted?,
         }
+        // After that, so that it also reaches a device that was just taken in.
+        let clock_ms = store.lock_clock.now_ms();
+        store
+            .db
+            .apply_safeguards(&store.safeguards, clock_ms)
+            .await?;
         Ok(store)
     }
 
@@ -265,9 +282,19 @@ impl Store {
         self.reserve = bytes;
     }
 
-    /// Forgets a snapshot. Its space comes back with the next [`Store::sweep`].
+    /// The clock of the lock period, for whoever deletes backups with their job or device.
+    pub fn lock_clock(&self) -> Arc<LockClock> {
+        self.lock_clock.clone()
+    }
+
+    /// Forgets a snapshot; the run stays in the history. Its space comes back with the next
+    /// [`Store::sweep`]. Not while a device restores from it.
     pub async fn delete_snapshot(&self, snapshot: i64) -> Result<(), StoreError> {
-        self.db.delete_snapshot(snapshot).await
+        let mut tx = self.db.pool.begin_with("BEGIN IMMEDIATE").await?;
+        forget_snapshot(&mut tx, &self.lock_clock, snapshot).await?;
+        note_deleted(&mut tx, &[snapshot]).await?;
+        tx.commit().await?;
+        Ok(())
     }
 }
 

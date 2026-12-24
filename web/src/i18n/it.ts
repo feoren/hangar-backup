@@ -1073,6 +1073,7 @@ export const it: Messages = {
   "error.admin_only": "Può farlo solo l'amministratore.",
   "error.member": "Questo nome non va bene. Usa da 1 a 40 caratteri e non “admin”.",
   "error.lock": "Scegli da 1 a 365 giorni.",
+  "error.detached": "Questo computer è scollegato. Con esso non è più possibile.",
   "error.locked": "Il periodo di protezione è ancora in corso. Non si può ancora eliminare.",
   "error.locked.until":
     "Il periodo di protezione è ancora in corso. Si potrà eliminare da: {when}.",

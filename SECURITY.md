@@ -34,6 +34,12 @@ Only the latest release receives security fixes.
 - The admin, and anyone who takes over the running server, can write files to every connected device
   through a restore, with the rights of the agent. That can be enough to run a program there. Only
   the agent's own folders are closed to restores.
+- While the lock period is on, nobody can delete a backup before its time through the web interface,
+  the API or a rule, not even the admin. A shorter period waits until the present one has passed, and a
+  notice tells of it. The days do not go by the clock of the system. The limit: whoever has access to
+  the disk, the database, the key or the container can delete everything, and so can whoever can restart
+  the server again and again with a clock set forward, which gains up to a day each time. Against
+  them only a second copy that this server cannot delete helps.
 
 Reports that break one of the first four promises are in scope, as are ways around the sign-in
 and paths that leave the chosen restore folder.

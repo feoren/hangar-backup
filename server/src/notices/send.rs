@@ -112,7 +112,13 @@ impl Notices {
 
 /// Told each time it begins.
 pub(super) fn is_urgent(event: NoticeEvent) -> bool {
-    matches!(event, NoticeEvent::MassChange | NoticeEvent::StoreDamaged)
+    matches!(
+        event,
+        NoticeEvent::MassChange
+            | NoticeEvent::StoreDamaged
+            | NoticeEvent::LockLowering
+            | NoticeEvent::ClockJumped
+    )
 }
 
 async fn deliver_queue(

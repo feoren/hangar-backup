@@ -1,6 +1,6 @@
 //! What the routes share.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -27,7 +27,7 @@ use crate::notices::{CopyFigure, Disk, Notices};
 use crate::outgoing::Outgoing;
 use crate::person::Person;
 use crate::proxies::TrustedProxies;
-use crate::restores::Restores;
+use crate::restores::{RestoreError, Restores};
 use crate::store::{RunOf, Store, StoreError, Sweep};
 use crate::tls::Identity;
 
@@ -72,6 +72,9 @@ pub struct App {
     pub stopping: watch::Sender<bool>,
     /// Told after every change of jobs, commands and devices, for the polls to look again.
     pub changes: watch::Sender<()>,
+    /// The devices that were removed or lost their access since the server started; ends what they
+    /// ask for right now. No number is given twice.
+    pub gone: watch::Sender<HashSet<i64>>,
     pub notices: Notices,
     pub check: Check,
     /// Without a folder until whoever starts the server gives it one.
@@ -256,8 +259,8 @@ impl App {
             admin: Admin::open(&store).await?,
             members: Members::new(store.pool()),
             activity: ActivityLog::new(store.pool()),
-            devices: Devices::new(store.pool()),
-            jobs: Jobs::new(store.pool()),
+            devices: Devices::new(store.pool(), store.lock_clock()),
+            jobs: Jobs::new(store.pool(), store.lock_clock()),
             commands: Commands::new(store.pool(), store.seal("command")),
             restores: Restores::default(),
             notices: Notices::of(&store),
@@ -277,6 +280,7 @@ impl App {
             poll_hold: Duration::from_secs(25),
             stopping: watch::Sender::new(false),
             changes: watch::Sender::new(()),
+            gone: watch::Sender::default(),
             browse_wait: Duration::from_secs(20),
             stored: Mutex::default(),
             measured: Mutex::default(),
@@ -315,12 +319,26 @@ impl App {
         (*of == run.id && run.state == RunState::Running).then(|| path.clone())
     }
 
+    /// Of a device that may not ask any more; what it asks for right now ends.
     pub fn forget_device(&self, device: i64) {
+        self.gone.send_modify(|gone| {
+            gone.insert(device);
+        });
         locked(&self.paths).remove(&device);
         locked(&self.polls).remove(&device);
         locked(&self.bodies.devices).remove(&device);
         locked(&self.measured).remove(&device);
         self.restores.forget(device);
+    }
+
+    /// Takes the access of a device away for good. Its token counts no more once this is written; what
+    /// it was asked for and what it asks for right now ends then.
+    pub async fn detach(&self, device: i64, now_ms: i64) -> Result<(), RestoreError> {
+        self.store.detach(device).await?;
+        self.forget_device(device);
+        self.commands.end_all(device, now_ms).await?;
+        self.changes.send_replace(());
+        Ok(())
     }
 
     /// What has to happen without anybody asking, until the server stops.
@@ -330,6 +348,9 @@ impl App {
             .await
             .is_err()
         {
+            if let Err(error) = self.store.keep_lock_clock(now_ms()).await {
+                eprintln!("error: saving the clock of the lock period: {error}");
+            }
             self.tidy(now_ms()).await;
             let mut stopped = self.stopping.subscribe();
             tokio::select! {

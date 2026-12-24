@@ -1045,6 +1045,7 @@ export const tr: Messages = {
   "error.admin_only": "Bunu yalnızca yönetici yapabilir.",
   "error.member": "Bu ad olmaz. 1 ile 40 karakter kullan, “admin” olmasın.",
   "error.lock": "1 ile 365 gün arasında seç.",
+  "error.detached": "Bu bilgisayarın bağlantısı kaldırıldı. Bu işlem artık onunla yapılamaz.",
   "error.locked": "Koruma süresi sürüyor. Henüz silinemez.",
   "error.locked.until": "Koruma süresi sürüyor. Silinebileceği tarih: {when}.",
   "delete.why.locked": "Koruma süresi sürüyor.",

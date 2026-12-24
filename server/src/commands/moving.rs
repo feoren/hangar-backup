@@ -15,7 +15,9 @@ use sqlx::SqliteConnection;
 use super::trials::newest;
 use super::{is_path_of, Commands, Part};
 use crate::devices::has_feature;
-use crate::jobs::{check_features, current, insert, raise_revision, switch_on, JobsError};
+use crate::jobs::{
+    check_features, current, insert, raise_revision, require_access, switch_on, JobsError,
+};
 use crate::names::parse;
 use crate::person::Person;
 use crate::restores::RestoreError;
@@ -144,6 +146,7 @@ impl Commands {
             if !has_feature(&features, FEATURE_DRIVES) {
                 settings.on_connect = None;
             }
+            require_access(&mut tx, request.to_device).await?;
             check_features(&mut tx, request.to_device, &settings).await?;
             let snapshot = match request.restore && settings.image.is_none() {
                 true => newest(&mut tx, job).await?,

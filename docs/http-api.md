@@ -175,8 +175,8 @@ session the answer is 401. A session ends 24 hours after its last use and 30 day
 | ✓ `PUT /devices/{id}/quota` | `QuotaRequest`; `Device.quota`; 204, 422 `quota` below 1 GiB |
 | ✓ `POST /devices/{id}/update` | none, `CommandStatus`, the open one when there is one; `Device.update`; 409 `unsupported`, `no_update` |
 | ✓ `POST /notices/weekly/test` | none; sends the report of the last 7 days now to every saved channel; answers like `POST /notices/test`. The one of the week still comes |
-| `GET /lock`, `PUT /lock`, `DELETE /lock/lowering` | `LockStatus`; `LockRequest`, `LockStatus`; none: the lowering is withdrawn. 422 `lock` for days other than 1 to 365. See below |
-| `DELETE /devices/{id}/access` | none: the token of the device ends at once, its jobs are turned off, its backups stay; `Device.detached` |
+| ✓ `GET /lock`, `PUT /lock`, `DELETE /lock/lowering` | `LockStatus`; `LockRequest`, `LockStatus`; none: the lowering is withdrawn. 422 `lock` for days other than 1 to 365. See below |
+| ✓ `DELETE /devices/{id}/access` | none: the token of the device ends at once with what it asks for right now, its running backup is cancelled, its jobs are turned off, its backups stay; `Device.detached`. 204, also the second time. From then on 409 `detached` for a run, a job, a restore or a move to it, and 409 `unsupported` for what needs a feature of its agent; its backups can be restored on other devices |
 | ✓ `GET /members`, `POST /members` | `Member`; `MemberSettings`, `MemberInvite`; 422 `member` for a name or device that is none, 409 `name` when somebody has it, 409 `too_many` |
 | ✓ `PUT /members/{id}`, `DELETE /members/{id}` | `MemberSettings`, none; in force at once; removing ends the sessions and withdraws the restores that have not begun |
 | ✓ `POST /members/{id}/invite` | none, `MemberInvite`: a new password; the old one, the second factor and all sessions end at once; one that is locked stays so, and joins only once unlocked |
@@ -200,12 +200,14 @@ agent does not know that is 409 `unsupported`. Their rights are looked at again 
 a member has at most 10 open for a device, then 409 `too_many_restores`. A download, a preview and a ZIP end before the next piece once the session
 or the device is gone, so at most the few pieces read ahead still come.
 
-**Lock period.** While it is on, no backup is deleted before it is so many days old: by hand and in `POST /snapshots/delete` it is 409
-`locked`, a job or device with one cannot be deleted, 409 `locked`, both with `until`, and no rule, limit or move takes one. `Run.locked_until`
+**Lock period.** While it is on, no backup is deleted before it is so many days old: by hand it is 409
+`locked`, a job or device with one cannot be deleted, 409 `locked`, both with `until`, `POST /snapshots/delete` names it as refused with the reason `locked`, and no rule, limit or move takes one. `Run.locked_until`
 says until when. A longer period is in force at once, for backups that are there too. A shorter one, or none, comes into force once the present
 one has passed since it was asked for; asking for a longer one than the lowering ends that. The days are counted by a clock
 of their own that never goes faster than time passes while the server runs, and counts at most one day for the time it was off, so neither a wrong clock nor
 a jump of it lets a backup go early. It does not guard against somebody with access to the disk or the database.
+The event `lock_lowering` tells that a shorter period was asked for, and that it is in force or withdrawn; `clock_jumped` that
+the clock of the server jumped by more than a day while it ran.
 
 **Second factor.** The admin and every member have one of their own. While it is on, `POST /login`, `/password`, `/recovery-key` and `/second-factor/disable` take the optional
 field `code`: from the app, or a recovery code. `POST /second-factor/confirm` ends every other session of that person, and with the admin's every open invite for a device.
@@ -256,7 +258,7 @@ two planned backups of the job and one day more, whichever is longer: with 5 day
 after 8. The notice names the days that count for the job. A changed schedule starts the count anew. A job without a schedule, or one that is switched off, is never overdue.
 
 **Repeated notices.** The beginning of the same trouble of the same job is told at most every 6 hours, its end at once. One
-that is held back is told after that time if it is still so. `mass_change` and `store_damaged` are always told, also
+that is held back is told after that time if it is still so. `mass_change`, `store_damaged`, `lock_lowering` and `clock_jumped` are always told, also
 a new alarm while an earlier one of the same job is still open or was just dismissed. A mail that at least one recipient gets
 counts as sent; the test still names those the mail server refused.
 

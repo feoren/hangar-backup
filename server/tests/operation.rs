@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use hangar_backup_protocol::{reason, Reason, RunState, Trigger};
 use hangar_backup_server::app::App;
+use hangar_backup_server::devices::Devices;
 use hangar_backup_server::notices::CopyFigure;
 use hangar_backup_server::store::{NewRun, StoreError};
 use serde_json::{json, Value};
@@ -1070,14 +1071,16 @@ async fn a_database_from_before_keeps_everything() {
         .await
         .unwrap();
     assert_eq!(broken, ["ok"]);
-    let devices = hangar_backup_server::devices::Devices::new(pool.clone());
+    pool.close().await;
+    let store = folders.open().await.unwrap();
+    let devices = Devices::new(store.pool(), store.lock_clock());
     let device = devices.list(10).await.unwrap().remove(0);
     assert_eq!(
         (device.pause, device.wake, device.can_pause),
         (None, false, false)
     );
     assert_eq!(device.quota.unwrap().measured_ms, None);
-    pool.close().await;
+    store.close().await;
 }
 
 #[tokio::test]

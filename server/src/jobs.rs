@@ -1,6 +1,7 @@
 //! Jobs and the history of runs.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use hangar_backup_protocol::admin::{
     DayFigures, Overview, PastRun, Run, HISTORY_DAYS, MAX_STATISTICS_DAYS,
@@ -21,7 +22,7 @@ use crate::commands::Commands;
 use crate::devices::{has_feature, limits_of, PauseRow};
 use crate::names::{from_json, is_whole, parse, to_json};
 use crate::person::{in_scope, Person};
-use crate::store::{Report, SealError};
+use crate::store::{is_detached, Going, LockClock, Report, SealError};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const MAX_RUNS: u32 = 200;
@@ -45,7 +46,8 @@ macro_rules! run_columns {
             is_postponed!(),
             " AS postponed, started_ms, finished_ms, stats, has_snapshot, kept,
             has_snapshot AND runs.id IN (SELECT run_id FROM damaged_snapshots) AS damaged,
-            json_type(settings, '$.image') IS NOT NULL AS image
+            json_type(settings, '$.image') IS NOT NULL AS image,
+            (SELECT until_ms FROM snapshot_locks WHERE run_id = runs.id) AS locked_until_ms
      FROM runs JOIN jobs ON jobs.id = job_id JOIN devices ON devices.id = runs.device_id"
         )
     };
@@ -116,6 +118,13 @@ pub enum JobsError {
     Over,
     #[error("a backup of this job is being restored")]
     Restoring,
+    #[error("a backup of this job is locked; nobody can delete it yet")]
+    Locked {
+        /// Seconds since 1970.
+        until: i64,
+    },
+    #[error("the access of that device was taken away")]
+    Detached,
     #[error("the files of this job are still being restored to the device")]
     RestoringFiles,
     #[error("the agent has the order already and does not hear of a withdrawal")]
@@ -134,6 +143,7 @@ pub enum JobsError {
 
 pub struct Jobs {
     pool: SqlitePool,
+    lock_clock: Arc<LockClock>,
 }
 
 /// Which runs to list, newest first.
@@ -167,6 +177,8 @@ struct RunRow {
     kept: Option<String>,
     damaged: bool,
     image: bool,
+    /// By the clock of the lock period.
+    locked_until_ms: Option<i64>,
 }
 
 /// What a device is told beside its jobs.
@@ -181,8 +193,8 @@ struct ConfigRow {
 }
 
 impl Jobs {
-    pub fn new(pool: SqlitePool) -> Self {
-        Self { pool }
+    pub fn new(pool: SqlitePool, lock_clock: Arc<LockClock>) -> Self {
+        Self { pool, lock_clock }
     }
 
     /// Every job.
@@ -227,6 +239,7 @@ impl Jobs {
     pub async fn create(&self, device: i64, settings: JobSettings) -> Result<Job, JobsError> {
         settings.validate()?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        require_access(&mut tx, device).await?;
         check_features(&mut tx, device, &settings).await?;
         if !raise_revision(&mut tx, device).await? {
             return Err(JobsError::Unknown);
@@ -270,7 +283,13 @@ impl Jobs {
         if settings.enabled && is_being_filled(&mut tx, id).await? {
             return Err(JobsError::RestoringFiles);
         }
-        check_features(&mut tx, device, settings).await?;
+        // What its backups keep can still be changed.
+        if settings.enabled {
+            require_access(&mut tx, device).await?;
+        }
+        if !is_detached(&mut tx, device).await? {
+            check_features(&mut tx, device, settings).await?;
+        }
         let chosen_anew = before.paths != settings.paths || before.excludes != settings.excludes;
         // Under a new plan nothing was due before now.
         let planned_anew = runs_by_itself(settings)
@@ -299,9 +318,20 @@ impl Jobs {
         Ok(())
     }
 
-    /// Takes its runs and snapshots along. Their space comes back with the next sweep.
+    /// Whether a locked backup keeps the job from being removed.
+    pub async fn check_unlocked(&self, id: i64) -> Result<(), JobsError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let locked = self.lock_clock.hold(&mut tx, Going::Job(id)).await?;
+        tx.commit().await?;
+        locked.map_or(Ok(()), |until| Err(JobsError::Locked { until }))
+    }
+
+    /// Takes its runs and snapshots along, none of which may be locked. Their space comes back with the next sweep.
     pub async fn remove(&self, id: i64) -> Result<(), JobsError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if let Some(until) = self.lock_clock.hold(&mut tx, Going::Job(id)).await? {
+            return Err(JobsError::Locked { until });
+        }
         let restoring: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM commands JOIN runs ON runs.id = snapshot_id
              WHERE runs.job_id = ? AND result IS NULL)",
@@ -335,7 +365,7 @@ impl Jobs {
     }
 
     /// The jobs of a device when it has another revision, and its open commands without those it
-    /// works on. `None` when the device is gone.
+    /// works on. `None` when the device is gone, or its access.
     pub async fn news(
         &self,
         commands: &Commands,
@@ -348,7 +378,7 @@ impl Jobs {
         let row: Option<ConfigRow> = sqlx::query_as(
             "SELECT config_revision, features, limits, wake,
                     pause_since_ms, pause_until_ms, paused_by
-             FROM devices WHERE id = ?",
+             FROM devices WHERE id = ? AND detached_ms IS NULL",
         )
         .bind(device)
         .fetch_optional(&mut *tx)
@@ -418,7 +448,8 @@ impl Jobs {
         .bind(who.member_id())
         .fetch_all(&self.pool)
         .await?;
-        rows.into_iter().map(RunRow::run).collect()
+        let run = |row: RunRow| row.run(&self.lock_clock);
+        rows.into_iter().map(run).collect()
     }
 
     /// How the backups of the devices a person may see stand. What only the disk and the commands
@@ -487,7 +518,8 @@ impl Jobs {
                 postponed: row.postponed,
             })
         };
-        let runs = |rows: Vec<RunRow>| rows.into_iter().map(RunRow::run).collect::<Result<_, _>>();
+        let run = |row: RunRow| row.run(&self.lock_clock);
+        let runs = |rows: Vec<RunRow>| rows.into_iter().map(run).collect::<Result<_, _>>();
         Ok(Overview {
             snapshots: snapshots.unsigned_abs(),
             // Stops at the largest number instead of wrapping around.
@@ -663,9 +695,8 @@ fn hide_programs(report: &mut Report, programs: &[String]) {
             .iter()
             .any(|program| text.contains(program.as_str()))
     };
-    let is_about_one = |reason: Option<&Reason>| {
-        reason.is_some_and(|reason| reason.code.starts_with(reason::ABOUT_HOOKS))
-    };
+    let is_about_one =
+        |reason: Option<&Reason>| reason.is_some_and(|reason| reason::is_about_hooks(&reason.code));
     let hide = |reason: &mut Option<Reason>| {
         let Some(reason) = reason else { return };
         // The exit code names nothing.
@@ -736,13 +767,24 @@ pub async fn insert(
     Ok(row.last_insert_rowid())
 }
 
-/// Turns a job on. Nothing was due before now.
+/// Fails when the access of a device was taken away: it hears of nothing any more.
+pub async fn require_access(tx: &mut sqlx::SqliteConnection, device: i64) -> Result<(), JobsError> {
+    match is_detached(tx, device).await? {
+        true => Err(JobsError::Detached),
+        false => Ok(()),
+    }
+}
+
+/// Turns a job on, but for a device without access. Nothing was due before now.
 pub async fn switch_on(
     tx: &mut sqlx::SqliteConnection,
     job: i64,
     now_ms: i64,
 ) -> Result<(), JobsError> {
     let (device, mut settings) = current(tx, job).await?;
+    if is_detached(tx, device).await? {
+        return Ok(());
+    }
     settings.enabled = true;
     sqlx::query("UPDATE jobs SET settings = ?, scheduled_ms = ? WHERE id = ?")
         .bind(to_json(&settings)?)
@@ -816,9 +858,9 @@ fn job((id, device_id, settings): (i64, i64, String)) -> Result<Job, JobsError> 
 }
 
 impl RunRow {
-    fn run(self) -> Result<Run, JobsError> {
+    fn run(self, lock_clock: &LockClock) -> Result<Run, JobsError> {
         Ok(Run {
-            locked_until: None,
+            locked_until: lock_clock.until(self.locked_until_ms),
             id: self.id,
             job_id: self.job_id,
             job_name: self.job_name,

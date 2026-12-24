@@ -116,6 +116,10 @@ async fn rebuild_database() -> anyhow::Result<()> {
     for name in &rebuilt.devices {
         println!("  {name}");
     }
+    match rebuilt.lock_days {
+        Some(days) => println!("backups stay locked for {days} days"),
+        None => println!("the lock period is off; turn it on again if you had one"),
+    }
     println!("old backups stay until you have looked at what each job keeps");
     for id in &rebuilt.lost {
         println!(

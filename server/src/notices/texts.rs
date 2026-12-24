@@ -28,6 +28,8 @@ pub struct Texts {
     /// The same event when the device could not even try.
     untried: Words,
     quota: Words,
+    lowering: Words,
+    jumped: Words,
     /// Instead of the hint when a job is overdue because its device is paused.
     pub paused: &'static str,
     pub report: ReportWords,
@@ -75,6 +77,8 @@ impl Texts {
             NoticeEvent::DiskLow => &self.disk,
             // The report has words of its own, see [`ReportWords`].
             NoticeEvent::QuotaNear | NoticeEvent::Weekly => &self.quota,
+            NoticeEvent::LockLowering => &self.lowering,
+            NoticeEvent::ClockJumped => &self.jumped,
             NoticeEvent::TrialFailed if milder => &self.untried,
             NoticeEvent::TrialFailed => &self.tried,
         }
@@ -156,6 +160,16 @@ const EN: Texts = Texts {
         over: "The backups of the computer are clearly below its storage limit again",
         hint: "At the limit no new backup of this computer begins. Raise the limit or delete backups you do not need.",
     },
+    lowering: Words {
+        wrong: "Somebody asked for a shorter lock period for the backups",
+        over: "The shorter lock period is in force or was withdrawn",
+        hint: "If that was not you, withdraw it in the settings of the web interface and change your password. Until the present period is over, no backup can be deleted earlier.",
+    },
+    jumped: Words {
+        wrong: "The clock of the server jumped by more than a day",
+        over: "The clock of the server runs evenly again",
+        hint: "Check the date and time of the server. The lock period does not go by that clock, but schedules and the times of the backups do.",
+    },
     paused: "The backups of this computer are paused. Until you go on with them in the web interface or at the computer, there will be no new one.",
     report: ReportWords {
         title: "Weekly backup report",
@@ -235,6 +249,16 @@ const DE: Texts = Texts {
         wrong: "Die Backups eines Computers brauchen mindestens 80 % seiner Speichergrenze",
         over: "Die Backups des Computers liegen wieder deutlich unter seiner Speichergrenze",
         hint: "Ist die Grenze erreicht, beginnt kein neues Backup dieses Computers. Erhöhe sie oder lösche Backups, die du nicht brauchst.",
+    },
+    lowering: Words {
+        wrong: "Jemand hat eine kürzere Schutzfrist für die Backups beantragt",
+        over: "Die kürzere Schutzfrist gilt jetzt oder wurde zurückgenommen",
+        hint: "Warst du das nicht, nimm sie in den Einstellungen der Weboberfläche zurück und ändere dein Passwort. Bis die bisherige Frist um ist, lässt sich kein Backup früher löschen.",
+    },
+    jumped: Words {
+        wrong: "Die Uhr des Servers ist um mehr als einen Tag gesprungen",
+        over: "Die Uhr des Servers läuft wieder gleichmäßig",
+        hint: "Prüfe Datum und Uhrzeit des Servers. Die Schutzfrist richtet sich nicht nach dieser Uhr, Zeitpläne und die Zeiten der Backups aber schon.",
     },
     paused: "Die Backups dieses Computers sind pausiert. Bis du sie in der Weboberfläche oder am Computer fortsetzt, kommt kein neues dazu.",
     report: ReportWords {
@@ -316,6 +340,16 @@ const EL: Texts = Texts {
         over: "Τα αντίγραφα του υπολογιστή είναι ξανά αρκετά κάτω από το όριό του",
         hint: "Όταν φτάσει το όριο, δεν ξεκινά νέο αντίγραφο αυτού του υπολογιστή. Αύξησε το όριο ή διάγραψε αντίγραφα που δεν χρειάζεσαι.",
     },
+    lowering: Words {
+        wrong: "Κάποιος ζήτησε μικρότερη περίοδο προστασίας για τα αντίγραφα",
+        over: "Η μικρότερη περίοδος προστασίας ισχύει ή ανακλήθηκε",
+        hint: "Αν δεν ήσουν εσύ, ανακάλεσέ τη στις ρυθμίσεις της διεπαφής ιστού και άλλαξε τον κωδικό σου. Μέχρι να λήξει η τωρινή περίοδος, κανένα αντίγραφο δεν διαγράφεται νωρίτερα.",
+    },
+    jumped: Words {
+        wrong: "Το ρολόι του διακομιστή άλλαξε απότομα κατά περισσότερο από μία ημέρα",
+        over: "Το ρολόι του διακομιστή λειτουργεί ξανά ομαλά",
+        hint: "Έλεγξε την ημερομηνία και την ώρα του διακομιστή. Η περίοδος προστασίας δεν εξαρτάται από αυτό το ρολόι, τα προγράμματα και οι ώρες των αντιγράφων όμως ναι.",
+    },
     paused: "Τα αντίγραφα αυτού του υπολογιστή είναι σε παύση. Μέχρι να τα συνεχίσεις στο περιβάλλον ιστού ή στον υπολογιστή, δεν θα υπάρξει νέο.",
     report: ReportWords {
         title: "Εβδομαδιαία αναφορά αντιγράφων",
@@ -395,6 +429,16 @@ const ES: Texts = Texts {
         wrong: "Las copias de un equipo ocupan al menos el 80 % de su límite",
         over: "Las copias del equipo vuelven a estar claramente por debajo de su límite",
         hint: "Al llegar al límite no empieza ninguna copia nueva de este equipo. Aumenta el límite o elimina copias que no necesites.",
+    },
+    lowering: Words {
+        wrong: "Alguien ha pedido un periodo de protección más corto para las copias",
+        over: "El periodo de protección más corto ya se aplica o se ha retirado",
+        hint: "Si no has sido tú, retíralo en los ajustes de la interfaz web y cambia tu contraseña. Hasta que termine el periodo actual, ninguna copia se puede eliminar antes.",
+    },
+    jumped: Words {
+        wrong: "El reloj del servidor ha saltado más de un día",
+        over: "El reloj del servidor vuelve a funcionar con regularidad",
+        hint: "Comprueba la fecha y la hora del servidor. El periodo de protección no depende de ese reloj, pero las programaciones y las horas de las copias sí.",
     },
     paused: "Las copias de este equipo están en pausa. Hasta que las reanudes en la interfaz web o en el equipo, no habrá ninguna nueva.",
     report: ReportWords {
@@ -476,6 +520,16 @@ const FR: Texts = Texts {
         over: "Les sauvegardes de l'ordinateur sont de nouveau nettement sous sa limite",
         hint: "Une fois la limite atteinte, aucune nouvelle sauvegarde de cet ordinateur ne commence. Augmente la limite ou supprime les sauvegardes inutiles.",
     },
+    lowering: Words {
+        wrong: "Quelqu'un a demandé une période de protection plus courte pour les sauvegardes",
+        over: "La période de protection plus courte est en vigueur ou a été retirée",
+        hint: "Si ce n'était pas toi, retire-la dans les réglages de l'interface web et change ton mot de passe. Tant que la période actuelle n'est pas écoulée, aucune sauvegarde ne peut être supprimée plus tôt.",
+    },
+    jumped: Words {
+        wrong: "L'horloge du serveur a sauté de plus d'un jour",
+        over: "L'horloge du serveur avance de nouveau régulièrement",
+        hint: "Vérifie la date et l'heure du serveur. La période de protection ne dépend pas de cette horloge, mais les planifications et les heures des sauvegardes, si.",
+    },
     paused: "Les sauvegardes de cet ordinateur sont en pause. Tant que tu ne les reprends pas dans l'interface web ou sur l'ordinateur, il n'y en aura pas de nouvelle.",
     report: ReportWords {
         title: "Rapport hebdomadaire des sauvegardes",
@@ -555,6 +609,16 @@ const IT: Texts = Texts {
         wrong: "I backup di un computer occupano almeno l'80 % del suo limite",
         over: "I backup del computer sono di nuovo ben sotto il suo limite",
         hint: "Raggiunto il limite, non inizia nessun nuovo backup di questo computer. Aumenta il limite o elimina i backup che non ti servono.",
+    },
+    lowering: Words {
+        wrong: "Qualcuno ha chiesto un periodo di protezione più breve per i backup",
+        over: "Il periodo di protezione più breve è in vigore o è stato ritirato",
+        hint: "Se non sei stato tu, ritiralo nelle impostazioni dell'interfaccia web e cambia la password. Finché il periodo attuale non è trascorso, nessun backup può essere eliminato prima.",
+    },
+    jumped: Words {
+        wrong: "L'orologio del server è saltato di più di un giorno",
+        over: "L'orologio del server procede di nuovo regolarmente",
+        hint: "Controlla data e ora del server. Il periodo di protezione non dipende da questo orologio, le pianificazioni e gli orari dei backup invece sì.",
     },
     paused: "I backup di questo computer sono in pausa. Finché non li riprendi nell'interfaccia web o sul computer, non ce ne saranno di nuovi.",
     report: ReportWords {
@@ -636,6 +700,16 @@ const JA: Texts = Texts {
         over: "コンピューターのバックアップは再び上限を十分に下回っています",
         hint: "上限に達すると、このコンピューターの新しいバックアップは始まりません。上限を上げるか、不要なバックアップを削除してください。",
     },
+    lowering: Words {
+        wrong: "バックアップの保護期間の短縮が申請されました",
+        over: "保護期間の短縮が有効になったか、取り消されました",
+        hint: "心当たりがない場合は、Web 画面の設定で取り消し、パスワードを変更してください。現在の期間が過ぎるまで、バックアップが早く削除されることはありません。",
+    },
+    jumped: Words {
+        wrong: "サーバーの時計が 1 日を超えてずれました",
+        over: "サーバーの時計は再び正常に進んでいます",
+        hint: "サーバーの日付と時刻を確認してください。保護期間はこの時計に左右されませんが、スケジュールとバックアップの時刻は左右されます。",
+    },
     paused: "このコンピューターのバックアップは一時停止中です。Web 画面またはコンピューターで再開するまで、新しいバックアップは作成されません。",
     report: ReportWords {
         title: "バックアップの週間レポート",
@@ -715,6 +789,16 @@ const PL: Texts = Texts {
         wrong: "Kopie komputera zajmują co najmniej 80 % jego limitu",
         over: "Kopie komputera są znów wyraźnie poniżej jego limitu",
         hint: "Po osiągnięciu limitu nie zaczyna się żadna nowa kopia tego komputera. Zwiększ limit albo usuń niepotrzebne kopie.",
+    },
+    lowering: Words {
+        wrong: "Ktoś poprosił o krótszy okres ochrony kopii",
+        over: "Krótszy okres ochrony już obowiązuje albo został wycofany",
+        hint: "Jeśli to nie ty, wycofaj go w ustawieniach interfejsu WWW i zmień hasło. Dopóki nie minie obecny okres, żadnej kopii nie można usunąć wcześniej.",
+    },
+    jumped: Words {
+        wrong: "Zegar serwera przeskoczył o ponad dobę",
+        over: "Zegar serwera znów chodzi równo",
+        hint: "Sprawdź datę i godzinę serwera. Okres ochrony nie zależy od tego zegara, ale harmonogramy i czasy kopii tak.",
     },
     paused: "Kopie tego komputera są wstrzymane. Dopóki nie wznowisz ich w interfejsie albo na komputerze, nie będzie nowej.",
     report: ReportWords {
@@ -796,6 +880,16 @@ const PT: Texts = Texts {
         over: "As cópias do computador estão de novo claramente abaixo do seu limite",
         hint: "Ao chegar ao limite, não começa nenhuma cópia nova deste computador. Aumenta o limite ou elimina cópias de que não precisas.",
     },
+    lowering: Words {
+        wrong: "Alguém pediu um período de proteção mais curto para as cópias",
+        over: "O período de proteção mais curto está em vigor ou foi retirado",
+        hint: "Se não foste tu, retira-o nas definições da interface web e muda a tua palavra-passe. Até terminar o período atual, nenhuma cópia pode ser eliminada mais cedo.",
+    },
+    jumped: Words {
+        wrong: "O relógio do servidor saltou mais de um dia",
+        over: "O relógio do servidor volta a andar de forma regular",
+        hint: "Verifica a data e a hora do servidor. O período de proteção não depende desse relógio, mas os horários e as horas das cópias sim.",
+    },
     paused: "As cópias deste computador estão em pausa. Até as retomares na interface web ou no computador, não haverá nenhuma nova.",
     report: ReportWords {
         title: "Relatório semanal das cópias",
@@ -875,6 +969,16 @@ const RU: Texts = Texts {
         wrong: "Копии компьютера занимают не меньше 80 % его предела места",
         over: "Копии компьютера снова заметно ниже его предела места",
         hint: "Когда предел достигнут, новые копии этого компьютера не начинаются. Увеличь его или удали ненужные копии.",
+    },
+    lowering: Words {
+        wrong: "Кто-то запросил более короткий срок защиты копий",
+        over: "Более короткий срок защиты уже действует или отменён",
+        hint: "Если это был не ты, отмени запрос в настройках веб-интерфейса и смени пароль. Пока не истечёт нынешний срок, ни одну копию нельзя удалить раньше.",
+    },
+    jumped: Words {
+        wrong: "Часы сервера сдвинулись больше чем на сутки",
+        over: "Часы сервера снова идут ровно",
+        hint: "Проверь дату и время на сервере. Срок защиты не зависит от этих часов, а расписания и время копий зависят.",
     },
     paused: "Копирование этого компьютера приостановлено. Пока ты не продолжишь его в веб-интерфейсе или на компьютере, новых копий не будет.",
     report: ReportWords {
@@ -956,6 +1060,16 @@ const TR: Texts = Texts {
         over: "Bilgisayarın yedekleri yeniden sınırının epey altında",
         hint: "Sınıra ulaşılınca bu bilgisayarın yeni yedeği başlamaz. Sınırı yükselt ya da gereksiz yedekleri sil.",
     },
+    lowering: Words {
+        wrong: "Biri yedekler için daha kısa bir koruma süresi istedi",
+        over: "Daha kısa koruma süresi yürürlükte ya da geri alındı",
+        hint: "Bunu sen yapmadıysan web arayüzündeki ayarlardan geri al ve parolanı değiştir. Şu anki süre dolana kadar hiçbir yedek daha erken silinemez.",
+    },
+    jumped: Words {
+        wrong: "Sunucunun saati bir günden fazla atladı",
+        over: "Sunucunun saati yeniden düzgün ilerliyor",
+        hint: "Sunucunun tarihini ve saatini kontrol et. Koruma süresi bu saate bağlı değil, ama zamanlamalar ve yedeklerin saatleri bağlı.",
+    },
     paused: "Bu bilgisayarın yedeklemeleri duraklatıldı. Web arayüzünde ya da bilgisayarda devam ettirene kadar yeni yedek olmayacak.",
     report: ReportWords {
         title: "Haftalık yedek raporu",
@@ -1036,6 +1150,16 @@ const ZH: Texts = Texts {
         over: "电脑的备份又明显低于其上限了",
         hint: "达到上限后，这台电脑不会再开始新的备份。请提高上限或删除不需要的备份。",
     },
+    lowering: Words {
+        wrong: "有人申请缩短备份的保护期",
+        over: "较短的保护期已生效或已撤回",
+        hint: "如果不是你本人操作，请在网页界面的设置中撤回并更改密码。在当前保护期结束之前，任何备份都不能提前删除。",
+    },
+    jumped: Words {
+        wrong: "服务器的时钟跳变超过一天",
+        over: "服务器的时钟已恢复平稳运行",
+        hint: "请检查服务器的日期和时间。保护期不依赖这个时钟，但计划和备份的时间依赖它。",
+    },
     paused: "这台电脑的备份已暂停。在网页界面或电脑上继续之前，不会有新的备份。",
     report: ReportWords {
         title: "每周备份报告",
@@ -1076,6 +1200,8 @@ mod tests {
                 &texts.untried,
                 &texts.warned,
                 &texts.quota,
+                &texts.lowering,
+                &texts.jumped,
             ];
             for (index, words) in kinds.iter().enumerate() {
                 assert_ne!(words.wrong, words.over, "{code}");

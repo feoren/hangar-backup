@@ -1,5 +1,6 @@
 //! `/agent/v1`: the agents.
 
+use std::collections::HashSet;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -23,6 +24,7 @@ use hangar_backup_protocol::{ChunkId, MAX_CHUNK_BYTES, PROTOCOL_HEADER, PROTOCOL
 use hyper::body::{Frame, SizeHint};
 use serde::de::DeserializeOwned;
 use serde::Deserialize;
+use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::error::{bad_request, ApiError, ApiResult};
@@ -100,9 +102,15 @@ async fn require_token(
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer "))
         .ok_or(DeviceError::Token)?;
+    // Before it is let in, so that nothing is missed.
+    let mut gone = app.gone.subscribe();
     let id = app.devices.authenticate(token).await?;
     request.extensions_mut().insert(DeviceId(id));
-    Ok(next.run(request).await)
+    tokio::select! {
+        biased;
+        Ok(_) = gone.wait_for(|gone| gone.contains(&id)) => Err(DeviceError::Token.into()),
+        answer = next.run(request) => Ok(answer),
+    }
 }
 
 async fn enroll(
@@ -235,7 +243,7 @@ async fn restore_entries(
     let answer = app
         .restores
         .entries(&app.store, &app.commands, device.0, id, page);
-    page_answer(&app, answer.await?, place).await
+    page_answer(&app, device, answer.await?, place).await
 }
 
 /// The files a run may take over from an earlier one without reading them again.
@@ -257,7 +265,7 @@ async fn earlier_files(
         entries,
         next_page,
     };
-    page_answer(&app, answer, place).await
+    page_answer(&app, device, answer, place).await
 }
 
 /// One page of the block list of the image a restore writes back.
@@ -272,11 +280,12 @@ async fn restore_image_page(
     let answer = app
         .restores
         .image_page(&app.store, &app.commands, device.0, id, page);
-    page_answer(&app, answer.await?, place).await
+    page_answer(&app, device, answer.await?, place).await
 }
 
 async fn page_answer<T: serde::Serialize + Send + 'static>(
     app: &App,
+    device: DeviceId,
     answer: T,
     place: impl Send + 'static,
 ) -> ApiResult<Response> {
@@ -284,7 +293,7 @@ async fn page_answer<T: serde::Serialize + Send + 'static>(
     let json = tokio::task::spawn_blocking(move || serde_json::to_vec(&answer).ok());
     let json = json.await.ok().flatten().ok_or_else(stopping)?;
     let kind = [(header::CONTENT_TYPE, "application/json")];
-    Ok((kind, held(app, json, place)).into_response())
+    Ok((kind, held(app, device, json, place)).into_response())
 }
 
 /// An answer is sent in pieces of this size, so its time limit is looked at while it goes out.
@@ -293,11 +302,13 @@ const ANSWER_PIECE_BYTES: usize = 64 * 1024;
 /// An answer that keeps its place in memory until its last byte is sent, or whoever reads it too
 /// slowly is cut off: below the pace by the connection, otherwise once the time a client at the
 /// pace needs has passed (`Paces::answer_time`).
-fn held(app: &App, bytes: Vec<u8>, place: impl Send + 'static) -> AnswerBody {
+fn held(app: &App, device: DeviceId, bytes: Vec<u8>, place: impl Send + 'static) -> AnswerBody {
     let time = app.paces.answer_time(bytes.len() as u64);
     AnswerBody::new(Held {
         rest: held_bytes(bytes, place),
         until: Instant::now() + time,
+        device,
+        gone: app.gone.subscribe(),
     })
 }
 
@@ -315,6 +326,8 @@ fn held_bytes(bytes: Vec<u8>, place: impl Send + 'static) -> Bytes {
 struct Held {
     rest: Bytes,
     until: Instant,
+    device: DeviceId,
+    gone: watch::Receiver<HashSet<i64>>,
 }
 
 impl HttpBody for Held {
@@ -328,7 +341,9 @@ impl HttpBody for Held {
         if self.rest.is_empty() {
             return Poll::Ready(None);
         }
-        if Instant::now() >= self.until {
+        // Files of a backup are none of its business any more either.
+        let gone = self.gone.borrow().contains(&self.device.0);
+        if gone || Instant::now() >= self.until {
             // Breaks the connection off: the client must not take what came as the whole answer.
             self.rest = Bytes::new();
             return Poll::Ready(Some(Err(std::io::ErrorKind::TimedOut.into())));
@@ -358,7 +373,7 @@ async fn restore_chunk(
     let answer = app
         .restores
         .chunk(&app.store, &app.commands, device.0, id, page, chunk);
-    Ok(held(&app, answer.await?, place))
+    Ok(held(&app, device, answer.await?, place))
 }
 
 async fn start_run(
@@ -627,6 +642,8 @@ mod tests {
         let mut body = Held {
             rest: Bytes::from(vec![7; 3 * ANSWER_PIECE_BYTES]),
             until: Instant::now() + Duration::from_millis(200),
+            device: DeviceId(1),
+            gone: watch::Sender::default().subscribe(),
         };
         let first = next(&mut body).await.unwrap().unwrap().into_data().unwrap();
         assert_eq!(first.len(), ANSWER_PIECE_BYTES);
