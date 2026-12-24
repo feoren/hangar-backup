@@ -10,6 +10,8 @@ publish = false
 [dependencies]
 hangar-backup-protocol.workspace = true
 hangar-backup-tls.workspace = true
+# The partition table of a disk, shared with the server.
+hangar-backup-disk.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -75,6 +77,8 @@ test-hooks = []
 hangar-backup-agent = { path = ".", features = ["test-hooks"] }
 # The real server for the test that backs up and reads back.
 hangar-backup-server = { path = "../server" }
+# Synthetic disks.
+hangar-backup-disk = { workspace = true, features = ["testing"] }
 # A small server that plays the Hangar Backup server in the integration tests.
 hyper = { version = "1.13", default-features = false, features = ["http1", "server", "client"] }
 hyper-util = { version = "0.1.22", default-features = false, features = ["http1", "server", "service", "tokio", "client", "client-legacy"] }

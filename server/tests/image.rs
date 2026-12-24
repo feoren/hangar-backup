@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use hangar_backup_protocol::admin::ImageRestoreRequest;
 use hangar_backup_protocol::agent::FEATURE_IMAGE;
+use hangar_backup_protocol::disk::DiskId;
 use hangar_backup_protocol::image::{
     Block, ImagePage, ImagePart, IMAGE_BLOCK_BYTES, MAX_IMAGE_PAGE_BLOCKS,
 };
@@ -51,6 +52,7 @@ fn settings(source: &str, keep_last: Option<u32>) -> JobSettings {
         },
         image: Some(ImageSettings {
             source: source.into(),
+            disk: None,
         }),
         hooks: None,
         on_connect: None,
@@ -420,6 +422,41 @@ async fn a_run_that_breaks_off_leaves_no_snapshot_and_a_damaged_list_is_not_read
 }
 
 #[tokio::test]
+async fn an_agent_without_disks_is_given_no_job_and_no_restore_of_a_whole_disk() {
+    let folders = Folders::new("image-disks");
+    let app = open_app(&folders).await;
+    let job = add_image_job(&app, 1, "/dev/sdb", None).await;
+    let snapshot = back_up_image(&app, job, &noise(BLOCK, 3)).await;
+    let disk = DiskId {
+        serial: "S1".into(),
+        bytes: 1 << 30,
+    };
+    let mut whole = settings("/dev/sdb", None);
+    if let Some(image) = whole.image.as_mut() {
+        image.disk = Some(disk.clone());
+    }
+    assert!(matches!(
+        app.jobs.create(job.device, whole).await,
+        Err(JobsError::Unsupported)
+    ));
+    let request = |overwrite| ImageRestoreRequest {
+        device_id: None,
+        target: "/dev/sdc".into(),
+        overwrite,
+        disk: Some(disk.clone()),
+    };
+    let order = |request| app.commands.order_image_restore(snapshot, request, 1);
+    assert!(matches!(
+        order(request(false)).await,
+        Err(JobsError::Target)
+    ));
+    assert!(matches!(
+        order(request(true)).await,
+        Err(JobsError::Unsupported)
+    ));
+}
+
+#[tokio::test]
 async fn an_image_goes_only_where_the_admin_said_and_never_over_a_source_that_is_read() {
     let folders = Folders::new("image-order");
     let app = open_app(&folders).await;
@@ -428,6 +465,7 @@ async fn an_image_goes_only_where_the_admin_said_and_never_over_a_source_that_is
     let files = add_job(&app.store, 2).await;
     let files_snapshot = back_up(&app.store, files, &[b"x"]).await;
     let request = |target: &str| ImageRestoreRequest {
+        disk: None,
         device_id: None,
         target: target.into(),
         overwrite: false,
@@ -613,6 +651,7 @@ async fn windows_names_of_one_source_are_the_same_name() {
     let snapshot = back_up_image(&app, job, &noise(BLOCK, 3)).await;
     start(&app.store, job).await;
     let request = |target: &str| ImageRestoreRequest {
+        disk: None,
         device_id: None,
         target: target.into(),
         overwrite: true,

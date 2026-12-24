@@ -154,6 +154,7 @@ impl Server {
             retention: Retention::default(),
             image: Some(ImageSettings {
                 source: source.into(),
+                disk: None,
             }),
             hooks: None,
             on_connect: None,
@@ -174,6 +175,7 @@ impl Server {
     /// Has the agent write the image of a snapshot to `target`.
     pub async fn order_image_restore(&self, snapshot: i64, target: &str, overwrite: bool) -> i64 {
         let request = ImageRestoreRequest {
+            disk: None,
             device_id: None,
             target: target.into(),
             overwrite,

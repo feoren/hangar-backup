@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::disk::DiskId;
 use crate::image::validate_image_path;
 use crate::{validate_path, PathError};
 
@@ -68,6 +69,10 @@ pub struct ImageSettings {
     /// A file or a device of the device, in its own form: `\\.\PhysicalDrive1`, `/dev/sdb`,
     /// `C:\images\disk.img`. See [`validate_image_path`].
     pub source: String,
+    /// The source is a whole disk, found by this identity; `source` is then only where it was seen
+    /// last. Only for devices whose agent names [`crate::agent::FEATURE_DISKS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<DiskId>,
 }
 
 /// Programs the device runs before and after each backup of a job, such as an export of a database.
@@ -224,7 +229,8 @@ impl JobSettings {
             Some(image) => {
                 let schedules_full = self.schedules.iter().all(|s| s.kind == BackupKind::Full);
                 let plain = self.paths.is_empty() && self.excludes.is_empty() && schedules_full;
-                if !plain || !validate_image_path(&image.source) {
+                let disk = image.disk.as_ref().is_none_or(DiskId::is_valid);
+                if !plain || !disk || !validate_image_path(&image.source) {
                     return Err(JobError::Image);
                 }
             }
@@ -448,6 +454,7 @@ mod tests {
             excludes: Vec::new(),
             image: Some(ImageSettings {
                 source: source.into(),
+                disk: None,
             }),
             ..settings()
         };
@@ -471,6 +478,14 @@ mod tests {
         // On the wire the field is only there when there is an image.
         let json = serde_json::to_value(image("/dev/sdb")).unwrap();
         assert_eq!(json["image"]["source"], "/dev/sdb");
+        // A job from before there were disks, and one without, look the same.
+        assert!(json["image"].get("disk").is_none());
+        let mut disk = image("/dev/sdb");
+        disk.image.as_mut().unwrap().disk = Some(DiskId {
+            serial: String::new(),
+            bytes: 1,
+        });
+        assert_eq!(disk.validate(), Err(JobError::Image));
         assert!(serde_json::to_value(settings())
             .unwrap()
             .get("image")

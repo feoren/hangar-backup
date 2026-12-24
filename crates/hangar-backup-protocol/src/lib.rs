@@ -6,6 +6,7 @@ pub mod admin;
 pub mod agent;
 mod chunk;
 pub mod copy;
+pub mod disk;
 pub mod ease;
 mod entry;
 mod hex;

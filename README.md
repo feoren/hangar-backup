@@ -317,6 +317,7 @@ Computer
 |  tray/                       icon beside the clock with its window (Windows, macOS)
 |  hangar-backup-tls           TLS client that accepts exactly the server's own certificate
 |  hangar-backup-protocol      wire types shared by server and agent
+|  hangar-backup-disk          partition table of a disk, shared by server and agent
 |
 |  HTTPS, always started by the agent
 v

@@ -1330,6 +1330,7 @@ dependencies = [
  "bytes",
  "fastcdc",
  "hangar-backup-agent",
+ "hangar-backup-disk",
  "hangar-backup-protocol",
  "hangar-backup-server",
  "hangar-backup-tls",
@@ -1351,6 +1352,14 @@ dependencies = [
  "tokio-rustls",
  "windows-service",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "hangar-backup-disk"
+version = "0.2.0"
+dependencies = [
+ "hangar-backup-disk",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

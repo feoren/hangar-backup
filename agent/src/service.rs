@@ -210,7 +210,7 @@ enum Restoring {
 }
 
 enum Task {
-    Backup(Option<i64>, Job, Order),
+    Backup(Option<i64>, Box<Job>, Order),
     Restore(i64, Restoring),
 }
 
@@ -767,7 +767,7 @@ impl Shared {
                         order.trigger = Trigger::Schedule;
                     }
                 }
-                return Some(Task::Backup(command, job, order));
+                return Some(Task::Backup(command, Box::new(job), order));
             }
             state.clock.drop(order.job_id);
             self.note_not_later(&order);
@@ -1259,6 +1259,8 @@ async fn answer(
             }
             None
         }
+        // Not built yet, and the agent does not name `disks`, so no server asks.
+        Action::ListDisks => Some(crate::image_restore::no_disks()),
         Action::Browse { path } => {
             // On its own: a slow drive must not keep the agent from asking the server.
             let mut state = shared.state();

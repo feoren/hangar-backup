@@ -2,7 +2,7 @@
 # server and the agent share the wire types by path, so a change is built against both.
 [workspace]
 resolver = "2"
-members = ["crates/hangar-backup-protocol", "crates/hangar-backup-tls", "server", "agent", "tray"]
+members = ["crates/hangar-backup-protocol", "crates/hangar-backup-tls", "crates/hangar-backup-disk", "server", "agent", "tray"]
 
 [workspace.package]
 version = "0.2.0"
@@ -13,6 +13,7 @@ license = "MIT"
 [workspace.dependencies]
 hangar-backup-protocol = { path = "crates/hangar-backup-protocol" }
 hangar-backup-tls = { path = "crates/hangar-backup-tls" }
+hangar-backup-disk = { path = "crates/hangar-backup-disk" }
 # Wire types (JSON). MIT/Apache-2.0, serde-rs.
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

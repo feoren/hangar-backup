@@ -4,6 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::disk::{DiskId, DiskInfo};
 use crate::ease::{Drive, KnownFolder, Pause, PauseRequest};
 use crate::image::ImagePage;
 use crate::{
@@ -134,6 +135,9 @@ pub enum Action {
     Browse {
         path: Option<String>,
     },
+    /// Names the disks of the computer, answered as [`CommandResult::Disks`] while somebody waits,
+    /// like [`Action::Browse`]. Only for agents that report [`FEATURE_DISKS`].
+    ListDisks,
     Restore(RestoreOrder),
     /// Writes an image back, byte for byte. Only agents that report [`FEATURE_IMAGE`] are given it.
     RestoreImage(ImageRestoreOrder),
@@ -174,6 +178,11 @@ pub struct ImageRestoreOrder {
     /// Whether the target may be there already and be written over. Without it the agent refuses a
     /// target that exists. A device always exists, so it is written only when the admin said so.
     pub overwrite: bool,
+    /// The target is this whole disk; `target` is where it was seen last. Always with
+    /// `overwrite`. Without it a device is refused as a target. Only for agents that report
+    /// [`FEATURE_DISKS`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<DiskId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -227,6 +236,9 @@ pub const FEATURE_PAUSE: &str = "pause";
 pub const FEATURE_WAKE: &str = "wake";
 /// The agent holds the public key of the releases and can replace itself.
 pub const FEATURE_UPDATE: &str = "update";
+/// Lists its disks, backs a whole one up and writes one back ([`crate::disk`]). Not yet in
+/// [`AGENT_FEATURES`]: the agent cannot do it yet.
+pub const FEATURE_DISKS: &str = "disks";
 /// Everything this version of the agent knows everywhere, as the poll names it.
 pub const AGENT_FEATURES: &str =
     "keep_both,image,hooks,limits,trial,moved,no_links,folders,drives,pause";
@@ -318,6 +330,11 @@ pub enum CommandResult {
         folders: Vec<KnownFolder>,
         /// At most [`MAX_DRIVES`].
         drives: Vec<Drive>,
+    },
+    /// To [`Action::ListDisks`].
+    Disks {
+        /// At most [`crate::disk::MAX_DISKS`].
+        disks: Vec<DiskInfo>,
     },
 }
 
@@ -579,6 +596,7 @@ mod tests {
                 snapshot_id: 4,
                 target: "/dev/sdb".into(),
                 overwrite: true,
+                disk: None,
             }),
         };
         let json = serde_json::json!({

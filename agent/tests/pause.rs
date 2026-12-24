@@ -481,6 +481,7 @@ async fn a_held_image_backup_goes_on() {
         let mut state = setup.mock.state();
         state.jobs[0].settings.paths = Vec::new();
         state.jobs[0].settings.image = Some(ImageSettings {
+            disk: None,
             source: disk
                 .to_str()
                 .unwrap()

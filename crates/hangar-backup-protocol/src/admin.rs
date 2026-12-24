@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{BrowseEntry, CommandResult, DeviceLimits, Existing, Platform, RestoreTarget};
+use crate::disk::DiskId;
 use crate::ease::{AgentUpdate, Pause, Quota};
 use crate::watch::Alarm;
 use crate::{BackupKind, EntryKind, Reason, RunState, RunStats, Target, Trigger, Warning};
@@ -291,6 +292,18 @@ pub struct ImageRestoreRequest {
     /// Whether a target that is there already may be written over. A new file needs no yes.
     #[serde(default)]
     pub overwrite: bool,
+    /// The target is this whole disk of the device; then `overwrite` has to be set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<DiskId>,
+}
+
+impl ImageRestoreRequest {
+    /// A disk is there already, so it is only written with an explicit yes.
+    pub fn is_consistent(&self) -> bool {
+        self.disk
+            .as_ref()
+            .is_none_or(|disk| disk.is_valid() && self.overwrite)
+    }
 }
 
 /// `POST /api/v1/jobs/{id}/run`.

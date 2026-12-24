@@ -14,9 +14,9 @@ use hangar_backup_protocol::admin::{
 };
 use hangar_backup_protocol::agent::{
     Action, BrowseEntry, Command, CommandResult, Existing, ImageRestoreOrder, Platform,
-    RestoreOrder, RestoreTarget, FEATURE_FOLDERS, FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_KEEP_BOTH,
-    FEATURE_MOVED, FEATURE_NO_LINKS, FEATURE_TRIAL, FEATURE_UPDATE, MAX_BROWSE_ENTRIES,
-    MAX_RESTORE_PATHS,
+    RestoreOrder, RestoreTarget, FEATURE_DISKS, FEATURE_FOLDERS, FEATURE_HOOKS, FEATURE_IMAGE,
+    FEATURE_KEEP_BOTH, FEATURE_MOVED, FEATURE_NO_LINKS, FEATURE_TRIAL, FEATURE_UPDATE,
+    MAX_BROWSE_ENTRIES, MAX_RESTORE_PATHS,
 };
 use hangar_backup_protocol::copy::{copy_suffix, is_copy_label, is_copy_suffix};
 use hangar_backup_protocol::image::validate_image_path;
@@ -375,7 +375,7 @@ impl Commands {
         request: ImageRestoreRequest,
         now_ms: i64,
     ) -> Result<CommandStatus, JobsError> {
-        if !validate_image_path(&request.target) {
+        if !validate_image_path(&request.target) || !request.is_consistent() {
             return Err(JobsError::Target);
         }
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -399,7 +399,9 @@ impl Commands {
                 .fetch_optional(&mut *tx)
                 .await?;
         let (platform, features) = device_row.ok_or(JobsError::Unknown)?;
-        if !has_feature(&features, FEATURE_IMAGE) {
+        if !has_feature(&features, FEATURE_IMAGE)
+            || (request.disk.is_some() && !has_feature(&features, FEATURE_DISKS))
+        {
             return Err(JobsError::Unsupported);
         }
         // Writing to what a backup reads at this moment would destroy that backup. The agent checks
@@ -427,6 +429,7 @@ impl Commands {
             snapshot_id: snapshot,
             target: request.target,
             overwrite: request.overwrite,
+            disk: request.disk,
         });
         let status = self
             .order(&mut tx, Person::Admin, device, &action, now_ms)
@@ -547,6 +550,7 @@ impl Commands {
                     | Action::RestoreImage(_)
                     | Action::TryRestore { .. }
                     | Action::Browse { .. }
+                    | Action::ListDisks
                     | Action::ListHooks
                     | Action::ListFolders
                     | Action::UpdateAgent { .. } => None,
@@ -642,6 +646,7 @@ impl Commands {
             Action::TryRestore { snapshot_id, .. } => Some(*snapshot_id),
             Action::RunJob { .. }
             | Action::Browse { .. }
+            | Action::ListDisks
             | Action::ListHooks
             | Action::ListFolders
             | Action::UpdateAgent { .. } => None,
@@ -912,6 +917,7 @@ impl Commands {
             })),
             Action::RunJob { .. }
             | Action::Browse { .. }
+            | Action::ListDisks
             | Action::ListHooks
             | Action::ListFolders
             | Action::UpdateAgent { .. } => Err(JobsError::Over),
@@ -1272,6 +1278,14 @@ fn lacks_feature(command: &Command, features: &str) -> Option<&'static str> {
         Action::RestoreImage(_) if !has_feature(features, FEATURE_IMAGE) => {
             Some("the agent cannot restore an image; update it and give the order again")
         }
+        Action::RestoreImage(order)
+            if order.disk.is_some() && !has_feature(features, FEATURE_DISKS) =>
+        {
+            Some("the agent cannot write a whole disk; update it and give the order again")
+        }
+        Action::ListDisks if !has_feature(features, FEATURE_DISKS) => {
+            Some("the agent does not know whole disks")
+        }
         Action::ListHooks if !has_feature(features, FEATURE_HOOKS) => {
             Some("the agent does not know programs around a backup")
         }
@@ -1314,7 +1328,9 @@ fn answers(result: &CommandResult, action: &Action) -> bool {
             )
         }
         // Never in the database.
-        CommandResult::Browsed { .. } | CommandResult::Folders { .. } => false,
+        CommandResult::Browsed { .. }
+        | CommandResult::Folders { .. }
+        | CommandResult::Disks { .. } => false,
         CommandResult::Failed { .. } => true,
         // Only the server withdraws a command.
         CommandResult::Cancelled => false,
@@ -1361,6 +1377,7 @@ fn cut(result: CommandResult) -> CommandResult {
         },
         CommandResult::Browsed { .. }
         | CommandResult::Folders { .. }
+        | CommandResult::Disks { .. }
         | CommandResult::Done
         | CommandResult::Cancelled => result,
     }

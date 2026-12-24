@@ -376,7 +376,7 @@ pub async fn execute(
                     .settings
                     .image
                     .as_ref()
-                    .map(|image| image.source.clone());
+                    .map(|image| (image.source.clone(), image.disk.is_some()));
                 let sink = ChannelSink {
                     tx,
                     budget: Arc::new(Semaphore::new(BUDGET_KIB)),
@@ -386,7 +386,13 @@ pub async fn execute(
                 tokio::task::spawn_blocking(move || {
                     let mut sink = sink;
                     let halted = || control.halted().is_some();
-                    if let Some(source) = image_source {
+                    if let Some((source, disk)) = image_source {
+                        // Not built yet: reading the path could back up another disk.
+                        if disk {
+                            let text = "This agent cannot back up whole disks yet.";
+                            let said = Said::about(reason::IMAGE_UNREADABLE, text, text);
+                            return Ok(Walked::Image(Err(said)));
+                        }
                         return read_image(&mut sink, &source, &shared, &halted);
                     }
                     let seed = started.chunk_seed;

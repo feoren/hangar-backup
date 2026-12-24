@@ -99,6 +99,10 @@ pub async fn execute(
     control: Arc<Control>,
     places: place::Places,
 ) -> Result<Option<CommandResult>, ApiError> {
+    // Never the path alone: it may name another disk than the one that was chosen.
+    if order.disk.is_some() {
+        return Ok(Some(no_disks()));
+    }
     let source = Source {
         api: api.clone(),
         control,
@@ -129,6 +133,12 @@ pub async fn execute(
         Err(End::Api(error @ ApiError::Removed)) => Err(error),
         Err(end) => Ok(Some(not_restored(&end).failed())),
     }
+}
+
+/// What an order about a whole disk is answered with while the agent cannot work on one.
+pub fn no_disks() -> CommandResult {
+    let text = "This agent cannot work on whole disks yet.";
+    Said::about(reason::AGENT_FAILED, text, text).failed()
 }
 
 fn not_restored(end: &End) -> Said {
@@ -576,6 +586,7 @@ mod tests {
             command: 1,
         };
         let order = ImageRestoreOrder {
+            disk: None,
             snapshot_id: 1,
             target: String::new(),
             overwrite: false,

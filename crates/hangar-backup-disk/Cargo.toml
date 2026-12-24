@@ -1,0 +1,19 @@
+[package]
+name = "hangar-backup-disk"
+description = "The partition table of a disk, read from its bytes, for the Hangar Backup server and agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+thiserror.workspace = true
+
+[features]
+# Synthetic disks for the tests of this and other packages; never part of a build for use.
+testing = []
+
+[dev-dependencies]
+# The tests of this package use the synthetic disks.
+hangar-backup-disk = { path = ".", features = ["testing"] }

@@ -7,7 +7,7 @@ use hangar_backup_protocol::admin::{
     DayFigures, Overview, PastRun, Run, HISTORY_DAYS, MAX_STATISTICS_DAYS,
 };
 use hangar_backup_protocol::agent::{
-    AgentConfig, Command, FEATURE_DRIVES, FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_WAKE,
+    AgentConfig, Command, FEATURE_DISKS, FEATURE_DRIVES, FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_WAKE,
 };
 use hangar_backup_protocol::ease::HeldJob;
 use hangar_backup_protocol::people::Deed;
@@ -827,6 +827,13 @@ pub async fn check_features(
     let features = features.ok_or(JobsError::Unknown)?;
     let needs = [
         (settings.image.is_some(), FEATURE_IMAGE),
+        (
+            settings
+                .image
+                .as_ref()
+                .is_some_and(|image| image.disk.is_some()),
+            FEATURE_DISKS,
+        ),
         (settings.hooks.is_some(), FEATURE_HOOKS),
         (settings.on_connect.is_some(), FEATURE_DRIVES),
     ];

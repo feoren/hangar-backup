@@ -399,6 +399,7 @@ impl Commands {
             CommandResult::Done
             | CommandResult::Browsed { .. }
             | CommandResult::Folders { .. }
+            | CommandResult::Disks { .. }
             | CommandResult::Cancelled => return Ok(()),
         };
         let job: Option<i64> = sqlx::query_scalar("SELECT job_id FROM runs WHERE id = ?")
