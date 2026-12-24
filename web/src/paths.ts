@@ -19,6 +19,17 @@ export function typedPath(typed: string, platform: Platform): string {
   return path.length > 1 ? path.replace(/\/+$/, "") || "/" : path;
 }
 
+/** A folder below another one as somebody typed it; `null` when it would lead out of it. */
+export function pathBelow(folder: string, typed: string, platform: Platform): string | null {
+  const parts = typedPath(typed, platform)
+    .split("/")
+    .filter((part) => part !== "");
+  if (parts.some((part) => /^\.+$/.test(part) || (platform === "windows" && part.includes(":")))) {
+    return null;
+  }
+  return parts.length === 0 ? folder : `${folder.replace(/\/$/, "")}/${parts.join("/")}`;
+}
+
 /** The folder a path is in; `null` for a drive, a share or `/`. */
 export function parentOf(path: string): string | null {
   const root = /^(\/\/[^/]+\/[^/]+|[A-Za-z]:|\/)/.exec(path)?.[0] ?? "";

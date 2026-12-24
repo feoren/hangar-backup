@@ -1,0 +1,158 @@
+// Several users and the lock period (ADR 0007, crates/hangar-backup-protocol/src/people.rs). Names
+// are the server's.
+
+import { get, nothing, query, send } from "./api";
+import { field, flag, list, number, oneOf, optional, text, type Check } from "./check";
+
+// Members
+
+export const MAX_MEMBER_NAME_CHARS = 40;
+
+const MEMBER_STATES = ["invited", "active", "locked"] as const;
+
+export interface MemberSettings {
+  name: string;
+  /** The devices given to them. */
+  devices: number[];
+}
+
+export interface Member extends MemberSettings {
+  id: number;
+  state: (typeof MEMBER_STATES)[number];
+  secondFactor: boolean;
+  lastSeenAt: number | null;
+  /** While an invite is open. */
+  invitedUntil: number | null;
+}
+
+/** The code is answered just once. It belongs into the link and nowhere else. */
+export interface MemberInvite {
+  code: string;
+  expiresAt: number;
+}
+
+const member: Check<Member> = (value) => ({
+  id: field(value, "id", number),
+  name: field(value, "name", text),
+  state: field(value, "state", oneOf(MEMBER_STATES)),
+  devices: field(value, "devices", list(number)),
+  secondFactor: field(value, "second_factor", flag),
+  lastSeenAt: field(value, "last_seen_at", optional(number)),
+  invitedUntil: field(value, "invited_until", optional(number)),
+});
+
+const memberInvite: Check<MemberInvite> = (value) => ({
+  code: field(value, "code", text),
+  expiresAt: field(value, "expires_at", number),
+});
+
+const of = (id: number) => `/members/${String(id)}`;
+
+export const fetchMembers = () => get("/members", list(member));
+
+export const addMember = ({ name, devices }: MemberSettings) =>
+  send("POST", "/members", { name, devices }, memberInvite);
+
+export const changeMember = (id: number, { name, devices }: MemberSettings) =>
+  send("PUT", of(id), { name, devices }, nothing);
+
+export const removeMember = (id: number) => send("DELETE", of(id), {}, nothing);
+
+/** Ends the password, the second factor and every session they have. */
+export const inviteMember = (id: number) => send("POST", `${of(id)}/invite`, {}, memberInvite);
+
+export const lockMember = (id: number, locked: boolean) =>
+  send("PUT", `${of(id)}/locked`, { locked }, nothing);
+
+export const endSecondFactor = (id: number) =>
+  send("DELETE", `${of(id)}/second-factor`, {}, nothing);
+
+/** Sets the password of whoever the code was made for, and signs them in. */
+export const join = (code: string, password: string) =>
+  send("POST", "/join", { code, password }, nothing);
+
+// What was done
+
+export const DEEDS = [
+  "signed_in",
+  "sign_in_failed",
+  "password_changed",
+  "second_factor_on",
+  "second_factor_off",
+  "downloaded",
+  "restored",
+  "member_added",
+  "member_changed",
+  "member_invited",
+  "member_locked",
+  "member_unlocked",
+  "member_removed",
+  "backups_deleted",
+  "job_deleted",
+  "device_deleted",
+  "device_detached",
+  "lock_raised",
+  "lock_lowering",
+  "lock_lowering_withdrawn",
+] as const;
+export type Deed = (typeof DEEDS)[number];
+
+export interface Activity {
+  id: number;
+  at: number;
+  /** As the member was called then; `null` for the admin. */
+  member: string | null;
+  deed: Deed;
+  /** The device, job or member it was done to, as it was called then. */
+  about: string | null;
+  /** How many, for deleted backups. */
+  count: number | null;
+}
+
+const activity: Check<Activity> = (value) => ({
+  id: field(value, "id", number),
+  at: field(value, "at", number),
+  member: field(value, "member", optional(text)),
+  deed: field(value, "deed", oneOf(DEEDS)),
+  about: field(value, "about", optional(text)),
+  count: field(value, "count", optional(number)),
+});
+
+export const ACTIVITY_PER_PAGE = 50;
+
+/** Newest first; `before` is the id of the last one that is known. */
+export const fetchActivity = (before: number | null) =>
+  get(`/activity${query({ before, limit: ACTIVITY_PER_PAGE })}`, list(activity));
+
+// Lock period
+
+export const MAX_LOCK_DAYS = 365;
+
+export interface LockStatus {
+  /** In force now; `null` when it is off. */
+  days: number | null;
+  /** What was asked for and waits until the present period has passed. */
+  lowering: { days: number | null; from: number } | null;
+  /** Backups that nobody can delete at the moment. */
+  locked: number;
+}
+
+const lockStatus: Check<LockStatus> = (value) => ({
+  days: field(value, "days", optional(number)),
+  lowering: field(
+    value,
+    "lowering",
+    optional((lowering) => ({
+      days: field(lowering, "days", optional(number)),
+      from: field(lowering, "from", number),
+    })),
+  ),
+  locked: field(value, "locked", number),
+});
+
+export const fetchLock = () => get("/lock", lockStatus);
+
+/** `null` turns it off. */
+export const setLock = (days: number | null) => send("PUT", "/lock", { days }, lockStatus);
+
+export const withdrawLowering = () => send("DELETE", "/lock/lowering", {}, nothing);

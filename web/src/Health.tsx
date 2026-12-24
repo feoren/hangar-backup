@@ -4,6 +4,7 @@ import type { Device, Job, PastRun, Run, Schedule } from "./api";
 import { ago } from "./format";
 import type { Everything } from "./Overview";
 import { quotaLevel } from "./Quota";
+import { useRights } from "./rights";
 import { Link } from "./router";
 import { shownState } from "./RunParts";
 import { text } from "./text";
@@ -96,6 +97,7 @@ export function Health({ jobs, devices, overview, damage, untrusted, nowMs }: Ev
   const damaged = new Set(known.filter((run) => run.damaged).map(({ jobId }) => jobId));
   const foundIn = (id: number) =>
     damaged.has(id) ? "damaged" : untrusted.has(id) ? "trial" : null;
+  const { manage } = useRights();
   const look = jobs.flatMap((job) => {
     const found = foundIn(job.id);
     // A job that runs right now is already being taken care of; damage stays until it is healed.
@@ -103,6 +105,8 @@ export function Health({ jobs, devices, overview, damage, untrusted, nowMs }: Ev
     const latest = overview.latest.find((run) => run.jobId === job.id);
     const reason = lookReason(job, latest, nowMs, found);
     const device = devices.find(({ id }) => id === job.deviceId);
+    // Nobody expects a backup of a computer that was detached.
+    if (device?.detached && found === null) return [];
     return reason === null ? [] : [{ job, reason: explained(reason, device) }];
   });
   const state: State =
@@ -143,7 +147,7 @@ export function Health({ jobs, devices, overview, damage, untrusted, nowMs }: Ev
             {text("check.damaged.next")} <Link to="/settings">{text("nav.settings")}</Link>
           </p>
         )}
-        {state === "none" && devices.length > 0 && (
+        {manage && state === "none" && devices.length > 0 && (
           <p className="muted">{text("health.none.next")}</p>
         )}
         {look.length > 0 && (

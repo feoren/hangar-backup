@@ -70,13 +70,18 @@ export const ERROR_CODES = [
   "pause",
   "quota",
   "no_update",
+  "admin_only",
+  "locked",
+  "member",
+  "lock",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number] | "unreachable" | "other";
 
 export type Answer<T> =
   | { ok: true; value: T }
-  /** `retryAfter` in seconds, when the server says when to ask again. */
-  | { ok: false; error: ErrorCode; retryAfter?: number };
+  /** `retryAfter` in seconds, when the server says when to ask again; `until` since 1970, when it
+   * says from when on it would do it. */
+  | { ok: false; error: ErrorCode; retryAfter?: number; until?: number };
 
 /** Whether an answer may still come: the question got lost on the way, not the order. */
 export const isLostOnTheWay = (error: ErrorCode) => error === "unreachable" || error === "timeout";
@@ -84,6 +89,11 @@ export const isLostOnTheWay = (error: ErrorCode) => error === "unreachable" || e
 export function parseErrorCode(value: unknown): ErrorCode {
   if (typeof value !== "object" || value === null || !("code" in value)) return "other";
   return ERROR_CODES.find((known) => known === value.code) ?? "other";
+}
+
+function untilOf(body: unknown): { until?: number } {
+  if (typeof body !== "object" || body === null || !("until" in body)) return {};
+  return typeof body.until === "number" ? { until: body.until } : {};
 }
 
 let signedOut: () => void = () => undefined;
@@ -117,10 +127,11 @@ export async function ask<T>(
   noteServerDate(response.headers.get("date"), sentMs, Date.now());
   try {
     if (response.ok) return { ok: true, value: await read(response) };
-    const error = parseErrorCode(await response.json());
+    const body: unknown = await response.json();
+    const error = parseErrorCode(body);
     if (error === "signed_out") signedOut();
     const seconds = Number(response.headers.get("retry-after") ?? "");
-    return { ok: false, error, ...(seconds > 0 && { retryAfter: seconds }) };
+    return { ok: false, error, ...(seconds > 0 && { retryAfter: seconds }), ...untilOf(body) };
   } catch (error) {
     if (error instanceof WrongAnswer) console.error(path, error.message);
     return { ok: false, error: "other" };
@@ -156,18 +167,28 @@ export const query = (values: Record<string, string | number | null>) => {
 // Session
 
 const SESSION_STATES = ["setup", "signed_out", "signed_in"] as const;
+const ROLES = ["admin", "member"] as const;
 
 export interface SessionInfo {
   state: (typeof SESSION_STATES)[number];
   /** Only for whoever is signed in. */
   serverVersion: string | null;
   recoveryKeySaved: boolean;
+  /** The admin where the server names nobody: an older one knows no members. */
+  role: (typeof ROLES)[number];
+  /** Of the member who is signed in. */
+  name: string | null;
+  /** Whether signing in needs a name. */
+  hasMembers: boolean;
 }
 
 const session: Check<SessionInfo> = (value) => ({
   state: field(value, "state", oneOf(SESSION_STATES)),
   serverVersion: field(value, "server_version", optional(text)),
   recoveryKeySaved: field(value, "recovery_key_saved", flag),
+  role: field(value, "role", optional(oneOf(ROLES))) ?? "admin",
+  name: field(value, "name", optional(text)),
+  hasMembers: field(value, "has_members", optional(flag)) ?? false,
 });
 
 export const fetchSession = () => get("/session", session);
@@ -179,8 +200,14 @@ export const setUp = (setupCode: string, password: string) =>
 const withCode = (code: string | undefined) =>
   code === undefined ? {} : { code: code.replace(/\s/g, "") };
 
-export const logIn = (password: string, code?: string) =>
-  send("POST", "/login", { password, ...withCode(code) }, nothing);
+/** Without a name it is the admin. */
+export const logIn = (name: string, password: string, code?: string) =>
+  send(
+    "POST",
+    "/login",
+    { ...(name.trim() !== "" && { name: name.trim() }), password, ...withCode(code) },
+    nothing,
+  );
 
 export const logOut = () => send("POST", "/logout", {}, nothing);
 
@@ -224,6 +251,10 @@ export interface Device {
   /** Whether its agent keeps to a pause, and whether it can wake its computer; known likewise. */
   canPause: boolean;
   canWake: boolean;
+  /** Whether its agent never writes through links, without which a member cannot restore there. */
+  canNoLinks: boolean;
+  /** It may not connect any more; its backups are still there. */
+  detached: boolean;
   limits: DeviceLimits;
   /** It makes no backups for now. Not the same as a job that is off. */
   pause: Pause | null;
@@ -320,6 +351,8 @@ const device: Check<Device> = (value) => ({
   canDrives: field(value, "can_drives", optional(flag)) ?? false,
   canPause: field(value, "can_pause", optional(flag)) ?? false,
   canWake: field(value, "can_wake", optional(flag)) ?? false,
+  canNoLinks: field(value, "can_no_links", optional(flag)) ?? false,
+  detached: field(value, "detached", optional(flag)) ?? false,
   limits: field(value, "limits", optional(deviceLimits)) ?? NO_LIMITS,
   pause: field(value, "pause", optional(pause)),
   wake: field(value, "wake", optional(flag)) ?? false,
@@ -333,6 +366,10 @@ export const renameDevice = (id: number, name: string) =>
   send("PATCH", `/devices/${String(id)}`, { name }, nothing);
 
 export const removeDevice = (id: number) => send("DELETE", `/devices/${String(id)}`, {}, nothing);
+
+/** Ends its access and turns its jobs off. Its backups stay. */
+export const detachDevice = (id: number) =>
+  send("DELETE", `/devices/${String(id)}/access`, {}, nothing);
 
 export const setLimits = (id: number, limits: DeviceLimits) =>
   send(
@@ -698,6 +735,8 @@ export interface Run {
   postponed?: true;
   /** The name it is kept under: no rule and nobody deletes it until that ends. */
   kept?: string;
+  /** Nobody can delete it before, because of the lock period. */
+  lockedUntil?: number;
 }
 
 const stats: Check<RunStats> = (value) => ({
@@ -730,6 +769,7 @@ const run: Check<Run> = (value) => ({
   ...postponedOf(value),
   ...damagedOf(value),
   ...keptOf(value),
+  ...lockedOf(value),
 });
 
 const postponedOf = (value: unknown): { postponed?: true } =>
@@ -741,6 +781,11 @@ const damagedOf = (value: unknown): { damaged?: true } =>
 const keptOf = (value: unknown): { kept?: string } => {
   const kept = field(value, "kept", optional(text));
   return kept === null ? {} : { kept };
+};
+
+const lockedOf = (value: unknown): { lockedUntil?: number } => {
+  const lockedUntil = field(value, "locked_until", optional(number));
+  return lockedUntil === null ? {} : { lockedUntil };
 };
 
 export interface Warning {
@@ -1154,7 +1199,7 @@ export const searchSnapshot = (
 export const fileAddress = (snapshot: number, path: string) =>
   `/api/v1/snapshots/${String(snapshot)}/file${query({ path })}`;
 
-const REFUSALS = ["restoring", "kept"] as const;
+const REFUSALS = ["restoring", "kept", "locked"] as const;
 export type Refusal = (typeof REFUSALS)[number];
 
 export interface Deletion {

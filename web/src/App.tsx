@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { fetchSession, logOut, onSignedOut, type SessionInfo } from "./api";
+import { ActivityPage } from "./ActivityPage";
 import { ChangesPage } from "./ChangesPage";
 import { DevicePage } from "./DevicePage";
 import { DeviceSearchPage } from "./DeviceSearchPage";
@@ -8,14 +9,16 @@ import { forgetDrafts, keepDrafts, releaseDrafts } from "./draft";
 import { EditJob, NewJob } from "./JobForm";
 import type { MessageKey } from "./i18n";
 import { Icon, type IconName } from "./Icon";
+import { forgetJoinCode, useJoinCode } from "./join";
 import { LargePage } from "./LargePage";
 import { MovedPage, MovePage } from "./MovePage";
 import { Overview } from "./Overview";
 import { RestorePage } from "./RestorePage";
-import { Link, parseRoute, useAddress, type Route } from "./router";
+import { rightsOf, RightsContext, useRights } from "./rights";
+import { Link, navigate, parseRoute, useAddress, type Route } from "./router";
 import { History, JobPage, RunPage } from "./Runs";
 import { Settings } from "./Settings";
-import { LoginForm, SetupForm } from "./SignIn";
+import { JoinForm, LoginForm, SetupForm } from "./SignIn";
 import { SnapshotPage } from "./SnapshotPage";
 import { StatisticsPage } from "./StatisticsPage";
 import { remember, remembered } from "./stored";
@@ -26,6 +29,7 @@ import { VersionsPage } from "./VersionsPage";
 import { WhatsNewButton } from "./WhatsNew";
 
 export function App() {
+  const joinCode = useJoinCode();
   // `undefined` while the answer is on its way, `null` when there is none.
   const [session, setSession] = useState<SessionInfo | null>();
   const refresh = useCallback(async () => {
@@ -54,12 +58,37 @@ export function App() {
     };
   }, []);
 
-  if (session?.state === "signed_in") return <SignedIn session={session} refresh={refresh} />;
+  const signedIn = session?.state === "signed_in";
+  // An invite comes first, also where somebody is signed in: the link was opened just now.
+  const joining = joinCode !== null && session && session.state !== "setup";
+  if (signedIn && !joining) {
+    return (
+      <RightsContext value={rightsOf(session.role)}>
+        {/* Nothing one of them has seen or typed is left for the next. */}
+        <SignedIn key={session.name ?? ""} session={session} refresh={refresh} />
+      </RightsContext>
+    );
+  }
   return (
     <main className="start">
       <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width={72} height={72} />
       <h1>Hangar Backup</h1>
-      <Entrance session={session} refresh={refresh} />
+      {joining ? (
+        <JoinForm
+          key={joinCode}
+          code={joinCode}
+          signedIn={signedIn}
+          leave={forgetJoinCode}
+          done={async () => {
+            // Whatever address the browser was at belonged to whoever was here before.
+            navigate("/", "replace");
+            await refresh();
+            forgetJoinCode();
+          }}
+        />
+      ) : (
+        <Entrance session={session} refresh={refresh} />
+      )}
       <ThemeSwitch />
     </main>
   );
@@ -89,7 +118,11 @@ function Entrance({ session, refresh }: EntranceProps) {
       </>
     );
   }
-  return session.state === "setup" ? <SetupForm done={refresh} /> : <LoginForm done={refresh} />;
+  return session.state === "setup" ? (
+    <SetupForm done={refresh} />
+  ) : (
+    <LoginForm done={refresh} hasMembers={session.hasMembers} />
+  );
 }
 
 const NAVIGATION: { to: string; icon: IconName; name: MessageKey; pages: Route["page"][] }[] = [
@@ -106,7 +139,7 @@ const NAVIGATION: { to: string; icon: IconName; name: MessageKey; pages: Route["
     pages: ["runs", "run", "snapshot", "restore", "versions", "changes"],
   },
   { to: "/statistics", icon: "statistics", name: "statistics", pages: ["statistics"] },
-  { to: "/settings", icon: "settings", name: "nav.settings", pages: ["settings"] },
+  { to: "/settings", icon: "settings", name: "nav.settings", pages: ["settings", "activity"] },
 ];
 
 interface SignedInProps {
@@ -116,6 +149,7 @@ interface SignedInProps {
 
 function SignedIn({ session, refresh }: SignedInProps) {
   const route = parseRoute(useAddress());
+  const rights = useRights();
   const [folded, setFolded] = useState(() => remembered("menu") === "folded");
   const fold = text(folded ? "menu.unfold" : "menu.fold");
   // The names say it themselves while they are there.
@@ -129,12 +163,19 @@ function SignedIn({ session, refresh }: SignedInProps) {
             <span className="label">Hangar Backup</span>
           </Link>
           <nav aria-label={text("nav")}>
-            {NAVIGATION.map(({ to, icon, name, pages }) => (
-              <Link key={to} to={to} current={pages.includes(route.page)} title={hint(text(name))}>
-                <Icon name={icon} />
-                <span className="label">{text(name)}</span>
-              </Link>
-            ))}
+            {NAVIGATION.filter(({ to }) => rights.opens(parseRoute(to).page)).map(
+              ({ to, icon, name, pages }) => (
+                <Link
+                  key={to}
+                  to={to}
+                  current={pages.includes(route.page)}
+                  title={hint(text(name))}
+                >
+                  <Icon name={icon} />
+                  <span className="label">{text(name)}</span>
+                </Link>
+              ),
+            )}
           </nav>
           <div className="aside-end">
             <ThemeSwitch />
@@ -172,7 +213,7 @@ function SignedIn({ session, refresh }: SignedInProps) {
         </button>
       </div>
       <main>
-        {!session.recoveryKeySaved && route.page !== "settings" && (
+        {rights.manage && !session.recoveryKeySaved && route.page !== "settings" && (
           <div className="notice banner">
             <Icon name="key" />
             <p>{text("key.unsaved")}</p>
@@ -181,7 +222,12 @@ function SignedIn({ session, refresh }: SignedInProps) {
             </Link>
           </div>
         )}
-        <Page route={route} session={session} refresh={refresh} />
+        {rights.opens(route.page) ? (
+          <Page route={route} session={session} refresh={refresh} />
+        ) : (
+          // To a member it is as if it were not there; the server says the same.
+          <Waiting error="not_found" />
+        )}
       </main>
     </div>
   );
@@ -198,6 +244,8 @@ function Page({ route, session, refresh }: SignedInProps & { route: Route }) {
       return <StatisticsPage />;
     case "settings":
       return <Settings session={session} refresh={refresh} />;
+    case "activity":
+      return <ActivityPage />;
     case "device":
       return <DevicePage key={route.id} id={route.id} />;
     case "new_job":

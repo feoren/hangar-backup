@@ -14,7 +14,7 @@ import {
   type RunDetails,
   type SnapshotEntry,
 } from "./api";
-import { BackupMenu, KeptMark } from "./BackupActions";
+import { BackupMenu, KeptMark, LockedMark } from "./BackupActions";
 import { serverNow } from "./calendar";
 import { moment } from "./days";
 import { zipAddress } from "./ease";
@@ -26,6 +26,7 @@ import { ImageRestoreDialog } from "./ImageRestore";
 import { isBelow, lastName, parentOf, placeOf, shownPath, wayTo } from "./paths";
 import { PreviewDialog, type PreviewFile } from "./Preview";
 import { RestoreDialog } from "./RestoreDialog";
+import { useRights } from "./rights";
 import {
   changesAddress,
   Link,
@@ -120,9 +121,9 @@ export function SnapshotPage({ id, path }: { id: number; path: string | null }) 
           <FileIcon name="restore" />
           {text("restore.all")}
         </button>
-        <OpenedMenu run={run} reload={reload} />
+        <OpenedMenu run={run} nowMs={nowMs} reload={reload} />
       </PageTitle>
-      <About run={run} source={source} />
+      <About run={run} source={source} nowMs={nowMs} />
       <Moments run={run} moments={moments} path={path} nowMs={nowMs} />
       {run.state !== "succeeded" && (
         <p className="backup-state">
@@ -205,21 +206,29 @@ export function SnapshotPage({ id, path }: { id: number; path: string | null }) 
   );
 }
 
-function About({ run, source }: { run: Run; source: Device }) {
+function About({ run, source, nowMs }: { run: Run; source: Device; nowMs: number }) {
   return (
     <p className="subtitle">
       <Icon name="computer" />
       <Link to={`/devices/${String(source.id)}`}>{source.name}</Link>
       {run.kept !== undefined && <KeptMark label={run.kept} />}
+      <LockedMark run={run} nowMs={nowMs} />
     </p>
   );
 }
 
+interface OpenedMenuProps {
+  run: Run;
+  nowMs: number;
+  reload: () => Promise<void>;
+}
+
 /** Keeping and deleting the backup that is open. Once it is gone, its job is what is left. */
-function OpenedMenu({ run, reload }: { run: Run; reload: () => Promise<void> }) {
+function OpenedMenu({ run, nowMs, reload }: OpenedMenuProps) {
   return (
     <BackupMenu
       run={run}
+      nowMs={nowMs}
       changed={(changes) => {
         if (changes.some((change) => "deleted" in change)) {
           navigate(`/jobs/${String(run.jobId)}`, "replace");
@@ -232,13 +241,14 @@ function OpenedMenu({ run, reload }: { run: Run; reload: () => Promise<void> }) 
 /** A backup of an image: no files to open or download, it goes back as a whole into a file. */
 function ImageBackup({ backup, reload }: { backup: Backup; reload: () => Promise<void> }) {
   const { run, source, devices, moments, nowMs } = backup;
+  const { manage } = useRights();
   const [restoring, setRestoring] = useState(false);
   return (
     <>
       <PageTitle title={run.jobName}>
-        <OpenedMenu run={run} reload={reload} />
+        <OpenedMenu run={run} nowMs={nowMs} reload={reload} />
       </PageTitle>
-      <About run={run} source={source} />
+      <About run={run} source={source} nowMs={nowMs} />
       <Moments run={run} moments={moments} path={null} nowMs={nowMs} />
       {run.state !== "succeeded" && (
         <p className="backup-state">
@@ -249,17 +259,21 @@ function ImageBackup({ backup, reload }: { backup: Backup; reload: () => Promise
       {run.damaged && <DamagedBackup />}
       <section className="card image-backup" aria-label={text("image")}>
         <p>{text("image.backup", { size: bytes(run.stats.bytes) })}</p>
-        <div className="actions">
-          <button
-            type="button"
-            onClick={() => {
-              setRestoring(true);
-            }}
-          >
-            <FileIcon name="restore" />
-            {text("image.restore")}
-          </button>
-        </div>
+        {manage ? (
+          <div className="actions">
+            <button
+              type="button"
+              onClick={() => {
+                setRestoring(true);
+              }}
+            >
+              <FileIcon name="restore" />
+              {text("image.restore")}
+            </button>
+          </div>
+        ) : (
+          <p className="muted">{text("given.image")}</p>
+        )}
       </section>
       {restoring && (
         <ImageRestoreDialog

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 
-import { placeOf } from "./paths";
+import { pathBelow, placeOf } from "./paths";
 
 it("says where a found file lies from the folder the backup starts with", () => {
   expect(placeOf("C:/Users/me/work/a.txt", ["C:/Users/me"])).toEqual({
@@ -27,4 +27,15 @@ it("leads to the start of the backup for a file the job names itself", () => {
     folder: null,
     shown: "C:/Users/me",
   });
+});
+
+it("stays below the folder that was given", () => {
+  expect(pathBelow("D:/Office", "", "windows")).toBe("D:/Office");
+  expect(pathBelow("D:/Office", " \\Back\\today\\ ", "windows")).toBe("D:/Office/Back/today");
+  expect(pathBelow("/", "srv", "linux")).toBe("/srv");
+  // On Linux a backslash is a character like any other.
+  expect(pathBelow("/srv", "a\\b", "linux")).toBe("/srv/a\\b");
+  for (const typed of ["..", "a/../..", ".", "...", "C:/Windows", "a:stream"]) {
+    expect(pathBelow("D:/Office", typed, "windows"), typed).toBeNull();
+  }
 });

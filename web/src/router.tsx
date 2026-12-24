@@ -3,7 +3,7 @@
 import { useSyncExternalStore, type ReactNode } from "react";
 
 export type Route =
-  | { page: "overview" | "runs" | "statistics" | "settings" | "missing" }
+  | { page: "overview" | "runs" | "statistics" | "settings" | "activity" | "missing" }
   | { page: "device" | "job" | "edit_job" | "run" | "restore"; id: number }
   /** With folders the job starts with. */
   | { page: "new_job"; id: number; paths: string[] }
@@ -45,6 +45,7 @@ export function parseRoute(address: string): Route {
   if (pathname === "/runs") return { page: "runs" };
   if (pathname === "/statistics") return { page: "statistics" };
   if (pathname === "/settings") return { page: "settings" };
+  if (pathname === "/activity") return { page: "activity" };
   for (const [page, pattern] of PATTERNS) {
     const found = pattern.exec(pathname)?.[1];
     if (found === undefined) continue;

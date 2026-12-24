@@ -2,7 +2,10 @@ import { useState, type ReactNode, type SubmitEvent } from "react";
 
 import { changePassword, fetchRecoveryKey, setRecoveryKeySaved, type SessionInfo } from "./api";
 import { Icon } from "./Icon";
+import { LockPeriod } from "./LockPeriod";
+import { Members } from "./Members";
 import { NoticeCard } from "./NoticeCard";
+import { useRights } from "./rights";
 import { SecondCopy } from "./SecondCopy";
 import { SecondFactorCard, useCode } from "./SecondFactor";
 import { MIN_PASSWORD_CHARS } from "./SignIn";
@@ -17,19 +20,36 @@ interface SettingsProps {
 }
 
 export function Settings({ session, refresh }: SettingsProps) {
+  const { manage } = useRights();
   return (
     <>
       <PageTitle title={text("nav.settings")} />
-      <Group id="told" title={text("settings.told")} hint={text("settings.told.hint")}>
-        <NoticeCard />
-      </Group>
-      <Group id="safe" title={text("settings.safe")} hint={text("settings.safe.hint")}>
-        <RecoveryKey saved={session.recoveryKeySaved} refresh={refresh} />
-        <StoreCheck />
-        <TrialPlan />
-        <SecondCopy />
-      </Group>
-      <Group id="access" title={text("settings.access")} hint={text("settings.access.hint")}>
+      {manage && (
+        <>
+          <Group id="told" title={text("settings.told")} hint={text("settings.told.hint")}>
+            <NoticeCard />
+          </Group>
+          <Group id="safe" title={text("settings.safe")} hint={text("settings.safe.hint")}>
+            <RecoveryKey saved={session.recoveryKeySaved} refresh={refresh} />
+            <StoreCheck />
+            <TrialPlan />
+            <SecondCopy />
+            <LockPeriod />
+          </Group>
+          <Group id="people" title={text("settings.people")} hint={text("settings.people.hint")}>
+            <Members />
+          </Group>
+        </>
+      )}
+      <Group
+        id="access"
+        title={text("settings.access")}
+        hint={
+          session.name === null
+            ? text("settings.access.hint")
+            : text("settings.access.as", { name: session.name })
+        }
+      >
         <SecondFactorCard />
         <Password />
       </Group>
@@ -149,6 +169,7 @@ function RecoveryKey({ saved, refresh }: RecoveryKeyProps) {
 }
 
 function Password() {
+  const { manage } = useRights();
   const [old, setOld] = useState("");
   const [password, setPassword] = useState("");
   const [repeated, setRepeated] = useState("");
@@ -200,7 +221,7 @@ function Password() {
       )}
       {open && (
         <>
-          <p>{text("password.change.text")}</p>
+          <p>{text(manage ? "password.change.text" : "password.change.own")}</p>
           <form onSubmit={(event) => void submit(event)}>
             <Field
               label={text("password.old")}

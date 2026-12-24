@@ -23,7 +23,15 @@ it("takes the server's answer", async () => {
   );
   expect(await fetchSession()).toEqual({
     ok: true,
-    value: { state: "signed_out", serverVersion: "0.1.0", recoveryKeySaved: false },
+    // An older server says nothing of members.
+    value: {
+      state: "signed_out",
+      serverVersion: "0.1.0",
+      recoveryKeySaved: false,
+      role: "admin",
+      name: null,
+      hasMembers: false,
+    },
   });
 });
 

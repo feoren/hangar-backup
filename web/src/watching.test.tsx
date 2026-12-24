@@ -19,7 +19,14 @@ import { SECRET_KEPT } from "./watch";
 
 const DAY = 86_400;
 const SESSION = {
-  session: { state: "signed_in", serverVersion: "0.2.0", recoveryKeySaved: true },
+  session: {
+    state: "signed_in",
+    serverVersion: "0.2.0",
+    recoveryKeySaved: true,
+    role: "admin",
+    name: null,
+    hasMembers: false,
+  },
   refresh: () => Promise.resolve(),
 } as const;
 

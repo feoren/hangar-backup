@@ -19,6 +19,7 @@ import { Icon } from "./Icon";
 import type { Everything } from "./Overview";
 import { plain, shownPath } from "./paths";
 import { AskToResume, Waits } from "./Pause";
+import { useRights } from "./rights";
 import { Link, snapshotAddress } from "./router";
 import { DayStrip, shownState, StateMark } from "./RunParts";
 import { text } from "./text";
@@ -35,6 +36,7 @@ interface JobRowProps {
 
 /** One job with its last days, what it is doing and the button to start it. */
 export function JobRow({ job, device, all, reload, alone }: JobRowProps) {
+  const { manage } = useRights();
   const { overview, nowMs } = all;
   const running = overview.running.find((run) => run.jobId === job.id);
   const waiting = overview.waiting.find((order) => order.jobId === job.id);
@@ -65,11 +67,11 @@ export function JobRow({ job, device, all, reload, alone }: JobRowProps) {
           !running && <small>{text("job.never")}</small>
         )}
         {/* Its own page says it at length. */}
-        {!alone && isPaused(job) && <small>{text("job.paused")}</small>}
+        {!alone && !device.detached && isPaused(job) && <small>{text("job.paused")}</small>}
       </div>
       <div className="job-actions">
         {/* Who looks for yesterday's file looks here first. An image goes back as a whole. */}
-        {newest !== null && (
+        {newest !== null && (manage || !job.image) && (
           <Link to={snapshotAddress(newest, null)} className="button quiet files">
             <Icon name="restore" />
             {text(job.image ? "image.restore" : "job.files")}
@@ -84,14 +86,17 @@ export function JobRow({ job, device, all, reload, alone }: JobRowProps) {
             reload={reload}
           />
         ) : (
-          <StartButton
-            job={job}
-            device={device}
-            waiting={waiting ?? null}
-            busy={busy}
-            hasBackup={latest !== undefined}
-            reload={reload}
-          />
+          manage &&
+          !device.detached && (
+            <StartButton
+              job={job}
+              device={device}
+              waiting={waiting ?? null}
+              busy={busy}
+              hasBackup={latest !== undefined}
+              reload={reload}
+            />
+          )
         )}
       </div>
     </li>
@@ -126,6 +131,7 @@ function progressText({ image, stats }: Run) {
 }
 
 export function Progress({ run, platform, pause, nowMs, reload }: ProgressProps) {
+  const { manage } = useRights();
   const { error, send } = useSending();
   const [cancelled, setCancelled] = useState(false);
   const cancel = async () => {
@@ -145,9 +151,11 @@ export function Progress({ run, platform, pause, nowMs, reload }: ProgressProps)
       <small className="path">
         {run.currentPath === null ? "" : shownPath(run.currentPath, platform)}
       </small>
-      <button type="button" className="quiet" disabled={cancelled} onClick={() => void cancel()}>
-        {text(cancelled ? "run.cancelling" : "cancel")}
-      </button>
+      {manage && (
+        <button type="button" className="quiet" disabled={cancelled} onClick={() => void cancel()}>
+          {text(cancelled ? "run.cancelling" : "cancel")}
+        </button>
+      )}
       <ErrorText error={error} />
     </div>
   );

@@ -90,6 +90,67 @@ function job(id, deviceId, name, paths, minute) {
   };
 }
 
+/** Three invented users and what everybody did in the last weeks, newest first. */
+function makePeople(now) {
+  const members = [
+    {
+      id: 1,
+      name: "Mara",
+      state: "active",
+      devices: [1, 2],
+      second_factor: false,
+      last_seen_at: now - 3 * 60 * MINUTE,
+      invited_until: null,
+    },
+    {
+      id: 2,
+      name: "Jonas",
+      state: "invited",
+      devices: [3],
+      second_factor: false,
+      last_seen_at: null,
+      invited_until: now + 19 * 60 * MINUTE,
+    },
+    {
+      id: 3,
+      name: "Studio help",
+      state: "locked",
+      devices: [],
+      second_factor: true,
+      last_seen_at: now - 34 * DAY,
+      invited_until: null,
+    },
+  ];
+  const done = [
+    [now - 40 * MINUTE, null, "signed_in", null],
+    [now - 170 * MINUTE, "Mara", "restored", "Documents, Office PC"],
+    [now - 175 * MINUTE, "Mara", "downloaded", "Documents, Office PC"],
+    [now - 180 * MINUTE, "Mara", "signed_in", null],
+    [now - 300 * MINUTE, null, "member_added", "Jonas"],
+    [now - 1.2 * DAY, null, "sign_in_failed", null],
+    [now - 2 * DAY, null, "backups_deleted", null, 4],
+    [now - 33 * DAY, null, "member_locked", "Studio help"],
+    [now - 34 * DAY, "Studio help", "signed_in", null],
+    [now - 41 * DAY, null, "member_added", "Studio help"],
+    [now - 40 * DAY, "Studio help", "second_factor_on", null],
+    [now - 43 * DAY, null, "member_added", "Mara"],
+  ];
+  // The admin looks in every day.
+  for (let day = 1; day < 60; day += 1)
+    done.push([now - (day - 0.1) * DAY, null, "signed_in", null]);
+  const deeds = done
+    .sort(([one], [other]) => other - one)
+    .map(([at, member, deed, about, count = null], index) => ({
+      id: done.length - index,
+      at: Math.round(at),
+      member,
+      deed,
+      about,
+      count,
+    }));
+  return { members, deeds };
+}
+
 /** Numbers from 0 to 1 that look random and are the same every time (mulberry32). */
 function dice(seed) {
   let state = seed;
@@ -275,6 +336,7 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0" } = {
     can_drives: true,
     can_pause: true,
     can_wake: true,
+    can_no_links: true,
   };
 
   const devices = [
@@ -425,6 +487,8 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0" } = {
       .id,
   };
 
+  const people = makePeople(now);
+
   // Every job proved a few days ago that its files come back.
   const trials = PLANS.map(({ job }, index) => {
     const tried = runs.find((run) => run.job_id === job.id && run.started_at < now - 2 * DAY);
@@ -441,6 +505,7 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0" } = {
 
   return {
     trials,
+    people,
     devices,
     jobs: structuredClone(PLANS.map((plan) => plan.job)),
     runs,

@@ -16,7 +16,16 @@ import {
   type Run,
   type RunDetails,
 } from "./api";
-import { BackupMenu, changed, DeleteBackups, KeptMark, type Change } from "./BackupActions";
+import {
+  BackupMenu,
+  changed,
+  DeleteBackups,
+  isLocked,
+  KeptMark,
+  lockedUntil,
+  LockedMark,
+  type Change,
+} from "./BackupActions";
 import { serverNow } from "./calendar";
 import { byDay, clock, dayName, shortMoment, moment } from "./days";
 import { Alarms } from "./Alarms";
@@ -25,10 +34,11 @@ import { bytes, count, dateTime, duration } from "./format";
 import { HooksText } from "./HookFields";
 import { Icon } from "./Icon";
 import { isPaused, JobRow, Progress } from "./JobRow";
-import { fetchEverything, REFRESH_MS, type Everything } from "./Overview";
+import { REFRESH_MS, useEverything, type Everything } from "./Overview";
 import { plain, shownPath } from "./paths";
 import { Paused } from "./Pause";
 import { Why } from "./reason";
+import { useRights } from "./rights";
 import { largeAddress, Link, navigate, snapshotAddress } from "./router";
 import { DamagedBackup, RunFacts, shownState, StateMark, Warnings } from "./RunParts";
 import { ScheduleText } from "./Schedule";
@@ -109,6 +119,7 @@ async function fetchRunsNow(job: number | null): Promise<Answer<{ runs: Run[]; n
  * for each day, as somebody looks for a backup: "the one from yesterday". A single job has hardly
  * more than one a day, so its list names the day in each line. */
 function RunList({ job }: { job: number | null }) {
+  const { manage } = useRights();
   const load = useCallback(() => fetchRunsNow(job), [job]);
   const { value: loaded, error, reload } = useLoaded(load, REFRESH_MS);
   const [older, setOlder] = useState<Run[]>([]);
@@ -132,7 +143,7 @@ function RunList({ job }: { job: number | null }) {
     setOlder([...runs, ...answer.value]);
     setEnd(answer.value.length < RUNS_PER_PAGE);
   };
-  const free = runs.filter(deletable);
+  const free = runs.filter((run) => deletable(run, nowMs));
   // Whatever was deleted or kept since is chosen no more.
   const picked = free.filter(({ id }) => chosen.has(id));
   const choose = (ids: number[], on: boolean) => {
@@ -160,6 +171,7 @@ function RunList({ job }: { job: number | null }) {
       key={run.id}
       run={run}
       time={time}
+      nowMs={nowMs}
       withJob={job === null}
       chosen={picked.includes(run)}
       choose={(on) => {
@@ -172,7 +184,7 @@ function RunList({ job }: { job: number | null }) {
     <>
       {error && <Waiting error={error} />}
       {!deleting && <Deleted key={deleted.turn} amount={deleted.amount} />}
-      <div className="lists">
+      <div className="lists" data-still={!manage || undefined}>
         {job === null ? (
           byDay(runs, (run) => run.startedAt * 1000).map(({ startMs, items }) => (
             <section key={startMs} className="day">
@@ -260,8 +272,9 @@ function Deleted({ amount }: { amount: number }) {
   );
 }
 
-/** A backup that is there and that nobody keeps. */
-const deletable = (run: Run) => run.restorable && run.kept === undefined;
+/** A backup that is there, that nobody keeps and whose lock period is over. */
+const deletable = (run: Run, nowMs: number) =>
+  run.restorable && run.kept === undefined && !isLocked(run, nowMs);
 
 /** What kind of backup a run made; an image is always read whole, so it names itself instead. */
 const kindOf = (run: Run) => text(run.image ? "image" : `kind.${run.kind}`);
@@ -273,23 +286,28 @@ interface RunRowProps {
   run: Run;
   /** When it began, as the list around it needs it. */
   time: string;
+  nowMs: number;
   withJob: boolean;
   chosen: boolean;
   choose: (on: boolean) => void;
   changed: (changes: Change[]) => void;
 }
 
-function RunRow({ run, time, withJob, chosen, choose, changed }: RunRowProps) {
+function RunRow({ run, time, nowMs, withJob, chosen, choose, changed }: RunRowProps) {
+  const { manage } = useRights();
+  const locked = isLocked(run, nowMs);
   return (
     <li className="row" data-chosen={chosen || undefined}>
       <span className="row-pick">
-        {run.restorable && (
+        {manage && run.restorable && (
           <label className="pick">
             <input
               type="checkbox"
               checked={chosen}
-              // A kept one is let go first, in its menu.
-              disabled={!deletable(run)}
+              // A kept one is let go first, in its menu; the mark beside it says until when a
+              // locked one stays.
+              disabled={!deletable(run, nowMs)}
+              title={locked ? text("lock.why", { when: lockedUntil(run) }) : undefined}
               aria-label={text("choose", { name: dateTime(run.startedAt * 1000) })}
               onChange={(event) => {
                 choose(event.target.checked);
@@ -311,6 +329,7 @@ function RunRow({ run, time, withJob, chosen, choose, changed }: RunRowProps) {
           {bytes(run.stats.bytes)}
         </small>
         {run.kept !== undefined && run.restorable && <KeptMark label={run.kept} />}
+        <LockedMark run={run} nowMs={nowMs} />
       </span>
       <span className="row-state">
         <StateMark state={shownState(run)} />
@@ -319,11 +338,13 @@ function RunRow({ run, time, withJob, chosen, choose, changed }: RunRowProps) {
       <span className="row-action">
         {run.restorable && (
           <>
-            <Link to={snapshotAddress(run.id, null)} className="button quiet">
-              <FileIcon name="restore" />
-              {text(openKey(run))}
-            </Link>
-            <BackupMenu run={run} changed={changed} />
+            {(manage || !run.image) && (
+              <Link to={snapshotAddress(run.id, null)} className="button quiet">
+                <FileIcon name="restore" />
+                {text(openKey(run))}
+              </Link>
+            )}
+            <BackupMenu run={run} nowMs={nowMs} changed={changed} />
           </>
         )}
       </span>
@@ -340,6 +361,7 @@ interface HeldProps {
 
 /** A job that is off since a move, with the way to turn it on. */
 function Held({ job, device, why, reload }: HeldProps) {
+  const { manage } = useRights();
   const { value: restores } = useLoaded(fetchRestores, REFRESH_MS);
   const here = restores?.filter((restore) => restore.deviceId === device.id) ?? [];
   // The job may have another name by now.
@@ -372,7 +394,7 @@ function Held({ job, device, why, reload }: HeldProps) {
         )}
       </div>
       {/* While the files come it turns on by itself, and too early it would back up gaps. */}
-      {why === "restore_failed" && (
+      {manage && why === "restore_failed" && (
         <button type="button" className="quiet" disabled={sending} onClick={() => void turnOn()}>
           {text("held.on")}
         </button>
@@ -386,8 +408,10 @@ function Held({ job, device, why, reload }: HeldProps) {
 
 /** Stops the backups a job makes by itself, and lets them go on. */
 function Pausing({ job, reload }: { job: Job; reload: () => Promise<void> }) {
+  const { manage } = useRights();
   const { sending, error, send } = useSending();
   const paused = isPaused(job);
+  if (!manage) return paused && <p className="muted">{text("job.paused")}</p>;
   // Since a move something else decides when it begins; by hand there is nothing to pause.
   if (job.held || (!paused && job.schedules.length === 0 && !job.onConnect)) return null;
   const turn = async () => {
@@ -425,6 +449,7 @@ interface DamagedBackupsProps {
 
 /** Names the damaged backups of a job, with what to do. */
 function DamagedBackups({ damaged, nowMs }: DamagedBackupsProps) {
+  const { manage } = useRights();
   if (damaged.size === 0) return null;
   return (
     <div className="notice damaged">
@@ -441,7 +466,7 @@ function DamagedBackups({ damaged, nowMs }: DamagedBackupsProps) {
       {damaged.size > DAMAGED_SHOWN && (
         <p>{text("warnings.more", { count: count(damaged.size - DAMAGED_SHOWN) })}</p>
       )}
-      <p>{text("damaged.next")}</p>
+      <p>{text(manage ? "damaged.next" : "damaged.tell")}</p>
     </div>
   );
 }
@@ -449,7 +474,8 @@ function DamagedBackups({ damaged, nowMs }: DamagedBackupsProps) {
 const DAMAGED_SHOWN = 5;
 
 export function JobPage({ id }: { id: number }) {
-  const { value, error, reload } = useLoaded(fetchEverything, REFRESH_MS);
+  const { manage } = useRights();
+  const { value, error, reload } = useEverything();
   const [removing, setRemoving] = useState(false);
   if (!value) return <Waiting error={error} />;
   const job = value.jobs.find((known) => known.id === id);
@@ -459,27 +485,35 @@ export function JobPage({ id }: { id: number }) {
   return (
     <>
       <PageTitle title={job.name}>
-        <Link to={`/jobs/${String(id)}/edit`} className="button quiet">
-          {text("edit")}
-        </Link>
-        <MoreMenu label={text("run.more", { job: job.name })}>
-          <button
-            type="button"
-            className="plain danger-text"
-            onClick={() => {
-              setRemoving(true);
-            }}
-          >
-            {text("job.remove.short")}
-          </button>
-        </MoreMenu>
+        {manage && (
+          <>
+            <Link to={`/jobs/${String(id)}/edit`} className="button quiet">
+              {text("edit")}
+            </Link>
+            <MoreMenu label={text("run.more", { job: job.name })}>
+              <button
+                type="button"
+                className="plain danger-text"
+                onClick={() => {
+                  setRemoving(true);
+                }}
+              >
+                {text("job.remove.short")}
+              </button>
+            </MoreMenu>
+          </>
+        )}
       </PageTitle>
       <p className="subtitle">
         <Icon name="computer" />
         <Link to={`/devices/${String(device.id)}`}>{device.name}</Link>
       </p>
       {error && <Waiting error={error} />}
-      <Paused device={device} nowMs={value.nowMs} reload={reload} />
+      {device.detached ? (
+        <p className="notice still">{text(manage ? "detached.text" : "detached.tell")}</p>
+      ) : (
+        <Paused device={device} nowMs={value.nowMs} reload={reload} />
+      )}
       <Alarms all={value} reload={reload} jobs={[job]} />
       {job.held && <Held job={job} device={device} why={job.held} reload={reload} />}
       <DamagedBackups damaged={damaged} nowMs={value.nowMs} />
@@ -501,18 +535,18 @@ export function JobPage({ id }: { id: number }) {
             ))}
           </ul>
         )}
-        {!job.image && value.overview.latest.some((run) => run.jobId === id) && (
+        {manage && !job.image && value.overview.latest.some((run) => run.jobId === id) && (
           <p>
             <Link to={largeAddress(id, null)}>{text("large")}</Link>
           </p>
         )}
         <h2>{text("schedule")}</h2>
         <ScheduleText job={job} />
-        <Pausing job={job} reload={reload} />
+        {!device.detached && <Pausing job={job} reload={reload} />}
         {job.hooks && <HooksText hooks={job.hooks} />}
         <p className="muted">{text(job.image ? "image.hint" : "kind.hint")}</p>
       </div>
-      {!job.image && (
+      {manage && !job.image && (
         <Trial
           job={job}
           device={device}
@@ -560,6 +594,7 @@ async function fetchRunAndDevice(id: number): Promise<Answer<RunAndDevice>> {
 export function RunPage({ id }: { id: number }) {
   const load = useCallback(() => fetchRunAndDevice(id), [id]);
   const { value, error, reload } = useLoaded(load, REFRESH_MS);
+  const { manage } = useRights();
   const [deleted, setDeleted] = useState(false);
   if (!value) return <Waiting error={error} />;
   const { run, device, nowMs } = value;
@@ -571,12 +606,15 @@ export function RunPage({ id }: { id: number }) {
       <PageTitle title={text("run.title", { job: run.jobName })}>
         {run.restorable && (
           <>
-            <Link to={snapshotAddress(id, null)} className="button">
-              <FileIcon name="restore" />
-              {text(openKey(run))}
-            </Link>
+            {(manage || !run.image) && (
+              <Link to={snapshotAddress(id, null)} className="button">
+                <FileIcon name="restore" />
+                {text(openKey(run))}
+              </Link>
+            )}
             <BackupMenu
               run={run}
+              nowMs={nowMs}
               changed={(changes) => {
                 setDeleted(changes.some((change) => "deleted" in change));
                 void reload();
@@ -590,6 +628,7 @@ export function RunPage({ id }: { id: number }) {
       <p className="subtitle">
         <StateMark state={state} />
         {run.kept !== undefined && run.restorable && <KeptMark label={run.kept} />}
+        <LockedMark run={run} nowMs={nowMs} />
       </p>
       {state === "damaged" && <DamagedBackup />}
       {run.message !== null && (

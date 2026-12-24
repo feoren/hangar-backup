@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import type { Answer, ErrorCode } from "./api";
+import { dateTime } from "./format";
 import { Icon } from "./Icon";
 import { Link } from "./router";
 import { text } from "./text";
@@ -35,8 +36,21 @@ export function PageTitle({ title, children }: { title: string; children?: React
   );
 }
 
-export function ErrorText({ error }: { error: ErrorCode | null }) {
-  return error && <p className="error">{text(`error.${error}`)}</p>;
+interface ErrorTextProps {
+  error: ErrorCode | null;
+  /** From when on the server would do it, when it said so. */
+  until?: number | null;
+}
+
+export function ErrorText({ error, until = null }: ErrorTextProps) {
+  if (error === null) return null;
+  return (
+    <p className="error">
+      {error === "locked" && until !== null
+        ? text("error.locked.until", { when: dateTime(until * 1000) })
+        : text(`error.${error}`)}
+    </p>
+  );
 }
 
 /** For a part that takes the place of another one once it is `ready`. What had the focus may have
@@ -115,16 +129,21 @@ export function Done({ children, focused = false }: DoneProps) {
 export function useSending() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<ErrorCode | null>(null);
+  /** From when on it would work, when the server says so. */
+  const [until, setUntil] = useState<number | null>(null);
   const send = async <T,>(request: () => Promise<Answer<T>>): Promise<Answer<T> | null> => {
     if (sending) return null;
     setSending(true);
     setError(null);
     const answer = await request();
     setSending(false);
-    if (!answer.ok) setError(answer.error);
+    if (!answer.ok) {
+      setError(answer.error);
+      setUntil(answer.until ?? null);
+    }
     return answer;
   };
-  return { sending, error, send };
+  return { sending, error, until, send };
 }
 
 interface FieldProps extends Omit<ComponentProps<"input">, "onChange" | "value"> {
@@ -272,6 +291,8 @@ interface ConfirmProps {
   request: () => Promise<Answer<unknown>>;
   done: () => void;
   close: () => void;
+  /** What to do where the lock period forbids it. */
+  whenLocked?: ReactNode;
 }
 
 /** Asks before something is gone for good, or before it changes more than it seems. */
@@ -283,8 +304,10 @@ export function Confirm({
   request,
   done,
   close,
+  whenLocked,
 }: ConfirmProps) {
-  const { sending, error, send } = useSending();
+  const { sending, error, until, send } = useSending();
+  const locked = error === "locked";
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
     const answer = await send(request);
@@ -294,14 +317,19 @@ export function Confirm({
     <Dialog title={title} close={close}>
       <form onSubmit={(event) => void submit(event)}>
         <p>{children}</p>
-        <div role="alert">
-          <ErrorText error={error} />
+        <div className="refusal" role="alert">
+          <ErrorText error={error} until={until} />
+          {locked && whenLocked}
         </div>
         <div className="actions">
           <button type="button" className="quiet" onClick={close}>
             {text("cancel")}
           </button>
-          <button type="submit" className={harmless ? undefined : "danger"} disabled={sending}>
+          <button
+            type="submit"
+            className={harmless ? undefined : "danger"}
+            disabled={sending || locked}
+          >
             {action}
           </button>
         </div>

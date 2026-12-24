@@ -3,8 +3,10 @@ import { useLayoutEffect, useRef, useState, type ReactNode, type SubmitEvent } f
 import { fileAddress, restore, type Device, type Run } from "./api";
 import { FileIcon } from "./FileIcon";
 import { FolderPicker } from "./FolderPicker";
+import { GivenFolder } from "./GivenFolder";
 import { count, dateTime } from "./format";
 import { lastName, shownPath } from "./paths";
+import { useRights } from "./rights";
 import { navigate } from "./router";
 import { summary, type Picked } from "./selection";
 import { text } from "./text";
@@ -36,8 +38,11 @@ interface RestoreDialogProps {
 /** Where to and what happens to files that are there already, said in plain words before anything
  * is sent. The safe way is chosen at the start: nothing that exists is replaced. */
 export function RestoreDialog(props: RestoreDialogProps) {
-  const { run, source, devices, chosen, changed = false, close } = props;
-  const [device, setDevice] = useState(source);
+  const { run, source, chosen, changed = false, close } = props;
+  const { restoreAnywhere } = useRights();
+  // One that was detached takes no order any more; its backups go to another one.
+  const devices = props.devices.filter(({ detached }) => !detached);
+  const [device, setDevice] = useState(source.detached ? (devices[0] ?? source) : source);
   const [original, setOriginal] = useState(true);
   const [folder, setFolder] = useState<string | null>(null);
   const [existing, setExisting] = useState<Existing>(changed ? "keep_both" : "keep");
@@ -49,12 +54,18 @@ export function RestoreDialog(props: RestoreDialogProps) {
     form.current?.querySelector<HTMLElement>("#restore-device, input[name=where]:checked")?.focus();
   }, []);
   const { sending, error, send } = useSending();
-  const samePlatform = device.platform === source.platform;
-  const toOriginal = original && samePlatform;
-  const ready = toOriginal || folder !== null;
+  const samePlace = restoreAnywhere ? device.platform === source.platform : device.id === source.id;
+  const toOriginal = original && samePlace;
+  // Its agent might write through links, to where a member may not write.
+  const outdated = !restoreAnywhere && !device.canNoLinks;
+  const able = !device.detached && !outdated;
+  const ready = able && (toOriginal || folder !== null);
   const when = dateTime(run.startedAt * 1000);
   // Only an agent that knows it can keep both; another device may not.
-  const chosenWay = existing === "keep_both" && !device.canKeepBoth ? "keep" : existing;
+  // Into a folder a member may only add.
+  const canOverwrite = restoreAnywhere || toOriginal;
+  const possible = { keep: true, keep_both: device.canKeepBoth, overwrite: canOverwrite };
+  const chosenWay = possible[existing] ? existing : "keep";
   const overwrite = chosenWay === "overwrite";
   const copyLabel = text("restore.copy_label");
   const example = `${text("restore.example_name")} (${copyLabel} ${day}).docx`;
@@ -78,7 +89,7 @@ export function RestoreDialog(props: RestoreDialogProps) {
   const toFolder = () => {
     setOriginal(false);
     // Nothing else to do there: the picker opens at once.
-    if (folder === null) setPicking(true);
+    if (restoreAnywhere && folder === null) setPicking(true);
   };
 
   // Devices name themselves, so two can have the same name.
@@ -89,7 +100,7 @@ export function RestoreDialog(props: RestoreDialogProps) {
   };
 
   const plan = !ready
-    ? text("restore.plan.pick")
+    ? able && text("restore.plan.pick")
     : text(`restore.plan.${toOriginal ? "original" : "folder"}.${chosenWay}`, {
         device: device.name,
         folder: folder === null ? "" : shownPath(folder, device.platform),
@@ -102,7 +113,7 @@ export function RestoreDialog(props: RestoreDialogProps) {
       <Dialog title={text("restore")} close={close} wide>
         <form ref={form} className="restore-form" onSubmit={(event) => void submit(event)}>
           <What run={run} source={source} chosen={chosen} when={when} />
-          {devices.length > 1 && (
+          {(devices.length > 1 || (source.detached && devices.length > 0)) && (
             <div className="field">
               <label htmlFor="restore-device">{text("restore.device")}</label>
               <select
@@ -110,7 +121,7 @@ export function RestoreDialog(props: RestoreDialogProps) {
                 value={device.id}
                 onChange={(event) => {
                   const other = devices.find((known) => String(known.id) === event.target.value);
-                  setDevice(other ?? source);
+                  setDevice(other ?? device);
                   // The folder was one of the other device.
                   setFolder(null);
                 }}
@@ -123,81 +134,99 @@ export function RestoreDialog(props: RestoreDialogProps) {
               </select>
             </div>
           )}
-          <fieldset className="options">
-            <legend>{text("restore.where")}</legend>
-            <Option
-              name="where"
-              checked={toOriginal}
-              choose={() => {
-                setOriginal(true);
-              }}
-              label={text("restore.original")}
-              hint={text(samePlatform ? "restore.original.hint" : "error.platform")}
-              disabled={!samePlatform}
-            />
-            <Option
-              name="where"
-              checked={!toOriginal}
-              choose={toFolder}
-              label={text("restore.other_folder")}
-              hint={
-                folder === null
-                  ? text("restore.other_folder.hint")
-                  : shownPath(folder, device.platform)
-              }
-            >
-              {!toOriginal && (
-                <button
-                  type="button"
-                  className="quiet"
-                  onClick={() => {
-                    setPicking(true);
+          {!able && (
+            <p className="notice">{text(device.detached ? "restore.no_device" : "given.update")}</p>
+          )}
+          {able && (
+            <>
+              <fieldset className="options">
+                <legend>{text("restore.where")}</legend>
+                <Option
+                  name="where"
+                  checked={toOriginal}
+                  choose={() => {
+                    setOriginal(true);
                   }}
+                  label={text("restore.original")}
+                  hint={text(
+                    samePlace
+                      ? "restore.original.hint"
+                      : restoreAnywhere
+                        ? "error.platform"
+                        : "given.original",
+                  )}
+                  disabled={!samePlace}
+                />
+                <Option
+                  name="where"
+                  checked={!toOriginal}
+                  choose={toFolder}
+                  label={text("restore.other_folder")}
+                  hint={
+                    folder !== null
+                      ? shownPath(folder, device.platform)
+                      : text(restoreAnywhere ? "restore.other_folder.hint" : "given.folder.hint")
+                  }
                 >
-                  {text(folder === null ? "restore.folder.choose" : "restore.folder.change")}
-                </button>
-              )}
-            </Option>
-          </fieldset>
-          <fieldset className="options">
-            <legend>{text("restore.existing")}</legend>
-            <Option
-              name="existing"
-              checked={chosenWay === "keep"}
-              choose={() => {
-                setExisting("keep");
-              }}
-              label={text("restore.keep")}
-              hint={text("restore.keep.hint")}
-            />
-            {device.canKeepBoth && (
-              <Option
-                name="existing"
-                checked={chosenWay === "keep_both"}
-                choose={() => {
-                  setExisting("keep_both");
-                }}
-                label={text("restore.keep_both")}
-                hint={text("restore.keep_both.hint", { example })}
-              />
-            )}
-            <Option
-              name="existing"
-              checked={overwrite}
-              choose={() => {
-                setExisting("overwrite");
-              }}
-              label={text("restore.overwrite")}
-              hint={text("restore.overwrite.hint")}
-            />
-          </fieldset>
+                  {!toOriginal && !restoreAnywhere && (
+                    <GivenFolder key={device.id} device={device} choose={setFolder} />
+                  )}
+                  {!toOriginal && restoreAnywhere && (
+                    <button
+                      type="button"
+                      className="quiet"
+                      onClick={() => {
+                        setPicking(true);
+                      }}
+                    >
+                      {text(folder === null ? "restore.folder.choose" : "restore.folder.change")}
+                    </button>
+                  )}
+                </Option>
+              </fieldset>
+              <fieldset className="options">
+                <legend>{text("restore.existing")}</legend>
+                <Option
+                  name="existing"
+                  checked={chosenWay === "keep"}
+                  choose={() => {
+                    setExisting("keep");
+                  }}
+                  label={text("restore.keep")}
+                  hint={text("restore.keep.hint")}
+                />
+                {device.canKeepBoth && (
+                  <Option
+                    name="existing"
+                    checked={chosenWay === "keep_both"}
+                    choose={() => {
+                      setExisting("keep_both");
+                    }}
+                    label={text("restore.keep_both")}
+                    hint={text("restore.keep_both.hint", { example })}
+                  />
+                )}
+                {canOverwrite && (
+                  <Option
+                    name="existing"
+                    checked={overwrite}
+                    choose={() => {
+                      setExisting("overwrite");
+                    }}
+                    label={text("restore.overwrite")}
+                    hint={text("restore.overwrite.hint")}
+                  />
+                )}
+              </fieldset>
+            </>
+          )}
           <div className="restore-plan" aria-live="polite">
-            <p>{plan}</p>
+            {plan !== false && <p>{plan}</p>}
             {changed && toOriginal && chosenWay === "keep" && (
               <p className="notice">{text("restore.keep.stays")}</p>
             )}
             {overwrite && <p className="notice">{text("restore.overwrite.lost")}</p>}
-            {!device.online && <p className="notice">{text("run.waits")}</p>}
+            {able && !device.online && <p className="notice">{text("run.waits")}</p>}
           </div>
           <div role="alert">
             <ErrorText error={error} />

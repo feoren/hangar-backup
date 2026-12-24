@@ -32,15 +32,17 @@ function targetProblem(typed: string, device: Device) {
  */
 export function ImageRestoreDialog({ run, source, devices, close }: ImageRestoreDialogProps) {
   // The device the image is from could read it; another one only when its agent says it can.
-  const able = devices.filter((known) => known.id === source.id || known.canImage);
-  const [device, setDevice] = useState(source);
+  const able = devices.filter(
+    (known) => !known.detached && (known.id === source.id || known.canImage),
+  );
+  const [device, setDevice] = useState(source.detached ? (able[0] ?? source) : source);
   const [target, setTarget] = useState("");
   const [overwrite, setOverwrite] = useState(false);
   const { sending, error, send } = useSending();
   const id = useId();
   const typed = target.trim();
   const problem = targetProblem(typed, device);
-  const ready = typed !== "" && problem === null;
+  const ready = typed !== "" && problem === null && !device.detached;
   const size = bytes(run.stats.bytes);
   const when = dateTime(run.startedAt * 1000);
 
@@ -66,7 +68,8 @@ export function ImageRestoreDialog({ run, source, devices, close }: ImageRestore
     <Dialog title={text("image.restore")} close={close} wide>
       <form className="restore-form" onSubmit={(event) => void submit(event)}>
         <p className="muted">{text("restore.source", { job: run.jobName, when })}</p>
-        {able.length > 1 && (
+        {device.detached && <p className="notice">{text("restore.no_device")}</p>}
+        {(able.length > 1 || (source.detached && able.length > 0)) && (
           <div className="field">
             <label htmlFor={`${id}-device`}>{text("restore.device")}</label>
             <select
@@ -74,7 +77,7 @@ export function ImageRestoreDialog({ run, source, devices, close }: ImageRestore
               value={device.id}
               onChange={(event) => {
                 const other = able.find((known) => String(known.id) === event.target.value);
-                setDevice(other ?? source);
+                setDevice(other ?? device);
               }}
             >
               {able.map((known) => (

@@ -11,8 +11,9 @@ import {
   type Deletion,
   type Run,
 } from "./api";
-import { count, dateTime } from "./format";
+import { count, date, dateTime } from "./format";
 import { Icon } from "./Icon";
+import { useRights } from "./rights";
 import { changesAddress, navigate } from "./router";
 import { whatIsLeft, type Left } from "./remaining";
 import { text } from "./text";
@@ -31,19 +32,31 @@ export function changed(run: Run, change: Change): Run {
   return next;
 }
 
+/** Whether the lock period still forbids to delete it. */
+export const isLocked = ({ lockedUntil }: Run, nowMs: number) =>
+  lockedUntil !== undefined && lockedUntil * 1000 > nowMs;
+
+/** From when on it can be deleted, as it is shown. */
+export const lockedUntil = (run: Run) => dateTime((run.lockedUntil ?? 0) * 1000);
+
 interface BackupMenuProps {
   run: Run;
+  nowMs: number;
   changed: (changes: Change[]) => void;
 }
 
 /** The three dots beside a backup. */
-export function BackupMenu({ run, changed }: BackupMenuProps) {
+export function BackupMenu({ run, nowMs, changed }: BackupMenuProps) {
+  const { manage } = useRights();
   const [open, setOpen] = useState<"keep" | "let_go" | "delete" | null>(null);
   const close = () => {
     setOpen(null);
   };
   const when = dateTime(run.startedAt * 1000);
   const kept = run.kept;
+  const locked = isLocked(run, nowMs);
+  // Whoever may only look can compare, and an image has no files to compare.
+  if (!manage && run.image) return null;
   return (
     <>
       <MoreMenu label={text("backup.more", { when })}>
@@ -58,36 +71,43 @@ export function BackupMenu({ run, changed }: BackupMenuProps) {
             {text("changes.open")}
           </button>
         )}
-        <button
-          type="button"
-          className="plain"
-          onClick={() => {
-            setOpen("keep");
-          }}
-        >
-          {text(kept === undefined ? "keep.start" : "keep.rename")}
-        </button>
-        {kept === undefined ? (
-          <button
-            type="button"
-            className="plain danger-text"
-            onClick={() => {
-              setOpen("delete");
-            }}
-          >
-            {text("backup.remove")}
-          </button>
-        ) : (
+        {manage && (
           <button
             type="button"
             className="plain"
             onClick={() => {
-              setOpen("let_go");
+              setOpen("keep");
             }}
           >
-            {text("keep.end")}
+            {text(kept === undefined ? "keep.start" : "keep.rename")}
           </button>
         )}
+        {manage &&
+          (kept === undefined ? (
+            <button
+              type="button"
+              className="plain danger-text"
+              // It can still be reached, so that it can say why.
+              aria-disabled={locked || undefined}
+              onClick={(event) => {
+                if (locked) event.stopPropagation();
+                else setOpen("delete");
+              }}
+            >
+              {text("backup.remove")}
+              {locked && <small>{text("lock.why", { when: lockedUntil(run) })}</small>}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="plain"
+              onClick={() => {
+                setOpen("let_go");
+              }}
+            >
+              {text("keep.end")}
+            </button>
+          ))}
       </MoreMenu>
       {open === "keep" && (
         <Keep
@@ -127,6 +147,17 @@ export function KeptMark({ label }: { label: string }) {
         <span className="unseen">{text("keep.mark")}: </span>
         {label}
       </span>
+    </span>
+  );
+}
+
+/** Until when nobody can delete a backup, wherever the backup stands. */
+export function LockedMark({ run, nowMs }: { run: Run; nowMs: number }) {
+  if (!run.restorable || !isLocked(run, nowMs)) return null;
+  return (
+    <span className="kept">
+      <Icon name="lock" />
+      <span>{text("lock.mark", { when: date((run.lockedUntil ?? 0) * 1000) })}</span>
     </span>
   );
 }
@@ -207,7 +238,7 @@ export function DeleteBackups({ runs, close, changed }: DeleteBackupsProps) {
   /** What the server answered so far, also when it stopped halfway. */
   const [result, setResult] = useState(NOTHING_YET);
   const [ended, setEnded] = useState(false);
-  const { sending, error, send } = useSending();
+  const { sending, error, until, send } = useSending();
   // Counts up to look again after it failed.
   const [look, setLook] = useState(0);
   useEffect(() => {
@@ -264,7 +295,7 @@ export function DeleteBackups({ runs, close, changed }: DeleteBackupsProps) {
         <p>{text(single ? "backup.remove.lost" : "delete.lost")}</p>
         <div role="alert">
           {unknown && <p className="error">{text("delete.unknown")}</p>}
-          <ErrorText error={error} />
+          <ErrorText error={error} until={until} />
           {error && settled.size > 0 && (
             <p>
               {text("delete.done", { count: count(result.deleted.length) })}

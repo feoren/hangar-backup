@@ -17,7 +17,14 @@ import { text } from "./text";
 import { weeklyAt } from "./watch";
 
 const SESSION = {
-  session: { state: "signed_in", serverVersion: "0.2.0", recoveryKeySaved: true },
+  session: {
+    state: "signed_in",
+    serverVersion: "0.2.0",
+    recoveryKeySaved: true,
+    role: "admin",
+    name: null,
+    hasMembers: false,
+  },
   refresh: () => Promise.resolve(),
 } as const;
 

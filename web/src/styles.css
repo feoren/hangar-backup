@@ -423,7 +423,7 @@ legend {
   color: var(--muted);
 }
 
-.start form {
+.start :is(form, .start-card) {
   width: min(400px, 100%);
   margin-top: 12px;
   padding: 28px 28px 30px;
@@ -435,6 +435,19 @@ legend {
 .start p[data-state="down"],
 .start p[role="alert"] {
   color: var(--error);
+}
+
+.start-card {
+  display: grid;
+  gap: 14px;
+}
+
+.start :is(form, .start-card) h2 {
+  font-size: 20px;
+}
+
+.start .start-card p[role="alert"] {
+  color: var(--text);
 }
 
 /* Keeps its line, so the button does not jump when an error appears. */
@@ -2865,7 +2878,7 @@ button.entry:not(:disabled):hover {
 
 .row {
   display: grid;
-  grid-template-columns: 18px var(--clock, 56px) minmax(0, 1fr) 150px auto;
+  grid-template-columns: var(--pick, 18px) var(--clock, 56px) minmax(0, 1fr) 150px auto;
   grid-template-areas: "pick time what state action";
   align-items: center;
   gap: 4px 16px;
@@ -2883,7 +2896,7 @@ button.entry:not(:disabled):hover {
 }
 
 .by-moment .row {
-  grid-template-columns: 18px 170px minmax(0, 1fr) 150px auto;
+  grid-template-columns: var(--pick, 18px) 170px minmax(0, 1fr) 150px auto;
 }
 
 /* From edge to edge, so a chosen line fills its card. */
@@ -2905,6 +2918,24 @@ button.entry:not(:disabled):hover {
 .restores .row {
   grid-template-columns: 150px minmax(0, 1fr) 170px;
   grid-template-areas: "time what state";
+}
+
+/* Whoever may not delete has no boxes to tick: their column takes no room, nor does its gap. */
+.lists[data-still] {
+  --pick: 0px;
+}
+
+.lists[data-still] .rows .row {
+  padding-inline-start: 6px;
+}
+
+.deeds .row {
+  grid-template-columns: var(--clock, 56px) minmax(0, 1fr) 170px;
+  grid-template-areas: "time what state";
+}
+
+.deeds .row-state {
+  overflow-wrap: anywhere;
 }
 
 .row-time {
@@ -3442,16 +3473,19 @@ button.entry:not(:disabled):hover {
 
 /* The lines share their columns: one without buttons has its result below the others. */
 @container lists (min-width: 800.02px) {
-  .rows:not(.restores, .versions, .moved) {
-    grid-template-columns: 18px var(--clock, 56px) minmax(0, 1fr) 150px minmax(240px, auto);
+  .rows:not(.restores, .versions, .moved, .deeds) {
+    grid-template-columns: var(--pick, 18px) var(--clock, 56px) minmax(0, 1fr) 150px minmax(
+        240px,
+        auto
+      );
     column-gap: 16px;
   }
 
-  .rows.by-moment:not(.restores, .versions, .moved) {
-    grid-template-columns: 18px 170px minmax(0, 1fr) 150px minmax(240px, auto);
+  .rows.by-moment:not(.restores, .versions, .moved, .deeds) {
+    grid-template-columns: var(--pick, 18px) 170px minmax(0, 1fr) 150px minmax(240px, auto);
   }
 
-  .rows:not(.restores, .versions, .moved) > .row {
+  .rows:not(.restores, .versions, .moved, .deeds) > .row {
     grid-template-columns: subgrid;
     grid-column: 1 / -1;
   }
@@ -3460,14 +3494,14 @@ button.entry:not(:disabled):hover {
 /* The result goes below the name, so the buttons stay at the end of the line. */
 @container lists (max-width: 800px) {
   .row {
-    grid-template-columns: 18px var(--clock, 48px) minmax(0, 1fr) auto;
+    grid-template-columns: var(--pick, 18px) var(--clock, 48px) minmax(0, 1fr) auto;
     grid-template-areas:
       "pick time what action"
       ". . state action";
   }
 
   .by-moment .row {
-    grid-template-columns: 18px minmax(0, 1fr) auto;
+    grid-template-columns: var(--pick, 18px) minmax(0, 1fr) auto;
     grid-template-areas:
       "pick time action"
       ". what action"
@@ -3487,7 +3521,7 @@ button.entry:not(:disabled):hover {
 /* The buttons get a line of their own. */
 @container lists (max-width: 540px) {
   .row {
-    grid-template-columns: 18px var(--clock, 48px) minmax(0, 1fr);
+    grid-template-columns: var(--pick, 18px) var(--clock, 48px) minmax(0, 1fr);
     grid-template-areas:
       "pick time what"
       ". . state"
@@ -3503,12 +3537,19 @@ button.entry:not(:disabled):hover {
   }
 
   .by-moment .row {
-    grid-template-columns: 18px minmax(0, 1fr);
+    grid-template-columns: var(--pick, 18px) minmax(0, 1fr);
     grid-template-areas:
       "pick time"
       ". what"
       ". state"
       ". action";
+  }
+
+  .deeds .row {
+    grid-template-columns: var(--clock, 48px) minmax(0, 1fr);
+    grid-template-areas:
+      "time what"
+      ". state";
   }
 
   .restores .row {
@@ -3532,6 +3573,10 @@ button.entry:not(:disabled):hover {
   .rows .row {
     margin-inline: -16px;
     padding-inline: 16px;
+  }
+
+  .lists[data-still] .rows .row {
+    padding-inline-start: 4px;
   }
 
   .job .strip {
@@ -4009,6 +4054,50 @@ button.entry:not(:disabled):hover {
   min-width: 0;
   font-size: 14px;
   overflow-wrap: anywhere;
+}
+
+/* Why a question was not carried out, and what to do instead. */
+.refusal {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+
+/* A folder to restore to, below its choice. */
+.given-folder {
+  display: grid;
+  justify-self: stretch;
+  gap: 12px;
+  margin-inline-start: 30px;
+}
+
+.given-folder select {
+  width: 100%;
+  min-width: 0;
+}
+
+/* What cannot be chosen steps back, but why must stay readable. */
+.more-items button[aria-disabled="true"] {
+  color: var(--muted);
+  opacity: 1;
+}
+
+.members > li {
+  flex-wrap: wrap;
+}
+
+.members .more-menu > summary {
+  background: transparent;
+  border-color: transparent;
+}
+
+.members .more-items .plain {
+  width: 100%;
+  padding: 6px 12px;
+}
+
+.lock-form .field {
+  max-width: 260px;
 }
 
 .channel-name strong {

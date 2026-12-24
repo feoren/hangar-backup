@@ -30,6 +30,38 @@ const withoutSecret = (channel) => ({
   ...(channel.token && { token: "********" }),
 });
 const NOT_FOUND = refused(404, "not_found");
+/** What a member may ask for (docs/http-api.md, "Members"). Everything else is the admin's. */
+const OPEN_TO_MEMBERS = [
+  "GET /session",
+  "POST /login",
+  "POST /join",
+  "POST /logout",
+  "POST /password",
+  "GET /second-factor",
+  "POST /second-factor/begin",
+  "POST /second-factor/confirm",
+  "POST /second-factor/disable",
+  "GET /overview",
+  "GET /devices",
+  "GET /jobs",
+  "GET /runs",
+  "GET /runs/#",
+  "GET /snapshots/#/entries",
+  "GET /snapshots/#/search",
+  "GET /snapshots/#/file",
+  "GET /snapshots/#/changes",
+  "GET /snapshots/#/preview",
+  "GET /snapshots/#/zip",
+  "POST /snapshots/#/restore",
+  "GET /devices/#/search",
+  "GET /devices/#/versions",
+  "GET /restores",
+  "GET /restores/#",
+  "GET /commands/#",
+  "POST /commands/#/cancel",
+];
+/** An invite counts that long, in seconds. */
+const INVITED_FOR = 86_400;
 const found = (body) => (body ? ok(body) : NOT_FOUND);
 
 const CODES = [
@@ -48,10 +80,20 @@ const CODES = [
 /**
  * `clock` gives the seconds since 1970, `alarms` whether there is something to look at when it
  * starts: a backup that looks wrong, a pause, a limit that is nearly reached and newer agents,
- * `damaged` the backups the last check found damaged.
+ * `damaged` the backups the last check found damaged, `members` whether there are users beside the
+ * admin, `as` the name of the one who is signed in, `lockDays` the lock period.
  * `answer` returns `undefined` for a request this server does not know; `file` stands for bytes.
  */
-export function createBackend({ clock, offsetMinutes = 0, version, alarms = false, damaged = [] }) {
+export function createBackend({
+  clock,
+  offsetMinutes = 0,
+  version,
+  alarms = false,
+  damaged = [],
+  members: withMembers = false,
+  as = null,
+  lockDays = null,
+}) {
   const made = data.makeData({ now: clock(), offsetMinutes, version });
   const { devices, jobs, opened } = made;
   let { runs, restores } = made;
@@ -62,6 +104,40 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
   const restored = { result: "restored", files: 412, bytes: 1.9 * GB, kept: 0, failed: 0 };
   const commands = new Map(restores.map(({ id }) => [id, { ...restored, warnings: [] }]));
   let nextId = runs[0].id + 1000;
+
+  let { members, deeds } = withMembers ? made.people : { members: [], deeds: [] };
+  /** Who is signed in; `null` for the admin. */
+  let user = members.find(({ name }) => name === as) ?? null;
+  const factors = new Map();
+  const NO_FACTOR = { enabled: false, recovery_codes_left: 0 };
+  const factorOf = (id) => {
+    if (!factors.has(id)) {
+      const on = members.find((member) => member.id === id)?.second_factor;
+      factors.set(id, on ? { enabled: true, recovery_codes_left: 9 } : { ...NO_FACTOR });
+    }
+    return factors.get(id);
+  };
+  const factor = () => factorOf(user?.id ?? null);
+  const withFactor = (member) => ({ ...member, second_factor: factorOf(member.id).enabled });
+  /** Which command belongs to which member. */
+  const ordered = new Map(restores.map(({ id }) => [id, null]));
+
+  function note(deed, about = null, count = null, member = user?.name ?? null) {
+    deeds = [{ id: (nextId += 1), at: clock(), member, deed, about, count }, ...deeds];
+  }
+
+  const lock = { days: lockDays, lowering: null };
+  /** From when on a backup may be deleted, or `null` when it may be. */
+  const lockedUntil = (run) => {
+    if (lock.days === null || !run.restorable) return null;
+    const until = run.finished_at + lock.days * 86_400;
+    return until > clock() ? until : null;
+  };
+  /** The refusal for what holds locked backups. */
+  const heldByLock = (some) => {
+    const until = Math.max(0, ...some.map((run) => lockedUntil(run) ?? 0));
+    return until > 0 ? { status: 409, body: { code: "locked", until } } : undefined;
+  };
 
   let notices = {
     channels: [
@@ -87,6 +163,8 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
       "disk_low",
       "trial_failed",
       "quota_near",
+      "lock_lowering",
+      "clock_jumped",
     ],
     overdue_days: 3,
     language: "en",
@@ -121,11 +199,10 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
   const hidden = new Map();
   /** What was answered to a move, by the id of its request. */
   const moves = new Map();
-  const factor = { enabled: false, recovery_codes_left: 0 };
 
   /** Where a password is asked for, the second factor is as well. */
   const codeMissing = ({ code }) => {
-    if (!factor.enabled || /^\d{6}$/.test(code) || CODES.includes(code)) return undefined;
+    if (!factor().enabled || /^\d{6}$/.test(code) || CODES.includes(code)) return undefined;
     return refused(401, code ? "code" : "code_needed");
   };
 
@@ -138,6 +215,7 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
     ...(run.state === "failed" && run.reason?.code === "paused" && { postponed: true }),
     warnings: undefined,
     ...(run.restorable && check.last.snapshots.includes(run.id) && { damaged: true }),
+    ...(lockedUntil(run) !== null && { locked_until: lockedUntil(run) }),
   });
   const jobOf = (id) => jobs.find((job) => job.id === id);
   const deviceOf = (id) => devices.find((device) => device.id === id);
@@ -308,6 +386,8 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
     });
     restores = [restore, ...restores];
     commands.set(restore.id, null);
+    ordered.set(restore.id, user?.id ?? null);
+    note("restored", `${run.job_name}, ${run.device_name}`);
     const entry = begin("restore", {
       snapshot: run.id,
       command: restore.id,
@@ -389,7 +469,8 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
     for (const id of ids) {
       const run = runOf(id);
       if (!run?.restorable) continue;
-      if (run.kept !== undefined) stay.push({ id, reason: "kept" });
+      if (lockedUntil(run) !== null) stay.push({ id, reason: "locked" });
+      else if (run.kept !== undefined) stay.push({ id, reason: "kept" });
       else if (going.some(({ snapshot }) => snapshot === id)) {
         stay.push({ id, reason: "restoring" });
       } else gone.push(id);
@@ -399,20 +480,26 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
         ? { ...run, restorable: false, stats: { ...run.stats, bytes_uploaded: 0 } }
         : run,
     );
+    if (gone.length > 0) note("backups_deleted", null, gone.length);
     return ok({ deleted: gone, refused: stay });
   }
 
+  const given = (deviceId) => user === null || user.devices.includes(deviceId);
+
   function overview() {
-    const running = going.filter(({ what }) => what === "run").map(({ run }) => run);
-    const all = [...running, ...runs];
+    const running = going
+      .filter(({ what, run }) => what === "run" && given(run.device_id))
+      .map(({ run }) => run);
+    const all = [...running, ...runs.filter((run) => given(run.device_id))];
+    const some = kept().filter((run) => given(run.device_id));
     return {
-      snapshots: kept().length,
-      source_bytes: kept().reduce((sum, run) => sum + run.stats.bytes, 0),
-      stored_bytes: stored(),
-      free_bytes: data.freeBeside(stored()),
+      snapshots: some.length,
+      source_bytes: some.reduce((sum, run) => sum + run.stats.bytes, 0),
+      stored_bytes: user ? null : stored(),
+      free_bytes: user ? null : data.freeBeside(stored()),
       sweep_blocked: null,
       retention_held: false,
-      alarms: open,
+      alarms: user ? [] : open,
       waiting: [],
       running,
       latest: jobs.flatMap((job) => all.find((run) => run.job_id === job.id) ?? []).map(listed),
@@ -420,6 +507,48 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
         .filter((run) => run.started_at >= clock() - 31 * 86_400)
         .map((run) => ({ ...listed(run), files_skipped: run.stats.files_skipped })),
     };
+  }
+
+  /** Why this is not for the member who asks, or `undefined`. What is not theirs is not there. */
+  function closed(route, id, query, body) {
+    if (!OPEN_TO_MEMBERS.includes(route)) return refused(403, "admin_only");
+    const run = (one) => runOf(one) ?? going.find((entry) => entry.run?.id === one)?.run;
+    const foreign = (one) => one !== undefined && !given(run(one)?.device_id);
+    if (route.includes("/devices/#") && !given(id)) return NOT_FOUND;
+    if (/ \/(runs|snapshots)\/#/.test(route) && foreign(id)) return NOT_FOUND;
+    if (query.has("since") && foreign(Number(query.get("since")))) return NOT_FOUND;
+    if (/ \/(restores|commands)\/#/.test(route) && ordered.get(id) !== user.id) return NOT_FOUND;
+    return route === "POST /snapshots/#/restore" ? closedTarget(runOf(id), body) : undefined;
+  }
+  /** A member writes only to where a file was, or into what the jobs of the computer back up. */
+  function closedTarget(run, { device_id: to, target, existing }) {
+    const device = deviceOf(to ?? run.device_id);
+    if (!device || !given(device.id)) return NOT_FOUND;
+    if (!device.can_no_links) return refused(409, "unsupported");
+    if (target.type === "original") {
+      return device.id === run.device_id ? undefined : refused(422, "target");
+    }
+    const allowed = jobs
+      .filter((job) => job.device_id === device.id && !job.image)
+      .flatMap(({ paths }) => paths)
+      .some((path) => target.path === path || target.path.startsWith(`${path}/`));
+    return allowed && existing !== "overwrite" ? undefined : refused(422, "target");
+  }
+
+  /** `undefined` when the settings of a member are fine. */
+  function wrongMember({ name, devices: shared }, id) {
+    const same = (one) => one.toLowerCase() === name.trim().toLowerCase();
+    const known = shared.every((one) => deviceOf(one));
+    if (!name.trim() || name.length > 40 || same("admin") || !known) return refused(422, "member");
+    return members.some((one) => one.id !== id && same(one.name))
+      ? refused(409, "name")
+      : undefined;
+  }
+  function invite(member) {
+    Object.assign(member, { state: "invited", invited_until: clock() + INVITED_FOR });
+    factors.set(member.id, { ...NO_FACTOR });
+    member.code = `demo-${String(member.id)}-${String((nextId += 1))}`;
+    return ok({ code: member.code, expires_at: member.invited_until });
   }
 
   function answer(method, address, body) {
@@ -430,22 +559,117 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
     const id = Number(/\/(\d+)/.exec(path)?.[1]);
     const route = `${method} ${path.replace(/\/\d+/g, "/#")}`;
     const [days, offset] = [Number(query.get("days")), Number(query.get("offset_minutes"))];
+    if (user) {
+      const refusal = closed(route, id, query, body);
+      if (refusal) return refusal;
+    }
+    const member = path.startsWith("/members/") && members.find((one) => one.id === id);
+    if (member === undefined) return NOT_FOUND;
     switch (route) {
       case "GET /session":
         return ok({
           state: signedIn ? "signed_in" : "signed_out",
           server_version: signedIn ? version : null,
           recovery_key_saved: true,
+          role: signedIn ? (user ? "member" : "admin") : null,
+          name: signedIn ? (user?.name ?? null) : null,
+          has_members: members.length > 0,
         });
-      case "POST /login":
+      case "POST /login": {
+        const name = (body.name ?? "").trim().toLowerCase();
+        const who = members.find((one) => one.name.toLowerCase() === name);
+        if (name !== "" && name !== "admin" && who?.state !== "active") {
+          return refused(401, "wrong_password");
+        }
+        user = who ?? null;
         if (codeMissing(body)) return codeMissing(body);
         signedIn = true;
+        if (who) who.last_seen_at = clock();
+        note("signed_in");
         return ok();
+      }
+      case "POST /join": {
+        const invited = members.find((one) => one.code === body.code);
+        if (!invited || invited.invited_until <= clock()) return refused(403, "invite");
+        if ([...body.password].length < 10) return refused(422, "password_length");
+        delete invited.code;
+        Object.assign(invited, { state: "active", invited_until: null, last_seen_at: clock() });
+        user = invited;
+        signedIn = true;
+        note("signed_in");
+        return ok();
+      }
       case "POST /logout":
         signedIn = false;
+        user = null;
         return ok();
       case "POST /password":
-        return codeMissing(body) ?? ok();
+        if (codeMissing(body)) return codeMissing(body);
+        note("password_changed");
+        return ok();
+
+      case "GET /members":
+        return ok(members.map((one) => ({ ...withFactor(one), code: undefined })));
+      case "POST /members": {
+        const wrong = wrongMember(body, null);
+        if (wrong) return wrong;
+        const added = { id: (nextId += 1), ...body, second_factor: false, last_seen_at: null };
+        members = [...members, added];
+        note("member_added", body.name);
+        return invite(added);
+      }
+      case "PUT /members/#": {
+        const wrong = wrongMember(body, id);
+        if (wrong) return wrong;
+        Object.assign(member, body);
+        note("member_changed", member.name);
+        return ok();
+      }
+      case "DELETE /members/#":
+        members = members.filter((one) => one !== member);
+        note("member_removed", member.name);
+        return ok();
+      case "POST /members/#/invite":
+        note("member_invited", member.name);
+        return invite(member);
+      case "PUT /members/#/locked":
+        member.state = body.locked ? "locked" : "active";
+        note(body.locked ? "member_locked" : "member_unlocked", member.name);
+        return ok();
+      case "DELETE /members/#/second-factor":
+        factors.set(id, { ...NO_FACTOR });
+        note("second_factor_off", member.name);
+        return ok();
+      case "GET /activity": {
+        const before = query.get("before");
+        return ok(
+          deeds
+            .filter((one) => before === null || one.id < Number(before))
+            .slice(0, Number(query.get("limit") ?? 50)),
+        );
+      }
+
+      case "GET /lock":
+        return ok({
+          ...lock,
+          locked: runs.filter((run) => lockedUntil(run) !== null).length,
+        });
+      case "PUT /lock": {
+        const wanted = body.days;
+        if (wanted !== null && (wanted < 1 || wanted > 365)) return refused(422, "lock");
+        if (lock.days === null || (wanted !== null && wanted >= lock.days)) {
+          if (wanted !== lock.days) note("lock_raised");
+          Object.assign(lock, { days: wanted, lowering: null });
+        } else {
+          lock.lowering = { days: wanted, from: clock() + lock.days * 86_400 };
+          note("lock_lowering");
+        }
+        return ok({ ...lock, locked: runs.filter((run) => lockedUntil(run) !== null).length });
+      }
+      case "DELETE /lock/lowering":
+        lock.lowering = null;
+        note("lock_lowering_withdrawn");
+        return ok();
       case "POST /recovery-key/saved":
       case "POST /retention/resume":
         return ok();
@@ -455,14 +679,20 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
 
       case "GET /devices":
         return ok(
-          devices.map((device) => ({
-            ...device,
-            quota: {
-              ...device.quota,
-              used_bytes: usedBy(device.id),
-              measured_ms: (clock() - 20 * 60) * 1000,
-            },
-          })),
+          devices
+            .filter(({ id: one }) => given(one))
+            .map((device) => ({
+              ...device,
+              // How full the store is, and what is to be updated, is the admin's.
+              ...(user && { update: undefined }),
+              quota: user
+                ? undefined
+                : {
+                    ...device.quota,
+                    used_bytes: usedBy(device.id),
+                    measured_ms: (clock() - 20 * 60) * 1000,
+                  },
+            })),
         );
       case "PUT /devices/#/pause":
         pause(deviceOf(id), body.minutes);
@@ -482,13 +712,23 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
       case "PATCH /devices/#":
         deviceOf(id).name = body.name;
         return ok();
-      case "DELETE /devices/#":
+      case "DELETE /devices/#/access":
+        for (const job of jobs) if (job.device_id === id) job.enabled = false;
+        Object.assign(deviceOf(id), { detached: true, online: false });
+        going = going.filter((one) => one.run?.device_id !== id);
+        note("device_detached", deviceOf(id).name);
+        return ok();
+      case "DELETE /devices/#": {
+        const held = heldByLock(runs.filter((run) => run.device_id === id));
+        if (held) return held;
+        note("device_deleted", deviceOf(id).name);
         for (const job of jobs.filter((one) => one.device_id === id)) {
           jobs.splice(jobs.indexOf(job), 1);
         }
         runs = runs.filter((run) => run.device_id !== id);
         devices.splice(devices.indexOf(deviceOf(id)), 1);
         return ok();
+      }
       case "PUT /devices/#/limits":
         deviceOf(id).limits = body;
         return ok();
@@ -524,7 +764,7 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
         return ok(data.downloads);
 
       case "GET /jobs":
-        return ok(jobs);
+        return ok(jobs.filter((job) => given(job.device_id)));
       case "POST /devices/#/jobs": {
         const job = { ...body, id: (nextId += 1), device_id: id };
         jobs.push(job);
@@ -533,10 +773,14 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
       case "PUT /jobs/#":
         jobs.splice(jobs.indexOf(jobOf(id)), 1, { ...body, id, device_id: jobOf(id).device_id });
         return ok();
-      case "DELETE /jobs/#":
+      case "DELETE /jobs/#": {
+        const held = heldByLock(runs.filter((run) => run.job_id === id));
+        if (held) return held;
+        note("job_deleted", jobOf(id).name);
         jobs.splice(jobs.indexOf(jobOf(id)), 1);
         runs = runs.filter((run) => run.job_id !== id);
         return ok();
+      }
       case "GET /jobs/#/large": {
         const newest = runs.find((run) => run.job_id === id && run.restorable);
         return newest ? found(data.large(newest, query.get("path"))) : refused(409, "no_backup");
@@ -585,6 +829,7 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
         const [job, before] = [query.get("job_id"), query.get("before")];
         return ok(
           [...going.flatMap(({ run }) => run ?? []), ...runs]
+            .filter((run) => given(run.device_id))
             .filter((run) => job === null || run.job_id === Number(job))
             .filter((run) => before === null || run.id < Number(before))
             .slice(0, Number(query.get("limit")))
@@ -623,7 +868,7 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
       case "POST /snapshots/#/restore":
         return restoreFrom(runOf(id), body);
       case "GET /restores":
-        return ok(restores);
+        return ok(restores.filter((one) => user === null || ordered.get(one.id) === user.id));
       case "GET /restores/#":
         return found(restores.find((restore) => restore.id === id));
 
@@ -672,7 +917,7 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
         });
         return ok();
       case "GET /second-factor":
-        return ok(factor);
+        return ok(factor());
       case "POST /second-factor/begin":
         return ok({
           secret: "JBSWY3DPEHPK3PXP",
@@ -680,10 +925,12 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
         });
       case "POST /second-factor/confirm":
         if (!/^\d{6}$/.test(body.code)) return refused(401, "code");
-        Object.assign(factor, { enabled: true, recovery_codes_left: CODES.length });
+        note("second_factor_on");
+        Object.assign(factor(), { enabled: true, recovery_codes_left: CODES.length });
         return ok({ codes: CODES });
       case "POST /second-factor/disable":
-        Object.assign(factor, { enabled: false, recovery_codes_left: 0 });
+        Object.assign(factor(), NO_FACTOR);
+        note("second_factor_off");
         return ok();
       default:
         return undefined;
@@ -703,6 +950,8 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
       at_ms: (clock() - 26 * 3_600) * 1000,
       reason: { code: "update_taken_back" },
     };
+    // Its program is from before members could restore.
+    delete laptop.can_no_links;
     server.quota.bytes = Math.ceil(usedBy(server.id) / 0.86 / GB) * GB;
     const failed = runs.find((run) => run.device_id === laptop.id && run.state === "failed");
     if (failed) {

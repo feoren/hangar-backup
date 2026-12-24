@@ -6,6 +6,7 @@ import { useState } from "react";
 import { pauseDevice, resumeDevice, type Device, type Pause } from "./api";
 import { comingMoment } from "./days";
 import { Icon } from "./Icon";
+import { useRights } from "./rights";
 import { text } from "./text";
 import { Confirm, Done, ErrorText, MoreMenu, useSending } from "./ui";
 
@@ -31,7 +32,9 @@ interface PauseProps {
 
 /** Pauses the backups of a computer; while they are, it sets another end. */
 export function PauseMenu({ device, nowMs, reload, brief }: PauseProps & { brief?: boolean }) {
+  const { manage } = useRights();
   const { sending, error, send } = useSending();
+  if (!manage || device.detached) return null;
   // Beside the banner a short menu would only say the same.
   if (!device.canPause || (brief && device.pause)) return null;
   const morning = nextMorning(nowMs);
@@ -81,6 +84,7 @@ export function PauseMenu({ device, nowMs, reload, brief }: PauseProps & { brief
 
 /** Until when a computer is paused, with the way to go on. */
 export function Paused({ device, nowMs, reload, brief }: PauseProps & { brief?: boolean }) {
+  const { manage } = useRights();
   const { sending, error, send } = useSending();
   /** Which pause was ended here. */
   const [resumed, setResumed] = useState<number | null>(null);
@@ -107,15 +111,17 @@ export function Paused({ device, nowMs, reload, brief }: PauseProps & { brief?: 
         {!brief && <p>{text("pause.text")}</p>}
         {pause.by === "device" && <small>{text("pause.device")}</small>}
       </div>
-      <button
-        type="button"
-        className="quiet"
-        aria-disabled={sending}
-        aria-label={`${text("pause.resume")}: ${device.name}`}
-        onClick={() => void resume()}
-      >
-        {text("pause.resume")}
-      </button>
+      {manage && (
+        <button
+          type="button"
+          className="quiet"
+          aria-disabled={sending}
+          aria-label={`${text("pause.resume")}: ${device.name}`}
+          onClick={() => void resume()}
+        >
+          {text("pause.resume")}
+        </button>
+      )}
       <div role="alert">
         <ErrorText error={error} />
       </div>

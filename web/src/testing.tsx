@@ -22,6 +22,9 @@ let root: Root | undefined;
 /** Everything that was sent to change something, oldest first. */
 export const sent: Request[] = [];
 
+/** Every request to the invented server with the status of its answer, oldest first. */
+export const asked: { method: string; path: string; status: number }[] = [];
+
 export const problem = (status: number, code: string) => Response.json({ code }, { status });
 
 /** Without an answer it is a 204 for a change and a 404 for a question. */
@@ -54,12 +57,14 @@ export function serveInvented(
     version: "0.2.0",
     ...options,
   });
+  asked.length = 0;
   serve((request) => {
     const own = first(request);
     if (own) return own;
     const address = new URL(`/api/v1${request.path}`, "http://localhost");
     const answered = backend.answer(request.method, address, request.body);
     if (!answered) throw new Error(`not invented: ${request.method} ${request.path}`);
+    asked.push({ method: request.method, path: request.path, status: answered.status });
     if (answered.file) {
       const { type, text = "" } = answered.file;
       return new Response(text, { headers: { "content-type": type } });

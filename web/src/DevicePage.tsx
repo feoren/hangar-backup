@@ -1,24 +1,25 @@
 import { useState, type SubmitEvent } from "react";
 
-import { removeDevice, renameDevice, type Device } from "./api";
+import { detachDevice, removeDevice, renameDevice, type Device } from "./api";
 import { AgentUpdates } from "./AgentUpdates";
 import { Alarms } from "./Alarms";
 import { SearchForm } from "./DeviceSearchPage";
 import { DeviceLimitsForm } from "./DeviceLimits";
 import { date } from "./format";
 import { Icon } from "./Icon";
-import { fetchEverything, JobList, Presence, REFRESH_MS } from "./Overview";
+import { JobList, Presence, useEverything } from "./Overview";
 import { Paused, PauseMenu } from "./Pause";
 import { QuotaCard } from "./Quota";
+import { useRights } from "./rights";
 import { Link, navigate } from "./router";
 import { text } from "./text";
 import { Confirm, Dialog, ErrorText, Field, PageTitle, useSending, Waiting } from "./ui";
 import { Unprotected } from "./Unprotected";
-import { useLoaded } from "./useLoaded";
 
 export function DevicePage({ id }: { id: number }) {
-  const { value, error, reload } = useLoaded(fetchEverything, REFRESH_MS);
-  const [open, setOpen] = useState<"rename" | "remove" | null>(null);
+  const { manage, restoreAnywhere } = useRights();
+  const { value, error, reload } = useEverything();
+  const [open, setOpen] = useState<"rename" | "detach" | "remove" | null>(null);
   if (!value) return <Waiting error={error} />;
   const device = value.devices.find((known) => known.id === id);
   if (!device) return <Waiting error="not_found" />;
@@ -27,10 +28,11 @@ export function DevicePage({ id }: { id: number }) {
   };
   const jobs = value.jobs.filter((job) => job.deviceId === id);
   const hasJobs = jobs.length > 0;
+  const { detached } = device;
   return (
     <>
       <PageTitle title={device.name}>
-        {hasJobs && (
+        {manage && hasJobs && !detached && (
           <>
             <PauseMenu device={device} nowMs={value.nowMs} reload={reload} />
             <Link to={`/devices/${String(id)}/new-job`} className="button">
@@ -44,9 +46,14 @@ export function DevicePage({ id }: { id: number }) {
         <Presence device={device} nowMs={value.nowMs} />
       </p>
       {error && <Waiting error={error} />}
-      <Paused device={device} nowMs={value.nowMs} reload={reload} />
+      {detached ? (
+        <p className="notice still">{text(manage ? "detached.text" : "detached.tell")}</p>
+      ) : (
+        !restoreAnywhere && !device.canNoLinks && <p className="notice">{text("given.update")}</p>
+      )}
+      {!detached && <Paused device={device} nowMs={value.nowMs} reload={reload} />}
       <Alarms all={value} reload={reload} jobs={jobs} />
-      <AgentUpdates devices={[device]} reload={reload} />
+      {manage && !detached && <AgentUpdates devices={[device]} reload={reload} />}
       <section className="device card" aria-labelledby="jobs">
         <header>
           <h2 id="jobs">{text("jobs")}</h2>
@@ -54,14 +61,14 @@ export function DevicePage({ id }: { id: number }) {
         <JobList device={device} all={value} reload={reload} />
       </section>
       {/* Before the first job nothing is backed up, and the way to one is right above. */}
-      {hasJobs && <Unprotected device={device} jobs={jobs} />}
+      {manage && hasJobs && !detached && <Unprotected device={device} jobs={jobs} />}
       {hasJobs && (
         <section className="card" aria-labelledby="search">
           <h2 id="search">{text("search")}</h2>
           <SearchForm device={id} query="" />
         </section>
       )}
-      <QuotaCard device={device} jobs={jobs} reload={reload} />
+      {manage && <QuotaCard device={device} jobs={jobs} reload={reload} />}
       <section className="card about" aria-labelledby="about">
         <h2 id="about">{text("device.about")}</h2>
         <dl className="facts">
@@ -78,33 +85,48 @@ export function DevicePage({ id }: { id: number }) {
             <dd>{date(device.enrolledAt * 1000)}</dd>
           </div>
         </dl>
-        <div className="actions at-start">
-          <button
-            type="button"
-            className="quiet"
-            onClick={() => {
-              setOpen("rename");
-            }}
-          >
-            {text("rename")}
-          </button>
-          {hasJobs && (
-            <Link to={`/devices/${String(id)}/move`} className="button quiet">
-              {text("move")}
-            </Link>
-          )}
-          <button
-            type="button"
-            className="quiet danger-text"
-            onClick={() => {
-              setOpen("remove");
-            }}
-          >
-            {text("device.remove.short")}
-          </button>
-        </div>
+        {manage && (
+          <div className="actions at-start">
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => {
+                setOpen("rename");
+              }}
+            >
+              {text("rename")}
+            </button>
+            {hasJobs && (
+              <Link to={`/devices/${String(id)}/move`} className="button quiet">
+                {text("move")}
+              </Link>
+            )}
+            {!detached && (
+              <button
+                type="button"
+                className="quiet"
+                onClick={() => {
+                  setOpen("detach");
+                }}
+              >
+                {text("detach")}
+              </button>
+            )}
+            <button
+              type="button"
+              className="quiet danger-text"
+              onClick={() => {
+                setOpen("remove");
+              }}
+            >
+              {text("device.remove.short")}
+            </button>
+          </div>
+        )}
       </section>
-      {(device.canLimit || device.canWake) && <DeviceLimitsForm device={device} reload={reload} />}
+      {manage && !detached && (device.canLimit || device.canWake) && (
+        <DeviceLimitsForm device={device} reload={reload} />
+      )}
       {open === "rename" && (
         <Rename
           device={device}
@@ -115,6 +137,20 @@ export function DevicePage({ id }: { id: number }) {
           }}
         />
       )}
+      {open === "detach" && (
+        <Confirm
+          title={text("detach.title", { name: device.name })}
+          action={text("detach")}
+          request={() => detachDevice(id)}
+          done={() => {
+            close();
+            void reload();
+          }}
+          close={close}
+        >
+          {text("detach.text")}
+        </Confirm>
+      )}
       {open === "remove" && (
         <Confirm
           title={text("device.remove", { name: device.name })}
@@ -124,6 +160,22 @@ export function DevicePage({ id }: { id: number }) {
             navigate("/", "replace");
           }}
           close={close}
+          whenLocked={
+            !detached && (
+              <>
+                <p>{text("detach.instead")}</p>
+                <button
+                  type="button"
+                  className="quiet"
+                  onClick={() => {
+                    setOpen("detach");
+                  }}
+                >
+                  {text("detach")}
+                </button>
+              </>
+            )
+          }
         >
           {text("device.remove.lost")}
         </Confirm>

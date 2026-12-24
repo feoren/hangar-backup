@@ -21,11 +21,12 @@ import { Icon } from "./Icon";
 import { JobRow } from "./JobRow";
 import { Paused, PauseMenu } from "./Pause";
 import { QuotaLine } from "./Quota";
+import { useRights } from "./rights";
 import { Link } from "./router";
 import { text } from "./text";
 import { ErrorText, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
-import { fetchCopy, fetchDamage, type Damage } from "./watch";
+import { fetchCopy, fetchDamage, NO_DAMAGE, type Damage } from "./watch";
 
 export interface Everything {
   devices: Device[];
@@ -38,32 +39,50 @@ export interface Everything {
   nowMs: number;
 }
 
-/** Devices, jobs and how they stand, as one answer. */
-export async function fetchEverything(): Promise<Answer<Everything>> {
-  const [devices, jobs, overview, damage, trials] = await Promise.all([
+/** Devices, jobs and how they stand: all there is for whoever may only look at some of them. */
+async function fetchGiven(): Promise<Answer<Everything>> {
+  const [devices, jobs, overview] = await Promise.all([
     fetchDevices(),
     fetchJobs(),
     fetchOverview(),
-    fetchDamage(),
-    fetchTrials(),
   ]);
   if (!devices.ok) return devices;
   if (!jobs.ok) return jobs;
   if (!overview.ok) return overview;
-  if (!damage.ok) return damage;
-  // An older server knows no trials.
-  if (!trials.ok && trials.error !== "not_found") return trials;
   return {
     ok: true,
     value: {
       devices: devices.value,
       jobs: jobs.value,
       overview: overview.value,
-      damage: damage.value,
-      untrusted: new Set(wrongTrials(trials.ok ? trials.value : undefined).map((one) => one.jobId)),
+      damage: NO_DAMAGE,
+      untrusted: new Set(),
       nowMs: serverNow(),
     },
   };
+}
+
+/** The same, with what the checks of the server found. */
+async function fetchEverything(): Promise<Answer<Everything>> {
+  const [given, damage, trials] = await Promise.all([fetchGiven(), fetchDamage(), fetchTrials()]);
+  if (!given.ok) return given;
+  if (!damage.ok) return damage;
+  // An older server knows no trials.
+  if (!trials.ok && trials.error !== "not_found") return trials;
+  return {
+    ok: true,
+    value: {
+      ...given.value,
+      damage: damage.value,
+      untrusted: new Set(wrongTrials(trials.ok ? trials.value : undefined).map((one) => one.jobId)),
+    },
+  };
+}
+
+/** Everything whoever is signed in may see, asked again and again. */
+export function useEverything() {
+  const { manage } = useRights();
+  return useLoaded(manage ? fetchEverything : fetchGiven, REFRESH_MS);
 }
 
 export const REFRESH_MS = 3000;
@@ -71,7 +90,8 @@ export const REFRESH_MS = 3000;
 const TROUBLE_REFRESH_MS = 30_000;
 
 export function Overview() {
-  const { value, error, reload } = useLoaded(fetchEverything, REFRESH_MS);
+  const { manage } = useRights();
+  const { value, error, reload } = useEverything();
   const [adding, setAdding] = useState(false);
   const add = useCallback(() => {
     setAdding(true);
@@ -84,7 +104,7 @@ export function Overview() {
   return (
     <>
       <PageTitle title={text("nav.overview")}>
-        {devices.length > 0 && (
+        {manage && devices.length > 0 && (
           <button type="button" onClick={add}>
             <Icon name="plus" />
             {text("device.add")}
@@ -93,14 +113,22 @@ export function Overview() {
       </PageTitle>
       {error && <Waiting error={error} />}
       {devices.length === 0 ? (
-        <Welcome add={add} />
+        manage ? (
+          <Welcome add={add} />
+        ) : (
+          <NothingGiven />
+        )
       ) : (
         <>
           <Alarms all={value} reload={reload} />
-          <CopyTrouble />
+          {manage && <CopyTrouble />}
           <Health {...value} />
-          <Notices overview={overview} reload={reload} />
-          <AgentUpdates devices={devices} reload={reload} />
+          {manage && (
+            <>
+              <Notices overview={overview} reload={reload} />
+              <AgentUpdates devices={devices} reload={reload} />
+            </>
+          )}
           <section className="devices" aria-labelledby="devices">
             <h2 id="devices" className="unseen">
               {text("devices")}
@@ -118,12 +146,12 @@ export function Overview() {
                   )}
                 </header>
                 <Paused device={device} nowMs={value.nowMs} reload={reload} brief />
-                <QuotaLine device={device} />
+                {manage && <QuotaLine device={device} />}
                 <JobList device={device} all={value} reload={reload} />
               </section>
             ))}
           </section>
-          <Storage overview={overview} />
+          {manage && <Storage overview={overview} />}
         </>
       )}
       {adding && <AddDevice known={devices} close={close} reload={reload} />}
@@ -165,6 +193,17 @@ function Storage({ overview }: { overview: OverviewData }) {
   );
 }
 
+/** A member who may not see any computer yet. */
+function NothingGiven() {
+  return (
+    <section className="welcome card" aria-labelledby="welcome">
+      <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width={56} height={56} />
+      <h2 id="welcome">{text("given.none")}</h2>
+      <p>{text("given.none.text")}</p>
+    </section>
+  );
+}
+
 /** The first visit: what happens, in three steps, and the one button that begins it. */
 function Welcome({ add }: { add: () => void }) {
   return (
@@ -187,12 +226,14 @@ function Welcome({ add }: { add: () => void }) {
 
 export function Presence({ device, nowMs }: { device: Device; nowMs: number }) {
   return (
-    <span className="presence" data-online={device.online}>
-      {device.online
-        ? text("device.online")
-        : device.lastSeenAt === null
-          ? text("device.offline")
-          : text("device.seen", { when: ago(device.lastSeenAt, nowMs) })}
+    <span className="presence" data-online={device.online && !device.detached}>
+      {device.detached
+        ? text("device.detached")
+        : device.online
+          ? text("device.online")
+          : device.lastSeenAt === null
+            ? text("device.offline")
+            : text("device.seen", { when: ago(device.lastSeenAt, nowMs) })}
     </span>
   );
 }
@@ -204,15 +245,18 @@ interface JobListProps {
 }
 
 export function JobList({ device, all, reload }: JobListProps) {
+  const { manage } = useRights();
   const own = all.jobs.filter((job) => job.deviceId === device.id);
   if (own.length === 0) {
     return (
       <div className="empty job-none">
         <p>{text("job.none")}</p>
-        <Link to={`/devices/${String(device.id)}/new-job`} className="button">
-          <Icon name="plus" />
-          {text("job.first")}
-        </Link>
+        {manage && !device.detached && (
+          <Link to={`/devices/${String(device.id)}/new-job`} className="button">
+            <Icon name="plus" />
+            {text("job.first")}
+          </Link>
+        )}
       </div>
     );
   }

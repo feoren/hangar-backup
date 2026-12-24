@@ -15,6 +15,12 @@ export interface BackendOptions {
   alarms?: boolean;
   /** The ids of the backups the last check found damaged. */
   damaged?: number[];
+  /** Whether there are users beside the admin. */
+  members?: boolean;
+  /** The name of the one who is signed in; the admin without it. */
+  as?: string;
+  /** The lock period at the start; it is off without one. */
+  lockDays?: number;
 }
 
 export interface Backend {

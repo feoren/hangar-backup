@@ -380,6 +380,48 @@
         "ru": "Исправлено: «rebuild-database» в редких случаях сообщала об успехе, но оставляла пустую базу данных. Теперь база проверяется, а пустая заменяется.",
         "tr": "Düzeltildi: “rebuild-database” nadiren başarı bildirip boş bir veritabanı bırakabiliyordu. Artık veritabanı denetleniyor ve boş olan değiştiriliyor.",
         "zh": "已修复：“rebuild-database”在极少数情况下会报告成功，却留下空的数据库。现在会进行检查，空的数据库会被替换。"
+      },
+      {
+        "de": "Mehrere Benutzer: Lade andere ein und gib ihnen einzelne Computer frei. Sie sehen nur deren Backups und holen ihre Dateien selbst zurück, mit eigenem Passwort. Das Protokoll zeigt dir, wer was getan hat.",
+        "en": "Several users: invite others and share single computers with them. They see only the backups of those and get their files back themselves, with a password of their own. The activity shows you who did what.",
+        "el": "Πολλοί χρήστες: προσκάλεσε άλλους και μοιράσου μαζί τους μεμονωμένους υπολογιστές. Βλέπουν μόνο τα δικά τους αντίγραφα και ανακτούν μόνοι τα αρχεία τους, με δικό τους κωδικό πρόσβασης. Το ημερολόγιο σου δείχνει ποιος έκανε τι.",
+        "es": "Varios usuarios: invita a otras personas y comparte con ellas equipos concretos. Solo ven las copias de esos equipos y recuperan sus archivos por sí mismas, con su propia contraseña. El registro de actividad te muestra quién hizo qué.",
+        "fr": "Plusieurs utilisateurs : invite d'autres personnes et partage avec elles certains ordinateurs. Elles ne voient que leurs sauvegardes et récupèrent elles-mêmes leurs fichiers, avec leur propre mot de passe. Le journal te montre qui a fait quoi.",
+        "it": "Più utenti: invita altre persone e condividi con loro singoli computer. Vedono solo i backup di quei computer e recuperano da sole i propri file, con una password propria. Il registro attività ti mostra chi ha fatto cosa.",
+        "ja": "複数のユーザー: ほかの人を招待して、コンピューターを個別に共有できます。相手に見えるのはそのバックアップだけで、自分のパスワードでファイルを取り戻せます。誰が何をしたかは操作記録でわかります。",
+        "pl": "Wielu użytkowników: zaproś inne osoby i udostępnij im wybrane komputery. Widzą tylko ich kopie i same odzyskują swoje pliki, z własnym hasłem. Dziennik pokazuje, kto co zrobił.",
+        "pt": "Vários utilizadores: convida outras pessoas e partilha com elas computadores específicos. Só veem as cópias desses computadores e recuperam elas próprias os seus ficheiros, com uma palavra-passe própria. O registo de atividade mostra-te quem fez o quê.",
+        "ru": "Несколько пользователей: пригласите других и дайте им доступ к отдельным компьютерам. Они видят только их копии и сами возвращают свои файлы, со своим паролем. Журнал действий показывает, кто что сделал.",
+        "tr": "Birden çok kullanıcı: başkalarını davet et ve onlarla tek tek bilgisayar paylaş. Yalnızca o bilgisayarların yedeklerini görür ve dosyalarını kendi parolalarıyla kendileri geri alırlar. Etkinlik kaydı kimin ne yaptığını gösterir.",
+        "zh": "多个用户：邀请他人并与其共享指定的电脑。他们只能看到这些电脑的备份，并用自己的密码自行取回文件。活动记录会显示谁做了什么。"
+      },
+      {
+        "de": "Mit der Schutzfrist kann so viele Tage lang niemand ein Backup löschen, auch nicht mit deinem Passwort. Senken lässt sie sich erst nach Ablauf der bisherigen Frist.",
+        "en": "With the lock period nobody can delete a backup for that many days, not even with your password. Shortening it takes effect only once the present period has passed.",
+        "el": "Με την περίοδο προστασίας κανείς δεν μπορεί να διαγράψει αντίγραφο για τόσες ημέρες, ούτε με τον κωδικό σου. Η μείωσή της ισχύει μόνο αφού περάσει η τωρινή περίοδος.",
+        "es": "Con el periodo de bloqueo, nadie puede eliminar una copia durante esos días, ni siquiera con tu contraseña. Acortarlo solo surte efecto cuando pasa el periodo actual.",
+        "fr": "Avec le délai de protection, personne ne peut supprimer une sauvegarde pendant ce nombre de jours, même avec ton mot de passe. Le raccourcir ne prend effet qu'une fois le délai actuel écoulé.",
+        "it": "Con il periodo di protezione nessuno può eliminare un backup per quei giorni, nemmeno con la tua password. Accorciarlo ha effetto solo quando è trascorso il periodo attuale.",
+        "ja": "削除禁止期間を設定すると、その日数の間は誰もバックアップを削除できません。あなたのパスワードを使っても同じです。短縮は、現在の期間が過ぎてから有効になります。",
+        "pl": "Dzięki okresowi ochronnemu przez tyle dni nikt nie usunie kopii, nawet znając twoje hasło. Skrócenie działa dopiero po upływie obecnego okresu.",
+        "pt": "Com o período de proteção, ninguém pode eliminar uma cópia durante esses dias, nem com a tua palavra-passe. Encurtá-lo só tem efeito depois de passar o período atual.",
+        "ru": "Со сроком защиты столько дней никто не может удалить копию, даже с вашим паролем. Уменьшение вступает в силу только по истечении нынешнего срока.",
+        "tr": "Koruma süresiyle hiç kimse o kadar gün boyunca bir yedeği silemez, parolanla bile. Kısaltma ancak şimdiki süre dolunca geçerli olur.",
+        "zh": "设置锁定期后，在这些天内任何人都无法删除备份，即使有你的密码也不行。缩短期限要等当前期限过后才会生效。"
+      },
+      {
+        "de": "Einen Computer, den es nicht mehr gibt, kannst du trennen: Er verliert den Zugang, seine Backups bleiben.",
+        "en": "A computer that is gone can be detached: it loses its access, and its backups stay.",
+        "el": "Έναν υπολογιστή που δεν υπάρχει πια μπορείς να τον αποσυνδέσεις: χάνει την πρόσβαση και τα αντίγραφά του μένουν.",
+        "es": "Puedes desvincular un equipo que ya no existe: pierde el acceso y sus copias se conservan.",
+        "fr": "Tu peux détacher un ordinateur qui n'existe plus : il perd son accès et ses sauvegardes restent.",
+        "it": "Puoi scollegare un computer che non c'è più: perde l'accesso e i suoi backup restano.",
+        "ja": "もう使わないコンピューターを切り離せます。アクセスはできなくなり、バックアップは残ります。",
+        "pl": "Komputer, którego już nie ma, możesz odłączyć: straci dostęp, a jego kopie pozostaną.",
+        "pt": "Podes desligar do servidor um computador que já não existe: perde o acesso e as suas cópias mantêm-se.",
+        "ru": "Компьютер, которого больше нет, можно отключить: он потеряет доступ, а копии останутся.",
+        "tr": "Artık olmayan bir bilgisayarın bağlantısını kaldırabilirsin: erişimini kaybeder, yedekleri kalır.",
+        "zh": "不再使用的电脑可以断开：它会失去访问权限，备份仍会保留。"
       }
     ]
   },

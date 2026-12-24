@@ -19,6 +19,8 @@ export const NOTICE_EVENTS = [
   "disk_low",
   "trial_failed",
   "quota_near",
+  "lock_lowering",
+  "clock_jumped",
 ] as const;
 export type NoticeEvent = (typeof NOTICE_EVENTS)[number];
 
@@ -208,7 +210,7 @@ export interface Damage {
   foundAt: number | null;
 }
 
-const NO_DAMAGE: Damage = { parts: 0, backups: new Set(), foundAt: null };
+export const NO_DAMAGE: Damage = { parts: 0, backups: new Set(), foundAt: null };
 
 export async function fetchDamage(): Promise<Answer<Damage>> {
   const check = await fetchCheck();

@@ -4,6 +4,7 @@ import type { PastRun, Run, RunState, RunStats, Warning } from "./api";
 import { bytes, count, date } from "./format";
 import type { MessageKey } from "./i18n";
 import { Why } from "./reason";
+import { useRights } from "./rights";
 import { text } from "./text";
 
 /**
@@ -70,12 +71,13 @@ export function StateMark({ state, label }: { state: ShownState; label?: string 
 
 /** What it means that a backup is damaged, and what to do. */
 export function DamagedBackup() {
+  const { manage } = useRights();
   return (
     <div className="notice damaged">
       <p>
         <strong>{text("damaged.backup")}</strong>
       </p>
-      <p>{text("damaged.next")}</p>
+      <p>{text(manage ? "damaged.next" : "damaged.tell")}</p>
     </div>
   );
 }

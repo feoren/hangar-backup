@@ -110,7 +110,7 @@ interface MoveFormProps {
 function MoveForm({ old, jobs, known, reload }: MoveFormProps) {
   const { platform } = old;
   const { devices } = known;
-  const others = devices.filter((device) => device.id !== old.id);
+  const others = devices.filter((device) => device.id !== old.id && !device.detached);
   const fitting = others.filter((device) => device.platform === platform);
   // The one that came last is most likely the new one.
   const [picked, setPicked] = useState<number | null>(null);
