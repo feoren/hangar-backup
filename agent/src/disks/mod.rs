@@ -6,10 +6,10 @@ use std::collections::HashMap;
 use std::time::Duration;
 
 use hangar_backup_protocol::disk::{
-    find_disk, DiskId, DiskInfo, DiskRefusal, MAX_DISKS, MAX_DISK_MOUNTS, MAX_DISK_PARTITIONS,
-    MAX_DISK_TEXT_CHARS,
+    clean_disk_text, find_disk, DiskId, DiskInfo, DiskRefusal, MAX_DISKS, MAX_DISK_MOUNTS,
+    MAX_DISK_PARTITIONS,
 };
-use hangar_backup_protocol::reason;
+use hangar_backup_protocol::{is_invisible, reason};
 
 use crate::image::{is_being_read, Blocks};
 use crate::shared::Said;
@@ -115,25 +115,21 @@ pub trait DiskSource: Blocks {
     }
 }
 
-/// Text of a system, made fit for the wire.
-fn clean(text: &str, most: usize) -> String {
-    let text: String = text.chars().filter(|c| !c.is_control()).collect();
-    text.trim().chars().take(most).collect()
-}
-
 /// What the systems' lists have in common: disks that cannot be told apart are refused, and
 /// everything stays within the limits of the wire.
 fn settle(mut disks: Vec<DiskInfo>) -> Vec<DiskInfo> {
     let mut seen: HashMap<(String, u64), usize> = HashMap::new();
     for disk in &mut disks {
-        disk.model = clean(&disk.model, MAX_DISK_TEXT_CHARS);
-        disk.id.serial = clean(&disk.id.serial, MAX_DISK_TEXT_CHARS);
+        disk.model = clean_disk_text(&disk.model);
+        disk.id.serial = clean_disk_text(&disk.id.serial);
         disk.partitions.truncate(MAX_DISK_PARTITIONS);
         for partition in &mut disk.partitions {
             partition.mounts.truncate(MAX_DISK_MOUNTS);
-            partition
-                .mounts
-                .retain(|mount| !mount.chars().any(char::is_control));
+            partition.file_system = partition.file_system.as_deref().map(clean_disk_text);
+            // Only what is shown: a volume is opened and locked by the name the system has.
+            for mount in &mut partition.mounts {
+                mount.retain(|c| !is_invisible(c));
+            }
         }
         *seen
             .entry((disk.id.serial.clone(), disk.id.bytes))
@@ -385,6 +381,26 @@ mod tests {
         let disks = settle(many);
         assert_eq!(disks.len(), MAX_DISKS);
         assert_eq!(disks[0].no_restore, Some(DiskRefusal::NoIdentity));
+    }
+
+    #[test]
+    fn nothing_hidden_in_a_text_of_a_disk_reaches_the_list() {
+        let mut one = disk("S\u{202E}1");
+        one.model = "Disk\u{202E} \u{200B}one".into();
+        one.partitions = vec![hangar_backup_protocol::disk::DiskPartition {
+            number: 1,
+            offset: 0,
+            bytes: 1,
+            file_system: Some("ex\u{200B}t4".into()),
+            mounts: vec!["/mnt/a\u{202E}b".into()],
+        }];
+        let disks = settle(vec![one, disk("S1")]);
+        assert_eq!(disks.len(), 2);
+        assert_eq!(disks[0].model, "Disk one");
+        assert_eq!(disks[0].partitions[0].file_system.as_deref(), Some("ext4"));
+        assert_eq!(disks[0].partitions[0].mounts, ["/mnt/ab"]);
+        // Twins once cleaned.
+        assert_eq!(disks[1].no_restore, Some(DiskRefusal::NoIdentity));
     }
 
     #[test]

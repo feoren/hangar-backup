@@ -734,7 +734,7 @@ fn every_path_the_stick_names_is_never_a_target() {
 #[test]
 fn the_real_server_gives_the_stick_the_image_of_a_disk() {
     use hangar_backup_protocol::agent::{EnrollRequest, FinishRun, StartRun};
-    use hangar_backup_protocol::image::{Block, ImagePage};
+    use hangar_backup_protocol::image::{Block, ImagePage, ImagePart};
     use hangar_backup_protocol::{
         BackupKind, ImageSettings, JobSettings, Method, Retention, RunState, Trigger,
     };
@@ -833,17 +833,18 @@ fn the_real_server_gives_the_stick_the_image_of_a_disk() {
                     .await
                     .unwrap();
             }
-            blocks.push(Option::<ChunkId>::from(block));
+            blocks.push(block);
         }
         // With the sector size of the disk, which a disk is only written with.
-        let page = |part| {
-            serde_json::from_value::<ImagePage>(serde_json::json!(
-                { "page": 0, "parts": [part], "first": 0, "blocks": blocks }
-            ))
+        let page = ImagePage {
+            page: 0,
+            parts: vec![ImagePart {
+                len: bytes.len() as u64,
+                sector: Some(512),
+            }],
+            first: 0,
+            blocks,
         };
-        let page = page(serde_json::json!({ "len": bytes.len(), "sector": 512 }))
-            .or_else(|_| page(serde_json::json!({ "len": bytes.len() })))
-            .unwrap();
         api.put_image_page(run, &page, &control).await.unwrap();
         let stats = hangar_backup_protocol::RunStats {
             files: 1,
