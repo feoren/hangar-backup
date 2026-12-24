@@ -84,6 +84,9 @@ export const en = {
   folder_of_another: "The folder belongs to another user. Check whether that is all right.",
   trial_too_large: "The files are too many or too large for a trial.",
   trial_not_possible: "The trial could not be made. That says nothing about the backup.",
+  trial_unproven:
+    "None of the chosen files is still on the computer as it is in the backup, so there was nothing to compare. If this keeps happening although you hardly changed anything, have a look at the files on the computer: ransomware changes them, too.",
+  trial_unanswered: "The computer did not answer the trial. Leave it switched on for a while.",
   no_space_for_trial: "There is not enough free space for a trial. Make some room on the computer.",
   came_back_different:
     "The file came back different from what is in the backup. Have the stored data checked in the settings.",
@@ -99,6 +102,10 @@ export const en = {
     "The computer was paused for too long for this backup to wait. It is made by itself after the pause.",
   quota:
     "The storage limit of this computer is reached, so no new backup begins. Raise it on the page of the computer or delete old backups.",
+  quota_reached:
+    "The backup went beyond the storage limit of this computer and was ended for that reason. Raise it on the page of the computer or delete old backups.",
+  stalled:
+    "The computer could be reached but sent no data for hours, so the backup was ended. If another try does not help, restart the computer.",
   update_unsigned:
     "The new version is not proven to come from the maker, so it was not installed. Put the original files of a release on the server.",
   update_failed:

@@ -18,6 +18,7 @@ import {
   removeMember,
   type Member,
   type MemberInvite,
+  unlockMember,
 } from "./people";
 import { Link } from "./router";
 import { text } from "./text";
@@ -52,7 +53,7 @@ async function fetchKnown(): Promise<Answer<Known>> {
   };
 }
 
-const QUESTIONS = ["lock", "invite", "factor", "remove"] as const;
+const QUESTIONS = ["lock", "unlock", "invite", "factor", "remove"] as const;
 
 type Open =
   | { what: "add" }
@@ -93,7 +94,6 @@ export function Members() {
               ask={(what) => {
                 setOpen({ what, member });
               }}
-              reload={reload}
             />
           ))}
         </ul>
@@ -140,14 +140,11 @@ interface RowProps {
   devices: Device[];
   nowMs: number;
   ask: (what: "change" | (typeof QUESTIONS)[number]) => void;
-  reload: () => Promise<void>;
 }
 
-function Row({ member, devices, nowMs, ask, reload }: RowProps) {
+function Row({ member, devices, nowMs, ask }: RowProps) {
   const { name, state } = member;
-  const { sending, error, send } = useSending();
   const given = devices.filter(({ id }) => member.devices.includes(id));
-  const unlock = () => void send(() => lockMember(member.id, false)).then(reload);
   const item = (what: Parameters<typeof ask>[0], label: string, danger = false) => (
     <button
       type="button"
@@ -172,9 +169,6 @@ function Row({ member, devices, nowMs, ask, reload }: RowProps) {
           {stateText(member, nowMs)}
           {member.secondFactor && `, ${text("members.factor")}`}
         </small>
-        <span role="alert">
-          <ErrorText error={error} />
-        </span>
       </span>
       {state === "locked" && (
         <span className="presence" data-online="false">
@@ -185,13 +179,9 @@ function Row({ member, devices, nowMs, ask, reload }: RowProps) {
         {item("change", text("edit"))}
         {item("invite", text("members.invite"))}
         {member.secondFactor && item("factor", text("members.factor.end"))}
-        {state === "locked" ? (
-          <button type="button" className="plain" disabled={sending} onClick={unlock}>
-            {text("members.unlock")}
-          </button>
-        ) : (
-          item("lock", text("members.lock"))
-        )}
+        {state === "locked"
+          ? item("unlock", text("members.unlock"))
+          : item("lock", text("members.lock"))}
         {item("remove", text("remove"), true)}
       </MoreMenu>
     </li>
@@ -333,24 +323,37 @@ function Question({ what, member, invited, done, close }: QuestionProps) {
         <Confirm
           title={text("members.lock.title", { name })}
           action={text("members.lock")}
-          request={() => lockMember(id, true)}
+          request={() => lockMember(id)}
           done={done}
           close={close}
         >
           {text("members.lock.text")}
         </Confirm>
       );
+    case "unlock":
+      return (
+        <PasswordDialog
+          title={text("members.unlock.title", { name })}
+          action={text("members.unlock")}
+          request={(identity) => unlockMember(id, identity)}
+          done={done}
+          close={close}
+        >
+          {text("members.unlock.text")}
+        </PasswordDialog>
+      );
     case "factor":
       return (
-        <Confirm
+        <PasswordDialog
           title={text("members.factor.title", { name })}
           action={text("switch_off")}
-          request={() => endSecondFactor(id)}
+          danger
+          request={(identity) => endSecondFactor(id, identity)}
           done={done}
           close={close}
         >
           {text("members.factor.text")}
-        </Confirm>
+        </PasswordDialog>
       );
     case "remove":
       return (

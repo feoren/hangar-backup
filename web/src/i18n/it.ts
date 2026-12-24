@@ -804,7 +804,7 @@ export const it: Messages = {
   trial: "Prova di recupero",
   trials: "Prove di recupero",
   "trial.what":
-    "Per prova, il computer recupera alcuni file dal backup più recente, li confronta e li elimina di nuovo. I tuoi file non vengono toccati.",
+    "Per prova, il computer recupera alcuni file dal backup più recente, li confronta e li elimina di nuovo. Per questo i tuoi file vengono solo letti.",
   "trial.after_first": "Dopo il primo backup puoi verificare qui se i file si recuperano.",
   "trial.never": "Non è ancora stato verificato se i file si possono recuperare.",
   "trial.running": "Recupero e confronto di alcuni file di prova …",
@@ -1061,6 +1061,9 @@ export const it: Messages = {
   "members.factor.text": "Utile se il telefono è andato perso. Dopo basta la sola password.",
   "members.lock": "Blocca",
   "members.unlock": "Sblocca",
+  "members.unlock.title": "Sbloccare {name}?",
+  "members.unlock.text":
+    "Dopo potrà accedere di nuovo. I computer condivisi sono gli stessi di prima.",
   "members.lock.title": "Bloccare {name}?",
   "members.lock.text":
     "Tutti i browser vengono disconnessi subito e non si può accedere finché non sblocchi l'utente. Le condivisioni restano come sono. I ripristini non ancora iniziati vengono annullati.",
@@ -1332,15 +1335,16 @@ export const it: Messages = {
     "Questa password è troppo facile da indovinare. Scegline un'altra, per esempio più parole che non c'entrano nulla tra loro.",
   identify: "Sei tu?",
   "identify.text":
-    "Questo passaggio toglie protezione o dà accesso a qualcuno. Per questo inserisci di nuovo la password.",
+    "Questo passaggio cambia la protezione dei tuoi backup o chi ha accesso. Per questo inserisci di nuovo la password.",
   "copy2.lowering":
     "Fino al {when} ciò che è stato eliminato resta nella copia ancora {before}, poi {after}.",
   "deed.code_missing": "Password giusta, ma nessun codice inserito",
   "deed.code_missing.wrong":
     "Password giusta, ma {count?one=# codice errato;many=# codici errati;other=# codici errati}",
-  "deed.copy_changed": "Seconda copia configurata o prolungata",
+  "deed.copy_changed": "Seconda copia configurata o modificata",
   "deed.copy_weakened": "Seconda copia disattivata, spostata o abbreviata",
   "deed.retention_shortened": "L'attività conserva i backup per meno tempo",
+  "deed.job_narrowed": "L'attività salva meno di prima",
   "deed.job_off": "Attività disattivata",
   "deed.device_paused": "Backup di un computer sospesi",
   "deed.quota_set": "Limite di spazio modificato",
@@ -1351,4 +1355,8 @@ export const it: Messages = {
   "notices.event.member_added": "Un utente è stato aggiunto o invitato di nuovo",
   "notices.event.backups_deleted": "Sono stati eliminati dei backup",
   "notices.event.copy_weakened": "La seconda copia protegge meno di prima",
+  "notices.event.backups_weakened":
+    "Un'attività salva o conserva meno, oppure un computer è stato scollegato",
+  "notices.event.member_access":
+    "Un utente è stato sbloccato o il suo accesso in due passaggi è stato disattivato",
 };

@@ -595,6 +595,25 @@ describe("trials", () => {
     expect(shown()).not.toContain("disk full");
   });
 
+  it.each(["trial_unproven", "trial_unanswered"] as const)(
+    "says without alarm that nothing was tried: %s",
+    async (code) => {
+      invented({}, ({ path }) =>
+        path === "/trials"
+          ? Response.json(last({ files: 0, message: "raw", reason: { code, detail: null } }))
+          : undefined,
+      );
+      const { job, device } = await known(1);
+      await show(<Trial job={job} device={device} hasBackup />);
+      await settle();
+      expect(shown()).toContain(text("trial.untried"));
+      expect(shown()).toContain(en[code]);
+      expect(shown()).toContain(text("trial.untried.next"));
+      expect(shown()).not.toContain(text("trial.good"));
+      expect(document.querySelector(".notice")).toBeNull();
+    },
+  );
+
   it("does not claim that a backup is missing when none of its files can be tried", async () => {
     invented({}, ({ path }) => (path === "/jobs/1/trial" ? problem(409, "no_backup") : undefined));
     const { job, device } = await known(1);
@@ -1025,7 +1044,8 @@ describe("moving to a new computer", () => {
           held: "restore_failed",
           method: "incremental",
           schedules: [],
-          retention: { keep_last: 5, keep_days: null },
+          // As it is stored: the server only asks for the password when it keeps fewer.
+          retention: { keep_last: 10, keep_days: 90 },
         },
       ]);
     });

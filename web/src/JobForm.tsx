@@ -27,6 +27,7 @@ import { diskError, knowsDisks } from "./disks";
 import { FolderPicker } from "./FolderPicker";
 import { HookFields } from "./HookFields";
 import { Icon } from "./Icon";
+import { useConfirming } from "./Identify";
 import { IMAGE_EXAMPLES, imageError, imageName, isDevicePath, isImagePath } from "./image";
 import { isPaused } from "./JobRow";
 import { shownPath } from "./paths";
@@ -102,24 +103,30 @@ export function EditJob({ id }: { id: number }) {
       : { ok: false, error: "not_found" };
   }, [id]);
   const { value, error, reload } = useLoaded(load, null);
+  const { confirming, question } = useConfirming();
   if (!value) return <Waiting error={error} retry={reload} />;
   const page = `/jobs/${String(id)}`;
   return (
-    <JobForm
-      title={text("job.edit")}
-      device={value.device}
-      settings={value.settings}
-      turnsOn={value.settings.held === "restoring"}
-      paused={isPaused(value.settings)}
-      place={draftOfJob(id)}
-      back={page}
-      save={async (settings) => {
-        // Whether it is on is not asked here, so it stays as it is by now.
-        const answer = await changeLatest(id, ({ enabled }) => ({ ...settings, enabled }));
-        if (answer.ok) navigate(page, "replace");
-        return answer;
-      }}
-    />
+    <>
+      <JobForm
+        title={text("job.edit")}
+        device={value.device}
+        settings={value.settings}
+        turnsOn={value.settings.held === "restoring"}
+        paused={isPaused(value.settings)}
+        place={draftOfJob(id)}
+        back={page}
+        save={async (settings) => {
+          // Whether it is on is not asked here, so it stays as it is by now.
+          const answer = await confirming((identity) =>
+            changeLatest(id, ({ enabled }) => ({ ...settings, enabled }), identity),
+          );
+          if (answer?.ok) navigate(page, "replace");
+          return answer;
+        }}
+      />
+      {question}
+    </>
   );
 }
 
@@ -140,7 +147,8 @@ interface JobFormProps {
   /** Somebody paused it, on its page. It stays so, whatever is saved here. */
   paused?: boolean;
   back: string;
-  save: (settings: JobSettings) => Promise<Answer<unknown>>;
+  /** `null` when somebody was asked for the password and went back instead. */
+  save: (settings: JobSettings) => Promise<Answer<unknown> | null>;
 }
 
 /** What a form starts with: for a new job the folders that are asked for or proposed. */

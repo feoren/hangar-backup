@@ -88,6 +88,9 @@ export const fr: Sentences = {
   folder_of_another: "Le dossier appartient à un autre utilisateur. Vérifie si cela te convient.",
   trial_too_large: "Les fichiers sont trop nombreux ou trop gros pour un essai.",
   trial_not_possible: "L'essai n'a pas été possible. Cela ne dit rien de la sauvegarde.",
+  trial_unproven:
+    "Aucun des fichiers choisis n'est encore sur l'ordinateur tel qu'il est dans la sauvegarde, il n'y avait donc rien à comparer. Si cela se répète alors que tu n'as presque rien changé, regarde les fichiers sur l'ordinateur : un rançongiciel les modifie aussi.",
+  trial_unanswered: "L'ordinateur n'a pas répondu à l'essai. Laisse-le allumé un moment.",
   no_space_for_trial:
     "Il n'y a pas assez d'espace libre pour un essai. Fais un peu de place sur l'ordinateur.",
   came_back_different:
@@ -105,6 +108,10 @@ export const fr: Sentences = {
     "L'ordinateur est resté trop longtemps en pause, la sauvegarde ne pouvait pas attendre autant. Elle se fait d'elle-même après la pause.",
   quota:
     "La limite d'espace de cet ordinateur est atteinte, aucune nouvelle sauvegarde ne démarre donc. Augmente-la sur la page de l'ordinateur ou supprime d'anciennes sauvegardes.",
+  quota_reached:
+    "La sauvegarde a dépassé la limite d'espace de cet ordinateur et a donc été arrêtée. Augmente-la sur la page de l'ordinateur ou supprime d'anciennes sauvegardes.",
+  stalled:
+    "L'ordinateur était joignable, mais n'a envoyé aucune donnée pendant des heures. La sauvegarde a donc été arrêtée. Si un nouvel essai n'aide pas, redémarre l'ordinateur.",
   update_unsigned:
     "Rien ne prouve que la nouvelle version vient de l'éditeur, elle n'a donc pas été installée. Mets sur le serveur les fichiers originaux d'une version publiée.",
   update_failed:

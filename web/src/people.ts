@@ -64,11 +64,16 @@ export const removeMember = (id: number) => send("DELETE", of(id), {}, nothing);
 export const inviteMember = (id: number, identity: Identity) =>
   send("POST", `${of(id)}/invite`, withIdentity(identity), memberInvite);
 
-export const lockMember = (id: number, locked: boolean) =>
-  send("PUT", `${of(id)}/locked`, { locked }, nothing);
+export const lockMember = (id: number) =>
+  send("PUT", `${of(id)}/locked`, { locked: true }, nothing);
 
-export const endSecondFactor = (id: number) =>
-  send("DELETE", `${of(id)}/second-factor`, {}, nothing);
+/** Lets somebody in again. */
+export const unlockMember = (id: number, identity: Identity) =>
+  send("PUT", `${of(id)}/locked`, { locked: false, ...withIdentity(identity) }, nothing);
+
+/** The password and the code are those of the admin; the password of the member stays. */
+export const endSecondFactor = (id: number, identity: Identity) =>
+  send("POST", `${of(id)}/second-factor/disable`, withIdentity(identity), nothing);
 
 /** Sets the password of whoever the code was made for, and signs them in. */
 export const join = (code: string, password: string) =>
@@ -95,6 +100,7 @@ export const DEEDS = [
   "backup_released",
   "alarm_dismissed",
   "retention_shortened",
+  "job_narrowed",
   "job_off",
   "job_deleted",
   "device_deleted",

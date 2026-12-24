@@ -29,6 +29,18 @@ const withoutSecret = (channel) => ({
   ...(channel.password && { password: "********" }),
   ...(channel.token && { token: "********" }),
 });
+/** Whether a rule for old backups keeps fewer than the one before; without any it keeps all. */
+const keepsFewer = (before, after) => {
+  const fields = ["keep_last", "keep_days"];
+  if (fields.every((name) => after[name] === null)) return false;
+  if (fields.every((name) => before[name] === null)) return true;
+  return fields.some((name) => before[name] !== null && (after[name] ?? 0) < before[name]);
+};
+/** Whether a job lost a folder or its schedule, or leaves out more. */
+const coversLess = (before, after) =>
+  before.paths.some((path) => !after.paths.includes(path)) ||
+  after.excludes.some((pattern) => !before.excludes.includes(pattern)) ||
+  (before.schedules.length > 0 && after.schedules.length === 0);
 const NOT_FOUND = refused(404, "not_found");
 /** What a member may ask for (docs/http-api.md, "Members"). Everything else is the admin's. */
 const OPEN_TO_MEMBERS = [
@@ -184,6 +196,8 @@ export function createBackend({
       "member_added",
       "backups_deleted",
       "copy_weakened",
+      "backups_weakened",
+      "member_access",
     ],
     overdue_days: 3,
     language: "en",
@@ -233,25 +247,20 @@ export function createBackend({
     Object.fromEntries(
       Object.entries(body).filter(([name]) => name !== "password" && name !== "code"),
     );
-  const ACCESS_EVENTS = [
-    "lock_lowering",
-    "lock_raised",
-    "rescue_code",
-    "rescue_used",
-    "password_known",
-    "member_added",
-    "backups_deleted",
-    "copy_weakened",
-  ];
-  /** Whether somebody is no longer told, or no longer of who gets in. */
+  /** Whether somebody hears of less than before, or later. */
   const tellsLess = (wanted) => {
     const goal = ({ type, to, url, topic }) => JSON.stringify([type, to, url, topic]);
     const goals = wanted.channels.map(goal);
     return (
       notices.channels.some((one) => !goals.includes(goal(one))) ||
-      ACCESS_EVENTS.some((one) => notices.events.includes(one) && !wanted.events.includes(one))
+      (notices.channels.length > 0 &&
+        (notices.events.some((one) => !wanted.events.includes(one)) ||
+          (notices.weekly !== null && !wanted.weekly) ||
+          wanted.overdue_days > notices.overdue_days))
     );
   };
+  /** The same for the same fields, whichever came first. */
+  const inOrder = (some) => JSON.stringify(some && Object.entries(some).sort());
   const placeOf = (target) =>
     JSON.stringify(target && [target.type, target.endpoint, target.bucket, target.prefix]);
 
@@ -724,10 +733,12 @@ export function createBackend({
         note("member_invited", member.name);
         return invite(member);
       case "PUT /members/#/locked":
+        if (!body.locked && member.state === "locked" && notShown(body)) return notShown(body);
         member.state = body.locked ? "locked" : "active";
         note(body.locked ? "member_locked" : "member_unlocked", member.name);
         return ok();
-      case "DELETE /members/#/second-factor":
+      case "POST /members/#/second-factor/disable":
+        if (notShown(body)) return notShown(body);
         factors.set(id, { ...NO_FACTOR });
         note("second_factor_off", member.name);
         return ok();
@@ -880,9 +891,16 @@ export function createBackend({
         jobs.push(job);
         return ok(job);
       }
-      case "PUT /jobs/#":
-        jobs.splice(jobs.indexOf(jobOf(id)), 1, { ...body, id, device_id: jobOf(id).device_id });
+      case "PUT /jobs/#": {
+        const job = jobOf(id);
+        const shorter = keepsFewer(job.retention, body.retention);
+        if (shorter && notShown(body)) return notShown(body);
+        if (shorter) note("retention_shortened", job.name);
+        if (job.enabled && !body.enabled) note("job_off", job.name);
+        if (coversLess(job, body)) note("job_narrowed", job.name);
+        jobs.splice(jobs.indexOf(job), 1, { ...settingsOf(body), id, device_id: job.device_id });
         return ok();
+      }
       case "DELETE /jobs/#": {
         const held = heldByLock(runs.filter((run) => run.job_id === id));
         if (held) return held;
@@ -1049,7 +1067,10 @@ export function createBackend({
           const { target, keep_deleted_days: before } = copy.settings;
           const elsewhere = target !== null && placeOf(target) !== placeOf(body.target);
           const shorter = target !== null && body.keep_deleted_days < before;
-          if ((elsewhere || shorter) && notShown(body)) return notShown(body);
+          const changed = target !== null && inOrder(target) !== inOrder(body.target);
+          if ((changed || body.keep_deleted_days !== before) && notShown(body)) {
+            return notShown(body);
+          }
           copy.lowering = shorter ? { days: before, from: clock() + before * 86_400 } : null;
           note(elsewhere || shorter ? "copy_weakened" : "copy_changed");
         }

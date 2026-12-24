@@ -81,6 +81,9 @@ export const tr: Sentences = {
   folder_of_another: "Klasör başka bir kullanıcıya ait. Bunun uygun olup olmadığını kontrol et.",
   trial_too_large: "Dosyalar bir deneme için çok fazla ya da çok büyük.",
   trial_not_possible: "Deneme yapılamadı. Bu, yedek hakkında bir şey söylemez.",
+  trial_unproven:
+    "Seçilen dosyaların hiçbiri bilgisayarda artık yedekteki gibi değil, bu yüzden karşılaştıracak bir şey yoktu. Neredeyse hiçbir şey değiştirmediğin halde bu sık oluyorsa bilgisayardaki dosyalara bak: Fidye yazılımları da onları değiştirir.",
+  trial_unanswered: "Bilgisayar denemeye yanıt vermedi. Onu bir süre açık bırak.",
   no_space_for_trial: "Deneme için yeterli boş alan yok. Bilgisayarda biraz yer aç.",
   came_back_different:
     "Dosya yedekte olduğundan farklı geri geldi. Ayarlarda kayıtlı verileri denetlet.",
@@ -96,6 +99,10 @@ export const tr: Sentences = {
     "Bilgisayar çok uzun süre duraklatıldı, yedekleme bu kadar bekleyemedi. Duraklatmadan sonra kendiliğinden yapılır.",
   quota:
     "Bu bilgisayarın depolama sınırına ulaşıldı, bu yüzden yeni yedekleme başlamıyor. Sınırı bilgisayarın sayfasında yükselt veya eski yedekleri sil.",
+  quota_reached:
+    "Yedekleme bu bilgisayarın depolama sınırını aştığı için sonlandırıldı. Sınırı bilgisayarın sayfasında yükselt veya eski yedekleri sil.",
+  stalled:
+    "Bilgisayara ulaşılıyordu, ama saatlerce veri göndermedi, bu yüzden yedekleme sonlandırıldı. Yeni bir deneme işe yaramazsa bilgisayarı yeniden başlat.",
   update_unsigned:
     "Yeni sürümün üreticiden geldiği kanıtlanamadı, bu yüzden kurulmadı. Sunucuya bir sürümün özgün dosyalarını koy.",
   update_failed:

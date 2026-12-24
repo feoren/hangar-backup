@@ -254,6 +254,9 @@ describe("the list of the admin", () => {
     await answer(text("members.lock"));
     expect(row("Mara").textContent).toContain(text("members.locked"));
     await choose("Mara", text("members.unlock"));
+    expect(dialog().textContent).toContain(text("members.unlock.text"));
+    await identify(text("members.unlock"));
+    expect(sent.at(-1)?.body).toEqual({ locked: false, password: PASSWORD });
     expect(row("Mara").textContent).not.toContain(text("members.locked"));
     await choose("Mara", text("members.invite"));
     expect(dialog().textContent).toContain(text("members.invite.text"));
@@ -263,7 +266,8 @@ describe("the list of the admin", () => {
     await answer(text("close"));
     await choose("Studio help", text("members.factor.end"));
     expect(dialog().textContent).toContain(text("members.factor.text"));
-    await answer(text("switch_off"));
+    await identify(text("switch_off"));
+    expect(sent.at(-1)?.body).toEqual({ password: PASSWORD });
     expect(row("Studio help").textContent).not.toContain(text("members.factor"));
     await choose("Mara", text("remove"));
     expect(dialog().textContent).toContain(text("members.remove.text"));
@@ -273,7 +277,7 @@ describe("the list of the admin", () => {
       "PUT /members/1/locked",
       "PUT /members/1/locked",
       "POST /members/1/invite",
-      "DELETE /members/3/second-factor",
+      "POST /members/3/second-factor/disable",
       "DELETE /members/1",
     ]);
   });

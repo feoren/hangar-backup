@@ -757,8 +757,9 @@ export const fetchJobs = () => get("/jobs", list(job));
 export const createJob = (deviceId: number, settings: JobSettings) =>
   send("POST", `/devices/${String(deviceId)}/jobs`, jobBody(settings), job);
 
-export const changeJob = (id: number, settings: JobSettings) =>
-  send("PUT", `/jobs/${String(id)}`, jobBody(settings), nothing);
+/** The password is asked for only when the job keeps fewer backups than before. */
+export const changeJob = (id: number, settings: JobSettings, identity?: Identity) =>
+  send("PUT", `/jobs/${String(id)}`, { ...jobBody(settings), ...withIdentity(identity) }, nothing);
 
 /**
  * Changes a job as it is now, not as it was when the page was opened: somebody may have paused or
@@ -767,13 +768,14 @@ export const changeJob = (id: number, settings: JobSettings) =>
 export async function changeLatest(
   id: number,
   change: (job: Job) => JobSettings | null,
+  identity?: Identity,
 ): Promise<Answer<null>> {
   const jobs = await fetchJobs();
   if (!jobs.ok) return jobs;
   const job = jobs.value.find((known) => known.id === id);
   if (!job) return { ok: false, error: "not_found" };
   const next = change(job);
-  return next === null ? { ok: true, value: null } : changeJob(id, next);
+  return next === null ? { ok: true, value: null } : changeJob(id, next, identity);
 }
 
 export const removeJob = (id: number) => send("DELETE", `/jobs/${String(id)}`, {}, nothing);

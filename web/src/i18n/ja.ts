@@ -810,7 +810,7 @@ export const ja: Messages = {
   trial: "復元テスト",
   trials: "復元テスト",
   "trial.what":
-    "テストとして、最新のバックアップからいくつかのファイルを取り出して比べ、また削除します。あなたのファイルには触れません。",
+    "テストとして、最新のバックアップからいくつかのファイルを取り出して比べ、また削除します。そのために、あなたのファイルは読み取られるだけです。",
   "trial.after_first": "最初のバックアップの後、ファイルが戻るかどうかをここで確かめられます。",
   "trial.never": "ファイルを取り戻せるかどうかは、まだ確かめていません。",
   "trial.running": "テスト用にいくつかのファイルを取り出して比べています …",
@@ -1065,6 +1065,9 @@ export const ja: Messages = {
     "スマートフォンをなくしたときに使います。以後はパスワードだけでサインインできます。",
   "members.lock": "ロック",
   "members.unlock": "ロック解除",
+  "members.unlock.title": "{name} のロックを解除しますか?",
+  "members.unlock.text":
+    "解除すると、またサインインできるようになります。共有しているコンピューターは以前と同じです。",
   "members.lock.title": "{name} をロックしますか?",
   "members.lock.text":
     "すべてのブラウザがすぐにサインアウトされ、ロックを解除するまでサインインできません。共有はそのまま残ります。まだ始まっていない復元は取り消されます。",
@@ -1335,14 +1338,15 @@ export const ja: Messages = {
     "このパスワードは簡単に推測されてしまいます。たとえば、互いに関係のない単語をいくつか並べたものなど、別のパスワードにしてください。",
   identify: "ご本人の確認",
   "identify.text":
-    "この操作は保護を弱めるか、だれかにアクセスを許可します。そのため、もう一度パスワードを入力してください。",
+    "この操作は、バックアップの保護の強さや、だれがアクセスできるかを変えます。そのため、もう一度パスワードを入力してください。",
   "copy2.lowering":
     "{when} までは、削除したものがコピーに {before}残ります。その後は {after}です。",
   "deed.code_missing": "パスワードは正しいが、コードの入力なし",
   "deed.code_missing.wrong": "パスワードは正しいが、コードの間違い {count?other=# 回}",
-  "deed.copy_changed": "2 つ目のコピーを設定または延長",
+  "deed.copy_changed": "2 つ目のコピーを設定または変更",
   "deed.copy_weakened": "2 つ目のコピーを停止、移動、または短縮",
   "deed.retention_shortened": "ジョブのバックアップ保持期間を短縮",
+  "deed.job_narrowed": "ジョブのバックアップ対象が減少",
   "deed.job_off": "ジョブをオフ",
   "deed.device_paused": "コンピューターのバックアップを一時停止",
   "deed.quota_set": "容量の上限を変更",
@@ -1353,4 +1357,8 @@ export const ja: Messages = {
   "notices.event.member_added": "ユーザーが追加または再招待された",
   "notices.event.backups_deleted": "バックアップが削除された",
   "notices.event.copy_weakened": "2 つ目のコピーの保護が弱くなった",
+  "notices.event.backups_weakened":
+    "ジョブのバックアップや保持が減った、またはコンピューターの接続が解除された",
+  "notices.event.member_access":
+    "ユーザーのロックが解除された、または 2 段階サインインがオフになった",
 };

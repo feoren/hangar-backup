@@ -84,6 +84,9 @@ export const it: Sentences = {
   folder_of_another: "La cartella appartiene a un altro utente. Controlla se va bene così.",
   trial_too_large: "I file sono troppi o troppo grandi per una prova.",
   trial_not_possible: "La prova non è stata possibile. Questo non dice nulla sul backup.",
+  trial_unproven:
+    "Nessuno dei file scelti è ancora sul computer com'è nel backup, perciò non c'era nulla da confrontare. Se succede spesso anche se hai cambiato ben poco, controlla i file sul computer: anche un ransomware li modifica.",
+  trial_unanswered: "Il computer non ha risposto alla prova. Lascialo acceso per un po'.",
   no_space_for_trial:
     "Non c'è abbastanza spazio libero per una prova. Libera un po' di spazio sul computer.",
   came_back_different:
@@ -101,6 +104,10 @@ export const it: Sentences = {
     "Il computer è rimasto in pausa troppo a lungo, il backup non poteva aspettare tanto. Viene eseguito da solo dopo la pausa.",
   quota:
     "Il limite di spazio di questo computer è raggiunto, perciò non parte nessun nuovo backup. Alzalo nella pagina del computer o elimina vecchi backup.",
+  quota_reached:
+    "Il backup ha superato il limite di spazio di questo computer e perciò è stato interrotto. Alzalo nella pagina del computer o elimina vecchi backup.",
+  stalled:
+    "Il computer era raggiungibile, ma non ha inviato dati per ore, perciò il backup è stato interrotto. Se un nuovo tentativo non aiuta, riavvia il computer.",
   update_unsigned:
     "Non è dimostrato che la nuova versione venga dal produttore, perciò non è stata installata. Metti sul server i file originali di una versione pubblicata.",
   update_failed:
