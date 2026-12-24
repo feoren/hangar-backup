@@ -8,7 +8,14 @@ export HANGAR_RESCUE=1 HANGAR_RESCUE_VERSION=$version
 cd /
 
 # Interrupts are for the program; with "trap ''" it would inherit being deaf to them.
-trap : INT QUIT TERM HUP
+trap : INT QUIT
+
+# Ends the session for good: the program must not start again while the computer goes down.
+leave() {
+  trap '' INT QUIT
+  systemctl "$1"
+  exec sleep infinity
+}
 
 # In QEMU, and only there, the automatic test reads what happens from the serial port.
 note() {
@@ -29,10 +36,9 @@ screen 2> /dev/null
 echo 'Looking for the disks of this computer ...'
 # USB disks take a few seconds to appear. The stick itself is one of them: once it is there, the
 # others that were there from the beginning should be too. Not for ever: it may be pulled out already.
-for _ in $(seq 16); do
-  [ -z "$(hangar-rescue-medium)" ] || break
-  sleep 0.5
-done
+# A disk that does not answer costs 5 seconds each time, so the clock counts, not the rounds.
+end=$((SECONDS + 8))
+while [[ $(hangar-rescue-medium) != *$'\tstick'* ]] && [ $SECONDS -lt $end ]; do sleep 0.5; done
 udevadm settle --timeout=20
 hangar-rescue-keyboard set us 2> /dev/null
 # Byte 0x1ec of the boot parameters: what the kernel's start code found (3: Secure Boot is on).
@@ -60,7 +66,7 @@ while :; do
     case $choice in 1 | 2 | 3) ;; *) choice= ;; esac
   done
   case $choice in
-    2) systemctl reboot; sleep infinity ;;
-    3) systemctl poweroff; sleep infinity ;;
+    2) leave reboot ;;
+    3) leave poweroff ;;
   esac
 done

@@ -135,6 +135,6 @@ xorriso -as mkisofs -quiet -r -J -joliet-long -V "$label" -o "$out/$name.iso" \
 size=$(stat -c %s "$out/$name.iso")
 [ "$size" -lt 600000000 ] || { echo "the image has grown to $size bytes" >&2; exit 1; }
 cp "$iso/SOURCES.txt" "$out/$name.sources.txt"
-(cd "$out" && sha256sum "$name.iso" "$name.sources.txt" > "$name.sha256")
+(cd "$out" && sha256sum "$name.iso" > "$name.sha256")
 find "$out" -exec touch -d "@$SOURCE_DATE_EPOCH" {} +
 echo "$name.iso: $size bytes"

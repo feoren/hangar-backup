@@ -130,7 +130,10 @@ class Machine:
                    "-qmp", f"unix:{self.folder}/qmp,server=on,wait=off",
                    # A clock that ran down: the stick has to come up with a usable time.
                    "-rtc", "base=2001-01-01T00:00:00",
-                   "-nic", "user,model=e1000e", "-device", "virtio-scsi-pci"]
+                   "-nic", "user,model=e1000e",
+                   # A second card, on a network without a gateway.
+                   "-nic", "user,model=virtio-net-pci,net=10.0.3.0/24,ipv6=off,restrict=on",
+                   "-device", "virtio-scsi-pci"]
         if firmware:
             self.vars = self.folder / "vars.fd"
             template = {"microsoft": "OVMF_VARS_4M.ms.fd", "snakeoil": "OVMF_VARS_4M.snakeoil.fd"}[firmware]
@@ -144,8 +147,12 @@ class Machine:
         for node, path in [*nodes, ("stick", self.stick)]:
             command += ["-drive", f"if=none,id={node},format=raw,file={path}"
                         + (",readonly=on" if node == "stick" and medium == "dvd" else "")]
+        # A disk of which nothing can be read.
+        command += ["-blockdev", json.dumps({"driver": "raw", "node-name": "broken", "file": {
+            "driver": "blkdebug", "image": {"driver": "null-co", "size": 64 << 20},
+            "inject-error": [{"event": "read_aio", "errno": 5}]}})]
         command += ["-device", "nvme,drive=nvme,serial=TEST-NVME", "-device", "ide-hd,drive=sata,bus=ide.1,serial=TEST-SATA",
-                    "-device", "scsi-hd,drive=scsi,serial=TEST-SCSI"]
+                    "-device", "scsi-hd,drive=scsi,serial=TEST-SCSI", "-device", "scsi-hd,drive=broken,serial=TEST-BROKEN"]
         if medium == "usb":
             command += ["-device", "qemu-xhci", "-device", "usb-storage,drive=stick,removable=on,bootindex=0"]
         else:
@@ -222,6 +229,15 @@ def values(log, what):
     return re.findall(rf"^test: {re.escape(what)}(?: (.*?))?\r?$", log, re.M)
 
 
+def network(log, what, number=0):
+    """A line of `hangar-rescue-net list`: the addresses and the gateways of one card."""
+    lines = values(log, what)
+    check(len(lines) > number, f"{what}: no card {number + 1}: {lines}")
+    # An empty field at the end is still a field.
+    fields = (lines[number].split("\t") + [""] * 6)[:6]
+    return set(fields[4].split(",")), set(fields[5].split(","))
+
+
 def seconds_off(clock):
     moment = datetime.fromisoformat(clock.split()[1]).replace(tzinfo=timezone.utc)
     return abs((datetime.now(timezone.utc) - moment).total_seconds())
@@ -230,6 +246,7 @@ def seconds_off(clock):
 def look_inside(machine, medium, version):
     """What test/program.sh reported."""
     log = machine.log()
+    check(values(log, "start") == ["1", "2", "3"], f"starts: {values(log, 'start')}, one while switching off?")
     check(values(log, "arguments") == ["rescue"], "the program is not called with `rescue`")
     check(values(log, "user") == ["0"], "not root")
     check(values(log, "environment") == [f"1 {version} linux C.UTF-8"], "environment")
@@ -243,18 +260,26 @@ def look_inside(machine, medium, version):
     check(values(log, "holder") == [], "disks put together: " + str(values(log, "holder")))
     disks = values(log, "disk")
     check({"nvme0n1", "sda", "sdb"} <= set(disks), f"not every disk is there: {disks}")
-    found = values(log, "medium")
-    check(len(found) == 1 and found[0].startswith("/dev/sr" if medium == "dvd" else "/dev/sd"), f"stick: {found}")
+    found = [line.split("\t") for line in values(log, "medium")]
+    sticks = [path for path, reason in found if reason == "stick"]
+    check(len(sticks) == 1 and sticks[0].startswith("/dev/sr" if medium == "dvd" else "/dev/sd"), f"stick: {found}")
+    check([reason for _, reason in found].count("unreadable") == 1 and len(found) == 2, f"broken disk: {found}")
 
     check(values(log, "dhcp-wait") == ["0"], "no address by DHCP")
-    check("\t10.0.2.15/24" in values(log, "dhcp")[0] and values(log, "dhcp")[0].endswith("\t10.0.2.2"), "DHCP")
+    # QEMU also gives an address and a gateway (fe80::2) for IPv6, sometimes only after a while.
+    addresses, gateways = network(log, "dhcp")
+    check("10.0.2.15/24" in addresses and "10.0.2.2" in gateways, f"DHCP: {values(log, 'dhcp')}")
+    check(values(log, "cards") == ["2"], f"cards: {values(log, 'cards')}")
     check(values(log, "name-server") != [], "no name server")
-    check(values(log, "refused") == ["2"] * 6, "wrong network settings are taken")
+    check(values(log, "refused") == ["2"] * 10, "wrong network settings are taken")
     check(values(log, "static-wait") == ["0"], "no fixed address")
-    check("\t10.0.2.77/24\t10.0.2.2" in values(log, "static")[0], "fixed address: " + str(values(log, "static")))
+    check(network(log, "static") == ({"10.0.2.77/24"}, {"10.0.2.2"}), f"fixed address: {values(log, 'static')}")
+    check(values(log, "second-card") == ["0"], "a fixed address for the second card is refused")
+    check(network(log, "static", 1) == ({"10.0.3.77/24"}, {""}), f"second card: {values(log, 'static')}")
     check(values(log, "server") == ["reached"], "a server is not reached with the fixed address")
-    check("\t10.0.2.15/24" in values(log, "dhcp-again-list")[0], "back to DHCP")
-    check("10.0.2.77" not in values(log, "dhcp-again-list")[0], "the fixed address stays")
+    addresses, _ = network(log, "dhcp-again-list")
+    check("10.0.2.15/24" in addresses, "back to DHCP")
+    check("10.0.2.77/24" not in addresses, "the fixed address stays")
 
     # No port is open: no listening TCP; UDP and raw sockets only those of asking for an address.
     check(any(line.split()[2].endswith(":0009") for line in values(log, "listening")), "the list of ports is empty")
@@ -268,9 +293,10 @@ def look_inside(machine, medium, version):
     start, late = values(log, "clock-at-start")[0], values(log, "clock")[0]
     check(start.split()[1] >= "2026-", f"the clock starts at {start}")
     check(late.startswith("synchronized ") and seconds_off(late) < 300, f"the clock is {late}")
+    check(values(log, "clock-refused") == ["2"] * 2 and values(log, "clock-set") == ["0"], "setting the clock")
     check(int(values(log, "certificates")[0]) > 100, "no certificates")
     check(values(log, "keyboard-broken") == [], "keyboards: " + str(values(log, "keyboard-broken")))
-    check(values(log, "keyboard-refused") == ["2"], "a keyboard outside the list is taken")
+    check(values(log, "keyboard-refused") == ["2"] * 2, "a keyboard outside the list is taken")
     check(values(log, "typed") == ["zyß"], f"the German keyboard gives {values(log, 'typed')}")
 
 

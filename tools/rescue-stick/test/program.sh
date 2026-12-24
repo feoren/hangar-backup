@@ -36,12 +36,18 @@ listening() { awk 'FNR > 1 && ($4 == "0A" || FILENAME ~ /udp|raw/) { split($2, a
 hangar-rescue-net wait 30; say "dhcp-wait $?"
 lines dhcp hangar-rescue-net list
 lines name-server grep nameserver /etc/resolv.conf
-card=$(hangar-rescue-net list | head -n 1 | cut -f 1)
+mapfile -t cards < <(hangar-rescue-net list | cut -f 1)
+card=${cards[0]}
+say "cards ${#cards[@]}"
 for wrong in "nope 10.0.2.77/24 - -" "$card 10.0.2.777/24 - -" "$card 10.0.2.77 - -" "$card 10.0.2.77/33 - -" \
   "$card 10.0.2.77/24 gate -" "$card 10.0.2.77/24 - 1.1.1.1,x"; do
   # shellcheck disable=SC2086
   hangar-rescue-net static $wrong 2> /dev/null; say "refused $?"
 done
+for wrong in '' "${cards[0]}"$'\n'"${cards[1]}" "${cards[0]}"$'\n' "nope"$'\n'"${cards[0]}"; do
+  hangar-rescue-net static "$wrong" 10.0.2.77/24 - - 2> /dev/null; say "refused $?"
+done
+hangar-rescue-net static "${cards[1]}" 10.0.3.77/24 - -; say "second-card $?"
 hangar-rescue-net static "$card" 10.0.2.77/24 10.0.2.2 10.0.2.3; say "static-set $?"
 hangar-rescue-net wait 30; say "static-wait $?"
 lines static hangar-rescue-net list
@@ -49,6 +55,9 @@ if (exec 3<> /dev/tcp/10.0.2.2/8000) 2> /dev/null; then say "server reached"; el
 hangar-rescue-net time 10.0.2.2; say "time-set $?"
 for _ in $(seq 40); do case $(hangar-rescue-clock) in synchronized*) break ;; esac; sleep 0.5; done
 say "clock $(hangar-rescue-clock)"
+hangar-rescue-clock set 2026-02-31 10:00 2> /dev/null; say "clock-refused $?"
+hangar-rescue-clock set 2020-01-01 10:00 2> /dev/null; say "clock-refused $?"
+hangar-rescue-clock set "$(date -u +%Y-%m-%d)" "$(date -u +%H:%M)"; say "clock-set $?"
 # A connection of our own has to show up in the list, or the list proves nothing.
 exec 4<> /dev/udp/10.0.2.2/9
 lines listening listening
@@ -60,6 +69,7 @@ say "certificates $(grep -c BEGIN /etc/ssl/certs/ca-certificates.crt)"
 
 for name in $(hangar-rescue-keyboard list | cut -f 1); do hangar-rescue-keyboard set "$name" || say "keyboard-broken $name"; done
 hangar-rescue-keyboard set ../x 2> /dev/null; say "keyboard-refused $?"
+hangar-rescue-keyboard set $'de\nus' 2> /dev/null; say "keyboard-refused $?"
 hangar-rescue-keyboard set de; say "keyboard $?"
 printf '\nType: '
 say "type now"

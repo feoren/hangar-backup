@@ -17,7 +17,11 @@ cards() {
     if [ -e "$path/device" ] && [ "$(cat "$path/type")" = 1 ]; then echo "${path##*/}"; fi
   done
 }
-card() { cards | grep -qxF -- "$1" || fail "no such network card: $1"; }
+card() {   # compared as a whole, so that no line break in the argument passes either
+  local name
+  for name in $(cards); do [ "$name" != "$1" ] || return 0; done
+  fail "no such network card: $1"
+}
 address() {   # an address that `ip` understands; IPv4 needs four numbers
   if [[ $1 =~ ^[0-9.]+$ ]]; then
     [[ $1 =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
