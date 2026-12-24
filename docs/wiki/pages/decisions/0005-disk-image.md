@@ -1,12 +1,12 @@
 ---
 title: "ADR 0005: Image of a whole disk"
 type: decision
-status: proposed
+status: accepted
 superseded_by:
 tags: [image, agent, server, restore, windows, vss]
 sources: []
 created: 2026-12-22
-updated: 2026-12-22
+updated: 2026-12-25
 ---
 
 # ADR 0005: Image of a whole disk
@@ -207,6 +207,36 @@ it. What slice 2 changes is **where the bytes of a block are read from**, not th
    failure on the runner.
 6. **Measurements to file as a source:** the bitmap on a shadow copy, the time of a shadow copy for a
    used disk, how many blocks the bitmap saves on a typical system disk.
+
+### Slice 3: whole disks, files out of them, rescue stick (built 2026-12-24 for 0.2.0)
+2b was built with these changes to the plan. What the user sees is in `docs/agent.md` (Whole disks)
+and `docs/rescue-stick.md`; here is only why.
+
+- **A disk is an identity, never a path:** serial number and size, on Windows without a serial number
+  an EUI-64 or NAA identifier. Two disks that cannot be told apart cannot be chosen. A path may name
+  another disk after a restart, and a restore to the wrong disk cannot be taken back.
+- **Doubt closes.** When anything of the computer does not answer (a volume, a drive, the mount table),
+  nothing is offered as a target and the backup of a disk fails.
+- **Linux came along, but only for disks not in use**, held exclusively for the run. There is no
+  consistent copy of a mounted file system without LVM or btrfs, and an inconsistent image that looks
+  like success breaks the first rule. macOS stays out.
+- **The table is wiped first and written last**, so a restore that breaks off leaves nothing that
+  starts. Every block is read back past the cache of the system.
+- **The sector size is stored with the image**; a target with another one is refused.
+- **The stick has a code of its own** instead of the password: once, one hour, one computer, reading
+  only. The code carries the start of the certificate's fingerprint, so a false server gets nothing.
+- **The stick** is Debian 13 with the signed shim, runs from memory, mounts nothing, has no login and
+  no open port. Its packages come from a pinned snapshot, which a release refuses when it is too old.
+- **Files out of an image** are read in the server process by the `ntfs` crate, bounded in memory,
+  time and places. The crate is hardly maintained; a process of its own for it stays an idea.
+- **The admin only** opens and restores images: an image holds every byte of a computer, also what the
+  file backups leave out.
+
+Tested: virtual machines under QEMU with Secure Boot (backup, stick, same and larger disk, start of
+the restored system, server gone meanwhile, wrong certificate), a small Linux as the system.
+> [!question] Unverified
+> The stick on real computers; the way back of a Windows system disk; BitLocker; the backup of a
+> Windows disk with shadow copies outside the CI runner.
 
 ## Consequences
 - An image run reads the whole disk every time: a few minutes for a fast NVMe disk, much longer for

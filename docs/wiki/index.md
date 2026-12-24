@@ -7,13 +7,16 @@ Catalog of all wiki pages. Updated on every ingest.
 
 ## Decisions
 - [[0001-foundation]]: scope, who can read the backups, chunk store, file lists and manifests, the three kinds, schedule, retention, agent, TLS, admin, formats, non-goals (sources: 1, updated: 2026-12-18)
-- [[0002-roadmap]]: order of work up to 0.1.0 in ten slices, then 0.2.0 (sources: 0, updated: 2026-12-24)
+- [[0002-roadmap]]: order of work up to 0.1.0 in ten slices, then 0.2.0 (sources: 0, updated: 2026-12-25)
 - [[0003-version-scheme]]: X.Y.Z-Build, changelog as source of "What's new" (sources: 0, updated: 2026-12-17)
-- [[0004-setup-download]]: a download per system, the invite inside the Windows program, one line for Linux, the release puts every agent into the image (sources: 1, updated: 2026-12-18)
-- [[0005-disk-image]]: image of a whole Windows disk in fixed blocks, Debian boot stick, files through the ntfs crate (proposed) (sources: 0, updated: 2026-12-22)
+- [[0004-setup-download]]: a download per system, the invite inside the Windows program, one line for Linux, the release puts every agent into the image, packages (sources: 1, updated: 2026-12-25)
+- [[0005-disk-image]]: image of a whole Windows disk in fixed blocks, Debian boot stick, files through the ntfs crate, built for 0.2.0 (sources: 0, updated: 2026-12-25)
 - [[0006-watching-over-backups]]: notices, check, second copy, alarm, kept backups, second factor, hooks, limits, versions (sources: 0, updated: 2026-12-23)
 - [[0007-restoring-with-ease]]: trial restore, compare, preview, ZIP, search, move, templates, limits, update, lock period, users (sources: 0, updated: 2026-12-24)
 - [[0008-waking-and-self-update]]: one own wake alarm per system, when the agent suspends again, signed update with test run and way back (sources: 0, updated: 2026-12-24)
+
+## Syntheses
+- [[security-audit-0.2.0]]: what the audit found, what it teaches, the attack on a running server (sources: 0, updated: 2026-12-25)
 
 ## Sources
 - [[llm-wiki-pattern]]: Karpathy's LLM Wiki idea file, the pattern this wiki follows (sources: 0, updated: 2026-11-26)

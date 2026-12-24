@@ -6,7 +6,7 @@ superseded_by:
 tags: [agent, server, web, invite, install]
 sources: ["raw/2026-12-17-curl-pinnedpubkey.md"]
 created: 2026-12-17
-updated: 2026-12-18
+updated: 2026-12-25
 ---
 
 # ADR 0004: Adding a computer in one step
@@ -33,7 +33,7 @@ Option 3 for Windows, one line for Linux and macOS.
   `HANGAR_BACKUP_AGENTS` (image: `/agents`), named `hangar-backup-agent-<os>-<arch>` and
   `hangar-backup-tray-<os>-<arch>`, `.exe` on Windows; `<os>` is `windows`, `linux` or `macos`,
   `<arch>` `x86_64` or `aarch64`. The image builds the Linux agent of its own architecture; the release
-  adds the others. Only a platform whose agent is there is offered (rule 6 of `CLAUDE.md`).
+  adds the others. Only a platform whose agent is there is offered: the interface shows only what works.
 - **The release** (`.github/workflows/release.yml`, tag `vX.Y.Z`) builds agent and icon for Windows on
   x86_64 and aarch64 runners and for macOS on one arm64 Mac for both architectures, and passes them
   to `server/Dockerfile` as the build context `release-agents`, which is an empty stage otherwise. So
@@ -59,6 +59,11 @@ Option 3 for Windows, one line for Linux and macOS.
   agent pins the certificate; behind a proxy with a valid certificate the normal check applies.
 - **Warnings that stay:** Windows SmartScreen warns about an unsigned program from the internet until
   the release signs it (ADR 0002, step 10). The web interface says so and what to click.
+
+- **Packages (0.2.0):** `.deb` and `.rpm`, an MSI and a pkg install the same program through its own
+  `install`, so there is one way to make the service. A package is connected afterwards with an
+  invite. An older package never replaces an agent that updated itself, and removing a package keeps
+  the connection, purging takes it. Without a key the file name says `-unsigned`.
 
 ## Consequences
 - The server image grows by the Linux agent (a few MB).

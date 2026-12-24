@@ -6,7 +6,7 @@ superseded_by:
 tags: [roadmap, release]
 sources: []
 created: 2026-12-13
-updated: 2026-12-22
+updated: 2026-12-25
 ---
 
 # ADR 0002: Order of work up to 0.1.0
@@ -179,7 +179,12 @@ Thin slices, in this order:
     clusters left unread, bitmap call (Windows); shadow copy and virtual-disk tests planned as 2b.
 
 12. **0.2.0:** order of work and decisions in [[0006-watching-over-backups]] and [[0007-restoring-with-ease]];
-    all slices built by 2026-12-24.
+    all slices built by 2026-12-24. **Slice E (owner, 2026-12-24)**: whole disks with the rescue
+    stick ([[0005-disk-image]], slice 3), installation packages for Linux, Windows and macOS that are
+    signed once there are keys (`docs/code-signing.md`), and hardening tests (full disk of the server
+    and of the computer, cut-off downloads, vfat and sshfs; `tools/hardening`).
+    **Security audit 2026-12-24 (owner's wish):** four reviews of the whole tool, fixes, and reviews of
+    the fixes. The lessons are in [[security-audit-0.2.0]].
 
 ## Consequences
 Server, agent and web can be worked on in parallel once the wire types are fixed for a slice. A

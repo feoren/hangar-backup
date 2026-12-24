@@ -198,3 +198,6 @@ Slice C of ADR 0007 (limit per computer, waking, pausing, weekly report, signed 
 
 ## [2026-12-24] update | Lock period and several users built
 Slice D of ADR 0007 is built, with two security reviews and a second look at the fixes. Found by the reviews: a folder target on another device of the same member could become code with the rights of the system there, notices could be muted before the period is lowered, on Unix a folder of somebody else got the owner of the backup, and a member could keep others from signing in. The exclude patterns are now read by one matcher in the protocol package; the web interface has a copy checked against the examples of the Rust tests. Changed: `decisions/0007-restoring-with-ease.md`, `decisions/0002-roadmap.md`.
+
+## [2026-12-25] update | Slice E and the security audit
+Whole disks with the rescue stick, installation packages and hardening tests are built. The whole tool went through a security audit with fixes and reviews of the fixes. Not checked: the stick on real computers, a Windows system disk on its way back, packages for Windows and macOS outside CI. Added: `syntheses/security-audit-0.2.0.md`. Changed: `decisions/0002`, `0004`, `0005`.
