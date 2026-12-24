@@ -362,7 +362,7 @@ the days you choose there, but one that is planned more rarely only after the lo
 its planned backups and one day more: a weekly job after 8 days. A new plan starts the
 count anew, and a job without a schedule is never overdue. A mail goes out as soon as the mail server
 takes one of its recipients; **Send test message** names those it refuses. A job that fails and succeeds in turn is told of at most every 6 hours; alarms about unusually
-many changed files, about damaged backups, about the lock period and about a new rescue code are always sent.
+many changed files, about damaged backups, about the lock period, and about a new rescue code or its use are always sent.
 
 A channel you take out or change gets one last message, and so does every channel when you turn off the
 messages about the lock period or about rescue codes. If one arrives that you did not cause, somebody
@@ -426,7 +426,8 @@ A boot stick writes the image of a disk back when the computer itself does not s
 needs a rescue code from the web interface, made for one computer with the password and the second
 factor. The code works once, within an hour, and lets the stick read the images of that computer for
 24 hours, nothing else. Treat it like a password: whoever has it first can read those images. A new
-code, or ending the access in the web interface, stops a stick at once.
+code, a new password, turning the second factor on or off, or ending the access in the web interface
+stops a stick at once. A notice tells you when a stick uses a code, and the activity shows its address.
 
 With its own certificate the server puts the start of the fingerprint into the code, so the stick
 knows that it talks to the right one. Behind a reverse proxy it needs a certificate the stick trusts,
@@ -443,7 +444,8 @@ docker compose up -d
 ```
 
 This also switches the admin's second factor off and ends the open invites, for computers and for
-members, as well as every rescue code and the access of every boot stick. Members keep their passwords and stay signed in. A member who forgot the password gets a new
+members, as well as every rescue code and the access of every boot stick. Stop the server first, as shown: while it runs,
+a stick that is just reading is only cut off after about 30 seconds. Members keep their passwords and stay signed in. A member who forgot the password gets a new
 invite from the admin.
 
 If you suspect that somebody else knew the admin's password, change it, which ends the other sessions,

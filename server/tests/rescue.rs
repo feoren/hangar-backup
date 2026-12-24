@@ -8,8 +8,13 @@ use hangar_backup_protocol::disk::{
 };
 use hangar_backup_protocol::image::{Block, ImagePage, ImagePart};
 use hangar_backup_protocol::{BackupKind, ChunkId, RunState, Trigger};
+use hangar_backup_server::admin::AdminError;
+use hangar_backup_server::confirmed::Confirmed;
+use hangar_backup_server::person::Person;
+use hangar_backup_server::rescue::RescueError;
 use hangar_backup_server::store::{NewRun, StoreError};
 use serde_json::{json, Value};
+use zeroize::Zeroizing;
 
 mod common;
 use common::backups::{age, back_up, end, put, start};
@@ -223,6 +228,13 @@ impl Setup {
             .unwrap();
     }
 
+    async fn count(&self, table: &str) -> i64 {
+        sqlx::query_scalar(sqlx::AssertSqlSafe(format!("SELECT COUNT(*) FROM {table}")))
+            .fetch_one(&self.server.app.store.pool())
+            .await
+            .unwrap()
+    }
+
     async fn delete(&self, snapshot: i64) -> Answer {
         let path = format!("/snapshots/{snapshot}");
         let deleted = self.server.web("DELETE", &path, &self.cookie, Value::Null);
@@ -277,8 +289,15 @@ async fn the_device_lists_its_disks_while_the_admin_waits() {
     assert_eq!(listed.body, json!({ "disks": [disk("S1", 512)] }));
 
     // A disk nobody can recognize may not pass as one that can be backed up.
-    for wrong in [disk("", 512), disk("S1", 520)] {
-        let wrong = json!({ "result": "disks", "disks": [wrong] });
+    let mut hidden = disk("S1", 512);
+    hidden["model"] = json!("Fast\u{202E}kcab");
+    for wrong in [
+        vec![disk("", 512)],
+        vec![disk("S1", 520)],
+        vec![hidden],
+        vec![disk("S1", 512), disk("S1", 512)],
+    ] {
+        let wrong = json!({ "result": "disks", "disks": wrong });
         let (silent, ()) = tokio::join!(ask(), answer_with(wrong, 422));
         assert_eq!(says(&silent), (504, "silent"));
     }
@@ -370,7 +389,7 @@ async fn a_code_names_the_certificate_only_when_it_is_the_servers_own() {
 }
 
 #[tokio::test]
-async fn a_code_works_once_for_an_hour_and_guessing_it_is_slowed_down() {
+async fn a_code_works_once_for_an_hour_and_no_guessing_keeps_a_right_one_out() {
     let setup = Setup::new("rescue-once").await;
     let own = setup.own.id;
     let code = setup.make(own).await;
@@ -391,7 +410,7 @@ async fn a_code_works_once_for_an_hour_and_guessing_it_is_slowed_down() {
     assert_eq!(says(&setup.begin(&earlier).await), (403, "rescue_code"));
     assert_eq!(setup.begin(&newer).await.status, 200);
 
-    // One answer for all of them, and the same brake as for passwords.
+    // One answer for all of them, and a brake of their own.
     let guess = RescueKey::new([7; RESCUE_HALF_BYTES], None).code();
     let mut answers = Vec::new();
     for typed in ["", "U", &guess].into_iter().cycle().take(20) {
@@ -403,7 +422,212 @@ async fn a_code_works_once_for_an_hour_and_guessing_it_is_slowed_down() {
         assert_eq!(says(&answer), (403, "rescue_code"), "{typed}");
     }
     assert_eq!(answers.last(), Some(&429));
-    assert_eq!(setup.server.log_in("wrong").await.status, 429);
+    assert_eq!(setup.server.log_in("wrong").await.status, 403);
+    let code = setup.make(own).await;
+    assert_eq!(setup.begin(&code).await.status, 200);
+    assert_eq!(setup.begin(&code).await.status, 429, "used is wrong");
+
+    // Nor does guessing passwords.
+    let code = setup.make(own).await;
+    let mut last = 0;
+    for _ in 0..20 {
+        last = setup.server.log_in("wrong").await.status;
+    }
+    assert_eq!(last, 429);
+    assert_eq!(setup.begin(&code).await.status, 200);
+}
+
+/// SQLite lets one write at a time, and nobody needs a password to guess here.
+#[tokio::test]
+async fn a_wrong_code_waits_for_nobody_who_writes() {
+    let setup = Setup::new("rescue-guess").await;
+    let pool = setup.server.app.store.pool();
+    let writing = pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    let guess = RescueKey::new([7; RESCUE_HALF_BYTES], None).code();
+    let answer = tokio::time::timeout(Duration::from_secs(2), setup.begin(&guess)).await;
+    assert_eq!(says(&answer.expect("no wait")), (403, "rescue_code"));
+    writing.rollback().await.unwrap();
+}
+
+/// Checking a password takes long. Whoever changes something in the meantime to keep somebody out
+/// must not find a code, a lock period or the recovery key of theirs afterwards.
+#[tokio::test]
+async fn what_was_confirmed_counts_only_while_password_factor_and_session_stay() {
+    let mut setup = Setup::new("rescue-race").await;
+    let own = setup.own.id;
+    let confirm = async |setup: &Setup, password: &str, code: Option<&str>| {
+        let admin = &setup.server.app.admin;
+        let token = setup.cookie.split_once('=').unwrap().1;
+        let session = admin.session(token, now_ms()).await.unwrap();
+        let claim = admin.claim_of(Person::Admin).await.unwrap();
+        let password = Zeroizing::new(password.to_owned());
+        let confirmed = admin.confirm_again(session, claim, password, code, now_ms());
+        confirmed.await.unwrap()
+    };
+    let make = async |setup: &Setup, confirmed: &Confirmed| {
+        let app = &setup.server.app;
+        let made = app
+            .rescue
+            .make_code(&app.commands, confirmed, own, None, now_ms());
+        made.await.map(drop)
+    };
+    let is_void = async |setup: &Setup, confirmed: Confirmed, why: &str| {
+        let made = make(setup, &confirmed).await;
+        assert!(matches!(made, Err(RescueError::Unconfirmed)), "{why}");
+        let app = &setup.server.app;
+        let locked = app.store.set_lock_confirmed(Some(30), &confirmed).await;
+        assert!(matches!(locked, Err(StoreError::LockUnconfirmed)), "{why}");
+        let shown = app.admin.require(&confirmed).await;
+        assert!(matches!(shown, Err(AdminError::WrongPassword)), "{why}");
+        assert_eq!(app.store.lock_status().await.unwrap().days, None);
+        assert_eq!(setup.count("rescue_codes").await, 0, "{why}");
+    };
+
+    let earlier = confirm(&setup, PASSWORD, None).await;
+    let new = "another good password";
+    let body = json!({ "old": PASSWORD, "new": new });
+    let changed = setup.server.post("/password", &setup.cookie, body).await;
+    assert_eq!(changed.status, 204, "{}", changed.text);
+    is_void(&setup, earlier, "another password").await;
+
+    let earlier = confirm(&setup, new, None).await;
+    let (_, codes) = setup.server.turn_on(&setup.cookie, new).await;
+    is_void(&setup, earlier, "a second factor").await;
+
+    let good = confirm(&setup, new, Some(&codes[0])).await;
+    make(&setup, &good).await.unwrap();
+    setup.sql("DELETE FROM rescue_codes").await;
+    let out = setup.server.post("/logout", &setup.cookie, Value::Null);
+    assert_eq!(out.await.status, 204);
+    is_void(&setup, good, "signed out").await;
+
+    // What was shown in one session is nothing in another.
+    let body = json!({ "password": new, "code": codes[1] });
+    setup.cookie = setup.server.web("POST", "/login", "", body).await.cookie();
+    let good = confirm(&setup, new, Some(&codes[2])).await;
+    make(&setup, &good).await.unwrap();
+}
+
+/// Each ends the stick for good, in the history as well, before anybody tidies up, and cuts off what
+/// it is being sent.
+#[tokio::test]
+async fn another_password_or_second_factor_ends_every_stick_at_once() {
+    let setup = Setup::new("rescue-factor").await;
+    let (own, other) = (setup.own.id, setup.other.id);
+    let open = async |device: i64, image: i64, factor: Option<&str>| {
+        let body = json!({ "password": PASSWORD, "code": factor });
+        let made = setup.ask_code(device, body).await;
+        let opened = setup.begin(made.body["code"].as_str().unwrap()).await;
+        let token = opened.body["token"].as_str().unwrap().to_owned();
+        assert_eq!(setup.blocks(&token, image, 0).await.status, 200);
+        token
+    };
+    let ended = setup.server.app.rescue.ended.subscribe();
+    let is_over = async |tokens: [String; 2], sessions: usize| {
+        for token in tokens {
+            assert_eq!(says(&setup.read("/images", &token).await), (401, "token"));
+        }
+        assert_eq!(ended.borrow().len(), sessions);
+        for restore in setup.get("/restores").await.as_array().unwrap() {
+            assert_eq!(restore["state"], "cancelled");
+        }
+        assert_eq!(setup.count("rescue_sessions").await, 0);
+        assert_eq!(setup.count("rescue_codes").await, 0);
+    };
+
+    let tokens = [
+        open(own, setup.images[0], None).await,
+        open(other, setup.foreign, None).await,
+    ];
+    let (_, codes) = setup.server.turn_on(&setup.cookie, PASSWORD).await;
+    is_over(tokens, 2).await;
+
+    let tokens = [
+        open(own, setup.images[0], Some(&codes[0])).await,
+        open(other, setup.foreign, Some(&codes[1])).await,
+    ];
+    let body = json!({ "password": PASSWORD, "code": codes[2] });
+    let off = setup
+        .server
+        .post("/second-factor/disable", &setup.cookie, body);
+    assert_eq!(off.await.status, 204);
+    is_over(tokens, 4).await;
+
+    let tokens = [
+        open(own, setup.images[0], None).await,
+        open(other, setup.foreign, None).await,
+    ];
+    let body = json!({ "old": PASSWORD, "new": "another good password" });
+    let changed = setup.server.post("/password", &setup.cookie, body);
+    assert_eq!(changed.await.status, 204);
+    is_over(tokens, 6).await;
+}
+
+/// `reset-password` is a process of its own: the server that still runs sees it when it tidies up.
+#[tokio::test]
+async fn a_session_ended_from_outside_is_cut_off_with_the_next_round() {
+    let setup = Setup::new("rescue-outside").await;
+    let token = setup.open(setup.own.id).await;
+    let others = setup.open(setup.other.id).await;
+    for (token, image) in [(&token, setup.images[0]), (&others, setup.foreign)] {
+        assert_eq!(setup.blocks(token, image, 0).await.status, 200);
+    }
+    let app = &setup.server.app;
+    let ended = app.rescue.ended.subscribe();
+    app.tidy(now_ms()).await;
+    assert!(ended.borrow().is_empty(), "both go on");
+    app.admin.forget_password().await.unwrap();
+    assert_eq!(says(&setup.read("/images", &token).await), (401, "token"));
+    app.tidy(now_ms()).await;
+    assert_eq!(ended.borrow().len(), 2);
+}
+
+#[tokio::test]
+async fn a_code_that_is_used_is_told_and_noted_as_the_deed_of_the_stick() {
+    let setup = Setup::new("rescue-used").await;
+    let pool = setup.server.app.store.pool();
+    let untold = async || -> (bool, bool) {
+        sqlx::query_as("SELECT rescue_told = 0, stick_told = 0 FROM devices WHERE id = ?")
+            .bind(setup.own.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+    };
+    let code = setup.make(setup.own.id).await;
+    setup.begin("wrong").await;
+    assert_eq!(untold().await, (true, false));
+    let token = setup.begin(&code).await.body["token"].clone();
+    let token = token.as_str().unwrap();
+    assert_eq!(untold().await, (true, true));
+    let image = setup.images[0];
+    assert_eq!(setup.blocks(token, image, 0).await.status, 200);
+    assert_eq!(setup.result(token, image, restored()).await.status, 204);
+
+    let found = setup.get("/activity").await;
+    let found = found.as_array().unwrap().iter();
+    let of_stick: Vec<_> = found
+        .filter(|entry| entry["deed"].as_str().unwrap().starts_with("rescue"))
+        .map(|entry| {
+            assert_eq!(
+                (&entry["about"], &entry["member"]),
+                (&json!("Own"), &Value::Null)
+            );
+            (
+                entry["deed"].as_str().unwrap(),
+                entry["role"].as_str().unwrap(),
+                entry["address"].as_str(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        of_stick,
+        [
+            ("rescue_restored", "stick", None),
+            ("rescue_read", "stick", None),
+            ("rescue_session", "stick", Some("127.0.0.1")),
+            ("rescue_code", "admin", None),
+        ]
+    );
 }
 
 #[tokio::test]
@@ -504,6 +728,7 @@ async fn what_a_stick_reads_is_not_deleted_and_is_in_the_history() {
         (&json!("running"), &json!(true))
     );
     assert_eq!(history[0]["snapshot_id"], old);
+    assert!(history[0]["rescue_disk"].is_null());
     let id = history[0]["id"].clone();
     let path = format!("/poll?revision=99&agent_version=1&features={FEATURES}");
     let device = &setup.own.token;
@@ -535,6 +760,10 @@ async fn what_a_stick_reads_is_not_deleted_and_is_in_the_history() {
     let one = setup.get(&format!("/restores/{id}")).await;
     assert_eq!(one["state"], "succeeded");
     assert_eq!(
+        one["rescue_disk"],
+        json!({ "serial": "New", "bytes": 1 << 30 })
+    );
+    assert_eq!(
         says(&setup.chunk(&token, old, 0, b"first").await),
         (409, "over")
     );
@@ -545,6 +774,7 @@ async fn what_a_stick_reads_is_not_deleted_and_is_in_the_history() {
     assert_eq!(setup.result(&token, new, failed).await.status, 204);
     let history = setup.get("/restores").await;
     assert_eq!(history[0]["state"], "failed");
+    assert_eq!(history[0]["rescue_disk"]["serial"], "New");
     assert_eq!(
         setup.deeds().await,
         [

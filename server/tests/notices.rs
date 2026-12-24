@@ -824,16 +824,28 @@ async fn a_job_that_only_waits_for_a_drive_is_never_overdue() {
     close(app).await;
 }
 
-/// Whoever has the session and the password of the admin for a moment cannot make a code in silence.
+/// Whoever has the session and the password of the admin for a moment cannot make a code in silence,
+/// and nobody uses one unheard.
 #[tokio::test]
-async fn a_rescue_code_is_told_once_with_the_name_of_the_computer() {
-    let folders = Folders::new("notices-rescue");
+async fn a_rescue_code_and_its_use_are_told_once_with_the_name_of_the_computer() {
+    for (event, column) in [
+        (NoticeEvent::RescueCode, "rescue_told"),
+        (NoticeEvent::RescueUsed, "stick_told"),
+    ] {
+        is_told_once(event, column).await;
+    }
+}
+
+async fn is_told_once(event: NoticeEvent, column: &str) {
+    let name = serde_json::to_value(event).unwrap();
+    let name = name.as_str().unwrap();
+    let folders = Folders::new(&format!("notices-{column}"));
     let web = Web::start().await;
     let app = app(&folders).await;
     let hook = |path: &str| json!([{ "type": "webhook", "url": web.url(path) }]);
     let only = |channels: Value| {
         let mut settings = settings(channels);
-        settings.events = vec![NoticeEvent::RescueCode];
+        settings.events = vec![event];
         settings
     };
     app.notices.save(only(hook("/one"))).await.unwrap();
@@ -841,7 +853,8 @@ async fn a_rescue_code_is_told_once_with_the_name_of_the_computer() {
     let pool = app.store.pool();
     // The state a code leaves behind; the routes have their own tests.
     let made = async || {
-        sqlx::query("UPDATE devices SET rescue_told = 0, name = 'Laptop'")
+        let made = format!("UPDATE devices SET {column} = 0, name = 'Laptop'");
+        sqlx::query(sqlx::AssertSqlSafe(made))
             .execute(&pool)
             .await
             .unwrap();
@@ -853,7 +866,7 @@ async fn a_rescue_code_is_told_once_with_the_name_of_the_computer() {
     app.notices.deliver(&app.outgoing, now).await.unwrap();
     let got = web.take();
     assert_eq!(got.len(), 1);
-    assert_eq!(got[0].body["event"], "rescue_code");
+    assert_eq!(got[0].body["event"], name);
     assert_eq!(got[0].body["over"], false);
     assert!(
         got[0].body.to_string().contains("Laptop"),
@@ -863,7 +876,7 @@ async fn a_rescue_code_is_told_once_with_the_name_of_the_computer() {
     assert!(round(&app, &web, PLENTY, now).await.is_empty(), "no end");
     made().await;
     let again = round(&app, &web, PLENTY, now).await;
-    assert_eq!(again, told("rescue_code", false), "right after the first");
+    assert_eq!(again, told(name, false), "right after the first");
 
     // A channel that goes before anybody looked still hears of it.
     made().await;
@@ -874,17 +887,14 @@ async fn a_rescue_code_is_told_once_with_the_name_of_the_computer() {
         .iter()
         .map(|got| (got.path.as_str(), got.body["event"].as_str().unwrap()))
         .collect();
-    assert_eq!(
-        events,
-        [("/one", "rescue_code"), ("/one", "notices_changed")]
-    );
+    assert_eq!(events, [("/one", name), ("/one", "notices_changed")]);
     assert!(
         got[0].body.to_string().contains("Laptop"),
         "{}",
         got[0].body
     );
     let after = round(&app, &web, PLENTY, now_ms()).await;
-    assert_eq!(after, told("rescue_code", false));
+    assert_eq!(after, told(name, false));
     drop(pool);
     close(app).await;
 }

@@ -455,7 +455,7 @@ async fn both_events_are_told_at_once_also_with_settings_from_before() {
     let web = Web::start().await;
     let app = app(&folders).await;
     let hook = json!([{ "type": "webhook", "url": web.url("/hook") }]);
-    assert!(app.notices.settings().await.unwrap().events.len() == 13);
+    assert!(app.notices.settings().await.unwrap().events.len() == 14);
     let settings = json!({
         "channels": hook, "events": ["disk_low"], "overdue_days": 5, "language": "de"
     });
@@ -483,8 +483,8 @@ async fn both_events_are_told_at_once_also_with_settings_from_before() {
     // The one that came later is told by itself: here it was left out on purpose.
     sql(&pool, "DELETE FROM meta WHERE key = 'notices_know_rescue'").await;
     settings = app.notices.settings().await.unwrap();
-    assert_eq!(settings.events.last(), Some(&NoticeEvent::RescueCode));
-    assert_eq!(settings.events.len(), 5);
+    assert_eq!(settings.events.last(), Some(&NoticeEvent::RescueUsed));
+    assert_eq!(settings.events.len(), 6);
 
     let told = async |app: &Arc<App>| -> Vec<(String, bool)> {
         app.notices.look(None, now_ms()).await.unwrap();

@@ -347,6 +347,9 @@ pub struct Restore {
     /// Whether a boot stick wrote it, which nobody ordered here and which tells no progress.
     #[serde(default)]
     pub rescue: bool,
+    /// The disk the boot stick says it wrote; `None` until it says how it went.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rescue_disk: Option<DiskId>,
 }
 
 /// What a running restore has done so far. The files that count are those written, left alone
