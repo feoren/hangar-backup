@@ -15,6 +15,9 @@ Only the latest release receives security fixes.
 
 - Backups are encrypted on the way and on the server's disk. A stolen backup disk is useless
   without the key, which lives in a volume of its own.
+- A member sees and restores only the backups of the devices the admin gave to them, onto those
+  devices only, and there only to the original place or, without overwriting anything, into folders
+  a job backs up. Locking or removing a member, or a new invite, ends their sessions at once.
 - The server holds that key: its admin, and anyone who takes over the running server, can read
   the backups.
 - A device reaches only its own jobs and backups, and cannot delete any. Nor can it make the
@@ -23,14 +26,16 @@ Only the latest release receives security fixes.
   however often a device runs. After that the job's own rule applies, also to a device that was
   taken over and keeps backing up.
 - The key of a device alone opens none of its backups: the server hands out files only on an order
-  of the admin. One exception is the trial restore, for which the device is given up to 5 random files
+  of the admin or of a member the device is given to. One exception is the trial restore, for which the device is given up to 5 random files
   of its own newest backup, once a week per job unless set otherwise. A trial finds damage, not a
   device that lies about the result.
+- A member can write files to the devices given to them with the rights of the agent, also over newer
+  versions in their original place. Give a device only to people who may change its files.
 - The admin, and anyone who takes over the running server, can write files to every connected device
   through a restore, with the rights of the agent. That can be enough to run a program there. Only
   the agent's own folders are closed to restores.
 
-Reports that break one of the first three promises are in scope, as are ways around the sign-in
+Reports that break one of the first four promises are in scope, as are ways around the sign-in
 and paths that leave the chosen restore folder.
 
 ## What it expects of the host

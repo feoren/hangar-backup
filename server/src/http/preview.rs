@@ -11,6 +11,7 @@ use hangar_backup_protocol::{Entry, EntryKind};
 
 use super::download::{self, piece};
 use super::error::{ApiError, ApiResult};
+use super::reading::Reading;
 use crate::app::App;
 use crate::preview::{media_type, text, HEAD_BYTES, PDF};
 use crate::store::StoreError;
@@ -27,7 +28,7 @@ const POLICY: &str = "default-src 'none'; frame-ancestors 'self'; sandbox";
 /// this origin, and the page of the web interface needs nothing for an `iframe` of its own origin.
 const PDF_POLICY: &str = "default-src 'none'; frame-ancestors 'self'";
 
-pub async fn answer(app: Arc<App>, entry: Entry) -> ApiResult<Response> {
+pub async fn answer(app: Arc<App>, reading: Reading, entry: Entry) -> ApiResult<Response> {
     let EntryKind::File { size, chunks } = &entry.kind else {
         return Err(StoreError::NotListed.into());
     };
@@ -48,7 +49,7 @@ pub async fn answer(app: Arc<App>, entry: Entry) -> ApiResult<Response> {
             ));
         }
         Some(media) => {
-            let response = download::stream(app, entry.kind).await?;
+            let response = download::stream(app, reading, entry.kind).await?;
             (response, media, false)
         }
         None => {

@@ -1,0 +1,954 @@
+//! What a member may see and do: every route, nothing of the devices of others, restores only to
+//! certain places, and an end to all of it as soon as the right is gone.
+
+use hangar_backup_protocol::agent::{Command, CommandResult};
+use hangar_backup_protocol::{BackupKind, RunState, Trigger};
+use hangar_backup_server::store::{NewRun, Store};
+use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpStream;
+
+mod common;
+use common::backups::{end, file, folder, put, start};
+use common::people::MEMBER_PASSWORD;
+use common::*;
+
+/// The routes as the server has them.
+const ROUTES: &str = include_str!("../src/http/admin/mod.rs");
+
+/// For whoever is not signed in.
+const PUBLIC: [&str; 5] = [
+    "GET /health",
+    "GET /session",
+    "POST /setup",
+    "POST /login",
+    "POST /join",
+];
+
+/// Open to members without naming anything.
+const OPEN: [&str; 11] = [
+    "POST /logout",
+    "POST /password",
+    "GET /overview",
+    "GET /devices",
+    "GET /jobs",
+    "GET /runs",
+    "GET /second-factor",
+    "POST /second-factor/begin",
+    "POST /second-factor/confirm",
+    "POST /second-factor/disable",
+    "GET /restores",
+];
+
+/// Open to members for what is theirs, with a query that is in order. What the id names comes first.
+const OPEN_WITH_ID: [(&str, Id, &str); 13] = [
+    ("GET /runs/{id}", Id::Run, ""),
+    ("GET /snapshots/{id}/entries", Id::Run, ""),
+    ("GET /snapshots/{id}/search", Id::Run, "?q=txt"),
+    (
+        "GET /snapshots/{id}/file",
+        Id::Run,
+        "?path=/home/me/00000.txt",
+    ),
+    ("GET /snapshots/{id}/changes", Id::Run, "?since=1"),
+    (
+        "GET /snapshots/{id}/preview",
+        Id::Run,
+        "?path=/home/me/00000.txt",
+    ),
+    ("GET /snapshots/{id}/zip", Id::Run, ""),
+    ("POST /snapshots/{id}/restore", Id::Run, ""),
+    ("GET /devices/{id}/search", Id::Device, "?q=txt"),
+    (
+        "GET /devices/{id}/versions",
+        Id::Device,
+        "?path=/home/me/00000.txt",
+    ),
+    ("GET /restores/{id}", Id::Command, ""),
+    ("GET /commands/{id}", Id::Command, ""),
+    ("POST /commands/{id}/cancel", Id::Command, ""),
+];
+
+/// Everything else, for the admin alone. A new route goes into one of these lists on purpose.
+const CLOSED: [&str; 56] = [
+    "POST /recovery-key",
+    "POST /recovery-key/saved",
+    "GET /statistics",
+    "POST /retention/resume",
+    "PATCH /devices/{id}",
+    "DELETE /devices/{id}",
+    "POST /enrollments",
+    "GET /downloads",
+    "POST /installers/{target}",
+    "POST /devices/{id}/browse",
+    "POST /devices/{id}/jobs",
+    "PUT /jobs/{id}",
+    "DELETE /jobs/{id}",
+    "POST /jobs/{id}/run",
+    "POST /jobs/{id}/trial",
+    "GET /jobs/{id}/large",
+    "GET /trials",
+    "PUT /trials",
+    "POST /devices/{id}/move",
+    "POST /runs/{id}/cancel",
+    "GET /notices",
+    "PUT /notices",
+    "POST /notices/test",
+    "POST /notices/weekly/test",
+    "GET /check",
+    "PUT /check",
+    "POST /check/start",
+    "GET /copy",
+    "PUT /copy",
+    "POST /copy/prepare",
+    "POST /copy/start",
+    "GET /statistics/storage",
+    "POST /alarms/{id}/dismiss",
+    "PUT /devices/{id}/limits",
+    "PUT /devices/{id}/pause",
+    "DELETE /devices/{id}/pause",
+    "PUT /devices/{id}/wake",
+    "PUT /devices/{id}/quota",
+    "POST /devices/{id}/update",
+    "POST /devices/{id}/hooks",
+    "GET /devices/{id}/suggestions",
+    "POST /devices/{id}/suggestions",
+    "PUT /devices/{id}/suggestions/hidden",
+    "POST /snapshots/delete",
+    "PUT /snapshots/{id}/keep",
+    "DELETE /snapshots/{id}/keep",
+    "DELETE /snapshots/{id}",
+    "POST /snapshots/{id}/restore-image",
+    "GET /members",
+    "POST /members",
+    "PUT /members/{id}",
+    "DELETE /members/{id}",
+    "POST /members/{id}/invite",
+    "PUT /members/{id}/locked",
+    "DELETE /members/{id}/second-factor",
+    "GET /activity",
+];
+
+#[derive(Clone, Copy)]
+enum Id {
+    Run,
+    Device,
+    Command,
+}
+
+/// `GET /path` for each route in the text of the router.
+fn routes() -> Vec<String> {
+    let mut found = Vec::new();
+    for route in ROUTES.split(".route(").skip(1) {
+        let mut parts = route.splitn(3, '"');
+        let (path, handlers) = (parts.nth(1).unwrap(), parts.next().unwrap());
+        // As far as the bracket of `.route(`.
+        let mut depth = 1;
+        let ends = handlers.char_indices().find(|(_, letter)| {
+            depth += match letter {
+                '(' => 1,
+                ')' => -1,
+                _ => 0,
+            };
+            depth == 0
+        });
+        let handlers = &handlers[..ends.unwrap().0];
+        let before = found.len();
+        for method in ["get", "post", "put", "patch", "delete"] {
+            let call = format!("{method}(");
+            let calls = handlers.match_indices(&call).filter(|(at, _)| {
+                !handlers[..*at].ends_with(|letter: char| letter.is_alphanumeric() || letter == '_')
+            });
+            for _ in calls {
+                found.push(format!("{} {path}", method.to_uppercase()));
+            }
+        }
+        assert!(found.len() > before, "no method known in {handlers}");
+    }
+    found
+}
+
+struct Device {
+    id: i64,
+    token: String,
+    job: NewRun,
+}
+
+/// Two devices of which Anna is given the first, each with a job and two backups.
+struct Setup {
+    server: Server,
+    admin: String,
+    anna: String,
+    anna_id: i64,
+    own: Device,
+    other: Device,
+    own_backups: [i64; 2],
+    other_backups: [i64; 2],
+}
+
+const FEATURES: &str = "keep_both,moved,no_links,hooks";
+
+async fn device(server: &Server, admin: &str, name: &str, path: &str) -> Device {
+    let body = enrollment(&server.invite(admin).await.code);
+    let enrolled = server.agent("POST", "/enroll", "", body).await.body;
+    let id = enrolled["device_id"].as_i64().unwrap();
+    let pool = server.app.store.pool();
+    sqlx::query("UPDATE devices SET name = ?, features = ? WHERE id = ?")
+        .bind(name)
+        .bind(FEATURES)
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let settings = json!({
+        "name": format!("Job of {name}"), "enabled": true, "paths": [path], "excludes": [],
+        "schedules": [], "retention": { "keep_last": null, "keep_days": null },
+        "hooks": { "before": format!("stop-{name}.sh"), "after": null }
+    });
+    let answer = server
+        .post(&format!("/devices/{id}/jobs"), admin, settings)
+        .await;
+    let job = match answer.status {
+        200 => answer.body["id"].as_i64().unwrap(),
+        _ => panic!("{}", answer.text),
+    };
+    Device {
+        id,
+        token: enrolled["token"].as_str().unwrap().to_owned(),
+        job: NewRun {
+            device: id,
+            job,
+            kind: BackupKind::Full,
+            trigger: Trigger::Manual,
+        },
+    }
+}
+
+/// One file for each content, in the only folder the job backs up.
+async fn back_up(store: &Store, job: NewRun, path: &str, contents: &[&[u8]]) -> i64 {
+    let run = start(store, job).await;
+    let mut entries = vec![folder(path)];
+    for (index, content) in contents.iter().enumerate() {
+        put(store, run, content).await.unwrap();
+        entries.push(file(&format!("{path}/{index:05}.txt"), &[content]));
+    }
+    store.put_page(run, 0, entries).await.unwrap();
+    store
+        .finish_run(run, end(RunState::Succeeded, 1))
+        .await
+        .unwrap();
+    run.run
+}
+
+fn restore(device: Option<i64>, target: Value, existing: &str) -> Value {
+    json!({ "device_id": device, "paths": [], "target": target, "existing": existing })
+}
+
+fn original() -> Value {
+    json!({ "type": "original" })
+}
+
+fn into(path: &str) -> Value {
+    json!({ "type": "folder", "path": path })
+}
+
+impl Setup {
+    async fn new(test: &str) -> Self {
+        let server = Server::start(test).await;
+        let admin = server.set_up().await;
+        let own = device(&server, &admin, "Annas", "/home/me").await;
+        let other = device(&server, &admin, "Foreign", "/srv").await;
+        let store = &server.app.store;
+        let own_backups = [
+            back_up(store, own.job, "/home/me", &[b"one"]).await,
+            back_up(store, own.job, "/home/me", &[b"one", b"two"]).await,
+        ];
+        let other_backups = [
+            back_up(store, other.job, "/srv", &[b"secret"]).await,
+            back_up(store, other.job, "/srv", &[b"secret", b"more"]).await,
+        ];
+        let (anna_id, anna) = server.member(&admin, "Anna", &[own.id]).await;
+        Self {
+            server,
+            admin,
+            anna,
+            anna_id,
+            own,
+            other,
+            own_backups,
+            other_backups,
+        }
+    }
+
+    async fn get(&self, path: &str) -> Answer {
+        self.server.get(path, &self.anna).await
+    }
+
+    async fn order(&self, cookie: &str, snapshot: i64, request: Value) -> Answer {
+        let path = format!("/snapshots/{snapshot}/restore");
+        self.server.post(&path, cookie, request).await
+    }
+
+    async fn give(&self, devices: &[i64]) {
+        let body = json!({ "name": "Anna", "devices": devices });
+        let path = format!("/members/{}", self.anna_id);
+        let answer = self.server.web("PUT", &path, &self.admin, body).await;
+        assert_eq!(answer.status, 204);
+    }
+
+    /// The commands a device takes.
+    async fn poll(&self, device: &Device) -> Vec<Value> {
+        let path = format!("/poll?revision=99&agent_version=1&features={FEATURES}");
+        let answer = self.server.agent("GET", &path, &device.token, Value::Null);
+        answer.await.body["commands"].as_array().unwrap().clone()
+    }
+
+    async fn state(&self, order: &Value) -> Value {
+        let path = format!("/commands/{order}");
+        let answer = self.server.get(&path, &self.admin).await;
+        answer.body["result"]["result"].clone()
+    }
+}
+
+#[tokio::test]
+async fn every_route_is_open_or_closed_to_members() {
+    let mut known: Vec<String> = PUBLIC
+        .iter()
+        .chain(&OPEN)
+        .chain(&CLOSED)
+        .map(|route| (*route).to_owned())
+        .chain(OPEN_WITH_ID.iter().map(|(route, ..)| (*route).to_owned()))
+        .collect();
+    let mut there = routes();
+    known.sort_unstable();
+    there.sort_unstable();
+    assert_eq!(there, known, "decide whether members may use a new route");
+
+    let setup = Setup::new("routes").await;
+    let server = &setup.server;
+    // What the admin ordered is not Anna's, though it is about her device.
+    let snapshot = setup.own_backups[0];
+    let order = restore(None, original(), "keep");
+    let command = setup.order(&setup.admin, snapshot, order.clone()).await;
+    let command = command.body["id"].as_i64().unwrap();
+
+    for route in CLOSED {
+        let (method, path) = route.split_once(' ').unwrap();
+        // One that exists and is hers, one of others, none, and what is no id at all.
+        for id in ["1", "2", "9999", "x"] {
+            let path = path.replace("{id}", id).replace("{target}", id);
+            // Before anything of the request is looked at: neither body is in order.
+            for body in [Value::Null, json!({ "nonsense": 1 })] {
+                let refused = server.web(method, &path, &setup.anna, body).await;
+                let answer = (refused.status, refused.code());
+                assert_eq!(answer, (403, "admin_only"), "{route} {id}");
+            }
+            let stranger = server.web(method, &path, "", Value::Null).await;
+            assert_eq!(stranger.status, 401, "{route}");
+        }
+    }
+    for (route, kind, query) in OPEN_WITH_ID {
+        let (method, path) = route.split_once(' ').unwrap();
+        let foreign = match kind {
+            Id::Run => setup.other_backups[1],
+            Id::Device => setup.other.id,
+            Id::Command => command,
+        };
+        let ask = async |cookie: &str, id: i64| {
+            let path = format!("{}{query}", path.replace("{id}", &id.to_string()));
+            server.web(method, &path, cookie, order.clone()).await
+        };
+        let theirs = ask(&setup.anna, foreign).await;
+        let none = ask(&setup.anna, 9999).await;
+        assert_eq!(
+            (theirs.status, theirs.code()),
+            (404, "not_found"),
+            "{route}"
+        );
+        // Beside the id that was asked for, nothing differs.
+        let theirs = theirs.text.replace(&foreign.to_string(), "9999");
+        assert_eq!((none.status, none.text), (404, theirs), "{route}");
+        assert_eq!(ask("", 9999).await.status, 401, "{route}");
+    }
+    for route in OPEN {
+        let (method, path) = route.split_once(' ').unwrap();
+        let stranger = server.web(method, path, "", Value::Null).await;
+        assert_eq!(stranger.status, 401, "{route}");
+        if method == "GET" {
+            assert_eq!(setup.get(path).await.status, 200, "{route}");
+        }
+    }
+    // Nothing of all that did anything.
+    assert_eq!(setup.state(&json!(command)).await, Value::Null);
+    setup.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_member_sees_what_is_given_and_no_trace_of_the_rest() {
+    let setup = Setup::new("scope").await;
+    let server = &setup.server;
+    // Something of each kind goes on at the other device: a run, an order to back up, a restore.
+    start(&server.app.store, setup.other.job).await;
+    let run = format!("/jobs/{}/run", setup.own.job.job);
+    let ordered = server
+        .post(&run, &setup.admin, json!({ "kind": "full" }))
+        .await;
+    assert_eq!(ordered.status, 200, "{}", ordered.text);
+    let order = restore(None, original(), "keep");
+    setup
+        .order(&setup.admin, setup.other_backups[0], order)
+        .await;
+
+    let overview = setup.get("/overview").await.body;
+    assert_eq!(overview["snapshots"], 2);
+    for hidden in ["stored_bytes", "free_bytes", "sweep_blocked"] {
+        assert_eq!(overview[hidden], Value::Null, "{hidden}");
+    }
+    assert_eq!(overview["retention_held"], false);
+    assert_eq!(overview["alarms"], json!([]));
+    assert_eq!(overview["running"], json!([]));
+    assert_eq!(overview["waiting"].as_array().unwrap().len(), 1);
+    assert_eq!(overview["latest"].as_array().unwrap().len(), 1);
+    assert_eq!(overview["history"].as_array().unwrap().len(), 2);
+
+    let devices = setup.get("/devices").await.body;
+    assert_eq!(devices.as_array().unwrap().len(), 1);
+    assert_eq!(devices[0]["can_no_links"], true);
+    let jobs = setup.get("/jobs").await.body;
+    assert_eq!(jobs.as_array().unwrap().len(), 1);
+    assert_eq!(jobs[0]["hooks"], Value::Null);
+    let all = server.get("/jobs", &setup.admin).await.body;
+    assert_eq!(all[0]["hooks"]["before"], "stop-Annas.sh");
+    let runs = setup.get("/runs").await.body;
+    assert_eq!(runs.as_array().unwrap().len(), 2);
+    for filter in ["device_id", "job_id"] {
+        for (own, foreign) in [match filter {
+            "device_id" => (setup.own.id, setup.other.id),
+            _ => (setup.own.job.job, setup.other.job.job),
+        }] {
+            let found = setup.get(&format!("/runs?{filter}={own}")).await.body;
+            assert_eq!(found.as_array().unwrap().len(), 2, "{filter}");
+            for none in [foreign, 9999] {
+                let found = setup.get(&format!("/runs?{filter}={none}")).await;
+                assert_eq!((found.status, found.body), (200, json!([])), "{filter}");
+            }
+        }
+    }
+    assert_eq!(setup.get("/restores").await.body, json!([]));
+    for path in ["/overview", "/devices", "/jobs", "/runs", "/restores"] {
+        let text = setup.get(path).await.text;
+        assert!(!text.contains("Foreign"), "{path}: {text}");
+        assert!(!text.contains("stop-"), "{path}: {text}");
+    }
+
+    let [first, second] = setup.own_backups;
+    let base = format!("/snapshots/{second}");
+    for path in [
+        format!("{base}/entries?path=/home/me"),
+        format!("{base}/search?q=0000"),
+        format!("{base}/changes?since={first}"),
+        format!("{base}/file?path=/home/me/00001.txt"),
+        format!("{base}/preview?path=/home/me/00001.txt"),
+        format!("{base}/zip"),
+        format!("/runs/{second}"),
+        format!("/devices/{}/search?q=0000", setup.own.id),
+        format!("/devices/{}/versions?path=/home/me/00001.txt", setup.own.id),
+    ] {
+        assert_eq!(setup.get(&path).await.status, 200, "{path}");
+    }
+    // The backup to compare with is looked at as well.
+    let since = async |since| setup.get(&format!("{base}/changes?since={since}")).await;
+    let foreign = setup.other_backups[0];
+    let (theirs, none) = (since(foreign).await, since(9999).await);
+    let told = theirs.text.replace(&foreign.to_string(), "9999");
+    assert_eq!((theirs.status, told), (404, none.text));
+
+    // With the device goes everything of it.
+    setup.give(&[]).await;
+    assert_eq!(setup.get("/overview").await.body["snapshots"], 0);
+    assert_eq!(setup.get(&format!("{base}/entries")).await.status, 404);
+    assert_eq!(setup.get("/runs").await.body, json!([]));
+    setup.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_place_in_a_search_belongs_to_whoever_searches() {
+    let setup = Setup::new("search-places").await;
+    let store = &setup.server.app.store;
+    let run = start(store, setup.own.job).await;
+    put(store, run, b"x").await.unwrap();
+    let mut entries = vec![folder("/home/me")];
+    entries.extend((0..450).map(|number| file(&format!("/home/me/n{number:05}"), &[b"x"])));
+    store.put_page(run, 0, entries).await.unwrap();
+    let done = end(RunState::Succeeded, 1);
+    store.finish_run(run, done).await.unwrap();
+    let search = |cookie: &str, cursor: &str| {
+        let path = format!("/devices/{}/search?q=n0&cursor={cursor}", setup.own.id);
+        let (server, cookie) = (&setup.server, cookie.to_owned());
+        async move { server.get(&path, &cookie).await }
+    };
+    let begin = format!("/devices/{}/search?q=n0", setup.own.id);
+    let begin = setup.server.get(&begin, &setup.admin).await.body;
+    let cursor = begin["next"].as_str().unwrap();
+    let count = |answer: &Answer| answer.body["found"].as_array().unwrap().len();
+    // Her use of it takes nothing away from the search it came from.
+    assert_eq!(search(&setup.anna, cursor).await.status, 200);
+    assert_eq!(count(&search(&setup.admin, cursor).await), 200);
+    setup.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_member_does_not_read_which_programs_run() {
+    let setup = Setup::new("programs").await;
+    let store = &setup.server.app.store;
+    let named = "stop-Annas.sh";
+    let warning = |path: &str, message: String, code: Option<&str>| {
+        json!({
+            "path": path, "message": message,
+            "reason": code.map(|code| json!({ "code": code, "detail": named }))
+        })
+    };
+    let reports = [
+        json!({ "message": format!("{named} ended with 3"), "reason": null, "warnings": [] }),
+        json!({
+            "message": "it failed", "warnings": [],
+            "reason": { "code": "hook_after_owed", "detail": named }
+        }),
+        json!({ "message": null, "reason": null, "warnings": [
+            warning(&format!("/etc/hooks/{named}"), "did not start".into(), Some("hook_after_failed")),
+            warning("", format!("{named}: no such file"), None),
+            warning("/home/me/a", "in use".into(), None),
+        ]}),
+    ];
+    for (number, mut report) in reports.into_iter().enumerate() {
+        let run = start(store, setup.own.job).await;
+        store
+            .put_page(run, 0, vec![folder("/home/me")])
+            .await
+            .unwrap();
+        report["state"] = "warnings".into();
+        report["pages"] = 1.into();
+        report["stats"] = serde_json::to_value(end(RunState::Warnings, 1).stats).unwrap();
+        store
+            .finish_run(run, serde_json::from_value(report).unwrap())
+            .await
+            .unwrap();
+        let path = format!("/runs/{}", run.run);
+        let told = setup.get(&path).await;
+        assert_eq!(told.status, 200);
+        assert!(!told.text.contains("stop-"), "{number}: {}", told.text);
+        let whole = setup.server.get(&path, &setup.admin).await;
+        assert!(whole.text.contains(named), "{number}");
+        if number == 2 {
+            let warnings = told.body["warnings"].as_array().unwrap();
+            assert_eq!(warnings.len(), 3);
+            assert_eq!(warnings[2]["path"], "/home/me/a");
+            assert_eq!(warnings[2]["message"], "in use");
+        }
+    }
+    setup.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_member_restores_only_to_certain_places() {
+    let setup = Setup::new("restore-places").await;
+    let snapshot = setup.own_backups[1];
+    let refused = [
+        (into("/home/me"), "overwrite"),
+        (into("/home/me/new"), "overwrite"),
+        (into("/home"), "keep"),
+        (into("/home/mee"), "keep"),
+        (into("/home/ME"), "keep"),
+        (into("/home/me/../you"), "keep"),
+        (into("/etc"), "keep_both"),
+        (into("/srv"), "keep"),
+        (into("home/me"), "keep"),
+    ];
+    for (target, existing) in refused {
+        let answer = setup
+            .order(
+                &setup.anna,
+                snapshot,
+                restore(None, target.clone(), existing),
+            )
+            .await;
+        assert_eq!(
+            (answer.status, answer.code()),
+            (422, "target"),
+            "{target} {existing}"
+        );
+    }
+    let moved = json!({ "type": "moved", "folders": [["/home/me", "/home/me/new"]] });
+    let answer = setup
+        .order(&setup.anna, snapshot, restore(None, moved, "keep"))
+        .await;
+    assert_eq!(answer.status, 422);
+    assert_eq!(setup.poll(&setup.own).await.len(), 0);
+
+    let mut orders = Vec::new();
+    for (target, existing) in [
+        (original(), "overwrite"),
+        (original(), "keep"),
+        (into("/home/me"), "keep"),
+        (into("/home/me/new/deep"), "keep_both"),
+    ] {
+        let request = restore(Some(setup.own.id), target, existing);
+        let answer = setup.order(&setup.anna, snapshot, request).await;
+        assert_eq!(answer.status, 200, "{}", answer.text);
+        orders.push(answer.body["id"].clone());
+    }
+    let handed = setup.poll(&setup.own).await;
+    assert_eq!(handed.len(), 4);
+    assert!(handed.iter().all(|command| command["no_links"] == true));
+    let listed = setup.get("/restores").await.body;
+    assert_eq!(listed.as_array().unwrap().len(), 4);
+    for order in &orders {
+        assert_eq!(setup.get(&format!("/commands/{order}")).await.status, 200);
+    }
+
+    // Another device is no target before it is given to her, and then not in the original place.
+    let to_other = |target| restore(Some(setup.other.id), target, "keep");
+    for id in [setup.other.id, 9999] {
+        let request = restore(Some(id), into("/srv"), "keep");
+        let answer = setup.order(&setup.anna, snapshot, request).await;
+        assert_eq!((answer.status, answer.code()), (404, "not_found"), "{id}");
+    }
+    setup.give(&[setup.own.id, setup.other.id]).await;
+    let answer = setup
+        .order(&setup.anna, snapshot, to_other(original()))
+        .await;
+    assert_eq!((answer.status, answer.code()), (422, "target"));
+    let answer = setup
+        .order(&setup.anna, snapshot, to_other(into("/home/me")))
+        .await;
+    assert_eq!(
+        (answer.status, answer.code()),
+        (422, "target"),
+        "of the other device's jobs"
+    );
+    let answer = setup
+        .order(&setup.anna, snapshot, to_other(into("/srv/new")))
+        .await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
+
+    // An image of the disk opens no folder.
+    let pool = setup.server.app.store.pool();
+    sqlx::query(
+        "UPDATE jobs SET settings = json_set(settings, '$.image', json('{}')) WHERE id = ?",
+    )
+    .bind(setup.other.job.job)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let answer = setup
+        .order(&setup.anna, snapshot, to_other(into("/srv/two")))
+        .await;
+    assert_eq!((answer.status, answer.code()), (422, "target"));
+    setup.server.stop().await;
+}
+
+#[tokio::test]
+async fn an_agent_that_follows_links_gets_no_order_of_a_member() {
+    let setup = Setup::new("links").await;
+    let pool = setup.server.app.store.pool();
+    let forget = || {
+        sqlx::query("UPDATE devices SET features = 'keep_both' WHERE id = ?")
+            .bind(setup.own.id)
+            .execute(&pool)
+    };
+    let order = |cookie: &str| {
+        let request = restore(None, original(), "keep");
+        let cookie = cookie.to_owned();
+        let setup = &setup;
+        async move { setup.order(&cookie, setup.own_backups[0], request).await }
+    };
+    forget().await.unwrap();
+    let answer = order(&setup.anna).await;
+    assert_eq!((answer.status, answer.code()), (409, "unsupported"));
+    let admins = order(&setup.admin).await;
+    assert_eq!(admins.status, 200, "the admin's goes on as before");
+    setup.poll(&setup.own).await;
+    let annas = order(&setup.anna).await;
+    assert_eq!(annas.status, 200);
+    // An older agent came back in the meantime.
+    let path = "/poll?revision=99&agent_version=1&features=keep_both";
+    let polled = setup
+        .server
+        .agent("GET", path, &setup.own.token, Value::Null);
+    let commands = polled.await.body["commands"].clone();
+    let ids: Vec<&Value> = commands
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|it| &it["id"])
+        .collect();
+    assert_eq!(ids, [&admins.body["id"]]);
+    assert_eq!(setup.state(&annas.body["id"]).await, "failed");
+    setup.server.stop().await;
+}
+
+/// Between the order and the device days can pass.
+#[tokio::test]
+async fn the_rights_are_looked_at_again_when_the_device_takes_the_order() {
+    let setup = Setup::new("rights-again").await;
+    let server = &setup.server;
+    let snapshot = setup.own_backups[0];
+    let locked = async |locked: bool| {
+        let path = format!("/members/{}/locked", setup.anna_id);
+        let body = json!({ "locked": locked });
+        server.web("PUT", &path, &setup.admin, body).await
+    };
+    let order = async |target: Value| {
+        let request = restore(None, target, "keep");
+        let anna = server.sign_in("Anna", MEMBER_PASSWORD).await.cookie();
+        let answer = setup.order(&anna, snapshot, request).await;
+        assert_eq!(answer.status, 200, "{}", answer.text);
+        answer.body["id"].clone()
+    };
+
+    let lost = order(original()).await;
+    setup.give(&[]).await;
+    assert_eq!(setup.poll(&setup.own).await.len(), 0);
+    assert_eq!(setup.state(&lost).await, "cancelled");
+    setup.give(&[setup.own.id]).await;
+
+    let lost = order(original()).await;
+    assert_eq!(locked(true).await.status, 204);
+    assert_eq!(setup.poll(&setup.own).await.len(), 0);
+    assert_eq!(setup.state(&lost).await, "cancelled");
+    assert_eq!(locked(false).await.status, 204);
+
+    // The job no longer has the folder.
+    let (into_folder, stays) = (order(into("/home/me/new")).await, order(original()).await);
+    sqlx::query(
+        "UPDATE jobs SET settings = json_set(settings, '$.paths[0]', '/else') WHERE id = ?",
+    )
+    .bind(setup.own.job.job)
+    .execute(&server.app.store.pool())
+    .await
+    .unwrap();
+    let handed = setup.poll(&setup.own).await;
+    assert_eq!(handed.len(), 1);
+    assert_eq!(handed[0]["id"], stays);
+    assert_eq!(setup.state(&into_folder).await, "cancelled");
+
+    // Removing withdraws at once, but not what the device works on; the admin's stays the admin's.
+    let request = restore(None, into("/x"), "keep");
+    let admins = setup.order(&setup.admin, snapshot, request).await.body["id"].clone();
+    let path = format!("/members/{}", setup.anna_id);
+    server.web("DELETE", &path, &setup.admin, Value::Null).await;
+    assert_eq!(setup.state(&stays).await, "cancelled");
+    assert_eq!(setup.state(&admins).await, Value::Null);
+    let handed = setup.poll(&setup.own).await;
+    assert_eq!(handed.len(), 1);
+    assert_eq!(handed[0]["id"], admins);
+    setup.server.stop().await;
+}
+
+#[tokio::test]
+async fn orders_of_two_people_stay_apart() {
+    let setup = Setup::new("orders-apart").await;
+    let snapshot = setup.own_backups[0];
+    let request = || restore(None, original(), "keep");
+    let admins = setup.order(&setup.admin, snapshot, request()).await.body["id"].clone();
+    let annas = setup.order(&setup.anna, snapshot, request()).await.body["id"].clone();
+    assert_ne!(admins, annas);
+    let again = setup.order(&setup.anna, snapshot, request()).await.body["id"].clone();
+    assert_eq!(annas, again);
+    let cancel = async |order: &Value| {
+        let path = format!("/commands/{order}/cancel");
+        setup.server.post(&path, &setup.anna, Value::Null).await
+    };
+    assert_eq!(cancel(&admins).await.status, 404);
+    assert_eq!(cancel(&annas).await.status, 204);
+    let list = setup.server.get("/restores", &setup.admin).await.body;
+    assert_eq!(list.as_array().unwrap().len(), 2, "the admin sees both");
+
+    for number in 0..10 {
+        let target = into(&format!("/home/me/{number}"));
+        let answer = setup
+            .order(&setup.anna, snapshot, restore(None, target, "keep"))
+            .await;
+        assert_eq!(answer.status, 200);
+    }
+    let answer = setup.order(&setup.anna, snapshot, request()).await;
+    assert_eq!((answer.status, answer.code()), (409, "too_many_restores"));
+    let target = into("/anywhere");
+    let answer = setup
+        .order(&setup.admin, snapshot, restore(None, target, "keep"))
+        .await;
+    assert_eq!(answer.status, 200, "she does not use up the admin's");
+    setup.server.stop().await;
+}
+
+/// One entry for each kind of deed about a device, with its name and without that of a file.
+#[tokio::test]
+async fn downloads_restores_and_deleted_backups_are_noted() {
+    let setup = Setup::new("deeds").await;
+    let server = &setup.server;
+    let [first, second] = setup.own_backups;
+    let file = format!("/snapshots/{first}/file?path=/home/me/00000.txt");
+    for path in [&file, &file, &format!("/snapshots/{first}/zip")] {
+        assert_eq!(setup.get(path).await.status, 200);
+    }
+    setup
+        .order(&setup.anna, second, restore(None, original(), "keep"))
+        .await;
+    let ids = json!({ "ids": [setup.other_backups[0], setup.other_backups[1], 9999] });
+    let deleted = server.post("/snapshots/delete", &setup.admin, ids).await;
+    assert_eq!(deleted.status, 200, "{}", deleted.text);
+    let path = format!("/jobs/{}", setup.other.job.job);
+    assert_eq!(
+        server
+            .web("DELETE", &path, &setup.admin, Value::Null)
+            .await
+            .status,
+        204
+    );
+    let path = format!("/devices/{}", setup.other.id);
+    assert_eq!(
+        server
+            .web("DELETE", &path, &setup.admin, Value::Null)
+            .await
+            .status,
+        204
+    );
+
+    let found = server.get("/activity?limit=5", &setup.admin).await;
+    let told: Vec<Value> = found
+        .body
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|it| json!([it["deed"], it["member"], it["about"], it["count"]]))
+        .collect();
+    assert_eq!(
+        json!(told),
+        json!([
+            ["device_deleted", null, "Foreign", null],
+            ["job_deleted", null, "Job of Foreign", null],
+            ["backups_deleted", null, "Foreign", 2],
+            ["restored", "Anna", "Annas", null],
+            ["downloaded", "Anna", "Annas", null],
+        ])
+    );
+    assert!(!found.text.contains("0000"), "no names of files");
+    setup.server.stop().await;
+}
+
+/// More than what is read ahead and lies in the buffers of the connection.
+const LARGE_CHUNKS: usize = 24;
+const LARGE_CHUNK: usize = 4 * 1024 * 1024;
+
+#[tokio::test]
+async fn a_download_ends_with_the_right_to_it() {
+    let setup = Setup::new("download-ends").await;
+    let server = &setup.server;
+    let store = &server.app.store;
+    let run = start(store, setup.own.job).await;
+    let chunks: Vec<Vec<u8>> = (0..LARGE_CHUNKS)
+        .map(|number| {
+            let number = u8::try_from(number).unwrap();
+            // Nothing to compress away.
+            let mut state = u32::from(number) + 1;
+            let noise = std::iter::repeat_with(|| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                state.to_be_bytes()[0]
+            });
+            noise.take(LARGE_CHUNK).collect()
+        })
+        .collect();
+    for chunk in &chunks {
+        put(store, run, chunk).await.unwrap();
+    }
+    let slices: Vec<&[u8]> = chunks.iter().map(Vec::as_slice).collect();
+    let mut entries = vec![folder("/home/me")];
+    entries.push(file("/home/me/large", &slices));
+    store.put_page(run, 0, entries).await.unwrap();
+    let done = end(RunState::Succeeded, 1);
+    store.finish_run(run, done).await.unwrap();
+
+    let whole = LARGE_CHUNKS * LARGE_CHUNK;
+    let paths = [
+        format!("/snapshots/{}/file?path=/home/me/large", run.run),
+        format!("/snapshots/{}/zip", run.run),
+    ];
+    for path in &paths {
+        // A reader who keeps the right gets it all.
+        let read = read_with_pause(server, path, &setup.anna, async || {}).await;
+        assert!(read >= whole, "{path}: {read}");
+        for way in ["device", "session"] {
+            let cookie = server.sign_in("Anna", MEMBER_PASSWORD).await.cookie();
+            let end = async || match way {
+                "device" => setup.give(&[]).await,
+                _ => drop(server.post("/logout", &cookie, Value::Null).await),
+            };
+            let read = read_with_pause(server, path, &cookie, end).await;
+            assert!(read < whole, "{path} {way}: {read} of {whole}");
+            setup.give(&[setup.own.id]).await;
+        }
+    }
+    setup.server.stop().await;
+}
+
+/// How many bytes come when something happens after the first of them.
+async fn read_with_pause(
+    server: &Server,
+    path: &str,
+    cookie: &str,
+    between: impl AsyncFnOnce(),
+) -> usize {
+    let stream = TcpStream::connect(server.address).await.unwrap();
+    let client = hangar_backup_tls::client_config(server.fingerprint).unwrap();
+    let name = "localhost".try_into().unwrap();
+    let mut stream = tokio_rustls::TlsConnector::from(std::sync::Arc::new(client))
+        .connect(name, stream)
+        .await
+        .unwrap();
+    let request = format!(
+        "GET /api/v1{path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\nCookie: {cookie}\r\n\r\n"
+    );
+    stream.write_all(request.as_bytes()).await.unwrap();
+    stream.flush().await.unwrap();
+    let mut buffer = vec![0; 64 * 1024];
+    let mut read = stream.read(&mut buffer).await.unwrap();
+    assert!(buffer.starts_with(b"HTTP/1.1 200"));
+    between().await;
+    loop {
+        match stream.read(&mut buffer).await {
+            Ok(0) | Err(_) => return read,
+            Ok(more) => read += more,
+        }
+    }
+}
+
+/// The types an agent reads stay what they are.
+#[tokio::test]
+async fn the_device_of_an_order_reads_and_answers_it() {
+    let setup = Setup::new("order-goes-through").await;
+    let server = &setup.server;
+    let snapshot = setup.own_backups[0];
+    let order = setup
+        .order(&setup.anna, snapshot, restore(None, original(), "keep"))
+        .await
+        .body["id"]
+        .clone();
+    let handed = setup.poll(&setup.own).await.remove(0);
+    let command: Command = serde_json::from_value(handed).unwrap();
+    assert_eq!(json!(command.id), order);
+    let path = format!("/commands/{order}/entries?page=0");
+    let entries = server
+        .agent("GET", &path, &setup.own.token, Value::Null)
+        .await;
+    assert_eq!(entries.status, 200);
+    let result = json!({
+        "result": "restored", "files": 1, "bytes": 3, "kept": 0, "failed": 0, "warnings": []
+    });
+    serde_json::from_value::<CommandResult>(result.clone()).unwrap();
+    let path = format!("/commands/{order}/result");
+    let answered = server.agent("POST", &path, &setup.own.token, result);
+    assert_eq!(answered.await.status, 204);
+    let listed = setup.get("/restores").await.body;
+    assert_eq!(listed[0]["state"], "succeeded");
+    setup.server.stop().await;
+}

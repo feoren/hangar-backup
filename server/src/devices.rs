@@ -4,16 +4,20 @@ use hangar_backup_protocol::admin::Device;
 use hangar_backup_protocol::agent::{
     DeviceLimits, DevicePause, DeviceToken, EnrollRequest, EnrollResponse, FEATURE_DRIVES,
     FEATURE_FOLDERS, FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_KEEP_BOTH, FEATURE_LIMITS,
-    FEATURE_MOVED, FEATURE_PAUSE, FEATURE_TRIAL, FEATURE_UPDATE, FEATURE_WAKE,
+    FEATURE_MOVED, FEATURE_NO_LINKS, FEATURE_PAUSE, FEATURE_TRIAL, FEATURE_UPDATE, FEATURE_WAKE,
 };
 use hangar_backup_protocol::ease::{
     Pause, PauseRequest, PausedBy, Quota, MAX_PAUSE_MINUTES, MIN_QUOTA,
 };
+use hangar_backup_protocol::people::Deed;
 use hangar_backup_protocol::Target;
 use sqlx::{SqliteConnection, SqlitePool};
 use zeroize::Zeroizing;
 
+use crate::activity::note;
+use crate::clock::now_ms;
 use crate::names;
+use crate::person::{in_scope, Person};
 use crate::secret::{self, NoRandomness};
 
 pub const INVITE_LIFE_MS: i64 = 60 * 60 * 1000;
@@ -224,13 +228,22 @@ impl Devices {
         Ok(())
     }
 
+    /// Every device.
     pub async fn list(&self, now_ms: i64) -> Result<Vec<Device>, DeviceError> {
-        let rows: Vec<Row> = sqlx::query_as(
+        self.list_of(Person::Admin, now_ms).await
+    }
+
+    /// The devices a person may see.
+    pub async fn list_of(&self, who: Person, now_ms: i64) -> Result<Vec<Device>, DeviceError> {
+        let rows: Vec<Row> = sqlx::query_as(concat!(
             "SELECT id, name, platform, os_version, agent_version, enrolled_ms, last_seen_ms,
                     features, limits, pause_since_ms, pause_until_ms, paused_by, wake,
                     quota_bytes, used_bytes, used_ms
-             FROM devices ORDER BY name COLLATE NOCASE, id",
-        )
+             FROM devices WHERE ",
+            in_scope!("id", "?1"),
+            " ORDER BY name COLLATE NOCASE, id",
+        ))
+        .bind(who.member_id())
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter().map(|row| row.device(now_ms)).collect()
@@ -393,20 +406,23 @@ impl Devices {
         if restoring {
             return Err(DeviceError::Restoring);
         }
-        let removed = sqlx::query("DELETE FROM devices WHERE id = ?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected();
+        let name: Option<String> =
+            sqlx::query_scalar("DELETE FROM devices WHERE id = ? RETURNING name")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let name = name.ok_or(DeviceError::Unknown)?;
+        let deed = Deed::DeviceDeleted;
+        note(&mut tx, Person::Admin, deed, Some(&name), None, now_ms()).await?;
         tx.commit().await?;
-        (removed == 1).then_some(()).ok_or(DeviceError::Unknown)
+        Ok(())
     }
 }
 
 impl Row {
     fn device(self, now_ms: i64) -> Result<Device, DeviceError> {
         Ok(Device {
-            can_no_links: false,
+            can_no_links: has_feature(&self.features, FEATURE_NO_LINKS),
             detached: false,
             id: self.id,
             name: self.name,
@@ -440,7 +456,7 @@ impl Row {
 }
 
 /// What a poll may name; the rest is not kept.
-const KNOWN_FEATURES: [&str; 11] = [
+const KNOWN_FEATURES: [&str; 12] = [
     FEATURE_KEEP_BOTH,
     FEATURE_IMAGE,
     FEATURE_HOOKS,
@@ -452,6 +468,7 @@ const KNOWN_FEATURES: [&str; 11] = [
     FEATURE_PAUSE,
     FEATURE_WAKE,
     FEATURE_UPDATE,
+    FEATURE_NO_LINKS,
 ];
 
 fn check_pause(request: Option<PauseRequest>) -> Result<(), DeviceError> {

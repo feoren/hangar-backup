@@ -13,6 +13,7 @@ use super::{Commands, Part};
 use crate::devices::{has_feature, is_paused, ONLINE_MS};
 use crate::jobs::{current, JobsError};
 use crate::names::{parse, to_json};
+use crate::person::Person;
 use crate::restores::RestoreError;
 use crate::store::{Store, StoreError};
 
@@ -143,7 +144,9 @@ impl Commands {
             paths,
             platform: parse(&platform)?,
         };
-        let status = self.order(&mut tx, device, &action, now_ms).await?;
+        let status = self
+            .order(&mut tx, Person::Admin, device, &action, now_ms)
+            .await?;
         tx.commit().await?;
         Ok(status)
     }

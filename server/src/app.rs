@@ -10,6 +10,7 @@ use hangar_backup_protocol::ease::{AgentUpdate, Suggestions, UpdateOrder};
 use hangar_backup_protocol::{Fingerprint, RunState, Target, MAX_PATH_BYTES};
 use tokio::sync::{watch, Notify, Semaphore};
 
+use crate::activity::ActivityLog;
 use crate::admin::{Admin, AdminError};
 use crate::agents::{is_newer, Agents, AgentsError};
 use crate::attempts::Attempts;
@@ -21,8 +22,10 @@ use crate::copy::SecondCopy;
 use crate::devices::{DeviceError, Devices};
 use crate::jobs::{Jobs, JobsError};
 pub use crate::limits::Paces;
+use crate::members::Members;
 use crate::notices::{CopyFigure, Disk, Notices};
 use crate::outgoing::Outgoing;
+use crate::person::Person;
 use crate::proxies::TrustedProxies;
 use crate::restores::Restores;
 use crate::store::{RunOf, Store, StoreError, Sweep};
@@ -42,6 +45,8 @@ const BROKEN_LIFE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 pub struct App {
     pub store: Store,
     pub admin: Admin,
+    pub members: Members,
+    pub activity: ActivityLog,
     pub devices: Devices,
     pub jobs: Jobs,
     pub commands: Commands,
@@ -249,6 +254,8 @@ impl App {
     ) -> Result<Self, AdminError> {
         Ok(Self {
             admin: Admin::open(&store).await?,
+            members: Members::new(store.pool()),
+            activity: ActivityLog::new(store.pool()),
             devices: Devices::new(store.pool()),
             jobs: Jobs::new(store.pool()),
             commands: Commands::new(store.pool(), store.seal("command")),
@@ -391,9 +398,9 @@ impl App {
         Ok(())
     }
 
-    /// The devices, with the newer agent the server has for each.
-    pub async fn devices(&self, now_ms: i64) -> Result<Vec<Device>, UpdateError> {
-        let mut devices = self.devices.list(now_ms).await?;
+    /// The devices of a person, with the newer agent the server has for each.
+    pub async fn devices(&self, who: Person, now_ms: i64) -> Result<Vec<Device>, UpdateError> {
+        let mut devices = self.devices.list_of(who, now_ms).await?;
         let targets: HashMap<i64, Target> = self.devices.targets().await?.into_iter().collect();
         if targets.is_empty() {
             return Ok(devices);
@@ -624,6 +631,9 @@ impl App {
         }
         if let Err(error) = self.commands.tidy(now_ms).await {
             eprintln!("error: withdrawing old commands: {error}");
+        }
+        if let Err(error) = self.activity.tidy(now_ms).await {
+            eprintln!("error: forgetting what happened long ago: {error}");
         }
     }
 

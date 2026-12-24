@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 
 use super::db::Db;
+use super::keep::note_deleted;
 use super::manifest::{self, Manifests};
 use super::objects::ObjectName;
 use super::report::Report;
@@ -493,6 +494,7 @@ impl Db {
     pub async fn delete_snapshot(&self, run: i64) -> Result<(), StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         forget_snapshot(&mut tx, run).await?;
+        note_deleted(&mut tx, &[run]).await?;
         tx.commit().await?;
         Ok(())
     }

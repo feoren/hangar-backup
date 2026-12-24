@@ -10,15 +10,25 @@ use hangar_backup_protocol::admin::{DayFigures, Overview};
 use hangar_backup_protocol::watch::StorageFigures;
 use serde::Deserialize;
 
+use crate::admin::{AdminSession, Session};
 use crate::app::App;
 use crate::clock::now_ms;
 use crate::http::error::ApiResult;
+use crate::person::Person;
 
-pub(super) async fn overview(State(app): State<Arc<App>>) -> ApiResult<Json<Overview>> {
-    let mut overview = app.jobs.overview(now_ms()).await?;
-    overview.waiting = app.commands.waiting().await?;
+pub(super) async fn overview(
+    session: Session,
+    State(app): State<Arc<App>>,
+) -> ApiResult<Json<Overview>> {
+    let who = session.person();
+    let mut overview = app.jobs.overview(who, now_ms()).await?;
+    overview.waiting = app.commands.waiting(who).await?;
     for run in &mut overview.running {
         run.current_path = app.path(run);
+    }
+    // The rest is about the whole server.
+    if who != Person::Admin {
+        return Ok(Json(overview));
     }
     overview.stored_bytes = app.stored_bytes(overview.latest.iter().map(|run| run.id).max());
     overview.sweep_blocked = app.sweep_blocked();
@@ -34,7 +44,10 @@ pub(super) async fn overview(State(app): State<Arc<App>>) -> ApiResult<Json<Over
     Ok(Json(overview))
 }
 
-pub(super) async fn resume_retention(State(app): State<Arc<App>>) -> ApiResult<StatusCode> {
+pub(super) async fn resume_retention(
+    _: AdminSession,
+    State(app): State<Arc<App>>,
+) -> ApiResult<StatusCode> {
     app.store.resume_retention().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -47,6 +60,7 @@ pub(super) struct StatisticsQuery {
 }
 
 pub(super) async fn statistics(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     query: Result<Query<StatisticsQuery>, QueryRejection>,
 ) -> ApiResult<Json<Vec<DayFigures>>> {
@@ -58,6 +72,7 @@ pub(super) async fn statistics(
 }
 
 pub(super) async fn storage(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     query: Result<Query<StatisticsQuery>, QueryRejection>,
 ) -> ApiResult<Json<StorageFigures>> {

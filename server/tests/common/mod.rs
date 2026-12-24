@@ -5,6 +5,7 @@
 
 pub mod backups;
 pub mod fakes;
+pub mod people;
 pub mod place;
 
 use std::net::SocketAddr;

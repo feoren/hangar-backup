@@ -16,6 +16,7 @@ use sqlx::SqliteConnection;
 use super::objects::{ObjectError, ObjectName};
 use super::runs::object_name;
 use super::{count_files, read_page, Store, StoreError};
+use crate::person::{in_scope, Person};
 
 /// An alarm takes at least this many files, and this part of all, in percent.
 const ALARM_FILES: u64 = 100;
@@ -291,17 +292,21 @@ impl Store {
     /// which an earlier answer named as `next`. Times and rights alone are no change.
     pub async fn changes(
         &self,
+        who: Person,
         since: i64,
         snapshot: i64,
         after: Option<&str>,
     ) -> Result<ChangesPage, StoreError> {
         let mut jobs = Vec::new();
         for id in [since, snapshot] {
-            let row: Option<(i64, bool)> = sqlx::query_as(
+            let row: Option<(i64, bool)> = sqlx::query_as(concat!(
                 "SELECT job_id, json_type(settings, '$.image') IS NOT NULL
-                 FROM runs JOIN jobs ON jobs.id = job_id WHERE runs.id = ? AND has_snapshot = 1",
-            )
+                 FROM runs JOIN jobs ON jobs.id = job_id
+                 WHERE runs.id = ?1 AND has_snapshot = 1 AND ",
+                in_scope!("runs.device_id", "?2")
+            ))
             .bind(id)
+            .bind(who.member_id())
             .fetch_optional(&self.db.pool)
             .await?;
             let (job, image) = row.ok_or(StoreError::NoSnapshot(id))?;

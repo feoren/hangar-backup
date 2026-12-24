@@ -170,7 +170,12 @@ async fn a_session_ends_by_signing_out_and_by_time() {
     assert_eq!(server.session_state(&cookie).await, "signed_out");
 
     let admin = &server.app.admin;
-    let sign_in = || admin.log_in(PASSWORD.to_owned().into(), None, 0);
+    let sign_in = async || {
+        let claim = admin.claim(None).await?;
+        admin
+            .log_in(claim, PASSWORD.to_owned().into(), None, 0)
+            .await
+    };
     assert!(admin.session(token, 0).await.is_err());
     let idle = sign_in().await.unwrap();
     assert!(admin.session(&idle, SESSION_IDLE_MS).await.is_err());

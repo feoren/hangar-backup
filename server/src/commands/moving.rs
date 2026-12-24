@@ -17,6 +17,7 @@ use super::{is_path_of, Commands, Part};
 use crate::devices::has_feature;
 use crate::jobs::{check_features, current, insert, raise_revision, switch_on, JobsError};
 use crate::names::parse;
+use crate::person::Person;
 use crate::restores::RestoreError;
 use crate::store::{Case, Store, StoreError};
 
@@ -202,7 +203,7 @@ impl Commands {
                 no_links: false,
             });
             let command = self
-                .order(&mut tx, request.to_device, &action, now_ms)
+                .order(&mut tx, Person::Admin, request.to_device, &action, now_ms)
                 .await?;
             answer.restores.push(command.id);
             sqlx::query(

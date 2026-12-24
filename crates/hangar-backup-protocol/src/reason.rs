@@ -6,6 +6,8 @@ pub const SILENT: &str = "silent";
 pub const SERVER_STOPPED: &str = "server_stopped";
 /// The agent or the computer stopped in the middle of the run; it begins anew by itself.
 pub const AGENT_STOPPED: &str = "agent_stopped";
+/// How the codes about programs around a backup begin.
+pub const ABOUT_HOOKS: &str = "hook";
 /// The program before the backup failed; `detail` is its exit code.
 pub const HOOK_BEFORE_EXIT: &str = "hook_before_exit";
 /// The program after the backup failed; `detail` is its exit code. Every file is in the backup.

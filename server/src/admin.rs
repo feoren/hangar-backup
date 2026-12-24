@@ -1,17 +1,25 @@
-//! The one admin: setting up, password and sessions.
+//! Signing in: the one admin, who sets the server up, and the members ([`crate::members`]) each with
+//! a password, a second factor and sessions of their own.
+//!
+//! A name nobody has, a member who is locked or has no password yet, and a wrong password cannot be
+//! told apart: every one of them costs one look into the database and one Argon2id.
 
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{Error as HashError, PasswordHasher as _, PasswordVerifier as _};
 use argon2::Argon2;
+use hangar_backup_protocol::people::{Deed, ADMIN_NAME};
 use hangar_backup_protocol::watch::{RecoveryCodes, SecondFactor, SecondFactorSecret};
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 use tokio::sync::Semaphore;
 use zeroize::Zeroizing;
 
+use crate::activity::note;
 use crate::attempts::BrowserId;
 use crate::browsers::KnownBrowsers;
+use crate::members::name_key;
+use crate::person::Person;
 use crate::second_factor::{self, FactorError, SecondFactors};
 use crate::secret::{self, NoRandomness};
 use crate::store::Store;
@@ -23,6 +31,9 @@ pub const SESSION_IDLE_MS: i64 = 24 * 60 * 60 * 1000;
 pub const SESSION_LIFE_MS: i64 = 30 * SESSION_IDLE_MS;
 /// The last use is written down at most this often.
 const TOUCH_MS: i64 = 60 * 1000;
+/// What a password is compared with when there is none: as much work as a real one. Its costs are
+/// those of [`Argon2::default`], see the test below.
+const NOBODYS_HASH: &[u8] = b"$argon2id$v=19$m=19456,t=2,p=1$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
 #[derive(Debug, thiserror::Error)]
 pub enum AdminError {
@@ -30,6 +41,8 @@ pub enum AdminError {
     WrongCode,
     #[error("the password is wrong")]
     WrongPassword,
+    #[error("the invite is wrong, used or expired")]
+    Invite,
     #[error("the password must have at least {MIN_PASSWORD_CHARS} characters")]
     PasswordLength,
     #[error("this server is already set up")]
@@ -50,10 +63,39 @@ pub enum AdminError {
     Stopping,
 }
 
-/// A signed in admin. Only [`Admin::session`] makes one.
+/// Somebody who is signed in. Only [`Admin`] makes one.
 #[derive(Debug, Clone, Copy)]
 pub struct Session {
     token_hash: [u8; 32],
+    person: Person,
+}
+
+impl Session {
+    pub fn person(self) -> Person {
+        self.person
+    }
+
+    /// `None` for a member.
+    pub fn of_admin(self) -> Option<AdminSession> {
+        (self.person == Person::Admin).then_some(AdminSession(()))
+    }
+}
+
+/// Proof that the admin is signed in, for what is closed to members.
+#[derive(Debug, Clone, Copy)]
+pub struct AdminSession(());
+
+/// Whoever an attempt to sign in is about, with the password they have now.
+pub struct Claim {
+    who: Option<Person>,
+    password_hash: Option<Vec<u8>>,
+}
+
+impl Claim {
+    /// `None` when nobody has the name.
+    pub fn who(&self) -> Option<Person> {
+        self.who
+    }
 }
 
 pub struct Admin {
@@ -92,16 +134,47 @@ impl Admin {
         self.code().clone()
     }
 
-    async fn password_hash(&self) -> Result<Option<Vec<u8>>, AdminError> {
-        Ok(
-            sqlx::query_scalar("SELECT value FROM meta WHERE key = 'admin_password'")
+    /// The one an attempt to sign in names: nobody or `admin` is the admin.
+    pub async fn claim(&self, name: Option<&str>) -> Result<Claim, AdminError> {
+        let key = name.map(name_key).unwrap_or_default();
+        if key.is_empty() || key == ADMIN_NAME {
+            return self.claim_of(Person::Admin).await;
+        }
+        let row: Option<(i64, Option<Vec<u8>>)> = sqlx::query_as(
+            "SELECT id, IIF(locked = 0, password, NULL) FROM members WHERE name_key = ?",
+        )
+        .bind(key)
+        .fetch_optional(&self.pool)
+        .await?;
+        let (id, password_hash) = row.unzip();
+        Ok(Claim {
+            who: id.map(Person::Member),
+            password_hash: password_hash.flatten(),
+        })
+    }
+
+    /// For somebody who is signed in and shows the password again.
+    pub async fn claim_of(&self, who: Person) -> Result<Claim, AdminError> {
+        let query = match who {
+            Person::Admin => sqlx::query_scalar(
+                "SELECT value FROM meta WHERE key = 'admin_password' AND ?1 IS NULL",
+            ),
+            Person::Member(_) => sqlx::query_scalar(
+                "SELECT password FROM members
+                 WHERE id = ?1 AND locked = 0 AND password IS NOT NULL",
+            ),
+        };
+        Ok(Claim {
+            who: Some(who),
+            password_hash: query
+                .bind(who.member_id())
                 .fetch_optional(&self.pool)
                 .await?,
-        )
+        })
     }
 
     pub async fn is_set_up(&self) -> Result<bool, AdminError> {
-        Ok(self.password_hash().await?.is_some())
+        Ok(self.claim_of(Person::Admin).await?.password_hash.is_some())
     }
 
     /// Sets the first password and signs in. The code proves access to the server itself, so
@@ -132,46 +205,87 @@ impl Admin {
             return Err(AdminError::AlreadySetUp);
         }
         *self.code() = None;
-        self.sign_in(&hash, false, now_ms).await
+        self.sign_in(Person::Admin, &hash, false, now_ms).await
+    }
+
+    /// Sets the password of the member the code was made for, once, and signs them in.
+    pub async fn join(
+        &self,
+        code: &str,
+        password: Zeroizing<String>,
+        now_ms: i64,
+    ) -> Result<(Zeroizing<String>, Person), AdminError> {
+        check_length(&password)?;
+        let code_hash = secret::hash(code.trim());
+        // Asked first, so a wrong code costs no hashing.
+        let open: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM members
+             WHERE invite_hash = ? AND invite_expires_ms > ? AND locked = 0)",
+        )
+        .bind(code_hash.as_slice())
+        .bind(now_ms)
+        .fetch_one(&self.pool)
+        .await?;
+        if !open {
+            return Err(AdminError::Invite);
+        }
+        let hash = self.hash(password).await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let id: Option<i64> = sqlx::query_scalar(
+            "UPDATE members SET password = ?, invite_hash = NULL, invite_expires_ms = NULL
+             WHERE invite_hash = ? AND invite_expires_ms > ? AND locked = 0 RETURNING id",
+        )
+        .bind(&hash)
+        .bind(code_hash.as_slice())
+        .bind(now_ms)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let who = Person::Member(id.ok_or(AdminError::Invite)?);
+        let token = start_session(&mut tx, who, &hash, false, now_ms).await?;
+        tx.commit().await?;
+        Ok((token, who))
     }
 
     /// The new session's token. Without `code` this fails with [`FactorError::CodeNeeded`] once
     /// the password is right and the second factor is on.
     pub async fn log_in(
         &self,
+        claim: Claim,
         password: Zeroizing<String>,
         code: Option<&str>,
         now_ms: i64,
     ) -> Result<Zeroizing<String>, AdminError> {
-        let (hash, proven) = self.prove(password, code, now_ms).await?;
-        self.sign_in(&hash, proven, now_ms).await
+        let (who, hash, proven) = self.prove(claim, password, code, now_ms).await?;
+        self.sign_in(who, &hash, proven, now_ms).await
     }
 
-    /// The password and, while the second factor is on, a code, which is used up. The answer is the
-    /// hash of the password and whether there was a code to ask for.
+    /// The password and, while the second factor is on, a code, which is used up. The answer is
+    /// whose it is, the hash of the password and whether there was a code to ask for.
     async fn prove(
         &self,
+        claim: Claim,
         password: Zeroizing<String>,
         code: Option<&str>,
         now_ms: i64,
-    ) -> Result<(Vec<u8>, bool), AdminError> {
-        let hash = self.check_password(password).await?;
-        let proven = self.factors.check(code, now_ms).await?;
-        Ok((hash, proven))
+    ) -> Result<(Person, Vec<u8>, bool), AdminError> {
+        let (who, hash) = self.check_password(claim, password).await?;
+        let proven = self.factors.check(who, code, now_ms).await?;
+        Ok((who, hash, proven))
     }
 
     /// Before the recovery key is shown: it opens every backup for good.
     pub async fn confirm_again(
         &self,
+        claim: Claim,
         password: Zeroizing<String>,
         code: Option<&str>,
         now_ms: i64,
     ) -> Result<(), AdminError> {
-        self.prove(password, code, now_ms).await.map(drop)
+        self.prove(claim, password, code, now_ms).await.map(drop)
     }
 
-    pub async fn second_factor(&self) -> Result<SecondFactor, AdminError> {
-        let left = self.factors.codes_left().await?;
+    pub async fn second_factor(&self, who: Person) -> Result<SecondFactor, AdminError> {
+        let left = self.factors.codes_left(who).await?;
         Ok(SecondFactor {
             enabled: left.is_some(),
             recovery_codes_left: left.unwrap_or(0),
@@ -180,13 +294,18 @@ impl Admin {
 
     pub async fn begin_second_factor(
         &self,
+        claim: Claim,
         password: Zeroizing<String>,
         now_ms: i64,
     ) -> Result<SecondFactorSecret, AdminError> {
-        self.check_password(password).await?;
-        let secret = self.factors.begin(now_ms).await?;
+        let (who, _) = self.check_password(claim, password).await?;
+        let member: Option<String> = sqlx::query_scalar("SELECT name FROM members WHERE id = ?")
+            .bind(who.member_id())
+            .fetch_optional(&self.pool)
+            .await?;
+        let secret = self.factors.begin(who, now_ms).await?;
         Ok(SecondFactorSecret {
-            uri: second_factor::uri(&secret),
+            uri: second_factor::uri(&secret, member.as_deref()),
             secret: secret.to_string(),
         })
     }
@@ -198,7 +317,9 @@ impl Admin {
         code: &str,
         now_ms: i64,
     ) -> Result<RecoveryCodes, AdminError> {
-        let confirmed = self.factors.confirm(code, &session.token_hash, now_ms);
+        let confirmed = self
+            .factors
+            .confirm(session.person, code, &session.token_hash, now_ms);
         let codes = confirmed.await?;
         Ok(RecoveryCodes {
             codes: codes.iter().map(|code| code.to_string()).collect(),
@@ -207,65 +328,70 @@ impl Admin {
 
     pub async fn disable_second_factor(
         &self,
+        claim: Claim,
         password: Zeroizing<String>,
         code: Option<&str>,
         now_ms: i64,
     ) -> Result<(), AdminError> {
-        self.prove(password, code, now_ms).await?;
-        Ok(self.factors.remove().await?)
+        let (who, ..) = self.prove(claim, password, code, now_ms).await?;
+        Ok(self.factors.remove(who, now_ms).await?)
     }
 
-    /// Starts a session, unless the password changed since `password_hash` was read or the second
-    /// factor was turned on without having been asked for.
     async fn sign_in(
         &self,
+        who: Person,
         password_hash: &[u8],
         proven: bool,
         now_ms: i64,
     ) -> Result<Zeroizing<String>, AdminError> {
-        let token = secret::token()?;
-        sqlx::query("DELETE FROM sessions WHERE created_ms <= ? OR last_used_ms <= ?")
-            .bind(now_ms - SESSION_LIFE_MS)
-            .bind(now_ms - SESSION_IDLE_MS)
-            .execute(&self.pool)
-            .await?;
-        let inserted = sqlx::query(
-            "INSERT INTO sessions (token_hash, created_ms, last_used_ms)
-             SELECT ?1, ?2, ?2 FROM meta WHERE key = 'admin_password' AND value = ?3
-               AND (?4 OR NOT EXISTS (SELECT 1 FROM second_factor))",
-        )
-        .bind(secret::hash(&token).as_slice())
-        .bind(now_ms)
-        .bind(password_hash)
-        .bind(proven)
-        .execute(&self.pool)
-        .await?
-        .rows_affected();
-        (inserted == 1)
-            .then_some(token)
-            .ok_or(AdminError::WrongPassword)
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let token = start_session(&mut tx, who, password_hash, proven, now_ms).await?;
+        tx.commit().await?;
+        Ok(token)
     }
 
     pub async fn session(&self, token: &str, now_ms: i64) -> Result<Session, AdminError> {
-        let token_hash = secret::hash(token);
-        let last_used_ms: i64 = sqlx::query_scalar(
-            "SELECT last_used_ms FROM sessions
-             WHERE token_hash = ? AND created_ms > ? AND last_used_ms > ?",
+        self.session_of(secret::hash(token), now_ms).await
+    }
+
+    /// Whether a session is still good, for an answer that takes long.
+    pub async fn still(&self, session: Session, now_ms: i64) -> Result<(), AdminError> {
+        self.session_of(session.token_hash, now_ms).await.map(drop)
+    }
+
+    async fn session_of(&self, token_hash: [u8; 32], now_ms: i64) -> Result<Session, AdminError> {
+        // Whoever locks a member or takes the password away ends the sessions as well; this holds
+        // even if one was left.
+        let row: Option<(i64, Option<i64>)> = sqlx::query_as(
+            "SELECT last_used_ms, member_id FROM sessions
+             WHERE token_hash = ? AND created_ms > ? AND last_used_ms > ?
+               AND (member_id IS NULL OR member_id IN
+                    (SELECT id FROM members WHERE locked = 0 AND password IS NOT NULL))",
         )
         .bind(token_hash.as_slice())
         .bind(now_ms - SESSION_LIFE_MS)
         .bind(now_ms - SESSION_IDLE_MS)
         .fetch_optional(&self.pool)
-        .await?
-        .ok_or(AdminError::SignedOut)?;
+        .await?;
+        let (last_used_ms, member) = row.ok_or(AdminError::SignedOut)?;
         if now_ms - last_used_ms > TOUCH_MS {
             sqlx::query("UPDATE sessions SET last_used_ms = ? WHERE token_hash = ?")
                 .bind(now_ms)
                 .bind(token_hash.as_slice())
                 .execute(&self.pool)
                 .await?;
+            if member.is_some() {
+                sqlx::query("UPDATE members SET last_seen_ms = ? WHERE id = ?")
+                    .bind(now_ms)
+                    .bind(member)
+                    .execute(&self.pool)
+                    .await?;
+            }
         }
-        Ok(Session { token_hash })
+        Ok(Session {
+            token_hash,
+            person: Person::from_member_id(member),
+        })
     }
 
     pub async fn log_out(&self, session: Session) -> Result<(), AdminError> {
@@ -276,7 +402,8 @@ impl Admin {
         Ok(())
     }
 
-    /// Ends every other session and every open invite: whoever knew the old password is out.
+    /// Ends every other session of the same person, and with the admin's every open invite: whoever
+    /// knew the old password is out.
     pub async fn change_password(
         &self,
         session: Session,
@@ -287,39 +414,46 @@ impl Admin {
     ) -> Result<(), AdminError> {
         // First: a password that is too short costs no code.
         check_length(&new)?;
-        let (old_hash, _) = self.prove(old, code, now_ms).await?;
+        let claim = self.claim_of(session.person).await?;
+        let (who, old_hash, _) = self.prove(claim, old, code, now_ms).await?;
         let new_hash = self.hash(new).await?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let changed =
-            sqlx::query("UPDATE meta SET value = ? WHERE key = 'admin_password' AND value = ?")
-                .bind(new_hash)
-                .bind(old_hash)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
+        let change = match who {
+            Person::Admin => sqlx::query(
+                "UPDATE meta SET value = ?1
+                 WHERE key = 'admin_password' AND value = ?2 AND ?3 IS NULL",
+            ),
+            Person::Member(_) => sqlx::query(
+                "UPDATE members SET password = ?1 WHERE id = ?3 AND password = ?2 AND locked = 0",
+            ),
+        };
+        let changed = change
+            .bind(new_hash)
+            .bind(old_hash)
+            .bind(who.member_id())
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
         if changed == 0 {
             return Err(AdminError::WrongPassword);
         }
-        sqlx::query("DELETE FROM sessions WHERE token_hash <> ?")
-            .bind(session.token_hash.as_slice())
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("DELETE FROM invites").execute(&mut *tx).await?;
+        second_factor::end_others(&mut tx, who, &session.token_hash).await?;
+        note(&mut tx, who, Deed::PasswordChanged, None, None, now_ms).await?;
         tx.commit().await?;
         Ok(())
     }
 
     /// For whoever lost the password but has access to the server itself: back to the setup.
-    /// The second factor goes as well. Devices and backups stay.
+    /// The second factor goes as well. Members, devices and backups stay.
     pub async fn forget_password(&self) -> Result<(), AdminError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("DELETE FROM meta WHERE key = 'admin_password'")
             .execute(&mut *tx)
             .await?;
-        sqlx::query("DELETE FROM sessions")
+        sqlx::query("DELETE FROM sessions WHERE member_id IS NULL")
             .execute(&mut *tx)
             .await?;
-        second_factor::remove(&mut tx).await?;
+        second_factor::remove(&mut tx, Person::Admin).await?;
         sqlx::query("DELETE FROM invites").execute(&mut *tx).await?;
         tx.commit().await?;
         Ok(())
@@ -343,36 +477,42 @@ impl Admin {
         Ok(())
     }
 
-    /// The cookie for a browser that has just shown the right password; `None` before the setup.
-    pub async fn browser_cookie(&self) -> Result<Option<String>, AdminError> {
-        match self.password_hash().await? {
+    /// The cookie for a browser that has just shown the right password of this person; `None` when
+    /// there is no password any more.
+    pub async fn browser_cookie(&self, who: Person) -> Result<Option<String>, AdminError> {
+        match self.claim_of(who).await?.password_hash {
             Some(hash) => Ok(Some(self.browsers.issue(&hash)?)),
             None => Ok(None),
         }
     }
 
-    /// The browser the first of these cookies names that was signed for the password there is
+    /// The browser the first of these cookies names that was signed for the password this person has
     /// now. Another site can set a cookie of the same name that comes first; it must not hide the
-    /// real one.
-    pub async fn known_browser(&self, cookies: &[&str]) -> Result<Option<BrowserId>, AdminError> {
-        if cookies.is_empty() {
-            return Ok(None);
-        }
-        let Some(hash) = self.password_hash().await? else {
-            return Ok(None);
-        };
-        Ok(cookies
+    /// real one. A cookie one person got never counts for another.
+    pub fn known_browser(&self, claim: &Claim, cookies: &[&str]) -> Option<BrowserId> {
+        let hash = claim.password_hash.as_ref()?;
+        cookies
             .iter()
-            .find_map(|cookie| self.browsers.check(cookie, &hash)))
+            .find_map(|cookie| self.browsers.check(cookie, hash))
     }
 
-    /// The stored hash the password fits.
-    async fn check_password(&self, password: Zeroizing<String>) -> Result<Vec<u8>, AdminError> {
-        let stored = self.password_hash().await?.ok_or(AdminError::NotSetUp)?;
+    /// Whose password it is, and the stored hash it fits. Without a password there is still one to
+    /// compare with, so the time does not tell why it is wrong.
+    async fn check_password(
+        &self,
+        claim: Claim,
+        password: Zeroizing<String>,
+    ) -> Result<(Person, Vec<u8>), AdminError> {
+        let Claim { who, password_hash } = claim;
+        if who == Some(Person::Admin) && password_hash.is_none() {
+            return Err(AdminError::NotSetUp);
+        }
         if password.len() > MAX_PASSWORD_BYTES {
             return Err(AdminError::WrongPassword);
         }
-        self.hashing_work(move || {
+        let real = who.filter(|_| password_hash.is_some());
+        let stored = password_hash.unwrap_or_else(|| NOBODYS_HASH.to_vec());
+        let fits = self.hashing_work(move || {
             let text =
                 str::from_utf8(&stored).map_err(|_| AdminError::Hash(HashError::Internal))?;
             let hash = PasswordHash::new(text).map_err(|error| AdminError::Hash(error.into()))?;
@@ -381,8 +521,9 @@ impl Admin {
                 Err(HashError::PasswordInvalid) => Err(AdminError::WrongPassword),
                 Err(error) => Err(AdminError::Hash(error)),
             }
-        })
-        .await
+        });
+        let stored = fits.await?;
+        Ok((real.ok_or(AdminError::WrongPassword)?, stored))
     }
 
     async fn hash(&self, password: Zeroizing<String>) -> Result<Vec<u8>, AdminError> {
@@ -424,4 +565,74 @@ fn check_length(password: &str) -> Result<(), AdminError> {
     (long_enough && password.len() <= MAX_PASSWORD_BYTES)
         .then_some(())
         .ok_or(AdminError::PasswordLength)
+}
+
+/// Starts a session, unless the password changed since `password_hash` was read, the member was
+/// locked or the second factor was turned on without having been asked for. One transaction, so
+/// whoever takes the right to sign in away finds every session there is.
+async fn start_session(
+    tx: &mut SqliteConnection,
+    who: Person,
+    password_hash: &[u8],
+    proven: bool,
+    now_ms: i64,
+) -> Result<Zeroizing<String>, AdminError> {
+    let token = secret::token()?;
+    sqlx::query("DELETE FROM sessions WHERE created_ms <= ? OR last_used_ms <= ?")
+        .bind(now_ms - SESSION_LIFE_MS)
+        .bind(now_ms - SESSION_IDLE_MS)
+        .execute(&mut *tx)
+        .await?;
+    let insert = match who {
+        Person::Admin => sqlx::query(
+            "INSERT INTO sessions (token_hash, created_ms, last_used_ms, member_id)
+             SELECT ?1, ?2, ?2, ?5 FROM meta WHERE key = 'admin_password' AND value = ?3
+               AND (?4 OR NOT EXISTS (SELECT 1 FROM second_factors WHERE member_id IS NULL))",
+        ),
+        Person::Member(_) => sqlx::query(
+            "INSERT INTO sessions (token_hash, created_ms, last_used_ms, member_id)
+             SELECT ?1, ?2, ?2, id FROM members WHERE id = ?5 AND password = ?3 AND locked = 0
+               AND (?4 OR NOT EXISTS (SELECT 1 FROM second_factors WHERE member_id = ?5))",
+        ),
+    };
+    let inserted = insert
+        .bind(secret::hash(&token).as_slice())
+        .bind(now_ms)
+        .bind(password_hash)
+        .bind(proven)
+        .bind(who.member_id())
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    if inserted == 0 {
+        return Err(AdminError::WrongPassword);
+    }
+    sqlx::query("UPDATE members SET last_seen_ms = ? WHERE id = ?")
+        .bind(now_ms)
+        .bind(who.member_id())
+        .execute(&mut *tx)
+        .await?;
+    note(tx, who, Deed::SignedIn, None, None, now_ms).await?;
+    Ok(token)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Else a wrong name could be told from a wrong password by the time of the answer.
+    #[test]
+    fn nobodys_hash_costs_as_much_as_a_real_one() {
+        let real: PasswordHash = Argon2::default().hash_password(b"a password").unwrap();
+        let nobodys = PasswordHash::new(str::from_utf8(NOBODYS_HASH).unwrap()).unwrap();
+        assert_eq!(nobodys.algorithm, real.algorithm);
+        assert_eq!(nobodys.version, real.version);
+        assert_eq!(nobodys.params, real.params);
+        let length = |hash: &PasswordHash| (hash.salt.unwrap().len(), hash.hash.unwrap().len());
+        assert_eq!(length(&nobodys), length(&real));
+        assert!(matches!(
+            Argon2::default().verify_password(b"a password", &nobodys),
+            Err(HashError::PasswordInvalid)
+        ));
+    }
 }

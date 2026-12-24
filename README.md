@@ -130,7 +130,7 @@ the home screen.
 
 ### Not part of it yet
 
-Images of whole disks, databases and mail servers, several admins, and copies to cloud storage.
+Images of whole disks, databases and mail servers, more than one admin, and copies to cloud storage.
 Access lists, extended attributes and alternate data streams are not kept either. What comes next
 is in the [order of work](docs/wiki/pages/decisions/0002-roadmap.md).
 

@@ -16,6 +16,7 @@ use tokio::sync::{mpsc, OwnedSemaphorePermit};
 
 use super::download::{attachment, piece};
 use super::error::{ApiError, ApiResult};
+use super::reading::Reading;
 use crate::app::App;
 use crate::archive::{self, Item};
 use crate::clock::now_ms;
@@ -35,7 +36,7 @@ const MAX_COMPARED: usize = 1_000_000;
 const MAX_OFFSET_MINUTES: i32 = 14 * 60;
 
 pub struct Order {
-    pub snapshot: i64,
+    pub reading: Reading,
     /// Everything without it.
     pub folder: Option<String>,
     /// Of the reader's clock, for programs that only know local time.
@@ -49,11 +50,12 @@ pub async fn answer(app: Arc<App>, order: Order) -> ApiResult<Response> {
         .clone()
         .try_acquire_owned()
         .map_err(|_| ApiError::busy(BUSY_SECONDS))?;
-    if app.store.is_image(order.snapshot).await? {
+    order.reading.go_on(&app).await?;
+    if app.store.is_image(order.reading.snapshot).await? {
         return Err(StoreError::NoFiles.into());
     }
     app.store
-        .walk(order.snapshot, order.folder.as_deref())
+        .walk(order.reading.snapshot, order.folder.as_deref())
         .await?;
     let name = match order.folder.as_deref() {
         Some(folder) if folder != "/" => {
@@ -62,7 +64,7 @@ pub async fn answer(app: Arc<App>, order: Order) -> ApiResult<Response> {
         }
         _ => None,
     };
-    let name = name.unwrap_or_else(|| format!("backup-{}", order.snapshot));
+    let name = name.unwrap_or_else(|| format!("backup-{}", order.reading.snapshot));
     let (pieces, received) = mpsc::channel(AHEAD);
     tokio::spawn(send(app, order, pieces, place));
     let mut response = Response::new(Body::new(Archive { pieces: received }));
@@ -127,6 +129,8 @@ async fn send(
     _place: OwnedSemaphorePermit,
 ) {
     let mut out = Out {
+        app: &app,
+        reading: order.reading,
         pieces: &pieces,
         waiting: Vec::new(),
         sent: 0,
@@ -143,6 +147,8 @@ async fn send(
 }
 
 struct Out<'a> {
+    app: &'a App,
+    reading: Reading,
     pieces: &'a mpsc::Sender<Piece>,
     waiting: Vec<u8>,
     /// Where the archive is, with what waits.
@@ -164,6 +170,7 @@ impl Out<'_> {
         if bytes.is_empty() {
             return Ok(());
         }
+        self.reading.go_on(self.app).await?;
         self.pieces
             .send(Piece::Bytes(bytes.into()))
             .await
@@ -203,7 +210,7 @@ async fn write(app: &App, order: &Order, out: &mut Out<'_>) -> Result<(), Stop> 
     let mut checks = Vec::new();
     let mut notes = Notes::default();
     let mut names = Names::default();
-    let mut walk = app.store.walk(order.snapshot, folder).await?;
+    let mut walk = app.store.walk(order.reading.snapshot, folder).await?;
     while let Some(entry) = walk.next().await? {
         let Some((item, changed)) = item(&entry, above) else {
             // The root has no name of its own.
@@ -251,7 +258,7 @@ async fn write(app: &App, order: &Order, out: &mut Out<'_>) -> Result<(), Stop> 
     let begin = out.sent;
     let (mut count, mut place) = (0, 0);
     let mut checks = checks.into_iter();
-    let mut walk = app.store.walk(order.snapshot, folder).await?;
+    let mut walk = app.store.walk(order.reading.snapshot, folder).await?;
     while let Some(entry) = walk.next().await? {
         let Some((item, _)) = item(&entry, above) else {
             continue;

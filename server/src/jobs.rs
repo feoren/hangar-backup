@@ -9,16 +9,19 @@ use hangar_backup_protocol::agent::{
     AgentConfig, Command, FEATURE_DRIVES, FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_WAKE,
 };
 use hangar_backup_protocol::ease::HeldJob;
+use hangar_backup_protocol::people::Deed;
 use hangar_backup_protocol::watch::{JobStorage, StorageDay, StorageFigures};
-use hangar_backup_protocol::{BackupKind, Job, JobError, JobSettings, Trigger};
+use hangar_backup_protocol::{reason, BackupKind, Job, JobError, JobSettings, Reason, Trigger};
 use sqlx::SqlitePool;
 
+use crate::activity::note;
 use crate::clock::now_ms;
 use crate::commands::trials::newest;
 use crate::commands::Commands;
 use crate::devices::{has_feature, limits_of, PauseRow};
 use crate::names::{from_json, is_whole, parse, to_json};
-use crate::store::SealError;
+use crate::person::{in_scope, Person};
+use crate::store::{Report, SealError};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const MAX_RUNS: u32 = 200;
@@ -182,20 +185,40 @@ impl Jobs {
         Self { pool }
     }
 
+    /// Every job.
     pub async fn list(&self) -> Result<Vec<Job>, JobsError> {
-        let rows: Vec<(i64, i64, String)> =
-            sqlx::query_as("SELECT id, device_id, settings FROM jobs ORDER BY id")
-                .fetch_all(&self.pool)
-                .await?;
-        rows.into_iter().map(job).collect()
+        self.list_of(Person::Admin).await
+    }
+
+    /// The jobs of the devices a person may see. A member does not see which programs run on them.
+    pub async fn list_of(&self, who: Person) -> Result<Vec<Job>, JobsError> {
+        let rows: Vec<(i64, i64, String)> = sqlx::query_as(concat!(
+            "SELECT id, device_id, settings FROM jobs WHERE ",
+            in_scope!("device_id", "?1"),
+            " ORDER BY id"
+        ))
+        .bind(who.member_id())
+        .fetch_all(&self.pool)
+        .await?;
+        let mut jobs = rows.into_iter().map(job).collect::<Result<Vec<_>, _>>()?;
+        if who != Person::Admin {
+            for job in &mut jobs {
+                job.settings.hooks = None;
+            }
+        }
+        Ok(jobs)
     }
 
     /// The jobs that wait for the restore of a move, or stayed off because it was not complete.
-    pub async fn held(&self) -> Result<HashMap<i64, HeldJob>, JobsError> {
-        let rows: Vec<(i64, String)> =
-            sqlx::query_as("SELECT job_id, state FROM held_jobs WHERE state <> 'restoring_off'")
-                .fetch_all(&self.pool)
-                .await?;
+    pub async fn held(&self, who: Person) -> Result<HashMap<i64, HeldJob>, JobsError> {
+        let rows: Vec<(i64, String)> = sqlx::query_as(concat!(
+            "SELECT job_id, state FROM held_jobs JOIN jobs ON jobs.id = job_id
+             WHERE state <> 'restoring_off' AND ",
+            in_scope!("device_id", "?1")
+        ))
+        .bind(who.member_id())
+        .fetch_all(&self.pool)
+        .await?;
         rows.into_iter()
             .map(|(job, state)| Ok((job, parse(&state)?)))
             .collect()
@@ -289,12 +312,24 @@ impl Jobs {
         if restoring {
             return Err(JobsError::Restoring);
         }
-        let device: i64 = sqlx::query_scalar("DELETE FROM jobs WHERE id = ? RETURNING device_id")
-            .bind(id)
-            .fetch_optional(&mut *tx)
-            .await?
-            .ok_or(JobsError::Unknown)?;
+        let row: Option<(i64, Option<String>)> = sqlx::query_as(
+            "DELETE FROM jobs WHERE id = ? RETURNING device_id, json_extract(settings, '$.name')",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let (device, name) = row.ok_or(JobsError::Unknown)?;
         raise_revision(&mut tx, device).await?;
+        let deed = Deed::JobDeleted;
+        note(
+            &mut tx,
+            Person::Admin,
+            deed,
+            name.as_deref(),
+            None,
+            now_ms(),
+        )
+        .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -362,43 +397,61 @@ impl Jobs {
         Ok(Some((config, commands.hand_over(found).await?)))
     }
 
+    /// Of every device.
     pub async fn runs(&self, filter: RunFilter) -> Result<Vec<Run>, JobsError> {
+        self.runs_of(Person::Admin, filter).await
+    }
+
+    /// Of the devices a person may see; one that is not among them has no runs.
+    pub async fn runs_of(&self, who: Person, filter: RunFilter) -> Result<Vec<Run>, JobsError> {
         let rows: Vec<RunRow> = sqlx::query_as(concat!(
             run_columns!(),
             " WHERE (?1 IS NULL OR runs.device_id = ?1) AND (?2 IS NULL OR job_id = ?2)
-               AND (?3 IS NULL OR runs.id < ?3)
-             ORDER BY runs.id DESC LIMIT ?4",
+               AND (?3 IS NULL OR runs.id < ?3) AND ",
+            in_scope!("runs.device_id", "?5"),
+            " ORDER BY runs.id DESC LIMIT ?4",
         ))
         .bind(filter.device)
         .bind(filter.job)
         .bind(filter.before)
         .bind(filter.limit.unwrap_or(50).clamp(1, MAX_RUNS))
+        .bind(who.member_id())
         .fetch_all(&self.pool)
         .await?;
         rows.into_iter().map(RunRow::run).collect()
     }
 
-    /// How the backups stand. What only the disk and the commands know is missing.
-    pub async fn overview(&self, now_ms: i64) -> Result<Overview, JobsError> {
+    /// How the backups of the devices a person may see stand. What only the disk and the commands
+    /// know is missing.
+    pub async fn overview(&self, who: Person, now_ms: i64) -> Result<Overview, JobsError> {
         let mut tx = self.pool.begin().await?;
         // TOTAL instead of SUM: the numbers are the devices', and no sum of them may overflow.
-        let (snapshots, source_bytes): (i64, f64) = sqlx::query_as(
+        let member = who.member_id();
+        let (snapshots, source_bytes): (i64, f64) = sqlx::query_as(concat!(
             "SELECT COUNT(*), TOTAL(json_extract(stats, '$.bytes'))
-             FROM runs WHERE has_snapshot = 1",
-        )
+             FROM runs WHERE has_snapshot = 1 AND ",
+            in_scope!("device_id", "?1")
+        ))
+        .bind(member)
         .fetch_one(&mut *tx)
         .await?;
         let running: Vec<RunRow> = sqlx::query_as(concat!(
             run_columns!(),
-            " WHERE state = 'running' ORDER BY runs.id"
+            " WHERE state = 'running' AND ",
+            in_scope!("runs.device_id", "?1"),
+            " ORDER BY runs.id"
         ))
+        .bind(member)
         .fetch_all(&mut *tx)
         .await?;
         let latest: Vec<RunRow> = sqlx::query_as(concat!(
             run_columns!(),
             " WHERE runs.id IN (SELECT MAX(id) FROM runs WHERE state <> 'running' GROUP BY job_id)
-              ORDER BY job_id"
+              AND ",
+            in_scope!("runs.device_id", "?1"),
+            " ORDER BY job_id"
         ))
+        .bind(member)
         .fetch_all(&mut *tx)
         .await?;
         let history: Vec<PastRow> = sqlx::query_as(concat!(
@@ -410,12 +463,15 @@ impl Jobs {
                has_snapshot AND runs.id IN (SELECT run_id FROM damaged_snapshots) AS damaged
              FROM jobs JOIN runs ON runs.id IN
                (SELECT id FROM runs AS own
-                WHERE own.job_id = jobs.id AND own.state <> 'running' AND own.started_ms > ?
-                ORDER BY own.id DESC LIMIT ?)
-             ORDER BY runs.id"
+                WHERE own.job_id = jobs.id AND own.state <> 'running' AND own.started_ms > ?1
+                ORDER BY own.id DESC LIMIT ?2)
+             WHERE ",
+            in_scope!("jobs.device_id", "?3"),
+            " ORDER BY runs.id"
         ))
         .bind(now_ms - HISTORY_DAYS as i64 * 24 * 60 * 60 * 1000)
         .bind(MAX_HISTORY)
+        .bind(member)
         .fetch_all(&mut *tx)
         .await?;
         let past = |row: PastRow| {
@@ -559,13 +615,77 @@ impl Jobs {
     }
 
     pub async fn run(&self, id: i64) -> Result<Run, JobsError> {
+        self.run_of(Person::Admin, id).await
+    }
+
+    /// One of a device the person may see.
+    pub async fn run_of(&self, who: Person, id: i64) -> Result<Run, JobsError> {
         let filter = RunFilter {
             before: Some(id.saturating_add(1)),
             limit: Some(1),
             ..RunFilter::default()
         };
-        let newest = self.runs(filter).await?.pop();
+        let newest = self.runs_of(who, filter).await?.pop();
         newest.filter(|run| run.id == id).ok_or(JobsError::Unknown)
+    }
+
+    /// What a run of this job said about itself, as a person may read it: which programs run around
+    /// a backup is the admin's affair.
+    pub async fn told(
+        &self,
+        who: Person,
+        job: i64,
+        mut report: Report,
+    ) -> Result<Report, JobsError> {
+        if who == Person::Admin {
+            return Ok(report);
+        }
+        let mut connection = self.pool.acquire().await?;
+        let hooks = current(&mut connection, job).await?.1.hooks;
+        let programs: Vec<String> = hooks
+            .into_iter()
+            .flat_map(|hooks| [hooks.before, hooks.after])
+            .flatten()
+            .collect();
+        hide_programs(&mut report, &programs);
+        Ok(report)
+    }
+}
+
+/// Instead of what an agent said about a program.
+const HIDDEN_PROGRAM: &str = "a program around the backup did not run as it should";
+
+/// Takes out of a report whatever is about programs around a backup. An older agent gives no
+/// reason; then the name of one tells.
+fn hide_programs(report: &mut Report, programs: &[String]) {
+    let names_one = |text: &str| {
+        programs
+            .iter()
+            .any(|program| text.contains(program.as_str()))
+    };
+    let is_about_one = |reason: Option<&Reason>| {
+        reason.is_some_and(|reason| reason.code.starts_with(reason::ABOUT_HOOKS))
+    };
+    let hide = |reason: &mut Option<Reason>| {
+        let Some(reason) = reason else { return };
+        // The exit code names nothing.
+        let exits = [reason::HOOK_BEFORE_EXIT, reason::HOOK_AFTER_EXIT];
+        if !exits.contains(&reason.code.as_str()) {
+            reason.detail = None;
+        }
+    };
+    let message = report.message.as_deref().unwrap_or_default();
+    if is_about_one(report.reason.as_ref()) || names_one(message) {
+        report.message = Some(HIDDEN_PROGRAM.to_owned());
+        hide(&mut report.reason);
+    }
+    for warning in &mut report.warnings {
+        let named = names_one(&warning.message) || names_one(&warning.path);
+        if is_about_one(warning.reason.as_ref()) || named {
+            warning.path.clear();
+            warning.message = HIDDEN_PROGRAM.to_owned();
+            hide(&mut warning.reason);
+        }
     }
 }
 

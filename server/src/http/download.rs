@@ -11,6 +11,7 @@ use hangar_backup_protocol::{ChunkRef, Entry, EntryKind};
 use hyper::body::{Frame, SizeHint};
 use tokio::sync::mpsc;
 
+use super::reading::Reading;
 use crate::app::App;
 use crate::store::{ObjectError, StoreError};
 
@@ -62,9 +63,10 @@ pub(super) async fn piece(app: &App, chunk: ChunkRef) -> Piece {
     Ok(bytes.into())
 }
 
-/// The whole file. Damage in its first chunk is an error, further on the download breaks off.
-pub async fn answer(app: Arc<App>, entry: Entry) -> Result<Response, StoreError> {
-    let mut response = stream(app, entry.kind).await?;
+/// The whole file. Damage in its first chunk is an error, further on the download breaks off, also
+/// when whoever reads it may no longer.
+pub async fn answer(app: Arc<App>, reading: Reading, entry: Entry) -> Result<Response, StoreError> {
+    let mut response = stream(app, reading, entry.kind).await?;
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,
@@ -84,7 +86,11 @@ pub async fn answer(app: Arc<App>, entry: Entry) -> Result<Response, StoreError>
 }
 
 /// The content of a file, without a word about how to take it.
-pub(super) async fn stream(app: Arc<App>, kind: EntryKind) -> Result<Response, StoreError> {
+pub(super) async fn stream(
+    app: Arc<App>,
+    reading: Reading,
+    kind: EntryKind,
+) -> Result<Response, StoreError> {
     let EntryKind::File { size, chunks } = kind else {
         return Err(StoreError::NotListed);
     };
@@ -101,7 +107,10 @@ pub(super) async fn stream(app: Arc<App>, kind: EntryKind) -> Result<Response, S
             }
         }
         for chunk in chunks {
-            let piece = piece(&app, chunk).await;
+            let piece = match reading.go_on(&app).await {
+                Ok(()) => piece(&app, chunk).await,
+                Err(error) => Err(error),
+            };
             if let Err(error) = &piece {
                 eprintln!("error: a download breaks off: {error}");
             }

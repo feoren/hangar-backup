@@ -17,16 +17,21 @@ use hangar_backup_protocol::watch::{FileVersions, HookList};
 use hangar_backup_protocol::{validate_address, Invite};
 use serde::Deserialize;
 
+use crate::admin::{AdminSession, Session};
 use crate::app::{App, Browsed};
 use crate::clock::now_ms;
 use crate::http::error::{ApiError, ApiResult};
 use crate::http::Body;
 
-pub(super) async fn devices(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<Device>>> {
-    Ok(Json(app.devices(now_ms()).await?))
+pub(super) async fn devices(
+    session: Session,
+    State(app): State<Arc<App>>,
+) -> ApiResult<Json<Vec<Device>>> {
+    Ok(Json(app.devices(session.person(), now_ms()).await?))
 }
 
 pub(super) async fn rename_device(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     Body(request): Body<DeviceName>,
@@ -36,6 +41,7 @@ pub(super) async fn rename_device(
 }
 
 pub(super) async fn remove_device(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<StatusCode> {
@@ -52,6 +58,7 @@ pub(super) async fn remove_device(
 
 /// What lies in a folder of the device, for choosing what to back up or where to restore to.
 pub(super) async fn browse(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     Body(request): Body<BrowseRequest>,
@@ -82,6 +89,7 @@ fn silent() -> ApiError {
 
 /// What the device said last is worth a backup.
 pub(super) async fn suggestions(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<Json<Suggestions>> {
@@ -89,6 +97,7 @@ pub(super) async fn suggestions(
 }
 
 pub(super) async fn ask_folders(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<Json<Suggestions>> {
@@ -97,6 +106,7 @@ pub(super) async fn ask_folders(
 }
 
 pub(super) async fn hide_folders(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     Body(hidden): Body<HiddenSuggestions>,
@@ -107,6 +117,7 @@ pub(super) async fn hide_folders(
 
 /// The programs in the hook folder of the device, for choosing one.
 pub(super) async fn hooks(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<Json<HookList>> {
@@ -118,6 +129,7 @@ pub(super) async fn hooks(
 }
 
 pub(super) async fn set_limits(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     Body(limits): Body<DeviceLimits>,
@@ -129,6 +141,7 @@ pub(super) async fn set_limits(
 
 /// Pauses the backups of the device.
 pub(super) async fn pause(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     Body(request): Body<PauseRequest>,
@@ -137,6 +150,7 @@ pub(super) async fn pause(
 }
 
 pub(super) async fn go_on(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<StatusCode> {
@@ -150,6 +164,7 @@ async fn set_pause(app: &App, device: i64, request: Option<PauseRequest>) -> Api
 }
 
 pub(super) async fn set_wake(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     Body(request): Body<WakeRequest>,
@@ -160,6 +175,7 @@ pub(super) async fn set_wake(
 }
 
 pub(super) async fn set_quota(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     Body(request): Body<QuotaRequest>,
@@ -170,6 +186,7 @@ pub(super) async fn set_quota(
 
 /// Orders the newer agent the server has for the device.
 pub(super) async fn update(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<Json<CommandStatus>> {
@@ -184,14 +201,20 @@ pub(super) struct VersionsQuery {
 }
 
 pub(super) async fn versions(
+    session: Session,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     query: Result<Query<VersionsQuery>, QueryRejection>,
 ) -> ApiResult<Json<FileVersions>> {
-    Ok(Json(app.store.versions(path?.0, &query?.path).await?))
+    Ok(Json(
+        app.store
+            .versions(session.person(), path?.0, &query?.path)
+            .await?,
+    ))
 }
 
 pub(super) async fn invite(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     headers: HeaderMap,
 ) -> ApiResult<Json<Enrollment>> {
