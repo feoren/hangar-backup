@@ -125,7 +125,7 @@ pub enum Deed {
     NoticesChanged,
     /// A rescue code for the images of a device was made.
     RescueCode,
-    /// A boot stick used the code.
+    /// A boot stick used the code; the entry has its address.
     RescueSession,
     /// It began to read an image.
     RescueRead,
@@ -135,20 +135,42 @@ pub enum Deed {
     RescueEnded,
 }
 
+/// Who did something. A boot stick is nobody who is signed in: whoever holds it may be somebody
+/// else than the admin who made its code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Actor {
+    Admin,
+    Member,
+    Stick,
+}
+
+impl From<Role> for Actor {
+    fn from(role: Role) -> Self {
+        match role {
+            Role::Admin => Self::Admin,
+            Role::Member => Self::Member,
+        }
+    }
+}
+
 /// One of the answer to `GET /activity?before=&limit=`, newest first; kept for [`ACTIVITY_DAYS`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Activity {
     pub id: i64,
     pub at: i64,
-    pub role: Role,
-    /// Of the member as it was then, also when they are gone; `None` for the admin, and with
-    /// [`Role::Member`] for a sign-in with a name nobody has.
+    pub role: Actor,
+    /// Of the member as it was then, also when they are gone; `None` for the admin and a stick, and
+    /// with [`Actor::Member`] for a sign-in with a name nobody has.
     pub member: Option<String>,
     pub deed: Deed,
     /// The device, job or member it was done to, as it was called then.
     pub about: Option<String>,
     /// How many, for deleted backups; how often within an hour, for what a member did more than once.
     pub count: Option<u64>,
+    /// Where a boot stick used its code from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
 }
 
 pub const ACTIVITY_DAYS: i64 = 180;

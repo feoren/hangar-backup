@@ -17,6 +17,7 @@ use sqlx::{SqliteConnection, SqlitePool};
 use super::{Store, StoreError};
 use crate::activity::note;
 use crate::clock::now_ms;
+use crate::confirmed::Confirmed;
 use crate::person::Person;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -113,6 +114,14 @@ impl Period {
             lowering: Lowering::default(),
         }
     }
+}
+
+/// What stands behind the wish for another period.
+enum Asked<'a> {
+    Trusted,
+    /// A session alone, which is enough for a shorter one.
+    Session,
+    Confirmed(&'a Confirmed),
 }
 
 /// What somebody wants to delete.
@@ -330,26 +339,41 @@ impl Store {
         })
     }
 
-    /// Asks for another period; `None` turns it off. The caller has made sure of who asks, see
-    /// [`Store::set_lock_unconfirmed`].
+    /// Asks for another period; `None` turns it off. For whoever answers for it, not for a request:
+    /// see [`Store::set_lock_unconfirmed`] and [`Store::set_lock_confirmed`].
     pub async fn set_lock(&self, days: Option<u16>) -> Result<LockStatus, StoreError> {
-        self.ask_for(days, true).await
+        self.ask_for(days, Asked::Trusted).await
+    }
+
+    /// The same once the password was shown again; [`StoreError::LockUnconfirmed`] when that does not
+    /// count any more.
+    pub async fn set_lock_confirmed(
+        &self,
+        days: Option<u16>,
+        confirmed: &Confirmed,
+    ) -> Result<LockStatus, StoreError> {
+        self.ask_for(days, Asked::Confirmed(confirmed)).await
     }
 
     /// The same, but [`StoreError::LockUnconfirmed`] for a longer period than the one in force: that
     /// cannot be taken back, so a session alone is not enough for it.
     pub async fn set_lock_unconfirmed(&self, days: Option<u16>) -> Result<LockStatus, StoreError> {
-        self.ask_for(days, false).await
+        self.ask_for(days, Asked::Session).await
     }
 
-    async fn ask_for(&self, days: Option<u16>, confirmed: bool) -> Result<LockStatus, StoreError> {
+    async fn ask_for(&self, days: Option<u16>, asked: Asked<'_>) -> Result<LockStatus, StoreError> {
         if !is_period(days) {
             return Err(StoreError::LockDays);
         }
         let mut tx = self.db.pool.begin_with("BEGIN IMMEDIATE").await?;
         let clock_ms = self.lock_clock.save(&mut tx, now_ms()).await?;
         let before = stored(&mut tx).await?;
-        if !confirmed && count(days) > count(before.at(clock_ms).days) {
+        let allowed = match asked {
+            Asked::Trusted => true,
+            Asked::Confirmed(confirmed) => confirmed.holds(&mut tx).await?,
+            Asked::Session => count(days) <= count(before.at(clock_ms).days),
+        };
+        if !allowed {
             return Err(StoreError::LockUnconfirmed);
         }
         let after = before.asked(days, clock_ms);

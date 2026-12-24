@@ -7,7 +7,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::image::{validate_image_path, IMAGE_BLOCK_BYTES, MAX_IMAGE_BLOCKS};
-use crate::{Fingerprint, Reason};
+use crate::{is_invisible, Fingerprint, Reason};
 
 /// The serial number of a disk and the name of its model.
 pub const MAX_DISK_TEXT_CHARS: usize = 200;
@@ -22,8 +22,17 @@ pub const MAX_IMAGE_ENTRIES: usize = 1000;
 /// The largest disk an image holds.
 pub const MAX_DISK_BYTES: u64 = MAX_IMAGE_BLOCKS * IMAGE_BLOCK_BYTES as u64;
 
+/// The admin chooses a disk by these texts, so nothing in them may be hidden.
 fn is_text(text: &str, most: usize) -> bool {
-    text.chars().count() <= most && !text.chars().any(char::is_control)
+    text.chars().count() <= most && !text.chars().any(is_invisible)
+}
+
+/// What a system says about a disk in the form that is allowed here. Whoever makes a [`DiskList`]
+/// sends every text through this, as one that is refused takes the whole list with it.
+pub fn clean_disk_text(text: &str) -> String {
+    let text: String = text.chars().filter(|c| !is_invisible(*c)).collect();
+    let text: String = text.trim().chars().take(MAX_DISK_TEXT_CHARS).collect();
+    text.trim_end().to_owned()
 }
 
 /// What a disk is recognized by, also after its path changed with a reboot.
@@ -96,6 +105,7 @@ impl DiskInfo {
                 && is_text(&self.id.serial, MAX_DISK_TEXT_CHARS));
         identified
             && validate_image_path(&self.path)
+            && !self.path.chars().any(is_invisible)
             && is_text(&self.model, MAX_DISK_TEXT_CHARS)
             && matches!(self.sector, 512 | 4096)
             && self.partitions.len() <= MAX_DISK_PARTITIONS
@@ -120,8 +130,19 @@ pub struct DiskList {
 }
 
 impl DiskList {
+    /// Disks with one identity cannot be told apart, so each of them has to be refused both ways.
     pub fn is_valid(&self) -> bool {
-        self.disks.len() <= MAX_DISKS && self.disks.iter().all(DiskInfo::is_valid)
+        let is_refused = |disk: &DiskInfo| disk.no_backup.is_some() && disk.no_restore.is_some();
+        let has_twin = |disk: &DiskInfo| {
+            let same = self.disks.iter().filter(|other| other.id == disk.id);
+            same.count() > 1
+        };
+        self.disks.len() <= MAX_DISKS
+            && self.disks.iter().all(DiskInfo::is_valid)
+            && self
+                .disks
+                .iter()
+                .all(|disk| is_refused(disk) || !has_twin(disk))
     }
 }
 
@@ -456,6 +477,64 @@ mod tests {
         assert_eq!(find_disk(&disks, &id("B")), None);
         assert_eq!(find_disk(&disks, &id("C")), None);
         assert_eq!(find_disk(&disks, &id("")), None);
+    }
+
+    #[test]
+    fn disks_with_one_identity_are_listed_only_as_refused() {
+        let refused = |serial: &str| DiskInfo {
+            no_backup: Some(DiskRefusal::NoIdentity),
+            no_restore: Some(DiskRefusal::NoIdentity),
+            ..disk(serial)
+        };
+        let is_valid = |disks: Vec<DiskInfo>| DiskList { disks }.is_valid();
+        assert!(is_valid(vec![disk("A"), disk("B")]));
+        assert!(!is_valid(vec![disk("A"), disk("A")]));
+        assert!(!is_valid(vec![refused("A"), disk("A")]));
+        let mut half = refused("A");
+        half.no_backup = None;
+        assert!(!is_valid(vec![refused("A"), half]));
+        assert!(is_valid(vec![refused("A"), refused("A"), disk("B")]));
+        assert!(is_valid(vec![refused(""), refused("")]));
+    }
+
+    #[test]
+    fn no_text_of_a_disk_hides_anything_and_cleaning_makes_it_fit() {
+        for sign in [
+            '\n', '\u{200B}', '\u{200E}', '\u{200F}', '\u{2028}', '\u{202A}', '\u{202E}',
+            '\u{2066}', '\u{2069}', '\u{FEFF}', '\u{AD}', '\u{61C}',
+        ] {
+            let text = format!(" Fast{sign} disk ");
+            let changes: [fn(&mut DiskInfo, String); 5] = [
+                |disk, text| disk.model = text,
+                |disk, text| disk.id.serial = text,
+                |disk, text| disk.path = format!("/dev/{text}"),
+                |disk, text| disk.partitions[0].file_system = Some(text),
+                |disk, text| disk.partitions[0].mounts = vec![text],
+            ];
+            for (index, change) in changes.into_iter().enumerate() {
+                let with = |text: &str| {
+                    let mut disk = disk("S");
+                    disk.partitions.push(DiskPartition {
+                        number: 1,
+                        offset: 0,
+                        bytes: 1,
+                        file_system: None,
+                        mounts: Vec::new(),
+                    });
+                    change(&mut disk, text.to_owned());
+                    disk.is_valid()
+                };
+                assert!(!with(&text), "{index} {sign:?}");
+                assert!(with(&clean_disk_text(&text)), "{index} {sign:?}");
+            }
+            assert_eq!(clean_disk_text(&text), "Fast disk");
+        }
+        let long = format!("{} x", "\u{e4}".repeat(MAX_DISK_TEXT_CHARS - 1));
+        assert_eq!(
+            clean_disk_text(&long).chars().count(),
+            MAX_DISK_TEXT_CHARS - 1
+        );
+        assert_eq!(clean_disk_text("Größe 5\u{a0}TB"), "Größe 5\u{a0}TB");
     }
 
     #[test]

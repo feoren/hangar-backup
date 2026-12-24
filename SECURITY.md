@@ -39,9 +39,11 @@ Only the latest release receives security fixes.
   who may change its files.
 - A boot stick gets in with a rescue code, which the admin makes with the password and the second
   factor. It works once, within an hour, and opens a session of 24 hours that only reads, and only
-  the images of the one computer. The server keeps hashes of both, slows guessing down as at the
-  sign-in, lists every use and sends a notice of each code. A new code, a new password, the web
-  interface or deleting the computer ends the session at once. The limit: whoever has the code
+  the images of the one computer. The server keeps hashes of both, lists every use with its address
+  and sends a notice of each code and of its use. The secret in the code has 80 random bits, so
+  guessing it is hopeless; a right code is never held up by somebody who guesses. A new code, a new
+  password, turning the second factor on or off, the web interface or deleting the computer ends the
+  session at once. The limit: whoever has the code
   first, or the running stick, can read these images in full, with every file in them.
 - The admin, and anyone who takes over the running server, can write files to every connected device
   through a restore, with the rights of the agent. That can be enough to run a program there. Only

@@ -7,7 +7,8 @@ mod suggestions;
 pub(crate) mod trials;
 mod updates;
 
-pub(crate) use rescue::note_stick;
+use rescue::StickResult;
+pub(crate) use rescue::StickRows;
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -59,6 +60,8 @@ const MAX_HANDED_OUT: usize = 100;
 /// Of a sealed action or result. Larger ones never get in.
 const MAX_SEALED_BYTES: usize = 128 * 1024 * 1024;
 
+/// Of the seal of this module.
+pub(crate) const PURPOSE: &str = "command";
 /// Of the list of restores.
 const MAX_LISTED_RESTORES: u32 = 20;
 /// The word in the name of a copy when the request has none.
@@ -193,6 +196,11 @@ impl Part {
     }
 }
 
+fn locked(seal: &Seal, part: Part, id: i64, value: &impl Serialize) -> Result<Vec<u8>, JobsError> {
+    let plain = to_json(value)?;
+    Ok(seal.seal(&part.context(id), plain.as_bytes())?)
+}
+
 /// A command and who gave it.
 struct Ordered {
     command: Command,
@@ -219,8 +227,7 @@ impl Commands {
     }
 
     fn lock(&self, part: Part, id: i64, value: &impl Serialize) -> Result<Vec<u8>, JobsError> {
-        let plain = to_json(value)?;
-        Ok(self.seal.seal(&part.context(id), plain.as_bytes())?)
+        locked(&self.seal, part, id, value)
     }
 
     fn unlock<T: DeserializeOwned>(
@@ -627,16 +634,21 @@ impl Commands {
         Ok(rows
             .into_iter()
             .map(|row| {
-                let (state, kept) = match &row.result {
+                let answer = row.result.as_ref();
+                let answer = answer.map(|sealed| self.unlock(Part::Result, row.id, sealed));
+                let (result, rescue_disk) = match answer {
+                    Some(Ok(StickResult { result, disk })) => (Some(Ok(result)), disk),
+                    Some(Err(error)) => (Some(Err(error)), None),
+                    None => (None, None),
+                };
+                let (state, kept) = match result {
                     None => (RunState::Running, 0),
-                    Some(sealed) => match self.unlock(Part::Result, row.id, sealed) {
-                        Ok(CommandResult::Restored {
-                            failed: 0, kept, ..
-                        }) => (RunState::Succeeded, kept),
-                        Ok(CommandResult::Restored { kept, .. }) => (RunState::Warnings, kept),
-                        Ok(CommandResult::Cancelled) => (RunState::Cancelled, 0),
-                        _ => (RunState::Failed, 0),
-                    },
+                    Some(Ok(CommandResult::Restored {
+                        failed: 0, kept, ..
+                    })) => (RunState::Succeeded, kept),
+                    Some(Ok(CommandResult::Restored { kept, .. })) => (RunState::Warnings, kept),
+                    Some(Ok(CommandResult::Cancelled)) => (RunState::Cancelled, 0),
+                    Some(_) => (RunState::Failed, 0),
                 };
                 Restore {
                     id: row.id,
@@ -651,6 +663,7 @@ impl Commands {
                     // The caller adds what a restore that runs has said.
                     progress: None,
                     rescue: row.rescue,
+                    rescue_disk,
                 }
             })
             .collect())
