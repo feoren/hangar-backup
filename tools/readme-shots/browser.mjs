@@ -242,6 +242,7 @@ async function drive(proc, exited, profileDir) {
   return {
     logs,
     send: cdp.send,
+    on: cdp.on,
     async goto(url) {
       const loaded = cdp.once("Page.loadEventFired");
       await Promise.all([cdp.send("Page.navigate", { url }), loaded]);

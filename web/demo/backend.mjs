@@ -870,7 +870,7 @@ export function createBackend({
         if (codeMissing(body)) return codeMissing(body);
         note("rescue_code", deviceOf(id).name);
         return ok({
-          code: "7QXM-4KTB-9HRC-2WNP-6VJD-8FAG-3YAS-5EVZ",
+          code: "DEM0-C0DE-DEM0-C0DE-DEM0-C0DE-DEM0-C0DE",
           expires_ms: (clock() + 3_600) * 1000,
         });
       case "DELETE /devices/#/rescue":
