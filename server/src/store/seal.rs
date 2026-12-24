@@ -104,7 +104,13 @@ impl Seal {
                 .ok()?,
             _ => return None,
         };
-        let mut plain = Vec::new();
+        // The frame says how much is in it. Growing step by step takes up to twice that.
+        let len = zstd::zstd_safe::get_frame_content_size(&packed).ok()?;
+        let len = usize::try_from(len.unwrap_or(0)).ok()?;
+        if len > max_bytes {
+            return None;
+        }
+        let mut plain = Vec::with_capacity(len);
         zstd::stream::read::Decoder::new(packed.as_slice())
             .ok()?
             .take(max_bytes as u64 + 1)
@@ -138,6 +144,16 @@ mod tests {
         assert_eq!(seal.open(b"1", &sealed[1..], 5), None, "cut");
         let other = Seal::new(&key, "chunk");
         assert_eq!(other.open(b"1", &sealed, 5), None, "another purpose");
+    }
+
+    #[test]
+    fn it_takes_the_memory_of_what_is_in_it() {
+        let seal = Seal::new(&MasterKey::generate().unwrap(), "chunk");
+        for len in [0, 1, 5000, 3_000_001] {
+            let sealed = seal.seal(b"1", &vec![7; len]).unwrap();
+            let plain = seal.open(b"1", &sealed, 64 << 20).unwrap();
+            assert_eq!((plain.len(), plain.capacity()), (len, len));
+        }
     }
 
     #[test]

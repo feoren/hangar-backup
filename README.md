@@ -103,7 +103,7 @@ computer is in the [agent guide](docs/agent.md).
 - **Large files as an image.** A job can keep the image of one large file, such as a virtual disk;
   later backups store only the blocks that changed.
 - **Honest results.** A file that could not be read is a warning with its path, never a silent gap.
-- **Tried out by itself.** Once a week every computer restores a few files as a trial, compares them
+- **Tried out by itself.** Once a week every computer restores a few files it still has, compares them
   and deletes them again. The job says whether it worked.
 - **At the right moment.** A job can start when its drive is plugged in, wake the computer, and wait
   while it runs on battery or a metered connection. Pause a job or a whole computer whenever you

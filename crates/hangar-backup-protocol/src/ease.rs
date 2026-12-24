@@ -36,8 +36,10 @@ pub struct TrialResult {
     /// Not restored, or not the same.
     pub failed: u64,
     /// Why it ended before it was through. With `failed` 0 it could not be tried, which says
-    /// nothing about the backup: the device had no room or was busy, or the server could not read
-    /// the list. It is tried again the next day.
+    /// nothing about the backup: the device had no room or was busy, did not answer
+    /// ([`crate::reason::TRIAL_UNANSWERED`]), or has none of the files drawn any more as they were
+    /// backed up ([`crate::reason::TRIAL_UNPROVEN`]), or the server could not read the list. It is
+    /// tried again the next day.
     pub message: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<Reason>,
@@ -56,9 +58,13 @@ pub struct ChangesPage {
 pub const MAX_CHANGES: usize = 500;
 
 /// What a trial takes at most; a job with larger files only is tried with the smallest one
-/// that was seen.
+/// that was seen, up to [`MAX_TRIAL_FILE_BYTES`].
 pub const MAX_TRIAL_FILES: usize = 5;
 pub const MAX_TRIAL_BYTES: u64 = 200 * 1024 * 1024;
+pub const MAX_TRIAL_FILE_BYTES: u64 = 1024 * 1024 * 1024;
+/// So many files are drawn for a trial. One that has changed since at the device is passed over, see
+/// [`crate::proof`].
+pub const MAX_TRIAL_CANDIDATES: usize = 15;
 /// A file with more names in its path, or a longer one, is not drawn for a trial. The agent puts the
 /// files into a folder of its own and takes 128 names at most with that folder, so the trial of a
 /// sound backup would fail there. Both leave room for wherever that folder lies, also on macOS, where

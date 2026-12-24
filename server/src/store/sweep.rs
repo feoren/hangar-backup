@@ -16,7 +16,8 @@ pub enum Sweep {
     Done(Swept),
     /// A run wanted to start, or the server stops. The next sweep goes on.
     Interrupted(Swept),
-    /// Nothing was looked at: a backup is running.
+    /// Nothing was looked at: a running backup builds upon one that was deleted meanwhile, so nobody
+    /// knows what it still needs.
     BackupRunning,
     /// Nothing was looked at: the second copy has the names of all its files in memory.
     CopyRunning,
@@ -24,45 +25,59 @@ pub enum Sweep {
 
 impl Store {
     /// Deletes the chunks and pages that neither a snapshot names nor a run that broke off and may
-    /// go on. If the file list of a single snapshot cannot be read or does not fit its manifest,
+    /// go on. Backups that run go on beside it, see [`super::held`]; one that wants to start stops
+    /// it. A device also forgets that it sent what it has no backup of: else the answer to "is
+    /// it there?" would tell whether another device has the same. If the file list of a single snapshot cannot be read or does not fit its manifest,
     /// nothing is deleted: what it names is unknown.
     pub async fn sweep(&self) -> Result<Sweep, StoreError> {
         let Ok(names) = self.names.clone().try_lock_owned() else {
             return Ok(Sweep::CopyRunning);
         };
         let gate = self.gate.clone().lock_owned().await;
-        if self.db.any_running().await? {
-            return Ok(Sweep::BackupRunning);
-        }
         self.release_ballast();
         // The database may be an older copy that does not know every snapshot. So what only a
         // manifest tells is taken in first, and nothing is deleted as long as one does not fit.
         let gone = self.unswept().await?;
         self.drop_gone().await?;
         self.adopt_unknown().await?;
+        // Asked before what is running: what these left behind is held by nobody.
+        let loose = self.loose_runs().await?;
+        let sweeping = self.held.sweep(&self.db.all_running().await?);
         let pages = self.db.pages_in_use().await?;
+        if self.db.any_without_base().await? {
+            return Ok(Sweep::BackupRunning);
+        }
         if !self.check_manifests().await? {
             return Ok(Sweep::Interrupted(Swept::default()));
         }
         let mut pages_in_use = HashSet::new();
         let mut chunks_in_use = HashSet::new();
-        for (run, is_snapshot, page) in pages {
-            if self.waiting_runs.load(Ordering::SeqCst) > 0 {
+        let mut pages = pages.into_iter().peekable();
+        for device in self.db.devices().await? {
+            let mut own = HashSet::new();
+            while let Some(page) = pages.next_if(|page| page.device == device) {
+                if self.waiting_runs.load(Ordering::SeqCst) > 0 {
+                    return Ok(Sweep::Interrupted(Swept::default()));
+                }
+                pages_in_use.insert(page.object.short());
+                let listing = match self.read_listing(page.run, page.object).await {
+                    // Whoever goes on with a run that broke off reads these files again.
+                    Err(StoreError::FileList { .. }) if !page.is_needed => continue,
+                    read => read?,
+                };
+                // The blocks of an image count like the chunks of files: whatever a page names
+                // stays.
+                own.extend(
+                    listing
+                        .refs()
+                        .iter()
+                        .map(|chunk| self.chunks.name_of(&chunk.id).short()),
+                );
+            }
+            if !self.forget_unnamed(device, &own).await? {
                 return Ok(Sweep::Interrupted(Swept::default()));
             }
-            pages_in_use.insert(page.short());
-            let listing = match self.read_listing(run, page).await {
-                // Whoever goes on with a run that broke off reads these files again.
-                Err(StoreError::FileList { .. }) if !is_snapshot => continue,
-                read => read?,
-            };
-            // The blocks of an image count like the chunks of files: whatever a page names stays.
-            chunks_in_use.extend(
-                listing
-                    .refs()
-                    .iter()
-                    .map(|chunk| self.chunks.name_of(&chunk.id).short()),
-            );
+            chunks_in_use.extend(own);
         }
         for report in self.db.reports_in_use().await? {
             pages_in_use.insert(report.short());
@@ -70,28 +85,30 @@ impl Store {
         let (chunks, pages) = (self.chunks.clone(), self.pages.clone());
         let waiting = self.waiting_runs.clone();
         let locks = self.locks.clone();
+        let running = self.held.clone();
         // Before anything goes: whoever misses an object and then sees the old number knows that no
         // sweep took it.
         self.deletions.fetch_add(1, Ordering::SeqCst);
         let (sweep, chunks_gone, held) = blocking(move || {
             // Moved in: were this request dropped, the deleting would go on, and no run may start
             // before it ended, not even in another server.
-            let held = (gate, locks, names);
+            let held = (gate, locks, names, sweeping);
             let stop = || waiting.load(Ordering::SeqCst) > 0;
             let mut swept = Swept::default();
             let mut gone = Vec::new();
             let mut complete;
-            (swept.chunks, complete) = chunks.remove_unless(
-                |name| chunks_in_use.contains(&name.short()),
+            let may_go = |name: u128, in_use: &HashSet<u128>| match in_use.contains(&name) {
+                true => None,
+                false => running.release(name),
+            };
+            (swept.chunks, complete) = chunks.remove_where(
+                |name| may_go(name.short(), &chunks_in_use),
                 stop,
                 |name| gone.push(name.short()),
             )?;
             if complete {
-                (swept.pages, complete) = pages.remove_unless(
-                    |name| pages_in_use.contains(&name.short()),
-                    stop,
-                    |_| {},
-                )?;
+                (swept.pages, complete) =
+                    pages.remove_where(|name| may_go(name.short(), &pages_in_use), stop, |_| {})?;
             }
             let sweep = match complete {
                 true => Sweep::Done(swept),
@@ -100,13 +117,33 @@ impl Store {
             Ok((sweep, gone, held))
         })
         .await?;
-        // Still held: a run that starts now would send chunks this is about to forget.
-        self.db.forget_chunks(&chunks_gone).await?;
+        // Still held: a run that starts now would send chunks this is about to forget. One that runs
+        // may have sent some of them again.
+        let kept = |chunk: u128| self.held.holds_any(chunk);
+        self.db.forget_chunks(&chunks_gone, kept).await?;
         if matches!(sweep, Sweep::Done(_)) {
-            self.note_swept(&gone).await?;
+            self.note_swept(&gone, &loose).await?;
         }
         drop(held);
         Ok(sweep)
+    }
+
+    /// Forgets which chunks a device has sent, but for those `own` names and those its runs count on
+    /// right now. `false` when a run wants to start.
+    async fn forget_unnamed(&self, device: i64, own: &HashSet<u128>) -> Result<bool, StoreError> {
+        let kept = |chunk: u128| own.contains(&chunk) || self.held.holds(device, chunk);
+        let mut after = None;
+        loop {
+            if self.waiting_runs.load(Ordering::SeqCst) > 0 {
+                return Ok(false);
+            }
+            let known = self.db.chunks_after(device, after).await?;
+            let Some(last) = known.last() else {
+                return Ok(true);
+            };
+            after = Some(*last);
+            self.db.forget_known(device, &known, kept).await?;
+        }
     }
 }
 

@@ -10,6 +10,7 @@ use crate::person::Person;
 /// What lies directly in a folder, as far as one answer goes.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Folder {
+    /// Without the chunks of the files.
     pub entries: Vec<Entry>,
     /// The last entry when there is more behind it.
     pub next: Option<String>,
@@ -103,6 +104,7 @@ pub struct Search<'a> {
 /// What a search found, as far as one answer goes.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Found {
+    /// Without the chunks of the files.
     pub entries: Vec<Entry>,
     /// The last entry looked at when the search is not at its end.
     pub next: Option<String>,
@@ -123,6 +125,22 @@ pub(super) fn name_holds(path: &str, needle: &str) -> bool {
                 .any(|part| part.eq_ignore_ascii_case(needle));
     }
     name.to_lowercase().contains(needle)
+}
+
+/// An entry without the chunks of its content. A file can name hundreds of thousands, and an answer
+/// has many files.
+fn without_chunks(entry: &Entry) -> Entry {
+    Entry {
+        path: entry.path.clone(),
+        kind: match &entry.kind {
+            EntryKind::File { size, .. } => EntryKind::File {
+                size: *size,
+                chunks: Vec::new(),
+            },
+            other => other.clone(),
+        },
+        ..*entry
+    }
 }
 
 /// Whether `other` comes before whatever follows `path` and everything in it.
@@ -213,7 +231,7 @@ impl Store {
                     return Ok(found);
                 }
                 if name_holds(&entry.path, &needle) {
-                    found.entries.push(entry.clone());
+                    found.entries.push(without_chunks(entry));
                     if found.entries.len() >= search.limit {
                         found.next = Some(entry.path.clone());
                         return Ok(found);
@@ -273,7 +291,7 @@ impl Store {
                 break;
             }
             found = reader.seek(page, up_to(&entry.path)).await?;
-            folder.entries.push(entry);
+            folder.entries.push(without_chunks(&entry));
         }
         Ok(folder)
     }

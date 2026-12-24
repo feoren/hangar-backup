@@ -67,6 +67,7 @@ struct Job {
     retention: Retention,
     /// Newest first.
     snapshots: Vec<Snapshot>,
+    pauses: Vec<Pause>,
     compared: bool,
     last_alarm: i64,
 }
@@ -227,8 +228,9 @@ async fn surplus(connection: &mut SqliteConnection, now_ms: i64) -> Result<Vec<i
                            WHERE own.job_id = jobs.id AND dismissed_ms IS NULL)
          ORDER BY runs.id DESC",
     )
-    .fetch_all(connection)
+    .fetch_all(&mut *connection)
     .await?;
+    let mut pauses = pauses(connection, now_ms).await?;
     let mut jobs: BTreeMap<i64, Job> = BTreeMap::new();
     // Which snapshot is poor is not known yet.
     let mut uncounted = HashSet::new();
@@ -243,6 +245,7 @@ async fn surplus(connection: &mut SqliteConnection, now_ms: i64) -> Result<Vec<i
         let job = jobs.entry(row.job_id).or_insert_with(|| Job {
             retention,
             snapshots: Vec::new(),
+            pauses: pauses.remove(&row.job_id).unwrap_or_default(),
             compared: row.compared,
             last_alarm: row.last_alarm,
         });
@@ -260,11 +263,43 @@ async fn surplus(connection: &mut SqliteConnection, now_ms: i64) -> Result<Vec<i
     jobs.retain(|job, _| !uncounted.contains(job));
     let surplus = |job: Job| {
         let measures = job.measures(now_ms);
-        let mut going = not_kept(&job.retention, &job.snapshots, now_ms);
+        let mut going = not_kept(&job.retention, &job.snapshots, &job.pauses, now_ms);
         going.retain(|id| !measures.contains(id));
         going
     };
     Ok(jobs.into_values().flat_map(surplus).collect())
+}
+
+/// The time without a backup before one, by when the two started.
+struct Pause {
+    from_ms: i64,
+    to_ms: i64,
+}
+
+/// Of each job those that ended in the last [`KEEP_LAST_FLOOR_MS`]. The backups that were deleted
+/// since count as well: between those that are left there is always one.
+async fn pauses(
+    connection: &mut SqliteConnection,
+    now_ms: i64,
+) -> Result<BTreeMap<i64, Vec<Pause>>, sqlx::Error> {
+    let rows: Vec<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT job_id, from_ms, to_ms FROM
+           (SELECT job_id, started_ms AS to_ms,
+                   LAG(started_ms) OVER (PARTITION BY job_id ORDER BY id) AS from_ms
+            FROM runs WHERE state IN ('succeeded', 'warnings'))
+         WHERE from_ms IS NOT NULL AND to_ms - from_ms > ? AND to_ms BETWEEN ? AND ?",
+    )
+    .bind(DAY_MS)
+    .bind(now_ms.saturating_sub(KEEP_LAST_FLOOR_MS))
+    .bind(now_ms)
+    .fetch_all(connection)
+    .await?;
+    let mut pauses: BTreeMap<i64, Vec<Pause>> = BTreeMap::new();
+    for (job, from_ms, to_ms) in rows {
+        let pause = Pause { from_ms, to_ms };
+        pauses.entry(job).or_default().push(pause);
+    }
+    Ok(pauses)
 }
 
 /// Those of one job, newest first, that nothing keeps.
@@ -276,10 +311,17 @@ async fn surplus(connection: &mut SqliteConnection, now_ms: i64) -> Result<Vec<i
 /// of that path however many files it has, so it neither pushes out one that has it nor is a measure
 /// for it. It still is a sound one of the others: a path that is always missing marks them all.
 /// And `keep_last` never lets one go that is younger than [`KEEP_LAST_FLOOR_MS`]: a device decides
-/// how often it runs.
+/// how often it runs. For as long, `keep_days` keeps what was there before a break, and counts from the
+/// last backup before it. A break is more than a day longer than its days: with 1 of them a backup
+/// every day comes some moments late as often as not.
 /// Nor does one that somebody at the device started take the room of another in `keep_last`.
 /// One that the admin keeps stays and takes no room either; it still shows what a sound one has.
-fn not_kept(retention: &Retention, snapshots: &[Snapshot], now_ms: i64) -> Vec<i64> {
+fn not_kept(
+    retention: &Retention,
+    snapshots: &[Snapshot],
+    pauses: &[Pause],
+    now_ms: i64,
+) -> Vec<i64> {
     if *retention == Retention::default() {
         return Vec::new();
     }
@@ -318,6 +360,15 @@ fn not_kept(retention: &Retention, snapshots: &[Snapshot], now_ms: i64) -> Vec<i
                 // All of them are from the future.
                 (None, _) => i64::MIN,
             };
+            // Nor do the next ones, for as long as `keep_last` waits: whoever took the device over
+            // could otherwise start two at once.
+            let floor = now_ms.saturating_sub(KEEP_LAST_FLOOR_MS);
+            let since = pauses
+                .iter()
+                .filter(|pause| pause.to_ms - pause.from_ms > days + DAY_MS)
+                .filter(|pause| pause.to_ms >= floor && pause.to_ms <= now_ms)
+                .map(|pause| pause.from_ms - days)
+                .fold(since, i64::min);
             let recent = group.iter().filter(|one| one.started_ms >= since);
             kept.extend(recent.map(|one| one.id));
         }
@@ -342,6 +393,15 @@ mod tests {
     use super::*;
 
     /// One a day with 100 files, the newest first, numbered by day. Full ones every seventh day.
+    /// As if none was deleted yet.
+    fn between(all: &[Snapshot]) -> Vec<Pause> {
+        let pairs = all.windows(2).map(|pair| Pause {
+            from_ms: pair[1].started_ms,
+            to_ms: pair[0].started_ms,
+        });
+        pairs.collect()
+    }
+
     fn daily(days: i64) -> Vec<Snapshot> {
         (1..=days)
             .rev()
@@ -363,7 +423,7 @@ mod tests {
             keep_last,
             keep_days,
         };
-        let gone = not_kept(&retention, all, 1000 * DAY_MS);
+        let gone = not_kept(&retention, all, &between(all), 1000 * DAY_MS);
         let ids = all.iter().map(|one| one.id);
         ids.filter(|id| !gone.contains(id)).collect()
     }
@@ -402,7 +462,7 @@ mod tests {
             keep_last: Some(1),
             keep_days: None,
         };
-        let gone = not_kept(&retention, &all, now);
+        let gone = not_kept(&retention, &all, &between(&all), now);
         let young = |id: &i64| {
             all.iter()
                 .any(|one| one.id == *id && now - one.started_ms <= KEEP_LAST_FLOOR_MS)
@@ -414,7 +474,12 @@ mod tests {
         );
         assert!(!gone.iter().any(young));
         // Two weeks later the rule alone decides again.
-        let later = not_kept(&retention, &all, now + KEEP_LAST_FLOOR_MS + DAY_MS);
+        let later = not_kept(
+            &retention,
+            &all,
+            &between(&all),
+            now + KEEP_LAST_FLOOR_MS + DAY_MS,
+        );
         assert_eq!(later.len(), all.len() - 2);
     }
 
@@ -450,6 +515,24 @@ mod tests {
         assert_eq!(kept(Some(1), None, &all), [20, 15]);
     }
 
+    /// A little late is no break.
+    #[test]
+    fn one_a_day_is_kept_for_one_day() {
+        let mut all = daily(20);
+        for one in &mut all {
+            one.started_ms += one.id;
+        }
+        let retention = Retention {
+            keep_last: None,
+            keep_days: Some(1),
+        };
+        assert_eq!(
+            not_kept(&retention, &all, &between(&all), 21 * DAY_MS).len(),
+            17
+        );
+    }
+
+    /// Those before the break stay for two weeks, however many new ones there are.
     #[test]
     fn neither_a_wrong_clock_nor_a_long_break_empties_a_job() {
         let mut all = daily(5);
@@ -466,7 +549,24 @@ mod tests {
         all.insert(0, next(6, 400));
         assert_eq!(kept(None, Some(10), &all), [6, 5, 4, 3, 2, 1]);
         all.insert(0, next(7, 401));
+        let at = |all: &[Snapshot], day| {
+            let retention = Retention {
+                keep_last: None,
+                keep_days: Some(10),
+            };
+            let gone = not_kept(&retention, all, &between(all), day * DAY_MS);
+            let ids = all.iter().map(|one| one.id);
+            ids.filter(|id| !gone.contains(id)).collect::<Vec<_>>()
+        };
+        assert_eq!(at(&all, 401), [7, 6, 5, 4, 3, 2, 1]);
+        assert_eq!(at(&all, 414), [7, 6, 5, 4, 3, 2, 1]);
+        // The computer runs again as before, so the rule alone decides.
+        assert_eq!(at(&all, 415), [7, 6]);
         assert_eq!(kept(None, Some(10), &all), [7, 6]);
+        // One more break right after it hides nothing either.
+        all.insert(0, next(8, 412));
+        assert_eq!(at(&all, 412), [8, 7, 6, 5, 4, 3, 2, 1]);
+        all.remove(0);
         for one in &mut all {
             one.started_ms += 5000 * DAY_MS;
         }

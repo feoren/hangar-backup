@@ -30,9 +30,16 @@ Only the latest release receives security fixes.
   however often a device runs. After that the job's own rule applies, also to a device that was
   taken over and keeps backing up.
 - The key of a device alone opens none of its backups: the server hands out files only on an order
-  of the admin or of a member the device is given to. One exception is the trial restore, for which
-  the device is given up to 5 random files of its own newest backup, once a week per job unless set
-  otherwise. A trial finds damage, not a device that lies about the result.
+  of the admin or of a member the device is given to, or to a boot stick with a rescue code. For the
+  trial restore, up to 5 random files of its own newest backup, the device first has to show for each
+  that it still has the same content; a program that only has the key cannot, although it can read the
+  names, sizes and chunk hashes of the device's own backups, which going on with a backup needs. Of a
+  file so small or so plain that all its contents can be tried out, the hash tells the content. The
+  limits: while an order is open, whoever has the key can read along what it hands out, so also the
+  files the real agent has shown just then. A trial finds damage, not a device that lies about the
+  result; one that cannot or does not answer is told after three such days.
+- A device can fill the disk only up to its limit and a twentieth more, if the admin has set one, and
+  cannot keep the server from clearing up with a backup that never ends.
 - A member can write files to the devices given to them with the rights of the agent, also over
   newer versions in their original place. On Linux and macOS a folder that was there keeps its owner
   and permissions unless it belongs to the same user as in the backup. Give a device only to people
@@ -57,6 +64,27 @@ Only the latest release receives security fixes.
   key or the container can delete everything, and so can whoever can restart the server again and
   again with a clock set forward, which gains up to a day each time. Against them only a second copy
   that this server cannot delete helps.
+
+## What can be read without the key
+
+File contents, file lists, orders and what devices answered are encrypted. The database is not, as a
+whole: whoever has the disk without the key can read the names of computers, jobs, members and
+channels, the paths, excludes and schedules of the jobs, when backups ran, how many files and bytes
+they had, how large each stored chunk is, and which backup of which computer uses which of them. Put
+nothing into such a name or path that nobody may know, or keep the volume on an encrypted disk.
+
+## The key cannot be changed
+
+`master.key` opens every backup, from the first to the last, and there is no way to give a server
+another one: every stored chunk would have to be written anew. When somebody may have copied it:
+
+1. Set up a new server with empty volumes. It makes a key of its own.
+2. Connect the computers to it and let each make a full backup.
+3. Try a restore from it. Then delete the old server, its volumes and every second copy: whoever has
+   the old key and any copy of these can still read them.
+
+A new password of the admin does not help against a copied key. On Linux and macOS the server warns at
+the start when other users of the system can read the file.
 
 Reports that break one of these promises beyond the limits they name are in scope, as are ways around
 the sign-in and paths that leave the chosen restore folder.

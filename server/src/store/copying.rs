@@ -13,6 +13,7 @@ use super::folder::{if_there, Folder};
 use super::manifest::{self, describe};
 use super::objects::{ObjectKind, ObjectName};
 use super::runs::object_name;
+use super::short_names::SortedNames;
 use super::{
     blocking, parse_listing, ListKind, Store, StoreError, CHUNKS, DATABASE_FILE, MANIFESTS, PAGES,
 };
@@ -504,7 +505,7 @@ impl Store {
         &self,
         kind: ObjectKind,
         after: &[u8],
-        needed: &HashSet<u128>,
+        needed: &SortedNames,
     ) -> Result<(Vec<ObjectName>, Option<Vec<u8>>), StoreError> {
         let rows: Vec<Vec<u8>> = sqlx::query_scalar(
             "SELECT object FROM copied_objects WHERE kind = ? AND object > ?
@@ -519,7 +520,7 @@ impl Store {
         let mut unneeded = Vec::new();
         for row in rows {
             let name = object_name(row)?;
-            if !needed.contains(&name.short()) {
+            if !needed.contains(name.short()) {
                 unneeded.push(name);
             }
         }
@@ -624,7 +625,9 @@ impl Store {
         let mut there = there.into_iter().peekable();
         let (mut after, mut more, mut unsure) = (Some(Vec::new()), false, false);
         while let Some(from) = after {
-            let (known, next) = self.unneeded_after(kind, &from, &HashSet::new()).await?;
+            let (known, next) = self
+                .unneeded_after(kind, &from, &SortedNames::default())
+                .await?;
             let (mut lost, mut unknown) = (Vec::new(), Vec::new());
             for name in known {
                 while let Some(new) = there.next_if(|one| *one < name) {

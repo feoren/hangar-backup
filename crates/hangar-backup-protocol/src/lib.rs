@@ -15,6 +15,7 @@ mod invite;
 mod job;
 pub mod pattern;
 pub mod people;
+pub mod proof;
 pub mod reason;
 mod setup;
 mod text;

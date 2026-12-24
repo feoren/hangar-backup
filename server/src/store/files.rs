@@ -67,9 +67,47 @@ pub fn is_full(error: &io::Error) -> bool {
     )
 }
 
+/// Files the rest of the system can still make when the store takes no more: a file system can run out of
+/// them long before its bytes do, when the files are tiny.
+#[cfg(any(unix, test))]
+const FILES_RESERVE: u64 = 10_000;
+
+/// Whether the file system can take many more files. Those without a fixed number always can.
+#[cfg(unix)]
+pub fn has_room_for_files(folder: &Path) -> io::Result<bool> {
+    let disk = rustix::fs::statvfs(folder)?;
+    Ok(is_room_for_files(disk.f_files, disk.f_favail))
+}
+
+/// NTFS makes the entries of its files as it needs them.
+#[cfg(not(unix))]
+pub fn has_room_for_files(_: &Path) -> io::Result<bool> {
+    Ok(true)
+}
+
+/// 0 of `total` means that nobody counts them. A small file system keeps a hundredth.
+#[cfg(any(unix, test))]
+fn is_room_for_files(total: u64, free: u64) -> bool {
+    total == 0 || free > FILES_RESERVE.min(total / 100)
+}
+
 pub fn remove_if_there(path: &Path) -> io::Result<()> {
     match fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_system_that_counts_its_files_keeps_some() {
+        assert!(is_room_for_files(0, 0), "btrfs counts none");
+        assert!(is_room_for_files(10_000_000, 10_001));
+        assert!(!is_room_for_files(10_000_000, 10_000));
+        assert!(is_room_for_files(1000, 11));
+        assert!(!is_room_for_files(1000, 10));
     }
 }

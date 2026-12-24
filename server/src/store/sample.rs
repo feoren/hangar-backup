@@ -1,6 +1,8 @@
 //! A few files of a backup by chance, for a trial of a restore (ADR 0007).
 
-use hangar_backup_protocol::ease::{MAX_TRIAL_NAMES, MAX_TRIAL_PATH_BYTES};
+use hangar_backup_protocol::ease::{
+    MAX_TRIAL_BYTES, MAX_TRIAL_FILE_BYTES, MAX_TRIAL_NAMES, MAX_TRIAL_PATH_BYTES,
+};
 use hangar_backup_protocol::{Entry, EntryKind};
 
 use super::runs::object_name;
@@ -12,11 +14,13 @@ const MAX_LISTS_READ: usize = 20;
 const MAX_LISTS_SEARCHED: usize = 200;
 
 impl Store {
-    /// The paths of at most `max_files` files that have at most `max_bytes` together, or of the
-    /// smallest one seen when each is larger. Nothing for a backup without a file. The files of one
-    /// page lie beside each other, so they come from several pages; only one is in memory.
+    /// The paths of at most `max_files` files that have at most `max_bytes` together and
+    /// [`MAX_TRIAL_BYTES`] each, or of the smallest one seen when each is larger. Nothing for a
+    /// backup without a file. The files of one page lie beside each other, so they come from several
+    /// pages; only one is in memory.
     ///
-    /// Files that lie too deep for the agent or have too long a path are passed over.
+    /// Files that lie too deep for the agent, have too long a path or more than
+    /// [`MAX_TRIAL_FILE_BYTES`] are passed over.
     ///
     /// `NothingToTry` when there are or may be files with content, but none that can be tried was
     /// seen: an empty one would pass every trial and say nothing about the rest.
@@ -61,7 +65,9 @@ impl Store {
             let files: Vec<(u64, &Entry)> = entries
                 .iter()
                 .filter_map(|entry| match entry.kind {
-                    EntryKind::File { size, .. } if !can_be_placed(&entry.path) => {
+                    EntryKind::File { size, .. }
+                        if size > MAX_TRIAL_FILE_BYTES || !can_be_placed(&entry.path) =>
+                    {
                         all_seen &= size == 0;
                         None
                     }
@@ -84,7 +90,7 @@ impl Store {
                 if wanted == 0 {
                     break;
                 }
-                if (1..=left).contains(&size) {
+                if (1..=left.min(MAX_TRIAL_BYTES)).contains(&size) {
                     left -= size;
                     wanted -= 1;
                     chosen.push(entry.path.clone());

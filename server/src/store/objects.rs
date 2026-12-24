@@ -347,7 +347,9 @@ impl Objects {
         sealed: &[u8],
         reserve: u64,
     ) -> Result<(), ObjectError> {
-        if fs4::available_space(&self.root)? < reserve.saturating_add(sealed.len() as u64) {
+        if fs4::available_space(&self.root)? < reserve.saturating_add(sealed.len() as u64)
+            || !files::has_room_for_files(&self.root)?
+        {
             return Err(ObjectError::Full(reserve));
         }
         let mut random = [0; 16];
@@ -444,11 +446,11 @@ impl Objects {
         fs4::total_space(&self.root)
     }
 
-    /// Deletes every object `keep` does not want and tells `gone` about it. Stops early, with
-    /// `false`, once `stop` says so.
-    pub fn remove_unless(
+    /// Deletes every object `may_go` lets go and tells `gone` about it; what that answers lives until
+    /// the file is gone. Stops early, with `false`, once `stop` says so.
+    pub fn remove_where<G>(
         &self,
-        keep: impl Fn(&ObjectName) -> bool,
+        may_go: impl Fn(&ObjectName) -> Option<G>,
         stop: impl Fn() -> bool,
         mut gone: impl FnMut(&ObjectName),
     ) -> Result<(Removed, bool), ObjectError> {
@@ -458,9 +460,9 @@ impl Objects {
             if stop() {
                 return ControlFlow::Break(());
             }
-            if keep(&name) {
+            let Some(_guard) = may_go(&name) else {
                 return ControlFlow::Continue(());
-            }
+            };
             let delete = || {
                 let bytes = entry.metadata()?.len();
                 fs::remove_file(entry.path())?;
@@ -767,11 +769,11 @@ mod tests {
         let foreign = objects.root.join("00").join("notes.txt");
         fs::write(&foreign, b"x").unwrap();
         let (removed, complete) = objects
-            .remove_unless(|name| *name == kept, || true, |_| {})
+            .remove_where(|name| (*name != kept).then_some(()), || true, |_| {})
             .unwrap();
         assert_eq!((removed.objects, complete), (0, false), "stopped at once");
         let (removed, complete) = objects
-            .remove_unless(|name| *name == kept, || false, |_| {})
+            .remove_where(|name| (*name != kept).then_some(()), || false, |_| {})
             .unwrap();
         assert_eq!((removed.objects, complete), (1, true));
         assert!(removed.bytes > 0);

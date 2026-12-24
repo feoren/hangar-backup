@@ -80,6 +80,7 @@ impl Store {
             seen = known;
             used += bytes;
         }
+        let mut tx = self.db.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query(
             "UPDATE devices SET used_bytes = ?, used_ms = ?, used_until = ?, used_of = ?
              WHERE id = ?",
@@ -89,8 +90,18 @@ impl Store {
         .bind(of.newest)
         .bind(&of.backups)
         .bind(of.device)
-        .execute(&self.db.pool)
+        .execute(&mut *tx)
         .await?;
+        // Counted with the backups now.
+        sqlx::query(
+            "DELETE FROM fresh_bytes WHERE device_id = ?1 AND run_id <= ?2
+               AND run_id IN (SELECT id FROM runs WHERE device_id = ?1 AND has_snapshot = 1)",
+        )
+        .bind(of.device)
+        .bind(of.newest)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
         Ok(true)
     }
 

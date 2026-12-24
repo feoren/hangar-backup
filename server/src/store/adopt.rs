@@ -90,20 +90,47 @@ impl Store {
         blocking(move || manifests.remove(&gone)).await
     }
 
-    /// The deleted snapshots whose space has not come back yet.
+    /// The deleted snapshots whose space has not come back yet. And the runs that left something
+    /// behind on a device with a limit, since that counts until it is swept.
     pub async fn unswept(&self) -> Result<Vec<i64>, StoreError> {
-        Ok(
-            sqlx::query_scalar("SELECT run_id FROM gone_snapshots WHERE swept = 0")
-                .fetch_all(&self.db.pool)
-                .await?,
+        Ok(sqlx::query_scalar(
+            "SELECT run_id FROM gone_snapshots WHERE swept = 0
+             UNION SELECT run_id FROM fresh_bytes JOIN runs ON runs.id = run_id
+               JOIN devices ON devices.id = fresh_bytes.device_id
+             WHERE quota_bytes IS NOT NULL AND bytes > 0 AND state <> 'running'
+               AND has_snapshot = 0
+               AND NOT EXISTS (SELECT 1 FROM run_pages WHERE run_pages.run_id = runs.id)",
         )
+        .fetch_all(&self.db.pool)
+        .await?)
     }
 
-    pub(super) async fn note_swept(&self, snapshots: &[i64]) -> Result<(), StoreError> {
+    /// The runs that are over and have nothing in the store any more once a sweep is through.
+    pub(super) async fn loose_runs(&self) -> Result<Vec<i64>, StoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT run_id FROM fresh_bytes JOIN runs ON runs.id = run_id
+             WHERE state <> 'running' AND has_snapshot = 0
+               AND NOT EXISTS (SELECT 1 FROM run_pages WHERE run_pages.run_id = runs.id)",
+        )
+        .fetch_all(&self.db.pool)
+        .await?)
+    }
+
+    pub(super) async fn note_swept(
+        &self,
+        snapshots: &[i64],
+        loose: &[i64],
+    ) -> Result<(), StoreError> {
         let mut tx = self.db.pool.begin_with("BEGIN IMMEDIATE").await?;
         for snapshot in snapshots {
             sqlx::query("UPDATE gone_snapshots SET swept = 1 WHERE run_id = ?")
                 .bind(snapshot)
+                .execute(&mut *tx)
+                .await?;
+        }
+        for run in loose {
+            sqlx::query("DELETE FROM fresh_bytes WHERE run_id = ?")
+                .bind(run)
                 .execute(&mut *tx)
                 .await?;
         }
@@ -326,11 +353,13 @@ fn beside(database: &Path, end: &str) -> PathBuf {
 }
 
 impl Db {
-    /// Every manifest the database can account for: those of its snapshots and of deleted ones.
-    /// Asked in one go, so one that is deleted right now is in here either way.
+    /// Every manifest the database can account for: those of its snapshots, of deleted ones, and of
+    /// runs that are ending, whose manifest is written a moment before. Asked in one go, so one
+    /// that ends or is deleted right now is in here either way.
     async fn accounted(&self) -> Result<HashSet<i64>, StoreError> {
         let ids: Vec<i64> = sqlx::query_scalar(
-            "SELECT id FROM runs WHERE has_snapshot = 1 UNION SELECT run_id FROM gone_snapshots",
+            "SELECT id FROM runs WHERE has_snapshot = 1 OR state = 'running'
+             UNION SELECT run_id FROM gone_snapshots",
         )
         .fetch_all(&self.pool)
         .await?;

@@ -372,6 +372,16 @@ impl From<StoreError> for ApiError {
             StoreError::NotRunning(_) => (StatusCode::CONFLICT, "not_running"),
             StoreError::Cancelled => (StatusCode::CONFLICT, "cancelled"),
             StoreError::Quota => (StatusCode::CONFLICT, "quota"),
+            StoreError::TooManyRuns => {
+                return Self {
+                    retry_after: Some(10 * 60),
+                    ..Self::new(
+                        StatusCode::TOO_MANY_REQUESTS,
+                        "too_many_runs",
+                        error.to_string(),
+                    )
+                }
+            }
             StoreError::Paused => (StatusCode::CONFLICT, "paused"),
             StoreError::RestoringFiles => (StatusCode::CONFLICT, "restoring_files"),
             StoreError::PageConflict { .. } => (StatusCode::CONFLICT, "page_conflict"),
@@ -379,6 +389,7 @@ impl From<StoreError> for ApiError {
             StoreError::ChunksMissing => (StatusCode::UNPROCESSABLE_ENTITY, "chunks_missing"),
             StoreError::PagesMissing(_) => (StatusCode::UNPROCESSABLE_ENTITY, "pages_missing"),
             StoreError::PageLimits => (StatusCode::UNPROCESSABLE_ENTITY, "page_limits"),
+            StoreError::Crumbs => (StatusCode::UNPROCESSABLE_ENTITY, "chunk"),
             StoreError::EmptyChunk | StoreError::Object(ObjectError::Mismatch) => {
                 (StatusCode::UNPROCESSABLE_ENTITY, "chunk")
             }
