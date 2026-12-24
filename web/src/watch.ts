@@ -234,6 +234,8 @@ export interface CopyStatus {
   /** Whether the server was started with a folder for it. */
   folderAvailable: boolean;
   running: Progress | null;
+  /** The server has yet to say what lies at the place. */
+  looking: boolean;
   /** When the copy held everything for the last time. */
   completeAt: number | null;
   snapshots: number;
@@ -263,6 +265,7 @@ export const fetchCopy = () =>
     })),
     folderAvailable: field(value, "folder_available", flag),
     running: field(value, "running", optional(progress)),
+    looking: field(value, "looking", flag),
     completeAt: field(value, "complete_at", optional(number)),
     snapshots: field(value, "snapshots", number),
     error: field(value, "error", optional(oneOf(COPY_ERRORS))),
@@ -289,11 +292,6 @@ export const saveCopy = ({ target, keepDeletedDays }: CopySettings) =>
     },
     nothing,
   );
-
-/** Whether the server has yet to say what it found at the place: just after the place was chosen, and
- * at the beginning of each copying. */
-export const isLookingAtCopy = ({ error, running, completeAt }: CopyStatus) =>
-  error === null && (running === null ? completeAt === null : running.total === 0);
 
 /** Marks an empty place as the one of this server; without the mark nothing is ever written. */
 export const prepareCopy = () => send("POST", "/copy/prepare", {}, nothing);

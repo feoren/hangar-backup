@@ -9,7 +9,6 @@ import { Choice, Confirm, Dialog, ErrorText, Field, useSending, Waiting } from "
 import { useLoaded } from "./useLoaded";
 import {
   fetchCopy,
-  isLookingAtCopy,
   prepareCopy,
   saveCopy,
   SECRET_KEPT,
@@ -27,7 +26,7 @@ export function SecondCopy() {
   const { sending, error: failed, send } = useSending();
   if (error === "not_found") return null;
   const target = value?.settings.target ?? null;
-  const looking = value !== undefined && isLookingAtCopy(value);
+  const looking = value?.looking ?? false;
   const close = () => {
     setOpen(null);
   };
@@ -152,7 +151,7 @@ export function SecondCopy() {
 function State({ status }: { status: CopyStatus }) {
   const { error, completeAt, snapshots, settings } = status;
   const target = settings.target;
-  const looking = isLookingAtCopy(status) && completeAt === null;
+  const looking = status.looking && completeAt === null;
   const held =
     completeAt === null
       ? text(looking ? "copy2.looking" : "copy2.never")

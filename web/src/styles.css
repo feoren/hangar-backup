@@ -338,6 +338,10 @@ legend {
   overflow-wrap: anywhere;
 }
 
+.choice .without {
+  display: block;
+}
+
 .schedule {
   display: grid;
   gap: 10px;
@@ -594,10 +598,11 @@ aside .label small {
   transform: translateX(16px);
 }
 
-/* The handle on the edge of the card. A finger hits 44 px, the eye sees a small round one. */
+/* The handle on the edge of the card, on the line of the page title and the name above the menu.
+   A finger hits 44 px, the eye sees a small round one. */
 .fold {
   position: absolute;
-  top: calc(50% - 22px);
+  top: 14px;
   right: -22px;
   width: 44px;
   height: 44px;
@@ -657,9 +662,7 @@ aside .label small {
   align-content: start;
   gap: 14px;
   width: 100%;
-  max-width: 1360px;
-  margin-inline: auto;
-  padding: 18px clamp(16px, 1.8vw, 32px) 56px;
+  padding: 14px clamp(16px, 1.8vw, 32px) 56px;
 }
 
 .page-title {
@@ -667,6 +670,7 @@ aside .label small {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px;
+  min-height: 44px;
   margin-bottom: 10px;
 }
 
@@ -1526,6 +1530,17 @@ dialog .segments button[aria-pressed="true"] {
   font-size: 12px;
 }
 
+.pausing {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.pausing > div:empty {
+  display: none;
+}
+
 .job-last {
   display: grid;
   font-size: 14px;
@@ -1667,7 +1682,7 @@ meter::-moz-meter-bar {
   stroke-width: 1.8;
 }
 
-.state[data-state="succeeded"] svg {
+.state:is([data-state="succeeded"], [data-state="noted"]) svg {
   stroke: var(--ok);
 }
 
@@ -2014,6 +2029,11 @@ dialog[open] {
   .page-actions:has(> .segments),
   .page-actions > .segments {
     width: 100%;
+  }
+
+  /* The longest names wrap instead of leaving the page. */
+  .page-actions > .button {
+    white-space: normal;
   }
 
   .page-actions > .segments > .icon {
@@ -2398,18 +2418,18 @@ dialog[open] {
   align-items: center;
   gap: 8px;
   margin-top: -14px;
+  overflow-wrap: anywhere;
+}
+
+.subtitle > .icon {
+  flex: none;
 }
 
 .job-form {
-  max-width: 760px;
   gap: 14px;
 }
 
 /* What was typed before the session ended, back again, with the way to throw it away. */
-.notice.draft {
-  max-width: 760px;
-}
-
 .notice.draft button {
   margin: 0;
 }
@@ -2728,6 +2748,7 @@ button.entry:not(:disabled):hover {
 }
 
 .ok-line {
+  overflow-wrap: anywhere;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2735,6 +2756,7 @@ button.entry:not(:disabled):hover {
 }
 
 .ok-line::before {
+  flex: none;
   width: 10px;
   height: 5px;
   margin: 0 3px 4px;
@@ -2785,6 +2807,13 @@ button.entry:not(:disabled):hover {
 
   .start-run > button:first-child {
     flex: 1;
+  }
+}
+
+/* The narrowest phones: with long words the choice goes below the button. */
+@media (max-width: 360px) {
+  .job-actions .start-run {
+    flex-wrap: wrap;
   }
 }
 
@@ -3675,6 +3704,235 @@ button.entry:not(:disabled):hover {
   gap: 14px;
 }
 
+/* What the system said to a reason, after the sentence. */
+.why-detail {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+/* The usual folders of a computer, with the choice of others beside them. */
+.suggested {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+}
+
+.suggested h3 {
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.content-choices .choice > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.on-connect {
+  display: grid;
+  gap: 14px;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.on-connect .field {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin-inline-start: 28px;
+}
+
+.on-connect .field input {
+  width: 96px;
+}
+
+.on-connect .field .error {
+  flex-basis: 100%;
+}
+
+/* What no job takes along: a hint, so nothing in it is louder than the jobs above. */
+.unprotected {
+  display: grid;
+  gap: 12px;
+}
+
+.spots {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.spots li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 0;
+}
+
+.spots li + li {
+  border-top: 1px dashed var(--border);
+}
+
+.spots .icon,
+.large .icon {
+  color: var(--muted);
+}
+
+.spot-name {
+  overflow-wrap: anywhere;
+}
+
+.spot-name small {
+  display: block;
+  color: var(--muted);
+}
+
+.spot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+@media (min-width: 641px) {
+  .spot-actions {
+    flex-wrap: nowrap;
+  }
+}
+
+.hidden-spots > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.seen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+  font-size: 14px;
+}
+
+.seen .plain {
+  padding-inline: 0;
+}
+
+/* What takes the most space: the bars compare the entries of one folder. */
+.large-folder {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+.large-nothing {
+  display: grid;
+  justify-items: start;
+  gap: 12px;
+}
+
+.large-folder:focus {
+  outline: none;
+}
+
+.large {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.large li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 14px;
+  min-height: 72px;
+  padding: 10px 0;
+}
+
+.large li + li {
+  border-top: 1px dashed var(--border);
+}
+
+.large-what {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.large-what small {
+  color: var(--muted);
+}
+
+.large-what strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.large-bar {
+  height: 6px;
+  background: var(--track);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+.large-bar span {
+  display: block;
+  min-width: 2px;
+  height: 100%;
+  background: var(--mark);
+  border-radius: 3px;
+}
+
+.large [data-out] .large-bar span {
+  background: var(--mark-before);
+}
+
+.hook-guide > summary {
+  min-height: 44px;
+  padding: 10px 0;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.hook-guide-parts {
+  display: grid;
+  gap: 14px;
+  padding-top: 4px;
+}
+
+.hook-guide ol {
+  display: grid;
+  gap: 14px;
+  margin: 0;
+  padding-inline-start: 22px;
+}
+
+.hook-guide .command {
+  margin: 8px 0;
+}
+
+@media (max-width: 640px) {
+  .spots li,
+  .large li {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+
+  .spot-actions,
+  .large li > :is(button, .button) {
+    grid-column: 2;
+    justify-self: start;
+  }
+}
+
 .path-line,
 .break {
   overflow-wrap: anywhere;
@@ -4070,7 +4328,6 @@ dialog.large > h2 {
 .search-form {
   display: grid;
   gap: 12px;
-  max-width: 720px;
 }
 
 .search-line {
@@ -4271,6 +4528,21 @@ dialog.large > h2 {
 }
 
 @media (pointer: coarse) {
+  .segments.fill button {
+    min-height: 44px;
+  }
+
+  dialog label:has(> input[type="radio"]) {
+    min-height: 44px;
+  }
+
+  /* A line that opens something: its padding takes the finger, the text stays where it was. */
+  .by-path > summary,
+  .restore-what summary {
+    padding-block: 12px;
+    margin-block: -4px;
+  }
+
   .entry span.pick {
     width: 44px;
   }

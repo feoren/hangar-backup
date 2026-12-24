@@ -80,6 +80,7 @@ describe("the strip of a job", () => {
     state,
     startedAt: startedAt.getTime() / 1000,
     restorable: state === "succeeded",
+    filesSkipped: 0,
   });
 
   it("has a day for each of the last 30, also when the clock changes", () => {
@@ -96,6 +97,13 @@ describe("the strip of a job", () => {
     const days = lastDays([...history, past(new Date(2026, 1, 1), "succeeded", "full")], now);
     expect(days[28]?.run).toBe(good);
     expect(days.filter(({ run }) => run).length).toBe(1);
+  });
+
+  it("tells a backup with a note from one with gaps, and shows damage", () => {
+    const run = { ...past(new Date(now), "warnings", "full"), restorable: true };
+    expect(shownState(run)).toBe("noted");
+    expect(shownState({ ...run, filesSkipped: 2 })).toBe("warnings");
+    expect(shownState({ ...run, damaged: true })).toBe("damaged");
   });
 
   it("prefers a small backup that is there to a full one that was deleted", () => {

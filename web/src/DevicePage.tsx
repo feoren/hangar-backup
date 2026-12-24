@@ -10,6 +10,7 @@ import { fetchEverything, JobList, Presence, REFRESH_MS } from "./Overview";
 import { Link, navigate } from "./router";
 import { text } from "./text";
 import { Confirm, Dialog, ErrorText, Field, PageTitle, useSending, Waiting } from "./ui";
+import { Unprotected } from "./Unprotected";
 import { useLoaded } from "./useLoaded";
 
 export function DevicePage({ id }: { id: number }) {
@@ -43,6 +44,10 @@ export function DevicePage({ id }: { id: number }) {
         </header>
         <JobList device={device} all={value} reload={reload} />
       </section>
+      {/* Before the first job nothing is backed up, and the way to one is right above. */}
+      {hasJobs && (
+        <Unprotected device={device} jobs={value.jobs.filter((job) => job.deviceId === id)} />
+      )}
       {hasJobs && (
         <section className="card" aria-labelledby="search">
           <h2 id="search">{text("search")}</h2>

@@ -13,6 +13,7 @@ import {
   type SnapshotEntry,
 } from "./api";
 import { field, flag, list, number, oneOf, optional, text, type Check, WrongAnswer } from "./check";
+import { reasonOf, type Reason } from "./reason";
 import type { Damage } from "./watch";
 
 // Trials
@@ -29,6 +30,7 @@ export interface TrialResult {
   failed: number;
   /** Why it ended before it was through. */
   message: string | null;
+  reason?: Reason;
 }
 
 export interface TrialStatus {
@@ -46,6 +48,7 @@ const trialResult: Check<TrialResult> = (value) => ({
   bytes: field(value, "bytes", number),
   failed: field(value, "failed", number),
   message: field(value, "message", optional(text)),
+  ...reasonOf(value),
 });
 
 export const fetchTrials = () =>
@@ -210,6 +213,8 @@ export const searchDevice = (device: number, wanted: string, cursor: string | nu
 // Moving to a new device
 
 export interface MoveRequest {
+  /** 16 to 64 letters, digits or `-`: the same one again gets the same answer, nothing is made twice. */
+  requestId: string;
   toDevice: number;
   jobs: number[];
   /** What lies in `from` belongs in `to` there. */
@@ -223,11 +228,20 @@ export interface MoveAnswer {
   restores: number[];
 }
 
-export const moveDevice = (from: number, { toDevice, jobs, folder, restore }: MoveRequest) =>
+/** A new id for a request. `crypto.randomUUID` is missing on a page without HTTPS, this is not. */
+export const newRequestId = () =>
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+
+export const moveDevice = (
+  from: number,
+  { requestId, toDevice, jobs, folder, restore }: MoveRequest,
+) =>
   send(
     "POST",
     `/devices/${String(from)}/move`,
-    { to_device: toDevice, jobs, folder, restore },
+    { request_id: requestId, to_device: toDevice, jobs, folder, restore },
     (value): MoveAnswer => ({
       jobs: field(value, "jobs", list(number)),
       restores: field(value, "restores", list(number)),

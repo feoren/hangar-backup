@@ -13,6 +13,7 @@ import { EditJob } from "./JobForm";
 import { concerns, homeOf, homeThere, isAboveHomes } from "./move";
 import { MovedPage, MovePage } from "./MovePage";
 import { Overview } from "./Overview";
+import { en } from "./reasons/en";
 import { changesAddress, movedAddress, parseRoute, searchAddress } from "./router";
 import { JobPage } from "./Runs";
 import { SnapshotPage } from "./SnapshotPage";
@@ -28,6 +29,7 @@ import {
   shown,
   type,
 } from "./testing";
+import { field, text as string } from "./check";
 import { text } from "./text";
 import { Trial, TrialPlan } from "./Trials";
 
@@ -44,6 +46,8 @@ const NOW = 1_797_508_800;
 const invented = (...[options, first]: Parameters<typeof serveInvented>) => {
   serveInvented({ clock: () => NOW, offsetMinutes: 60, ...options }, first);
 };
+
+const anyId: unknown = expect.stringMatching(/^[0-9a-f]{32}$/);
 
 const at = () => location.pathname + location.search;
 const press = (key: string) => {
@@ -541,6 +545,22 @@ describe("trials", () => {
     expect(outcome(0, 0, null)).toBe("nothing");
   });
 
+  it.each([
+    { files: 0, failed: 0 },
+    { files: 18, failed: 2 },
+  ])("says why in the words of the reader: %o", async (counts) => {
+    const reason = { code: "no_space_for_trial", detail: "os error 112" };
+    invented({}, ({ path }) =>
+      path === "/trials" ? Response.json(last({ ...counts, message: "raw", reason })) : undefined,
+    );
+    const { job, device } = await known(1);
+    await show(<Trial job={job} device={device} hasBackup />);
+    await settle();
+    expect(shown()).toContain(en.no_space_for_trial);
+    expect(shown()).toContain("Message: os error 112");
+    expect(shown()).not.toContain("raw");
+  });
+
   it("says calmly that one was not possible, only at the job", async () => {
     const untried = () => {
       invented({}, ({ path }) =>
@@ -582,7 +602,7 @@ describe("trials", () => {
     const green = () => document.querySelector(".trial .ok-line");
     /** The check ended an hour ago and found this backup damaged; the trial ended at `finished`. */
     const found = (backup: number, finished: number) => {
-      invented({}, ({ path }) => {
+      invented({ damaged: [backup] }, ({ path }) => {
         if (path === "/trials") return Response.json(last({ finished_at: finished }));
         if (path !== "/check") return undefined;
         const result = { checked: 9, bytes: 9, repaired: 0, damaged: 1, snapshots: [backup] };
@@ -704,10 +724,39 @@ describe("moving to a new computer", () => {
           jobs: [3],
           folder: { from: "C:/Users/Family", to: "C:/Users/Alex" },
           restore: true,
+          request_id: anyId,
         },
       },
     ]);
     expect(parseRoute(at())).toMatchObject({ page: "moved", id: 1 });
+  });
+
+  it("keeps the number of an order whose answer never came, and takes a new one after a change", async () => {
+    let lost = true;
+    invented({}, ({ path }) =>
+      path === "/devices/2/move" && lost ? problem(503, "unreachable") : undefined,
+    );
+    const lose = fetch;
+    vi.stubGlobal("fetch", (address: string, init?: RequestInit) =>
+      address.endsWith("/move") && lost
+        ? lose(address, init).then(() => Promise.reject(new TypeError("offline")))
+        : lose(address, init),
+    );
+    await show(<MovePage id={2} />);
+    await settle();
+    await submit();
+    await submit();
+    await click(text("move.files.no"));
+    await submit();
+    lost = false;
+    await submit();
+    const ids = sent
+      .filter(({ path }) => path.endsWith("/move"))
+      .map(({ body }) => field(body, "request_id", string));
+    expect(ids).toHaveLength(4);
+    expect(ids[1]).toBe(ids[0]);
+    expect(ids[2]).not.toBe(ids[0]);
+    expect(ids[3]).toBe(ids[2]);
   });
 
   it("leaves folder and files alone when told so", async () => {
@@ -718,7 +767,12 @@ describe("moving to a new computer", () => {
     await click(text("move.folder.same"));
     await click(text("move.files.no"));
     await submit();
-    expect(sent.at(-1)?.body).toEqual({ to_device: 1, jobs: [3], folder: null, restore: false });
+    expect(sent.at(-1)?.body).toMatchObject({
+      to_device: 1,
+      jobs: [3],
+      folder: null,
+      restore: false,
+    });
   });
 
   /** What is in the folder of all people there, each time anew. */
@@ -950,10 +1004,8 @@ describe("moving to a new computer", () => {
   });
 
   it("says at the job why it is off, and turns it on when told so", async () => {
-    let answers = 0;
     invented({}, ({ path }) => {
-      if (path !== "/jobs" || answers > 0) return undefined;
-      answers += 1;
+      if (path !== "/jobs" || sent.length > 0) return undefined;
       return Response.json([
         {
           id: 1,
@@ -1044,6 +1096,7 @@ describe("moving to a new computer", () => {
       snapshot_id: 343,
       job_name: "Documents",
       snapshot_at: NOW - 90_000,
+      device_id: 1,
       device_name: "Office PC",
       ordered_at: NOW - 60,
       state: "running",

@@ -32,6 +32,8 @@ export type Reason =
   | "failed"
   | "unfinished"
   | "gaps"
+  /** Every file is in it, but the script after it failed. */
+  | "noted"
   | "removed"
   | "late"
   | "held"
@@ -56,7 +58,7 @@ export function lookReason(
   if (latest === undefined) return "never";
   const shown = shownState(latest);
   if (shown === "warnings") return "gaps";
-  if (shown === "failed" || shown === "removed") return shown;
+  if (shown === "failed" || shown === "removed" || shown === "noted") return shown;
   if (shown !== "succeeded") return "unfinished";
   if (!job.enabled) return null;
   const due = lastDue(job.schedules, nowMs - DAY_MS);
@@ -79,9 +81,7 @@ const restorable = (run: Run | PastRun) => run.restorable;
 
 export function Health({ jobs, devices, overview, damage, untrusted, nowMs }: Everything) {
   const known = [...overview.latest, ...overview.history];
-  const damaged = new Set(
-    known.filter(({ id }) => damage.backups.has(id)).map(({ jobId }) => jobId),
-  );
+  const damaged = new Set(known.filter((run) => run.damaged).map(({ jobId }) => jobId));
   const foundIn = (id: number) =>
     damaged.has(id) ? "damaged" : untrusted.has(id) ? "trial" : null;
   const look = jobs.flatMap((job) => {

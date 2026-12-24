@@ -13,6 +13,8 @@ export interface BackendOptions {
   version: string;
   /** Whether a backup looks wrong at the start. */
   alarms?: boolean;
+  /** The ids of the backups the last check found damaged. */
+  damaged?: number[];
 }
 
 export interface Backend {

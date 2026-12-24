@@ -187,7 +187,7 @@ export function Choice({ name, checked, choose, label, hint, disabled }: ChoiceP
 
 interface ToggleProps {
   label: string;
-  hint?: string | undefined;
+  hint?: ReactNode;
   checked: boolean;
   change: (checked: boolean) => void;
   disabled?: boolean;

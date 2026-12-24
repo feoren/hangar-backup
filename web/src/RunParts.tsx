@@ -1,28 +1,40 @@
 // How runs are shown everywhere: their state, what they did, and the strip of the last days.
 
-import type { PastRun, Run, RunState, Warning } from "./api";
+import type { PastRun, Run, RunState, RunStats, Warning } from "./api";
 import { bytes, count, date } from "./format";
 import type { MessageKey } from "./i18n";
-import { plain } from "./paths";
+import { Why } from "./reason";
 import { text } from "./text";
 
-/** A backup that ended well and was deleted since is none any more. */
-type ShownState = RunState | "removed" | "damaged";
+/**
+ * A backup that ended well and was deleted since is none any more. `noted` is one with every file
+ * in it, where only the script after it failed.
+ */
+type ShownState = RunState | "removed" | "damaged" | "noted";
 
-/** `damaged` are the backups the check of the store found damaged. */
-export function shownState(
-  run: { id: number; state: RunState; restorable: boolean },
-  damaged?: ReadonlySet<number>,
-): ShownState {
-  if (run.restorable && damaged?.has(run.id)) return "damaged";
+interface Shown {
+  state: RunState;
+  restorable: boolean;
+  damaged?: true;
+  /** What a list says of a run, and what the run says of itself. */
+  filesSkipped?: number;
+  stats?: RunStats;
+}
+
+export function shownState(run: Shown): ShownState {
+  if (run.restorable && run.damaged) return "damaged";
   const ended = run.state === "succeeded" || run.state === "warnings";
-  return ended && !run.restorable ? "removed" : run.state;
+  if (ended && !run.restorable) return "removed";
+  return run.state === "warnings" && (run.filesSkipped ?? run.stats?.filesSkipped) === 0
+    ? "noted"
+    : run.state;
 }
 
 /** Shape and color, so the state can be told without either. */
 const MARKS: Record<ShownState, string> = {
   running: "M8 2a6 6 0 1 0 6 6",
   succeeded: "M3 8.5 6.5 12 13 4.5",
+  noted: "M8 2a6 6 0 1 0 .01 0ZM8 7.5V11M8 5v.2",
   warnings: "M8 2 15 14H1ZM8 6.5v3.5M8 12v.5",
   failed: "M4 4l8 8M12 4l-8 8",
   cancelled: "M3 8h10",
@@ -99,7 +111,9 @@ export function Warnings({
       {warnings.map((warning, index) => (
         <li key={index}>
           <code>{shown(warning.path)}</code>
-          <span>{plain(warning.message)}</span>
+          <span>
+            <Why reason={warning.reason} message={warning.message} />
+          </span>
         </li>
       ))}
     </ul>
@@ -122,13 +136,13 @@ const RANK: Record<ShownState, number> = {
   failed: 2,
   damaged: 3,
   warnings: 4,
-  succeeded: 5,
+  noted: 5,
+  succeeded: 6,
 };
-const worth = (run: PastRun, damaged?: ReadonlySet<number>) =>
-  RANK[shownState(run, damaged)] * 2 + (run.kind === "full" ? 1 : 0);
+const worth = (run: PastRun) => RANK[shownState(run)] * 2 + (run.kind === "full" ? 1 : 0);
 
 /** The last days, oldest first. */
-export function lastDays(history: PastRun[], nowMs: number, damaged?: ReadonlySet<number>): Day[] {
+export function lastDays(history: PastRun[], nowMs: number): Day[] {
   const now = new Date(nowMs);
   const start = (ago: number) =>
     new Date(now.getFullYear(), now.getMonth(), now.getDate() - ago).getTime();
@@ -138,7 +152,7 @@ export function lastDays(history: PastRun[], nowMs: number, damaged?: ReadonlySe
     const best = history
       .filter((run) => run.startedAt * 1000 >= from && run.startedAt * 1000 < to)
       .reduce<PastRun | null>(
-        (best, run) => (best && worth(best, damaged) >= worth(run, damaged) ? best : run),
+        (best, run) => (best && worth(best) >= worth(run) ? best : run),
         null,
       );
     return { startMs: from, run: best };
@@ -148,13 +162,12 @@ export function lastDays(history: PastRun[], nowMs: number, damaged?: ReadonlySe
 interface DayStripProps {
   history: PastRun[];
   nowMs: number;
-  damaged: ReadonlySet<number>;
 }
 
 /** One bar a day: full backups are tall, the others short, a day without one stays a dot. */
-export function DayStrip({ history, nowMs, damaged }: DayStripProps) {
-  const days = lastDays(history, nowMs, damaged);
-  const covered = days.filter(({ run }) => run?.restorable && !damaged.has(run.id)).length;
+export function DayStrip({ history, nowMs }: DayStripProps) {
+  const days = lastDays(history, nowMs);
+  const covered = days.filter(({ run }) => run?.restorable && !run.damaged).length;
   return (
     <div
       className="strip"
@@ -164,11 +177,11 @@ export function DayStrip({ history, nowMs, damaged }: DayStripProps) {
       {days.map(({ startMs, run }) => (
         <span
           key={startMs}
-          data-state={run ? shownState(run, damaged) : undefined}
+          data-state={run ? shownState(run) : undefined}
           data-kind={run?.kind}
           title={
             run
-              ? `${date(startMs)}: ${text(`kind.${run.kind}`)}, ${text(`state.${shownState(run, damaged)}`)}`
+              ? `${date(startMs)}: ${text(`kind.${run.kind}`)}, ${text(`state.${shownState(run)}`)}`
               : `${date(startMs)}: ${text("strip.none")}`
           }
         />

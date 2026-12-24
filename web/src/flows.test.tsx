@@ -70,8 +70,6 @@ describe("plans when a job runs", () => {
     await click(text("save"));
     expect(savedSchedules()).toEqual([{ kind: "full", weekdays: [4], minute: 600 }]);
     await click(text("plan.manual"));
-    // Nothing to pause without a plan.
-    expect(shown()).not.toContain(text("schedule.active"));
     await click(text("save"));
     expect(savedSchedules()).toEqual([]);
   });
@@ -192,6 +190,7 @@ it("leads from each job straight to the files of its newest backup that restores
     state: "succeeded",
     started_at: startedAt,
     restorable,
+    files_skipped: 0,
   });
   let latest: object[] = [{ ...RUN, state: "succeeded" }];
   let history: object[] = [];

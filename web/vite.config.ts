@@ -6,10 +6,11 @@ export default defineConfig({
   server: {
     port: 1430,
     strictPort: true,
-    // `changelog.test.ts` compares the version with the one of the workspace. An import marks a file
-    // outside as readable, but not when the test itself comes from the cache of Vitest 5.1: after
-    // each change of `Cargo.toml` the test then failed with "Denied ID" until the cache was gone.
-    fs: { allow: [".", "../Cargo.toml"] },
+    // `changelog.test.ts` compares the version with the one of the workspace, `reason.test.tsx` the
+    // reasons with those of the protocol. An import marks a file outside as readable, but not when
+    // the test itself comes from the cache of Vitest 5.1: after each change of such a file its test
+    // then failed with "Denied ID" until the cache was gone.
+    fs: { allow: [".", "../Cargo.toml", "../crates/hangar-backup-protocol/src/reason.rs"] },
     // The server from `cargo run -p hangar-backup-server`, with its own certificate;
     // HANGAR_BACKUP_DEV_API names another one, such as a test server on another port.
     proxy: {

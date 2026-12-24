@@ -2,6 +2,7 @@
 // Names are the server's. Times are seconds since 1970.
 
 import { noteServerDate } from "./calendar";
+import { reasonOf, type Reason } from "./reason";
 import { field, flag, list, number, oneOf, optional, text, type Check, WrongAnswer } from "./check";
 
 /** The error codes this interface has a text for; every other one is `other`. */
@@ -63,10 +64,15 @@ export const ERROR_CODES = [
   "timeout",
   "internal",
   "not_set_up",
+  "never",
+  "path",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number] | "unreachable" | "other";
 
-export type Answer<T> = { ok: true; value: T } | { ok: false; error: ErrorCode };
+export type Answer<T> =
+  | { ok: true; value: T }
+  /** `retryAfter` in seconds, when the server says when to ask again. */
+  | { ok: false; error: ErrorCode; retryAfter?: number };
 
 /** Whether an answer may still come: the question got lost on the way, not the order. */
 export const isLostOnTheWay = (error: ErrorCode) => error === "unreachable" || error === "timeout";
@@ -109,7 +115,8 @@ export async function ask<T>(
     if (response.ok) return { ok: true, value: await read(response) };
     const error = parseErrorCode(await response.json());
     if (error === "signed_out") signedOut();
-    return { ok: false, error };
+    const seconds = Number(response.headers.get("retry-after") ?? "");
+    return { ok: false, error, ...(seconds > 0 && { retryAfter: seconds }) };
   } catch (error) {
     if (error instanceof WrongAnswer) console.error(path, error.message);
     return { ok: false, error: "other" };
@@ -206,6 +213,10 @@ export interface Device {
   canHooks: boolean;
   /** Whether its agent can try out a restore; known likewise. */
   canTry: boolean;
+  /** Whether its agent can say which folders and drives there are; known likewise. */
+  canFolders: boolean;
+  /** Whether its agent notices a drive that is connected; known likewise. */
+  canDrives: boolean;
   limits: DeviceLimits;
 }
 
@@ -242,6 +253,8 @@ const device: Check<Device> = (value) => ({
   canLimit: field(value, "can_limit", optional(flag)) ?? false,
   canHooks: field(value, "can_hooks", optional(flag)) ?? false,
   canTry: field(value, "can_try", optional(flag)) ?? false,
+  canFolders: field(value, "can_folders", optional(flag)) ?? false,
+  canDrives: field(value, "can_drives", optional(flag)) ?? false,
   limits: field(value, "limits", optional(deviceLimits)) ?? NO_LIMITS,
 });
 
@@ -389,6 +402,17 @@ export interface Hooks {
   after: string | null;
 }
 
+/** Backs up when a drive is connected, beside the schedules. */
+export interface OnConnect {
+  /** What the drive keeps when its letter changes. */
+  volume: string;
+  /** Not again within so many hours of the last good backup. */
+  everyHours: number;
+}
+
+/** The most the server takes: 30 days. */
+export const MOST_HOURS = 720;
+
 export interface JobSettings {
   name: string;
   /** Whether the schedule counts; by hand a job always starts. */
@@ -405,6 +429,8 @@ export interface JobSettings {
   image?: ImageSettings;
   /** Missing when no script runs. */
   hooks?: Hooks;
+  /** Missing when no drive starts it; never for an image. */
+  onConnect?: OnConnect;
 }
 
 const HELD = ["restoring", "restore_failed"] as const;
@@ -457,6 +483,7 @@ const job: Check<Job> = (value) => ({
   retention: field(value, "retention", retention),
   ...imageOf(value),
   ...hooksOf(value),
+  ...onConnectOf(value),
   ...heldOf(value),
 });
 
@@ -482,6 +509,18 @@ const hooksOf = (value: unknown): { hooks?: Hooks } => {
   return set === null || (set.before === null && set.after === null) ? {} : { hooks: set };
 };
 
+const onConnectOf = (value: unknown): { onConnect?: OnConnect } => {
+  const onConnect = field(
+    value,
+    "on_connect",
+    optional((set) => ({
+      volume: field(set, "volume", text),
+      everyHours: field(set, "every_hours", number),
+    })),
+  );
+  return onConnect === null ? {} : { onConnect };
+};
+
 const jobBody = ({ retention, ...settings }: JobSettings) => ({
   name: settings.name,
   enabled: settings.enabled,
@@ -492,6 +531,14 @@ const jobBody = ({ retention, ...settings }: JobSettings) => ({
   retention: { keep_last: retention.keepLast, keep_days: retention.keepDays },
   ...(settings.image ? { image: { source: settings.image.source } } : {}),
   ...(settings.hooks ? { hooks: settings.hooks } : {}),
+  ...(settings.onConnect
+    ? {
+        on_connect: {
+          volume: settings.onConnect.volume,
+          every_hours: settings.onConnect.everyHours,
+        },
+      }
+    : {}),
 });
 
 export const fetchJobs = () => get("/jobs", list(job));
@@ -502,12 +549,32 @@ export const createJob = (deviceId: number, settings: JobSettings) =>
 export const changeJob = (id: number, settings: JobSettings) =>
   send("PUT", `/jobs/${String(id)}`, jobBody(settings), nothing);
 
+/**
+ * Changes a job as it is now, not as it was when the page was opened: somebody may have paused or
+ * changed it since. `null` from `change` leaves it as it is.
+ */
+export async function changeLatest(
+  id: number,
+  change: (job: Job) => JobSettings | null,
+): Promise<Answer<null>> {
+  const jobs = await fetchJobs();
+  if (!jobs.ok) return jobs;
+  const job = jobs.value.find((known) => known.id === id);
+  if (!job) return { ok: false, error: "not_found" };
+  const next = change(job);
+  return next === null ? { ok: true, value: null } : changeJob(id, next);
+}
+
 export const removeJob = (id: number) => send("DELETE", `/jobs/${String(id)}`, {}, nothing);
 
 // Runs
 
 const RUN_STATES = ["running", "succeeded", "warnings", "failed", "cancelled"] as const;
 export type RunState = (typeof RUN_STATES)[number];
+
+/** What started a run: `local` somebody at the device itself, `connected` a drive that came. */
+const TRIGGERS = ["schedule", "manual", "local", "connected"] as const;
+export type Trigger = (typeof TRIGGERS)[number];
 
 export interface RunStats {
   files: number;
@@ -526,6 +593,7 @@ export interface Run {
   deviceId: number;
   deviceName: string;
   kind: Kind;
+  trigger: Trigger;
   state: RunState;
   startedAt: number;
   finishedAt: number | null;
@@ -535,6 +603,8 @@ export interface Run {
   restorable: boolean;
   /** The snapshot is an image: it has blocks and no files, and goes back with `restoreImage`. */
   image?: boolean;
+  /** The last check of the store found it damaged. */
+  damaged?: true;
   /** The name it is kept under: no rule and nobody deletes it until that ends. */
   kept?: string;
 }
@@ -556,6 +626,7 @@ const run: Check<Run> = (value) => ({
   deviceId: field(value, "device_id", number),
   deviceName: field(value, "device_name", text),
   kind: field(value, "kind", oneOf(KINDS)),
+  trigger: field(value, "trigger", oneOf(TRIGGERS)),
   state: field(value, "state", oneOf(RUN_STATES)),
   startedAt: field(value, "started_at", number),
   finishedAt: field(value, "finished_at", optional(number)),
@@ -564,8 +635,12 @@ const run: Check<Run> = (value) => ({
   message: field(value, "message", optional(text)),
   restorable: field(value, "restorable", flag),
   ...(field(value, "image", optional(flag)) ? { image: true } : {}),
+  ...damagedOf(value),
   ...keptOf(value),
 });
+
+const damagedOf = (value: unknown): { damaged?: true } =>
+  field(value, "damaged", optional(flag)) ? { damaged: true } : {};
 
 const keptOf = (value: unknown): { kept?: string } => {
   const kept = field(value, "kept", optional(text));
@@ -574,15 +649,20 @@ const keptOf = (value: unknown): { kept?: string } => {
 
 export interface Warning {
   path: string;
+  /** In English, for a reason nobody named or this interface does not know. */
   message: string;
+  reason?: Reason;
 }
 
 const warning: Check<Warning> = (value) => ({
   path: field(value, "path", text),
   message: field(value, "message", text),
+  ...reasonOf(value),
 });
 
 export interface RunDetails extends Run {
+  /** Why it ended as it did, beside `message`. */
+  reason?: Reason;
   warnings: Warning[];
 }
 
@@ -597,6 +677,7 @@ export const fetchRuns = (filter: { job: number | null; before: number | null })
 export const fetchRun = (id: number) =>
   get(`/runs/${String(id)}`, (value): RunDetails => ({
     ...run(value),
+    ...reasonOf(value),
     warnings: field(value, "warnings", list(warning)),
   }));
 
@@ -609,6 +690,10 @@ export interface PastRun {
   state: RunState;
   startedAt: number;
   restorable: boolean;
+  /** 0 with the state `warnings`: every file is there, and only the script after it failed. */
+  filesSkipped: number;
+  /** As in `Run`. */
+  damaged?: true;
 }
 
 /** A backup that is ordered and has not begun. */
@@ -696,6 +781,8 @@ const overview: Check<Overview> = (value) => ({
       state: field(past, "state", oneOf(RUN_STATES)),
       startedAt: field(past, "started_at", number),
       restorable: field(past, "restorable", flag),
+      filesSkipped: field(past, "files_skipped", number),
+      ...damagedOf(past),
     })),
   ),
 });
@@ -786,6 +873,7 @@ export interface Restore {
   snapshotId: number;
   jobName: string;
   snapshotAt: number;
+  deviceId: number;
   deviceName: string;
   orderedAt: number;
   state: RunState;
@@ -823,6 +911,7 @@ const restoreEntry: Check<Restore> = (value) => ({
   snapshotId: field(value, "snapshot_id", number),
   jobName: field(value, "job_name", text),
   snapshotAt: field(value, "snapshot_at", number),
+  deviceId: field(value, "device_id", number),
   deviceName: field(value, "device_name", text),
   orderedAt: field(value, "ordered_at", number),
   state: field(value, "state", oneOf(RUN_STATES)),
@@ -845,7 +934,7 @@ export type CommandResult =
       failed: number;
       warnings: Warning[];
     }
-  | { result: "failed"; message: string; warnings: Warning[] }
+  | { result: "failed"; message: string; reason?: Reason; warnings: Warning[] }
   /** The admin withdrew it. */
   | { result: "cancelled" };
 
@@ -878,6 +967,7 @@ const commandResult: Check<CommandResult> = (value) => {
       return {
         result,
         message: field(value, "message", text),
+        ...reasonOf(value),
         warnings: field(value, "warnings", optional(list(warning))) ?? [],
       };
   }

@@ -14,7 +14,8 @@ import {
 import { FileIcon } from "./FileIcon";
 import { bytes, count, dateTime } from "./format";
 import { REFRESH_MS } from "./Overview";
-import { plain, shownPath } from "./paths";
+import { shownPath } from "./paths";
+import { Why } from "./reason";
 import { Link, snapshotAddress } from "./router";
 import { StateIcon, Warnings } from "./RunParts";
 import { text } from "./text";
@@ -204,7 +205,9 @@ function Result({ result, image }: { result: CommandResult; image: boolean }) {
     case "failed":
       return (
         <Headline state="failed" title={text("restore.failed")}>
-          <p className="notice">{plain(result.message)}</p>
+          <p className="notice">
+            <Why reason={result.reason} message={result.message} />
+          </p>
         </Headline>
       );
     case "restored":

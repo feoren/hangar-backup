@@ -9,6 +9,7 @@ import {
   fetchJobs,
   isLostOnTheWay,
   type Device,
+  type CommandResult,
   type Job,
 } from "./api";
 import { serverNow } from "./calendar";
@@ -23,7 +24,7 @@ import {
 } from "./ease";
 import { ago, bytes, count } from "./format";
 import { Icon } from "./Icon";
-import { plain } from "./paths";
+import { Why, type Reason } from "./reason";
 import { Link } from "./router";
 import { text } from "./text";
 import { ErrorText, useSending, Waiting } from "./ui";
@@ -33,6 +34,8 @@ import { fetchDamage, type Damage } from "./watch";
 const ASK_AGAIN_MS = 1500;
 const REFRESH_MS = 15_000;
 const PLANS = [7, 30, 90] as const;
+
+type Refused = Extract<CommandResult, { result: "failed" }>;
 
 interface TrialProps {
   job: Job;
@@ -49,7 +52,7 @@ export function Trial({ job, device, hasBackup, damage = null }: TrialProps) {
   const { sending, error: failed, send } = useSending();
   const [order, setOrder] = useState<number | null>(null);
   /** Why the device did not do it, when there is no result to say so. */
-  const [refused, setRefused] = useState<string | null>(null);
+  const [refused, setRefused] = useState<Refused | null>(null);
 
   useEffect(() => {
     if (order === null) return;
@@ -65,7 +68,7 @@ export function Trial({ job, device, hasBackup, damage = null }: TrialProps) {
       }
       const result = status.ok ? status.value.result : null;
       await reload();
-      setRefused(result?.result === "failed" ? result.message : null);
+      setRefused(result?.result === "failed" ? result : null);
       setOrder(null);
     };
     timer = setTimeout(() => void ask(), ASK_AGAIN_MS);
@@ -123,7 +126,7 @@ export function Trial({ job, device, hasBackup, damage = null }: TrialProps) {
             </p>
           )}
           {refused !== null && (!last || trialOutcome(last) !== "untried") && (
-            <Untried why={refused} planned={value.everyDays !== null} />
+            <Untried {...refused} planned={value.everyDays !== null} />
           )}
           {order !== null && (
             <div className="trial-running">
@@ -171,7 +174,8 @@ interface ResultProps {
 function Result({ last, planned, overtaken }: ResultProps) {
   const outcome = trialOutcome(last);
   if (outcome === "nothing") return <p className="muted">{text("trial.nothing")}</p>;
-  if (outcome === "untried") return <Untried why={last.message ?? ""} planned={planned} />;
+  if (outcome === "untried")
+    return <Untried message={last.message ?? ""} reason={last.reason} planned={planned} />;
   const facts = [
     text("check.facts", {
       when: ago(last.finishedAt, serverNow()),
@@ -193,7 +197,11 @@ function Result({ last, planned, overtaken }: ResultProps) {
         <strong>{text("trial.failed", { count: count(last.failed) })}</strong>
       </p>
       <p>{facts}</p>
-      {last.message !== null && <p>{plain(last.message)}</p>}
+      {last.message !== null && (
+        <p>
+          <Why reason={last.reason} message={last.message} />
+        </p>
+      )}
       <p>
         {text("trial.next")} <Link to="/settings">{text("nav.settings")}</Link>
       </p>
@@ -201,12 +209,20 @@ function Result({ last, planned, overtaken }: ResultProps) {
   );
 }
 
+interface UntriedProps {
+  message: string;
+  reason?: Reason | undefined;
+  planned: boolean;
+}
+
 /** The device had no room or was busy. No warning: nothing is known to be wrong. */
-function Untried({ why, planned }: { why: string; planned: boolean }) {
+function Untried({ message, reason, planned }: UntriedProps) {
   return (
     <>
-      <p>{text("trial.untried")}</p>
-      <p className="muted">{plain(why)}</p>
+      {reason?.code !== "trial_not_possible" && <p>{text("trial.untried")}</p>}
+      <p className="muted">
+        <Why reason={reason} message={message} />
+      </p>
       <p className="muted">{text(planned ? "trial.untried.next" : "trial.untried.later")}</p>
     </>
   );

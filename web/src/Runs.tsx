@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 
 import {
-  changeJob,
+  changeLatest,
   fetchDevices,
   fetchRestores,
   fetchRun,
@@ -25,17 +25,17 @@ import { FileIcon } from "./FileIcon";
 import { bytes, count, dateTime, duration } from "./format";
 import { HooksText } from "./HookFields";
 import { Icon } from "./Icon";
-import { JobRow, Progress } from "./JobRow";
+import { isPaused, JobRow, Progress } from "./JobRow";
 import { fetchEverything, REFRESH_MS, type Everything } from "./Overview";
 import { plain, shownPath } from "./paths";
-import { Link, navigate, snapshotAddress } from "./router";
+import { Why } from "./reason";
+import { largeAddress, Link, navigate, snapshotAddress } from "./router";
 import { DamagedBackup, RunFacts, shownState, StateMark, Warnings } from "./RunParts";
 import { ScheduleText } from "./Schedule";
 import { text } from "./text";
 import { Trial } from "./Trials";
 import { Confirm, Done, ErrorText, MoreMenu, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
-import { fetchDamage, type Damage } from "./watch";
 
 export function History() {
   return (
@@ -100,13 +100,9 @@ function Restores() {
 }
 
 /** With the time of the answer, which says what "today" is. */
-async function fetchRunsNow(
-  job: number | null,
-): Promise<Answer<{ runs: Run[]; damage: Damage; nowMs: number }>> {
-  const [runs, damage] = await Promise.all([fetchRuns({ job, before: null }), fetchDamage()]);
-  if (!runs.ok) return runs;
-  if (!damage.ok) return damage;
-  return { ok: true, value: { runs: runs.value, damage: damage.value, nowMs: serverNow() } };
+async function fetchRunsNow(job: number | null): Promise<Answer<{ runs: Run[]; nowMs: number }>> {
+  const runs = await fetchRuns({ job, before: null });
+  return runs.ok ? { ok: true, value: { runs: runs.value, nowMs: serverNow() } } : runs;
 }
 
 /** The newest runs stay current; older ones are added on request. Of all jobs there is one group
@@ -122,7 +118,7 @@ function RunList({ job }: { job: number | null }) {
   const [deleting, setDeleting] = useState(false);
   const [deleted, setDeleted] = useState({ amount: 0, turn: 0 });
   if (!loaded) return <Waiting error={error} />;
-  const { runs: value, damage, nowMs } = loaded;
+  const { runs: value, nowMs } = loaded;
   const last = value.at(-1);
   // New runs push others off the first page; none may show up twice.
   const runs = [...value, ...older.filter((run) => !last || run.id < last.id)];
@@ -165,7 +161,6 @@ function RunList({ job }: { job: number | null }) {
       run={run}
       time={time}
       withJob={job === null}
-      damaged={damage.backups}
       chosen={picked.includes(run)}
       choose={(on) => {
         choose([run.id], on);
@@ -279,14 +274,12 @@ interface RunRowProps {
   /** When it began, as the list around it needs it. */
   time: string;
   withJob: boolean;
-  damaged: ReadonlySet<number>;
   chosen: boolean;
   choose: (on: boolean) => void;
   changed: (changes: Change[]) => void;
 }
 
-function RunRow({ run, time, withJob, damaged, chosen, choose, changed }: RunRowProps) {
-  const state = shownState(run, damaged);
+function RunRow({ run, time, withJob, chosen, choose, changed }: RunRowProps) {
   return (
     <li className="row" data-chosen={chosen || undefined}>
       <span className="row-pick">
@@ -320,7 +313,8 @@ function RunRow({ run, time, withJob, damaged, chosen, choose, changed }: RunRow
         {run.kept !== undefined && run.restorable && <KeptMark label={run.kept} />}
       </span>
       <span className="row-state">
-        <StateMark state={state} />
+        <StateMark state={shownState(run)} />
+        {run.trigger === "connected" && <small>{text("trigger.connected")}</small>}
       </span>
       <span className="row-action">
         {run.restorable && (
@@ -347,12 +341,12 @@ interface HeldProps {
 /** A job that is off since a move, with the way to turn it on. */
 function Held({ job, device, why, reload }: HeldProps) {
   const { value: restores } = useLoaded(fetchRestores, REFRESH_MS);
-  const here = restores?.filter((restore) => restore.deviceName === device.name) ?? [];
+  const here = restores?.filter((restore) => restore.deviceId === device.id) ?? [];
   // The job may have another name by now.
   const own = here.filter((restore) => restore.jobName === job.name);
   const { sending, error, send } = useSending();
   const turnOn = async () => {
-    const answer = await send(() => changeJob(job.id, { ...job, enabled: true }));
+    const answer = await send(() => changeLatest(job.id, (now) => ({ ...now, enabled: true })));
     if (answer?.ok) await reload();
   };
   return (
@@ -390,10 +384,36 @@ function Held({ job, device, why, reload }: HeldProps) {
   );
 }
 
+/** Stops the backups a job makes by itself, and lets them go on. */
+function Pausing({ job, reload }: { job: Job; reload: () => Promise<void> }) {
+  const { sending, error, send } = useSending();
+  const paused = isPaused(job);
+  // Since a move something else decides when it begins; by hand there is nothing to pause.
+  if (job.held || (!paused && job.schedules.length === 0 && !job.onConnect)) return null;
+  const turn = async () => {
+    if (sending) return;
+    // Since a move began, something else decides when the job is on.
+    const change = (now: Job) => (now.held ? null : { ...now, enabled: paused });
+    const answer = await send(() => changeLatest(job.id, change));
+    if (answer?.ok) await reload();
+  };
+  return (
+    <div className="pausing">
+      <div role="status">{paused && <p className="notice">{text("job.paused.text")}</p>}</div>
+      <button type="button" className="quiet" aria-disabled={sending} onClick={() => void turn()}>
+        {text(paused ? "job.resume" : "job.pause")}
+      </button>
+      <div role="alert">
+        <ErrorText error={error} />
+      </div>
+    </div>
+  );
+}
+
 /** The damaged backups of a job of the last weeks, each with its time. */
-function damagedOf(job: Job, { overview, damage }: Everything): ReadonlyMap<number, number> {
+function damagedOf(job: Job, { overview }: Everything): ReadonlyMap<number, number> {
   const known = [...overview.latest, ...overview.history].filter(
-    ({ id, jobId }) => jobId === job.id && damage.backups.has(id),
+    ({ jobId, damaged }) => jobId === job.id && damaged,
   );
   return new Map(known.map((run) => [run.id, run.startedAt]));
 }
@@ -480,8 +500,14 @@ export function JobPage({ id }: { id: number }) {
             ))}
           </ul>
         )}
+        {!job.image && value.overview.latest.some((run) => run.jobId === id) && (
+          <p>
+            <Link to={largeAddress(id, null)}>{text("large")}</Link>
+          </p>
+        )}
         <h2>{text("schedule")}</h2>
         <ScheduleText job={job} />
+        <Pausing job={job} reload={reload} />
         {job.hooks && <HooksText hooks={job.hooks} />}
         <p className="muted">{text(job.image ? "image.hint" : "kind.hint")}</p>
       </div>
@@ -516,18 +542,16 @@ export function JobPage({ id }: { id: number }) {
 
 interface RunAndPlatform {
   run: RunDetails;
-  damage: Damage;
   platform: Platform;
 }
 
 async function fetchRunAndPlatform(id: number): Promise<Answer<RunAndPlatform>> {
-  const [run, devices, damage] = await Promise.all([fetchRun(id), fetchDevices(), fetchDamage()]);
+  const [run, devices] = await Promise.all([fetchRun(id), fetchDevices()]);
   if (!run.ok) return run;
   if (!devices.ok) return devices;
-  if (!damage.ok) return damage;
   const device = devices.value.find((known) => known.id === run.value.deviceId);
   return device
-    ? { ok: true, value: { run: run.value, damage: damage.value, platform: device.platform } }
+    ? { ok: true, value: { run: run.value, platform: device.platform } }
     : { ok: false, error: "not_found" };
 }
 
@@ -536,8 +560,8 @@ export function RunPage({ id }: { id: number }) {
   const { value, error, reload } = useLoaded(load, REFRESH_MS);
   const [deleted, setDeleted] = useState(false);
   if (!value) return <Waiting error={error} />;
-  const { run, damage, platform } = value;
-  const state = shownState(run, damage.backups);
+  const { run, platform } = value;
+  const state = shownState(run);
   const unnamed = run.stats.filesSkipped - run.warnings.length;
   return (
     <>
@@ -565,7 +589,11 @@ export function RunPage({ id }: { id: number }) {
         {run.kept !== undefined && run.restorable && <KeptMark label={run.kept} />}
       </p>
       {state === "damaged" && <DamagedBackup />}
-      {run.message !== null && <p className="notice">{plain(run.message)}</p>}
+      {run.message !== null && (
+        <p className="notice">
+          <Why reason={run.reason} message={run.message} />
+        </p>
+      )}
       {run.state === "running" && <Progress run={run} platform={platform} reload={reload} />}
       <section className="card run-facts">
         <dl className="facts">
@@ -578,6 +606,10 @@ export function RunPage({ id }: { id: number }) {
           <div>
             <dt>{text("kind")}</dt>
             <dd>{kindOf(run)}</dd>
+          </div>
+          <div>
+            <dt>{text("trigger")}</dt>
+            <dd>{text(`trigger.${run.trigger}`)}</dd>
           </div>
           <div>
             <dt>{text("run.started")}</dt>

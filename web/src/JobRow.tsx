@@ -33,7 +33,7 @@ interface JobRowProps {
 
 /** One job with its last days, what it is doing and the button to start it. */
 export function JobRow({ job, device, all, reload, alone }: JobRowProps) {
-  const { overview, damage, nowMs } = all;
+  const { overview, nowMs } = all;
   const running = overview.running.find((run) => run.jobId === job.id);
   const waiting = overview.waiting.find((order) => order.jobId === job.id);
   const busy = overview.running.some((run) => run.deviceId === device.id);
@@ -52,16 +52,18 @@ export function JobRow({ job, device, all, reload, alone }: JobRowProps) {
           </small>
         </div>
       )}
-      <DayStrip history={history} nowMs={nowMs} damaged={damage.backups} />
+      <DayStrip history={history} nowMs={nowMs} />
       <div className="job-last">
         {latest ? (
           <>
-            <StateMark state={shownState(latest, damage.backups)} />
+            <StateMark state={shownState(latest)} />
             <small>{ago(latest.finishedAt ?? latest.startedAt, nowMs)}</small>
           </>
         ) : (
           !running && <small>{text("job.never")}</small>
         )}
+        {/* Its own page says it at length. */}
+        {!alone && isPaused(job) && <small>{text("job.paused")}</small>}
       </div>
       <div className="job-actions">
         {/* Who looks for yesterday's file looks here first. An image goes back as a whole. */}
@@ -87,6 +89,10 @@ export function JobRow({ job, device, all, reload, alone }: JobRowProps) {
     </li>
   );
 }
+
+/** Whether somebody paused it; one that waits since a move is off for another reason. */
+export const isPaused = ({ enabled, held }: Pick<Job, "enabled" | "held">) =>
+  !enabled && held === undefined;
 
 /** The newest backup files can be taken back from, or `null` when there is none. */
 export function newestRestorable(runs: { id: number; startedAt: number; restorable: boolean }[]) {

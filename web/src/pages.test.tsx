@@ -85,7 +85,7 @@ it("counts a deleted backup as none", async () => {
   const startedAt = Math.floor(Date.now() / 1000);
   const past = { id: 7, job_id: 3, kind: "full", state: "succeeded", started_at: startedAt };
   const latest = { ...RUN, state: "succeeded", restorable: false };
-  const history = [{ ...past, restorable: false }];
+  const history = [{ ...past, restorable: false, files_skipped: 0 }];
   serve(({ path }) => {
     if (path === "/devices") return Response.json([DEVICE]);
     if (path === "/jobs") return Response.json([JOB]);
@@ -118,6 +118,7 @@ it("leads back to a restore from the history", async () => {
     snapshot_id: 7,
     job_name: "Documents",
     snapshot_at: 1_700_000_000,
+    device_id: 1,
     device_name: "Laptop",
     ordered_at: 1_700_000_100,
     state: "warnings",
@@ -362,12 +363,11 @@ it("changes when a job runs and what stays", async () => {
   if (last) type(last, "7");
   if (age) type(age, "30");
   if (age) type(age, "");
-  await click(text("schedule.active"));
   await click(text("save"));
   expect(sent.at(-1)).toMatchObject({
     path: "/jobs/3",
     body: {
-      enabled: false,
+      enabled: true,
       schedules: [
         { kind: "incremental", weekdays: [2, 6], minute: 1439 },
         { kind: "full", weekdays: [6], minute: 720 },
@@ -872,6 +872,7 @@ it("leads from a restore back to its backup", async () => {
     snapshot_id: 7,
     job_name: "Documents",
     snapshot_at: 1_700_000_000,
+    device_id: 1,
     device_name: "Laptop",
     ordered_at: 1_700_000_100,
     state: "running",
@@ -891,6 +892,7 @@ it("keeps the headings of the history in order", async () => {
     snapshot_id: 7,
     job_name: "Documents",
     snapshot_at: now,
+    device_id: 1,
     device_name: "Laptop",
     ordered_at: now,
     state: "succeeded",
@@ -925,6 +927,7 @@ it("shows how far a restore is, with a bar only once the total is known", async 
             snapshot_id: 7,
             job_name: "Documents",
             snapshot_at: 1_700_000_000,
+            device_id: 1,
             device_name: "Laptop",
             ordered_at: 1_700_000_100,
             state: "running",
@@ -969,6 +972,7 @@ it("lists a cancelled restore as cancelled", async () => {
     snapshot_id: 7,
     job_name: "Documents",
     snapshot_at: 1_700_000_000,
+    device_id: 1,
     device_name: "Laptop",
     ordered_at: 1_700_000_100,
     state: "cancelled",

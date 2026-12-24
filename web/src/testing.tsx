@@ -154,6 +154,7 @@ export const RUN = {
   device_id: 1,
   device_name: "Laptop",
   kind: "full",
+  trigger: "manual",
   state: "warnings",
   started_at: 1_700_000_000,
   finished_at: 1_700_000_060,

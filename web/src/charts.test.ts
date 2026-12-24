@@ -16,6 +16,7 @@ const GOOD: Run = {
   deviceId: 1,
   deviceName: "Laptop",
   kind: "full",
+  trigger: "schedule",
   state: "succeeded",
   startedAt: 0,
   finishedAt: 0,

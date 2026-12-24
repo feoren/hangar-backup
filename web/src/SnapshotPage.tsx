@@ -34,12 +34,11 @@ import {
   snapshotAddress,
   versionsAddress,
 } from "./router";
-import { DamagedBackup, StateMark } from "./RunParts";
+import { DamagedBackup, shownState, StateMark } from "./RunParts";
 import { chooseAll, dropAll, isChosen, isCovered, summary, toggle, type Picked } from "./selection";
 import { text } from "./text";
 import { ErrorText, PageTitle, useLostFocus, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
-import { fetchDamage, type Damage } from "./watch";
 
 interface Backup {
   run: RunDetails;
@@ -49,20 +48,17 @@ interface Backup {
   tops: string[];
   /** The backups of the same job that can be opened, newest first, this one among them. */
   moments: Run[];
-  damage: Damage;
   nowMs: number;
 }
 
 async function fetchBackup(id: number): Promise<Answer<Backup>> {
-  const [run, devices, top, damage] = await Promise.all([
+  const [run, devices, top] = await Promise.all([
     fetchRun(id),
     fetchDevices(),
     fetchFolder(id, null, null),
-    fetchDamage(),
   ]);
   if (!run.ok) return run;
   if (!devices.ok) return devices;
-  if (!damage.ok) return damage;
   // An image has no files: the server answers its folders with 409 `image`.
   if (!top.ok && !run.value.image) return top;
   const source = devices.value.find((known) => known.id === run.value.deviceId);
@@ -81,7 +77,6 @@ async function fetchBackup(id: number): Promise<Answer<Backup>> {
       source,
       tops,
       moments,
-      damage: damage.value,
       nowMs: serverNow(),
     },
   };
@@ -131,11 +126,11 @@ export function SnapshotPage({ id, path }: { id: number; path: string | null }) 
       <Moments run={run} moments={moments} path={path} nowMs={nowMs} />
       {run.state !== "succeeded" && (
         <p className="backup-state">
-          <StateMark state={run.state} />
+          <StateMark state={shownState(run)} />
           <Link to={`/runs/${String(id)}`}>{text("run.details")}</Link>
         </p>
       )}
-      {value.damage.backups.has(id) && <DamagedBackup />}
+      {run.damaged && <DamagedBackup />}
       {moments.length > 1 && (
         <p>
           <Link to={changesAddress(id, null)} className="with-sign">
@@ -247,11 +242,11 @@ function ImageBackup({ backup, reload }: { backup: Backup; reload: () => Promise
       <Moments run={run} moments={moments} path={null} nowMs={nowMs} />
       {run.state !== "succeeded" && (
         <p className="backup-state">
-          <StateMark state={run.state} />
+          <StateMark state={shownState(run)} />
           <Link to={`/runs/${String(run.id)}`}>{text("run.details")}</Link>
         </p>
       )}
-      {backup.damage.backups.has(run.id) && <DamagedBackup />}
+      {run.damaged && <DamagedBackup />}
       <section className="card image-backup" aria-label={text("image")}>
         <p>{text("image.backup", { size: bytes(run.stats.bytes) })}</p>
         <div className="actions">

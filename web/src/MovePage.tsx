@@ -15,13 +15,14 @@ import {
   type Job,
   type Restore,
 } from "./api";
-import { moveDevice } from "./ease";
+import { moveDevice, newRequestId, type MoveRequest } from "./ease";
 import { FolderPicker } from "./FolderPicker";
 import { bytes, count } from "./format";
 import { Icon } from "./Icon";
 import { concerns, homeOf, homeThere, isAboveHomes, isSameFolder, meet } from "./move";
 import { REFRESH_MS } from "./Overview";
 import { parentOf, plain, shownPath, typedPath } from "./paths";
+import { Why } from "./reason";
 import { Link, movedAddress, navigate } from "./router";
 import { StateMark } from "./RunParts";
 import { text } from "./text";
@@ -69,9 +70,12 @@ export function MovePage({ id }: { id: number }) {
 /** Why a job cannot come along to that computer. */
 function obstacle(job: Job, target: Device | undefined) {
   if (!target) return null;
-  if (job.image && !target.canImage) return "limits.unsupported" as const;
   const hooks = job.hooks && (job.hooks.before !== null || job.hooks.after !== null);
-  return hooks && !target.canHooks ? ("limits.unsupported" as const) : null;
+  const missing =
+    (job.image && !target.canImage) ||
+    (hooks && !target.canHooks) ||
+    (job.onConnect && !target.canDrives);
+  return missing ? ("limits.unsupported" as const) : null;
 }
 
 function Step({ number, title, children }: { number: number; title: string; children: ReactNode }) {
@@ -125,18 +129,23 @@ function MoveForm({ old, jobs, known, reload }: MoveFormProps) {
   const { value: amounts } = useLoaded(fetchAmounts, AMOUNTS_REFRESH_MS);
   const { sending, error, send } = useSending();
   const [lost, setLost] = useState<Lost | null>(null);
+  /** An order that may have arrived: sent again as it was, it is the same one for the server. */
+  const unsure = useRef<MoveRequest | null>(null);
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
     if (!target) return;
     setLost(null);
-    const answer = await send(() =>
-      moveDevice(old.id, {
-        toDevice: target.id,
-        jobs: chosen.map((job) => job.id),
-        folder: renamed ? { from, to } : null,
-        restore,
-      }),
-    );
+    const order = {
+      toDevice: target.id,
+      jobs: chosen.map((job) => job.id),
+      folder: renamed ? { from, to } : null,
+      restore,
+    };
+    const again = { ...order, requestId: unsure.current?.requestId ?? "" };
+    const same = JSON.stringify(again) === JSON.stringify(unsure.current);
+    const request = same ? again : { ...order, requestId: newRequestId() };
+    const answer = await send(() => moveDevice(old.id, request));
+    if (answer) unsure.current = !answer.ok && isUnsure(answer.error) ? request : null;
     if (answer?.ok) {
       navigate(movedAddress(target.id, answer.value.jobs, answer.value.restores), "replace");
     } else if (answer && isUnsure(answer.error)) {
@@ -783,7 +792,7 @@ export function MovedPage({ id, jobs, restores }: MovedPageProps) {
 
 const stateOf = ({ enabled, held }: Job) => {
   if (enabled) return "moved.on";
-  if (held === undefined) return "moved.paused";
+  if (held === undefined) return "job.paused";
   return held === "restoring" ? "moved.off" : "moved.held";
 };
 
@@ -791,7 +800,13 @@ const isWell = (result: CommandResult) =>
   result.result === "done" || (result.result === "restored" && result.failed === 0);
 
 function Far({ entry, result }: { entry: Restore | null; result: CommandResult | null }) {
-  if (result?.result === "failed") return <small>{plain(result.message)}</small>;
+  if (result?.result === "failed") {
+    return (
+      <small>
+        <Why reason={result.reason} message={result.message} />
+      </small>
+    );
+  }
   if (result?.result === "restored") {
     const { files, kept } = result;
     const facts = [

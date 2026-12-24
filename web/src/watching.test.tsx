@@ -60,6 +60,7 @@ const runs = (kinds: string[], details: object = {}) =>
     job_name: "Documents",
     device_id: 1,
     device_name: "Laptop",
+    trigger: "schedule",
     kind,
     state: "succeeded",
     started_at: Math.floor(Date.now() / 1000) - index * DAY - 3600,
@@ -339,12 +340,14 @@ it("chooses scripts of the computer for a job", async () => {
   expect(choice).toBeDefined();
   act(() => {
     if (!choice) return;
-    choice.value = "mail-stop.cmd";
+    choice.value = "mail-stop.ps1";
     choice.dispatchEvent(new Event("change", { bubbles: true }));
   });
-  await click(text("save"));
+  await press(
+    [...document.querySelectorAll("button")].find((one) => one.textContent === text("save")),
+  );
   const saved = sent.find(({ method }) => method === "PUT");
-  expect(saved?.body).toMatchObject({ hooks: { before: "mail-stop.cmd", after: null } });
+  expect(saved?.body).toMatchObject({ hooks: { before: "mail-stop.ps1", after: null } });
 });
 
 const card = (id: string) => {
@@ -671,6 +674,7 @@ const COPY = {
   settings: { target: { type: "folder" }, keep_deleted_days: 30 },
   folder_available: true,
   running: null,
+  looking: false,
   complete_at: null,
   snapshots: 0,
 };
@@ -736,7 +740,7 @@ it("tells on the overview when stored data is damaged or the copy is broken", as
 
 /** The last check found these backups damaged. */
 const damaged = (...snapshots: number[]) => {
-  serveInvented({}, ({ path }) =>
+  serveInvented({ damaged: snapshots }, ({ path }) =>
     path === "/check"
       ? Response.json({
           settings: { every_days: 30 },
@@ -790,11 +794,11 @@ it("shows the damage at the backup and at its job, with what to do", async () =>
 });
 
 it.each([
-  ["just after the place was chosen", null, null],
-  ["while the round begins", { started_at: 1, checked: 0, total: 0 }, null],
-])("only says that it is looking at a new place %s", async (_, running, complete_at) => {
+  ["just after the place was chosen", null],
+  ["while the round begins", { started_at: 1, checked: 0, total: 0 }],
+])("only says that it is looking at a new place %s", async (_, running) => {
   serveInvented({}, ({ path }) =>
-    path === "/copy" ? Response.json({ ...COPY, running, complete_at }) : undefined,
+    path === "/copy" ? Response.json({ ...COPY, running, looking: true }) : undefined,
   );
   await show(<Settings {...SESSION} />);
   const card = document.querySelector("#copy, [aria-labelledby='copy']")?.closest(".card");

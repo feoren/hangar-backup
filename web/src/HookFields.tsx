@@ -1,6 +1,7 @@
-import { useCallback, useId } from "react";
+import { useCallback, useId, useState } from "react";
 
-import { fetchHooks, type Hooks } from "./api";
+import { fetchHooks, type Hooks, type Platform } from "./api";
+import { HookGuide } from "./HookGuide";
 import { plain } from "./paths";
 import { text } from "./text";
 import { Waiting } from "./ui";
@@ -8,17 +9,26 @@ import { useLoaded } from "./useLoaded";
 
 export const NO_HOOKS: Hooks = { before: null, after: null };
 
+const REFRESH_MS = 5_000;
+
 interface HookFieldsProps {
   deviceId: number;
+  platform: Platform;
+  /** What the job backs up so far. */
+  paths: string[];
+  /** Adds a folder to that. */
+  add: (path: string) => void;
   hooks: Hooks;
   change: (hooks: Hooks) => void;
 }
 
 /** Which of the scripts on the device run around a backup. Only names are chosen: what they do is
  * decided by whoever may write into the folder on the device. */
-export function HookFields({ deviceId, hooks, change }: HookFieldsProps) {
+export function HookFields({ deviceId, platform, paths, add, hooks, change }: HookFieldsProps) {
+  // While somebody follows the guide, a new script shows up by itself.
+  const [guided, setGuided] = useState(false);
   const load = useCallback(() => fetchHooks(deviceId), [deviceId]);
-  const { value, error, reload } = useLoaded(load, null);
+  const { value, error, reload } = useLoaded(load, guided ? REFRESH_MS : null);
   const names = value?.names ?? [];
   return (
     <fieldset className="hooks">
@@ -52,6 +62,16 @@ export function HookFields({ deviceId, hooks, change }: HookFieldsProps) {
             }}
           />
         </div>
+      )}
+      {value && (
+        <HookGuide
+          platform={platform}
+          folder={value.folder}
+          names={names}
+          paths={paths}
+          add={add}
+          opened={setGuided}
+        />
       )}
     </fieldset>
   );

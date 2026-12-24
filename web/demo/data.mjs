@@ -67,7 +67,8 @@ const PLANS = [
       news: [20 * MB, 160 * MB],
       missed: 0,
     },
-    ends: {},
+    // The program that starts the database again did not work; the backup holds everything.
+    ends: { 8: "noted" },
   },
 ];
 
@@ -100,7 +101,10 @@ function dice(seed) {
   };
 }
 
-const LOCKED = "The file is in use by another program.";
+const LOCKED = {
+  message: "another program is using it",
+  reason: { code: "file_in_use" },
+};
 
 /** The folders of each job's backups, by path; `""` is where a backup starts. A time is written as
  * days before the backup and a time of day. */
@@ -111,6 +115,7 @@ const FOLDERS = {
       folder("Contracts", 3, "09:12"),
       folder("Invoices 2026", 1, "16:40"),
       folder("Meeting notes", 0, "10:48"),
+      folder("Recordings", 7, "17:20"),
       file("Budget 2027.xlsx", 184_320, 0, "09:31"),
       file("Floor plan.pdf", 2_410_000, 44, "14:18"),
       file("Project plan.docx", 96_250, 1, "15:55"),
@@ -128,6 +133,10 @@ const FOLDERS = {
     "D:/Office/Meeting notes": [
       file("Kickoff.md", 6_300, 15, "10:05"),
       file("Weekly.md", 14_800, 0, "10:48"),
+    ],
+    "D:/Office/Recordings": [
+      file("Training part 1.mp4", 18_400_000_000, 96, "16:05"),
+      file("Training part 2.mp4", 11_200_000_000, 95, "15:40"),
     ],
   },
   2: {
@@ -229,6 +238,19 @@ function file(name, size, daysBefore, time) {
   return { name, type: "file", size, daysBefore, time };
 }
 
+/** What a run says about its end, in English and as a code. */
+function whyOf(end) {
+  if (end === "failed") {
+    return { message: "the server cannot be reached", reason: { code: "server_unreachable" } };
+  }
+  return end === "noted"
+    ? {
+        message: "the program after the backup: it ended with exit code 1",
+        reason: { code: "hook_after_exit", detail: "1" },
+      }
+    : { message: null };
+}
+
 /** What somebody looking at the demo finds beside the calm days: something to look into. */
 const ALARM = { job: 4, changed: 14_210, removed: 3_020 };
 
@@ -249,6 +271,8 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0" } = {
     can_limit: true,
     can_hooks: true,
     can_try: true,
+    can_folders: true,
+    can_drives: true,
   };
 
   const devices = [
@@ -292,7 +316,8 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0" } = {
 
   function backUp({ job, source, ends }, daysAgo, roll) {
     const startedAt = at(daysAgo, job.schedules[0].minute);
-    const state = ends[daysAgo] ?? "succeeded";
+    const end = ends[daysAgo] ?? "succeeded";
+    const state = end === "noted" ? "warnings" : end;
     // The first of January 1970 was a Thursday; 6 is Sunday, as in a schedule.
     const weekday = (today - daysAgo + 3) % 7;
     const kind = weekday === 6 || daysAgo === DAYS ? "full" : "incremental";
@@ -306,7 +331,7 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0" } = {
     const fresh = Math.round((least + (most - least) * roll() ** 2 + trip) * (failed ? 0.2 : 1));
     const uploaded = daysAgo === DAYS ? Math.round(size * 0.86) : fresh;
     const bytesRead = kind === "full" ? size : Math.min(size, Math.round(uploaded * 1.4));
-    const skipped = state === "warnings" ? 2 : 0;
+    const skipped = end === "warnings" ? 2 : 0;
     const files = Math.round(source.files * part);
     return {
       job_id: job.id,
@@ -314,6 +339,7 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0" } = {
       device_id: job.device_id,
       device_name: devices.find(({ id }) => id === job.device_id).name,
       kind,
+      trigger: "schedule",
       state,
       started_at: startedAt,
       finished_at: startedAt + 25 + Math.round(bytesRead / (110 * MB) + files / 900),
@@ -327,14 +353,14 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0" } = {
         files_skipped: skipped,
       },
       current_path: null,
-      message: failed ? "The server could not be reached." : null,
+      ...whyOf(end),
       restorable: !failed,
       warnings:
         skipped === 0
           ? []
           : ["Mail/archive.pst", "Mail/calendar.pst"].map((name) => ({
               path: `${job.paths[0]}/${name}`,
-              message: LOCKED,
+              ...LOCKED,
             })),
     };
   }
@@ -376,6 +402,7 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0" } = {
       snapshot_id: source.id,
       job_name: source.job_name,
       snapshot_at: source.started_at,
+      device_id: source.device_id,
       device_name: source.device_name,
       ordered_at: now - 5 * 60 * MINUTE + 11 * MINUTE,
       state: "succeeded",
@@ -440,7 +467,10 @@ export function statistics(runs, now, days, offsetMinutes) {
       failed: 0,
       bytes_uploaded: 0,
     };
-    if (run.state in figure) figure[run.state] += 1;
+    // With every file in it, a backup is one that succeeded, whatever the script after it did.
+    const isNoted = run.state === "warnings" && run.stats.files_skipped === 0;
+    const state = isNoted ? "succeeded" : run.state;
+    if (state in figure) figure[state] += 1;
     figure.bytes_uploaded += run.stats.bytes_uploaded;
     figures.set(key, figure);
   }
@@ -644,13 +674,112 @@ export function versionsOf(runs, deviceId, path) {
   return { versions, more: false };
 }
 
+/** How much of a folder each folder in it takes; every other one takes the same small part. */
+const SHARES = { Recordings: 30, "Invoices 2026": 7, Contracts: 5, "Lake weekend": 4, Website: 3 };
+
+/** `GET /jobs/{id}/large`; `null` for a path that is no folder of the backup. */
+export function large(run, path) {
+  const entries = entriesOf(run, path);
+  if (!entries) return null;
+  const whole = sizeOf(run, path);
+  const share = ({ name, type, size }) =>
+    type === "directory" ? (SHARES[name] ?? 1) * 1e9 : (size ?? 0);
+  const all = entries.reduce((sum, entry) => sum + share(entry), 0);
+  return {
+    snapshot_id: run.id,
+    items: entries
+      .map((entry) => ({
+        path: entry.path,
+        is_folder: entry.type === "directory",
+        bytes: Math.round((whole * share(entry)) / all),
+        files: entry.type === "directory" ? Math.round((run.stats.files * share(entry)) / all) : 1,
+      }))
+      .sort((one, other) => other.bytes - one.bytes),
+    total_bytes: whole,
+  };
+}
+
+/** What a folder of a backup takes: its part of the one above, down from the whole backup. */
+function sizeOf(run, path) {
+  if (!path || entriesOf(run, null).some((top) => top.path === path)) return run.stats.bytes;
+  const above = large(run, path.slice(0, path.lastIndexOf("/")));
+  return above?.items.find((item) => item.path === path)?.bytes ?? run.stats.bytes;
+}
+
+const known = (kind, path, user, exclude = []) => ({ kind, path, user, exclude });
+const CHROME = "C:/Users/Alex/AppData/Local/Google/Chrome/User Data";
+const drive = (path, label, volume, size, free, more = {}) => ({
+  path,
+  label,
+  volume,
+  removable: false,
+  system: false,
+  size,
+  free,
+  ...more,
+});
+
+/** What each computer says about its usual folders and its drives. */
+const PLACES = {
+  1: {
+    folders: [
+      known("documents", "C:/Users/Alex/Documents", "Alex"),
+      known("pictures", "C:/Users/Alex/Pictures", "Alex"),
+      known("desktop", "C:/Users/Alex/Desktop", "Alex"),
+      known("browser", CHROME, "Alex", [`${CHROME}/**/Cache`, `${CHROME}/**/Code Cache`]),
+      known("saved_games", "C:/Users/Alex/Saved Games", "Alex"),
+    ],
+    drives: [
+      drive("C:", null, "1c4e-77a0", 512 * GB, 214 * GB, { system: true }),
+      drive("D:", "Data", "5b21-90fe", 2_000 * GB, 1_120 * GB),
+      drive("E:", "Travel disk", "7a1b-22d4", 1_000 * GB, 640 * GB, { removable: true }),
+    ],
+  },
+  2: {
+    folders: [
+      known("documents", "C:/Users/Family/Documents", "Family"),
+      known("pictures", "C:/Users/Family/Pictures", "Family"),
+      known("documents", "C:/Users/Mia/Documents", "Mia"),
+      known("pictures", "C:/Users/Mia/Pictures", "Mia"),
+    ],
+    drives: [drive("C:", null, "8f03-14bc", 512 * GB, 96 * GB, { system: true })],
+  },
+  3: {
+    folders: [
+      known("documents", "/Users/studio/Documents", "studio"),
+      known("pictures", "/Users/studio/Pictures", "studio"),
+    ],
+    drives: [drive("/", "Macintosh HD", "a7", 1_000 * GB, 400 * GB, { system: true })],
+  },
+  4: { folders: [], drives: [drive("/", null, "c9", 250 * GB, 90 * GB, { system: true })] },
+};
+
+/** `GET /devices/{id}/suggestions`, from the jobs that are on and what nobody wants to hear of. */
+export function suggestions(deviceId, jobs, hidden, seenMs) {
+  const own = jobs.filter((job) => job.device_id === deviceId && job.enabled);
+  const covered = (path) =>
+    own.some(
+      (job) =>
+        job.paths.some((one) => path === one || path.startsWith(`${one}/`)) &&
+        !job.excludes.includes(path),
+    );
+  const said = (place) => ({
+    ...place,
+    covered: covered(place.path),
+    hidden: hidden.includes(place.path),
+  });
+  const { folders, drives } = PLACES[deviceId] ?? { folders: [], drives: [] };
+  return { seen_ms: seenMs, folders: folders.map(said), drives: drives.map(said) };
+}
+
 /** What the folder picker sees on the Office PC. */
 const DRIVES = {
-  "": ["C:", "D:"],
+  "": ["C:", "D:", "E:"],
   "C:": ["Program Files", "Users"],
   "C:/Users": ["Alex", "Default", "Public"],
   "C:/Users/Alex": ["Desktop", "Documents", "Pictures"],
   "D:": ["Music", "Office", "Photos", "Videos"],
+  "E:": ["Camera", "Notes"],
 };
 
 /** `POST /devices/{id}/browse`; `null` for a folder that is not there. */

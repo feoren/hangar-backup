@@ -4,7 +4,11 @@ import { useSyncExternalStore, type ReactNode } from "react";
 
 export type Route =
   | { page: "overview" | "runs" | "statistics" | "settings" | "missing" }
-  | { page: "device" | "new_job" | "job" | "edit_job" | "run" | "restore"; id: number }
+  | { page: "device" | "job" | "edit_job" | "run" | "restore"; id: number }
+  /** With folders the job starts with. */
+  | { page: "new_job"; id: number; paths: string[] }
+  /** What takes the most space in a job. */
+  | { page: "large"; id: number; path: string | null }
   | { page: "snapshot"; id: number; path: string | null }
   /** The earlier states of one file of a device. */
   | { page: "versions"; id: number; path: string }
@@ -20,6 +24,7 @@ const PATTERNS = [
   ["device", /^\/devices\/(\d{1,15})$/],
   ["new_job", /^\/devices\/(\d{1,15})\/new-job$/],
   ["job", /^\/jobs\/(\d{1,15})$/],
+  ["large", /^\/jobs\/(\d{1,15})\/large$/],
   ["edit_job", /^\/jobs\/(\d{1,15})\/edit$/],
   ["run", /^\/runs\/(\d{1,15})$/],
   ["restore", /^\/restores\/(\d{1,15})$/],
@@ -47,7 +52,10 @@ export function parseRoute(address: string): Route {
     const values = new URLSearchParams(search);
     const path = values.get("path");
     switch (page) {
+      case "new_job":
+        return { page, id, paths: values.getAll("path") };
       case "snapshot":
+      case "large":
         return { page, id, path };
       case "versions":
         return path === null ? { page: "missing" } : { page, id, path };
@@ -66,6 +74,14 @@ export function parseRoute(address: string): Route {
 
 export const snapshotAddress = (id: number, path: string | null) =>
   `/backups/${String(id)}${path === null ? "" : `?${new URLSearchParams({ path }).toString()}`}`;
+
+export const largeAddress = (job: number, path: string | null) =>
+  `/jobs/${String(job)}/large${path === null ? "" : `?${new URLSearchParams({ path }).toString()}`}`;
+
+export const newJobAddress = (device: number, paths: string[]) =>
+  `/devices/${String(device)}/new-job?${new URLSearchParams(
+    paths.map((path) => ["path", path]),
+  ).toString()}`;
 
 export const versionsAddress = (device: number, path: string) =>
   `/devices/${String(device)}/versions?${new URLSearchParams({ path }).toString()}`;

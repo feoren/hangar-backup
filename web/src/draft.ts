@@ -4,22 +4,33 @@
 // backups stay.
 
 import { KINDS, METHODS, type Hooks, type JobSettings, type Retention, type Schedule } from "./api";
-import { field, flag, list, number, oneOf, optional, text, type Check } from "./check";
+import { field, list, number, oneOf, optional, text, type Check } from "./check";
+
+type Typed = "enabled" | "excludes" | "image" | "hooks" | "onConnect";
 
 /** What the job form holds; the excluded patterns as typed, one per line. */
-export interface JobDraft extends Omit<JobSettings, "excludes" | "image" | "hooks"> {
+export interface JobDraft extends Omit<JobSettings, Typed> {
   excludes: string;
   /** The source of an image as typed, `null` for a job of files. */
   image: string | null;
   hooks: Hooks;
+  /** With the hours as typed; `null` when connecting a drive starts nothing. */
+  connect: ConnectDraft | null;
   /** The name the form suggested from the first folder, `null` once somebody typed one. */
   suggested: string | null;
 }
 
+export interface ConnectDraft {
+  volume: string;
+  hours: string;
+}
+
 const PREFIX = "hangar-backup-draft-";
 
-/** Where a draft belongs: a new job of a computer, or a job being changed. */
-export const draftOfNew = (deviceId: number) => `new-${String(deviceId)}`;
+/** Where a draft belongs: a new job of a computer, or a job being changed. A new one for certain
+ * folders has its own: whoever comes for them is not shown what was typed for others. */
+export const draftOfNew = (deviceId: number, wanted: string[] = []) =>
+  [`new-${String(deviceId)}`, ...wanted].join("\n");
 export const draftOfJob = (jobId: number) => `job-${String(jobId)}`;
 
 // Whether a form that goes away keeps its draft: only when the session ended under it.
@@ -42,7 +53,6 @@ export function draftOf(settings: JobSettings, suggested: string | null): JobDra
   return {
     name: settings.name,
     suggested,
-    enabled: settings.enabled,
     method: settings.method,
     paths: settings.paths,
     excludes: settings.excludes.join("\n"),
@@ -50,6 +60,9 @@ export function draftOf(settings: JobSettings, suggested: string | null): JobDra
     schedules: settings.schedules.map(({ kind, weekdays, minute }) => ({ kind, weekdays, minute })),
     retention: { keepLast: settings.retention.keepLast, keepDays: settings.retention.keepDays },
     hooks: { before: settings.hooks?.before ?? null, after: settings.hooks?.after ?? null },
+    connect: settings.onConnect
+      ? { volume: settings.onConnect.volume, hours: String(settings.onConnect.everyHours) }
+      : null,
   };
 }
 
@@ -69,10 +82,14 @@ const hooks: Check<Hooks> = (value) => ({
   after: field(value, "after", optional(text)),
 });
 
+const connect: Check<ConnectDraft> = (value) => ({
+  volume: field(value, "volume", text),
+  hours: field(value, "hours", text),
+});
+
 const draft: Check<JobDraft> = (value) => ({
   name: field(value, "name", text),
   suggested: field(value, "suggested", optional(text)),
-  enabled: field(value, "enabled", flag),
   method: field(value, "method", oneOf(METHODS)),
   paths: field(value, "paths", list(text)),
   excludes: field(value, "excludes", text),
@@ -82,6 +99,7 @@ const draft: Check<JobDraft> = (value) => ({
   retention: field(value, "retention", retention),
   // A draft from before scripts had no such field either.
   hooks: field(value, "hooks", optional(hooks)) ?? { before: null, after: null },
+  connect: field(value, "connect", optional(connect)),
 });
 
 /** `null` when there is none, or none this page can read. */
@@ -94,11 +112,10 @@ export function readDraft(place: string): JobDraft | null {
   }
 }
 
-/** Keeps `current`, or nothing when it is just what the form started with. */
-export function writeDraft(place: string, current: JobDraft, start: JobDraft) {
-  const stored = JSON.stringify(current);
+/** Keeps `stored`, a draft as text, or nothing when it is just what the form started with. */
+export function writeDraft(place: string, stored: string, start: string) {
   try {
-    if (stored === JSON.stringify(start)) sessionStorage.removeItem(PREFIX + place);
+    if (stored === start) sessionStorage.removeItem(PREFIX + place);
     else sessionStorage.setItem(PREFIX + place, stored);
   } catch {
     // Without a place to keep it, a draft lasts as long as the form.

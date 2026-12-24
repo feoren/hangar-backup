@@ -1,0 +1,104 @@
+import type { Sentences } from "../reason";
+
+export const es: Sentences = {
+  silent:
+    "El equipo no ha dado señales durante diez minutos, así que la copia se ha terminado. Comprueba que esté encendido y conectado a la red.",
+  server_stopped: "El servidor se detuvo en mitad de la copia. Inicia la copia de nuevo.",
+  agent_stopped:
+    "El equipo o su agente se detuvo en mitad de la copia. Volverá a empezar por sí sola.",
+  hook_before_exit:
+    "El script anterior a la copia ha fallado, así que no hay copia. Revísalo en el equipo.",
+  hook_after_exit:
+    "Todos los archivos están copiados, pero el script posterior a la copia ha fallado. Revísalo en el equipo. El equipo lo vuelve a intentar por sí solo.",
+  drive_moved:
+    "La unidad tiene ahora otra letra, así que no se ha copiado nada de ella. Devuélvele la letra anterior o cambia las carpetas de la tarea.",
+  drive_missing:
+    "La unidad no está conectada, así que no se ha copiado nada de ella. Conéctala y se incluirá en la próxima copia.",
+  cancelled: "La copia se ha cancelado.",
+  server_unreachable:
+    "El equipo no ha podido conectar con el servidor. Comprueba la red y si el servidor está en marcha.",
+  run_rejected: "El servidor no ha aceptado la copia terminada. Inicia la copia de nuevo.",
+  agent_failed:
+    "Algo ha fallado en el agente del equipo. Inténtalo otra vez; si se repite, reinicia el equipo.",
+  pattern_unusable: "Uno de los patrones de lo que se excluye no sirve. Corrígelo en la tarea.",
+  nothing_readable:
+    "Ninguna de las carpetas elegidas se ha podido leer entera. Comprueba si siguen ahí y si se pueden abrir.",
+  image_unreadable: "No se ha podido leer el origen de la imagen. Comprueba si sigue ahí.",
+  hook_before_failed:
+    "El script anterior a la copia no llegó hasta el final, así que no hay copia. Revísalo en el equipo.",
+  hook_after_failed:
+    "Todos los archivos están copiados, pero el script posterior a la copia no llegó hasta el final. Revísalo en el equipo. El equipo lo vuelve a intentar por sí solo.",
+  hooks_unusable:
+    "La carpeta de los scripts no se puede usar. Comprueba en el equipo quién puede escribir en ella.",
+  unknown_job: "El equipo todavía no conoce esta tarea. Inténtalo de nuevo en un momento.",
+  file_in_use: "Otro programa está usando el archivo. Ciérralo antes de la próxima copia.",
+  file_unreadable: "No se ha podido leer. Comprueba los permisos en el equipo.",
+  file_gone: "Ha desaparecido mientras se hacía la copia.",
+  file_changed: "El archivo cambió mientras se leía. En la copia está la última versión leída.",
+  file_too_large: "El archivo es demasiado grande para una copia.",
+  file_in_cloud:
+    "El archivo está solo en la nube. Consérvalo también en el equipo si quieres que se copie.",
+  folder_changed:
+    "La carpeta cambió o desapareció mientras se leía. Comprueba si la unidad sigue conectada.",
+  link_not_followed:
+    "En el camino hay un enlace que otros pueden cambiar. Por seguridad no se ha seguido.",
+  name_unusable:
+    "Un nombre o el destino de un enlace no se puede guardar en una copia. Cámbiale el nombre en el equipo.",
+  name_reserved:
+    "Este nombre está reservado para las restauraciones y nada de lo que contiene se copia. Cambia el nombre de la carpeta si es tuya.",
+  path_excluded:
+    "La propia tarea lo excluye. Cambia lo que se excluye o quita la carpeta de la tarea.",
+  path_is_link:
+    "Es solo un enlace, así que solo se copia el enlace. Elige la carpeta a la que lleva.",
+  path_empty: "Aquí no hay nada que copiar.",
+  other_platform:
+    "Estos archivos vienen de otro sistema y no pueden ir a este lugar. Elige una carpeta donde restaurarlos.",
+  target_unusable: "La carpeta no es válida en este equipo. Elige otra.",
+  restore_waits:
+    "Una restauración anterior sigue esperando un archivo que usa otro programa. Cierra ese programa.",
+  ended_early:
+    "La restauración terminó antes de recuperarlo todo. Iníciala otra vez para el resto.",
+  disk_full: "La unidad está llena. Libera espacio e inténtalo de nuevo.",
+  backup_damaged: "Esta parte de la copia está dañada en el servidor. Recupérala de otra copia.",
+  not_in_backup: "Esto no está en la copia. Mira en una anterior.",
+  in_the_way: "En este lugar ya hay otra cosa. Muévela o restaura en otra carpeta.",
+  name_clash:
+    "Dos elementos de la copia tendrían aquí el mismo nombre. Restáuralos en carpetas distintas.",
+  too_deep:
+    "Las carpetas están anidadas a demasiada profundidad para este sistema. Restaura en una carpeta de un nivel superior.",
+  own_folder:
+    "Este lugar pertenece al programa de copias y ahí no se restaura nada. Elige otra carpeta.",
+  write_failed: "No se ha podido escribir. Comprueba los permisos y la unidad.",
+  link_other_platform: "Este enlace viene de otro sistema y aquí no lleva a ninguna parte.",
+  attributes_not_set:
+    "El archivo está recuperado, pero no se han podido fijar su propietario, su hora o sus atributos.",
+  owner_not_kept:
+    "Los archivos están recuperados, pero tienen otro propietario que antes. Comprueba quién puede abrirlos.",
+  special_left_out:
+    "Los archivos están recuperados, pero sin el permiso de ejecutarse como su propietario o su grupo. Ponlo de nuevo si algún programa lo necesita.",
+  made_above: "Faltaba una carpeta superior y se ha creado. Comprueba quién puede abrirla.",
+  folder_open_to_all:
+    "Cualquiera que pueda iniciar sesión en este equipo puede abrir la carpeta. Comprueba si te parece bien.",
+  folder_of_another: "La carpeta pertenece a otro usuario. Comprueba si te parece bien.",
+  trial_too_large: "Los archivos son demasiados o demasiado grandes para una prueba.",
+  trial_not_possible: "No se ha podido hacer la prueba. Eso no dice nada de la copia.",
+  no_space_for_trial:
+    "No hay suficiente espacio libre para una prueba. Libera algo de espacio en el equipo.",
+  came_back_different:
+    "El archivo volvió distinto de como está en la copia. Haz comprobar los datos guardados en los ajustes.",
+  image_target: "La imagen no se puede escribir en este lugar. Elige otro.",
+  image_differs: "Lo que se ha escrito no es lo que contiene la copia. Escribe la imagen otra vez.",
+  drive_removed:
+    "La unidad se desconectó durante la copia, así que no hay copia. Vuelve a conectarla y déjala conectada hasta el final.",
+  path_missing:
+    "Falta una carpeta o un archivo de la tarea: la unidad no está conectada, o se eliminó o cambió de nombre. Revisa la tarea.",
+  hook_after_owed:
+    "El script posterior a una copia anterior aún no ha terminado bien. Revísalo en el equipo. El equipo lo vuelve a intentar por sí solo.",
+  "detail.said": "Mensaje: {detail}",
+  "detail.code": "Código de salida: {detail}",
+  "detail.drive": "Ahora es: {detail}",
+  "detail.count": "Afectados: {detail}",
+  "detail.file": "Archivo: {detail}",
+  "detail.folder": "Carpeta: {detail}",
+  "detail.script": "Script: {detail}",
+};

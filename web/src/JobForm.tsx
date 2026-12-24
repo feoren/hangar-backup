@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useState, type SubmitEvent } from "react";
 
 import {
-  changeJob,
+  changeLatest,
   createJob,
   fetchDevices,
   fetchJobs,
@@ -25,25 +25,53 @@ import { FolderPicker } from "./FolderPicker";
 import { HookFields } from "./HookFields";
 import { Icon } from "./Icon";
 import { IMAGE_EXAMPLES, imageError, imageName, isDevicePath, isImagePath } from "./image";
-import { lastName, shownPath } from "./paths";
+import { isPaused } from "./JobRow";
+import { shownPath } from "./paths";
 import { navigate } from "./router";
+import { OnConnectFields } from "./OnConnect";
 import { fullOnly, MethodFields, PlanFields, RetentionFields, withMethod } from "./Schedule";
+import {
+  excludesFor,
+  hoursOf,
+  presetOf,
+  restingJob,
+  suggestedName,
+  usualPaths,
+  type Suggestions,
+} from "./suggestions";
+import { SuggestedFolders } from "./SuggestedFolders";
 import { text } from "./text";
 import { Choice, ErrorText, Field, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
+import { useSuggestions } from "./useSuggestions";
 
-export function NewJob({ deviceId }: { deviceId: number }) {
-  const { value, error, reload } = useLoaded(fetchDevices, null);
+interface NewJobProps {
+  deviceId: number;
+  /** What it is to back up, when somebody came here for that; empty for a proposal. */
+  paths?: string[];
+}
+
+/** The other jobs only help to propose folders: without them the form is there all the same. */
+async function fetchForNew(): Promise<Answer<{ jobs: Job[]; devices: Device[] }>> {
+  const [jobs, devices] = await Promise.all([fetchJobs(), fetchDevices()]);
+  if (!devices.ok) return devices;
+  return { ok: true, value: { jobs: jobs.ok ? jobs.value : [], devices: devices.value } };
+}
+
+export function NewJob({ deviceId, paths = [] }: NewJobProps) {
+  const { value, error, reload } = useLoaded(fetchForNew, null);
   if (!value) return <Waiting error={error} retry={reload} />;
-  const device = value.find((known) => known.id === deviceId);
+  const device = value.devices.find((known) => known.id === deviceId);
   if (!device) return <Waiting error="not_found" />;
   return (
     <JobForm
       title={text("job.new")}
       device={device}
       settings={NEW_JOB}
-      place={draftOfNew(deviceId)}
+      place={draftOfNew(deviceId, paths)}
       isNew
+      jobs={value.jobs.filter((job) => job.deviceId === deviceId)}
+      wanted={paths}
       back={`/devices/${String(deviceId)}`}
       save={async (settings) => {
         const answer = await createJob(deviceId, settings);
@@ -79,10 +107,12 @@ export function EditJob({ id }: { id: number }) {
       device={value.device}
       settings={value.settings}
       turnsOn={value.settings.held === "restoring"}
+      paused={isPaused(value.settings)}
       place={draftOfJob(id)}
       back={page}
       save={async (settings) => {
-        const answer = await changeJob(id, settings);
+        // Whether it is on is not asked here, so it stays as it is by now.
+        const answer = await changeLatest(id, ({ enabled }) => ({ ...settings, enabled }));
         if (answer.ok) navigate(page, "replace");
         return answer;
       }}
@@ -98,15 +128,35 @@ interface JobFormProps {
   place: string;
   /** Only then can the method be chosen. */
   isNew?: boolean;
+  /** The other ones of the device, for a new one. */
+  jobs?: Job[];
+  /** The folders a new job starts with; empty for the usual ones that no job has yet. */
+  wanted?: string[];
   /** The server turns the job on once the files of a move are there, whatever is saved here. */
   turnsOn?: boolean;
+  /** Somebody paused it, on its page. It stays so, whatever is saved here. */
+  paused?: boolean;
   back: string;
   save: (settings: JobSettings) => Promise<Answer<unknown>>;
 }
 
+/** What a form starts with: for a new job the folders that are asked for or proposed. */
+function startOf(
+  { settings, isNew, jobs = [], wanted = [], device: { online, platform } }: JobFormProps,
+  known: Suggestions | null,
+): JobDraft {
+  if (!isNew) return draftOf(settings, null);
+  const isResting = (path: string) => restingJob(path, jobs, platform) !== undefined;
+  // A computer that is off may have changed since: nothing is proposed for it.
+  const paths = wanted.length > 0 ? wanted : online ? usualPaths(known, isResting) : [];
+  const preset = presetOf(settings, paths, known, platform);
+  return draftOf(preset, preset.name);
+}
+
 /** Starts with what was typed before the session ended, if anything, and can throw that away. */
 function JobForm(props: JobFormProps) {
-  const { place } = props;
+  const { place, device } = props;
+  const { known, looking } = useSuggestions(device);
   const [restored, setRestored] = useState(() => readDraft(place));
   // A new round starts the fields again from the job as it is.
   const [round, setRound] = useState(0);
@@ -114,6 +164,8 @@ function JobForm(props: JobFormProps) {
     <JobFields
       key={round}
       {...props}
+      known={known}
+      looking={looking}
       restored={restored}
       discard={() => {
         forgetDraft(place);
@@ -125,57 +177,69 @@ function JobForm(props: JobFormProps) {
 }
 
 interface JobFieldsProps extends JobFormProps {
+  /** What the device has, once it is known. */
+  known: Suggestions | null;
+  looking: boolean;
   restored: JobDraft | null;
   discard: () => void;
 }
 
 function JobFields(props: JobFieldsProps) {
-  const { title, device, settings, place, isNew, turnsOn, back, save, restored, discard } = props;
+  const { title, device, settings, place, isNew, turnsOn, paused, back } = props;
+  const { save, restored, discard } = props;
+  const { known, looking } = props;
   // The name follows the first folder until somebody types one of their own.
-  const [start] = useState(() => draftOf(settings, isNew ? "" : null));
+  const [start, setStart] = useState(() => startOf(props, known));
+  const [used, setUsed] = useState(known);
   const first = fitting(restored, start, isNew === true) ?? start;
   const [name, setName] = useState(first.name);
   const [suggested, setSuggested] = useState(first.suggested);
   const [paths, setPaths] = useState(first.paths);
   const [excludes, setExcludes] = useState(first.excludes);
-  const [enabled, setEnabled] = useState(first.enabled);
   const [method, setMethod] = useState(first.method);
   const [schedules, setSchedules] = useState(first.schedules);
   const [retention, setRetention] = useState(first.retention);
   // The source of an image as typed; `null` for a job of files.
   const [image, setImage] = useState(first.image);
   const [hooks, setHooks] = useState(first.hooks);
+  const [connect, setConnect] = useState(first.connect);
   const [picking, setPicking] = useState(false);
   const { sending, error, send } = useSending();
   const { platform } = device;
 
-  useEffect(() => {
-    const typed = {
-      name,
-      enabled,
-      method,
-      paths,
-      excludes: excludes.split("\n"),
-      schedules,
-      retention,
-      hooks,
-      ...(image === null ? {} : { image: { source: image } }),
-    };
-    writeDraft(place, draftOf(typed, suggested), start);
-  }, [
-    place,
-    start,
+  const current: JobDraft = {
+    ...start,
     name,
     suggested,
-    enabled,
     method,
     paths,
     excludes,
+    image,
     schedules,
     retention,
     hooks,
-    image,
-  ]);
+    connect,
+  };
+  // As text, since it is a new object every time.
+  const typed = JSON.stringify(current);
+  const begun = JSON.stringify(start);
+  // The device answers while the form is there: what it says is proposed as long as nobody has
+  // touched anything.
+  if (used !== known) {
+    setUsed(known);
+    if (isNew && typed === begun) {
+      const next = startOf(props, known);
+      setStart(next);
+      setName(next.name);
+      setSuggested(next.suggested);
+      setPaths(next.paths);
+      setExcludes(next.excludes);
+    }
+  }
+
+  useEffect(() => {
+    writeDraft(place, typed, begun);
+  }, [place, typed, begun]);
   // Leaving the form throws the draft away, unless the session ended under it.
   useEffect(
     () => () => {
@@ -195,9 +259,23 @@ function JobFields(props: JobFieldsProps) {
       image === null
         ? { paths, excludes: patterns }
         : { paths: [], excludes: [], image: { source: image.trim() } };
+    const every = connect === null ? null : hoursOf(connect.hours);
+    const drive =
+      image === null && connect !== null && every !== null
+        ? { onConnect: { volume: connect.volume, everyHours: every } }
+        : {};
     const scripts = hooks.before === null && hooks.after === null ? {} : { hooks };
     const answer = await send(() =>
-      save({ name: name.trim(), enabled, method, schedules, retention, ...content, ...scripts }),
+      save({
+        name: name.trim(),
+        enabled: settings.enabled,
+        method,
+        schedules,
+        retention,
+        ...content,
+        ...scripts,
+        ...drive,
+      }),
     );
     if (answer?.ok) forgetDraft(place);
   };
@@ -217,25 +295,28 @@ function JobFields(props: JobFieldsProps) {
   const canChoose = isNew === true && (device.canImage || image !== null);
   const choose = (picked: string[]) => {
     setPaths(picked);
-    setPicking(false);
-    const [first] = picked;
-    if (suggested !== null && name === suggested && first !== undefined) {
-      const next = shownPath(lastName(first), platform);
-      setName(next);
-      setSuggested(next);
-    }
+    setExcludes(excludesFor(excludes, paths, picked, known));
+    follow(suggestedName(picked, known, platform));
   };
+  // Only for a new job, and while the computer answers: then they are there to be chosen.
+  const folders = isNew && device.online ? (known?.folders ?? []) : [];
+  const usual = folders.length > 0;
+  const own = paths.filter((path) => !folders.some((folder) => folder.path === path));
+  const hoursReady = image !== null || connect === null || hoursOf(connect.hours) !== null;
   const sourceReady = image !== null && sourceProblem(image.trim(), platform) === null;
   const complete =
     (image === null ? paths.length > 0 : sourceReady) &&
     name.trim() !== "" &&
+    hoursReady &&
     schedules.every(({ weekdays }) => weekdays.length > 0);
   const shownError =
     error === "unsupported" && (hooks.before !== null || hooks.after !== null)
       ? ("hooks.unsupported" as const)
-      : error && image !== null
-        ? imageError(error)
-        : null;
+      : error === "unsupported" && connect !== null
+        ? ("limits.unsupported" as const)
+        : error && image !== null
+          ? imageError(error)
+          : null;
 
   return (
     <>
@@ -258,7 +339,7 @@ function JobFields(props: JobFieldsProps) {
             <span className="step-number" aria-hidden="true">
               1
             </span>
-            {text("job.paths")}
+            {text(isNew ? "suggest.title" : "job.paths")}
           </h2>
           {canChoose && (
             <div className="content-choices" role="radiogroup" aria-labelledby="step-what">
@@ -293,11 +374,29 @@ function JobFields(props: JobFieldsProps) {
             />
           ) : (
             <>
-              {paths.length === 0 ? (
+              {usual && (
+                <>
+                  <p className="muted">{text("suggest.found")}</p>
+                  <SuggestedFolders
+                    folders={folders}
+                    platform={platform}
+                    jobs={props.jobs ?? []}
+                    paths={paths}
+                    change={choose}
+                  />
+                </>
+              )}
+              {isNew && !usual && looking && (
+                <p className="muted" role="status">
+                  {text("suggest.looking")}
+                </p>
+              )}
+              {!(isNew && looking) && !usual && paths.length === 0 && (
                 <p className="muted">{text("job.paths.none")}</p>
-              ) : (
+              )}
+              {own.length > 0 && (
                 <ul className="paths">
-                  {paths.map((path) => (
+                  {own.map((path) => (
                     <li key={path}>
                       <Icon name="folder" />
                       <code>{shownPath(path, platform)}</code>
@@ -307,7 +406,7 @@ function JobFields(props: JobFieldsProps) {
                         aria-label={text("job.paths.drop", { path: shownPath(path, platform) })}
                         title={text("remove")}
                         onClick={() => {
-                          setPaths(paths.filter((other) => other !== path));
+                          choose(paths.filter((other) => other !== path));
                         }}
                       >
                         {text("remove")}
@@ -318,13 +417,19 @@ function JobFields(props: JobFieldsProps) {
               )}
               <button
                 type="button"
-                className={paths.length === 0 ? undefined : "quiet"}
+                className={paths.length === 0 && !usual ? undefined : "quiet"}
                 onClick={() => {
                   setPicking(true);
                 }}
               >
                 <Icon name="folder" />
-                {text(paths.length === 0 ? "job.paths.choose" : "job.paths.change")}
+                {text(
+                  usual
+                    ? "suggest.other"
+                    : paths.length === 0
+                      ? "job.paths.choose"
+                      : "job.paths.change",
+                )}
               </button>
             </>
           )}
@@ -343,18 +448,16 @@ function JobFields(props: JobFieldsProps) {
             schedules={schedules}
             change={setSchedules}
           />
-          {!isNew && schedules.length > 0 && (
-            <label className="choice">
-              <input
-                type="checkbox"
-                checked={enabled}
-                onChange={(event) => {
-                  setEnabled(event.target.checked);
-                }}
-              />
-              {text("schedule.active")}
-            </label>
+          {image === null && (
+            <OnConnectFields
+              device={device}
+              paths={paths}
+              known={known}
+              connect={connect}
+              change={setConnect}
+            />
           )}
+          {paused && <p className="notice">{text("job.paused.text")}</p>}
           {turnsOn && <p className="muted">{text("job.turns_on")}</p>}
         </section>
         <section className="card step" aria-labelledby="step-name">
@@ -413,7 +516,16 @@ function JobFields(props: JobFieldsProps) {
               </div>
             )}
             {(device.canHooks || hooks.before !== null || hooks.after !== null) && (
-              <HookFields deviceId={device.id} hooks={hooks} change={setHooks} />
+              <HookFields
+                deviceId={device.id}
+                platform={platform}
+                paths={paths}
+                add={(path) => {
+                  choose([...paths, path]);
+                }}
+                hooks={hooks}
+                change={setHooks}
+              />
             )}
           </div>
         </details>
@@ -423,7 +535,11 @@ function JobFields(props: JobFieldsProps) {
         <div className="actions form-end">
           {!complete && (
             <small className="missing">
-              {text(image === null ? missing(paths, name) : missingOfImage(sourceReady, name))}
+              {text(
+                image === null
+                  ? missing(paths, name, hoursReady)
+                  : missingOfImage(sourceReady, name),
+              )}
             </small>
           )}
           <button
@@ -447,7 +563,10 @@ function JobFields(props: JobFieldsProps) {
           title={text("job.paths.choose")}
           several
           chosen={paths}
-          done={choose}
+          done={(picked) => {
+            choose(picked);
+            setPicking(false);
+          }}
           close={() => {
             setPicking(false);
           }}
@@ -458,8 +577,9 @@ function JobFields(props: JobFieldsProps) {
 }
 
 /** What still keeps the job from being saved, next to the button that waits for it. */
-function missing(paths: string[], name: string) {
+function missing(paths: string[], name: string, hoursReady: boolean) {
   if (paths.length === 0) return "job.missing.paths" as const;
+  if (!hoursReady) return "connect.missing" as const;
   return name.trim() === "" ? ("job.missing.name" as const) : ("schedule.no_day" as const);
 }
 

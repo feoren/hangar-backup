@@ -5,6 +5,17 @@ import * as data from "./data.mjs";
 
 const MB = 1e6;
 const GB = 1e9;
+const HOOKS = {
+  windows: {
+    names: ["mail-start.ps1", "mail-stop.ps1"],
+    folder: "C:\\Program Files\\Hangar Backup\\data\\hooks",
+  },
+  linux: { names: ["mail-start.sh", "mail-stop.sh"], folder: "/var/lib/hangar-backup-agent/hooks" },
+  macos: {
+    names: ["mail-start.sh", "mail-stop.sh"],
+    folder: "/Library/Application Support/Hangar Backup/data/hooks",
+  },
+};
 /** How long something started by hand takes here, in seconds. */
 const TAKES = { run: 12, restore: 6, check: 14, copy: 14, trial: 5 };
 
@@ -33,10 +44,11 @@ const CODES = [
 ];
 
 /**
- * `clock` gives the seconds since 1970, `alarms` whether a backup looks wrong at the start.
+ * `clock` gives the seconds since 1970, `alarms` whether a backup looks wrong at the start,
+ * `damaged` the backups the last check found damaged.
  * `answer` returns `undefined` for a request this server does not know; `file` stands for bytes.
  */
-export function createBackend({ clock, offsetMinutes = 0, version, alarms = false }) {
+export function createBackend({ clock, offsetMinutes = 0, version, alarms = false, damaged = [] }) {
   const made = data.makeData({ now: clock(), offsetMinutes, version });
   const { devices, jobs, opened } = made;
   let { runs, restores } = made;
@@ -85,8 +97,8 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
       checked: 148_230,
       bytes: Math.round(stored() * 0.97),
       repaired: 0,
-      damaged: 0,
-      snapshots: [],
+      damaged: damaged.length,
+      snapshots: damaged,
     },
   };
   const copy = {
@@ -97,6 +109,11 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
     error: null,
   };
   const trials = { settings: { every_days: 7 }, jobs: made.trials };
+  /** What each device said last about its folders, in milliseconds, and what nobody wants to see. */
+  const seen = new Map(devices.map(({ id }) => [id, (clock() - 3 * 3_600) * 1000]));
+  const hidden = new Map();
+  /** What was answered to a move, by the id of its request. */
+  const moves = new Map();
   const factor = { enabled: false, recovery_codes_left: 0 };
 
   /** Where a password is asked for, the second factor is as well. */
@@ -105,6 +122,15 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
     return refused(401, code ? "code" : "code_needed");
   };
 
+  const places = (id) => data.suggestions(id, jobs, hidden.get(id) ?? [], seen.get(id));
+  /** As a list shows a run: damage only where there is some, the reason only on its own page. */
+  const listed = (run) => ({
+    ...run,
+    message: null,
+    reason: undefined,
+    warnings: undefined,
+    ...(run.restorable && check.last.snapshots.includes(run.id) && { damaged: true }),
+  });
   const jobOf = (id) => jobs.find((job) => job.id === id);
   const deviceOf = (id) => devices.find((device) => device.id === id);
   const runOf = (id) => runs.find((run) => run.id === id);
@@ -142,6 +168,7 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
       device_id: device.id,
       device_name: device.name,
       kind: last ? kind : "full",
+      trigger: "manual",
       state: "running",
       started_at: clock(),
       finished_at: null,
@@ -195,6 +222,7 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
       snapshot_id: run.id,
       job_name: run.job_name,
       snapshot_at: run.started_at,
+      device_id: body.device_id ?? run.device_id,
       device_name: deviceOf(body.device_id ?? run.device_id)?.name ?? run.device_name,
       ordered_at: clock(),
       state: "running",
@@ -316,8 +344,10 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
       alarms: open,
       waiting: [],
       running,
-      latest: jobs.flatMap((job) => all.find((run) => run.job_id === job.id) ?? []),
-      history: all.filter((run) => run.started_at >= clock() - 31 * 86_400),
+      latest: jobs.flatMap((job) => all.find((run) => run.job_id === job.id) ?? []).map(listed),
+      history: all
+        .filter((run) => run.started_at >= clock() - 31 * 86_400)
+        .map((run) => ({ ...listed(run), files_skipped: run.stats.files_skipped })),
     };
   }
 
@@ -368,18 +398,31 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
         deviceOf(id).limits = body;
         return ok();
       case "POST /devices/#/hooks":
-        return ok({
-          names: ["mail-start.cmd", "mail-stop.cmd"],
-          folder: "C:\\ProgramData\\hangar-backup\\hooks",
-        });
+        return ok(HOOKS[deviceOf(id).platform]);
       case "POST /devices/#/browse":
         return found(data.browse(body.path));
       case "GET /devices/#/versions":
         return ok(data.versionsOf(runs, id, query.get("path") ?? ""));
       case "GET /devices/#/search":
         return ok(data.searchDevice(runs, id, query.get("q"), query.get("cursor")));
-      case "POST /devices/#/move":
-        return move(id, body);
+      case "POST /devices/#/move": {
+        // The same request again gets the same answer and makes nothing twice.
+        const answered = moves.get(body.request_id) ?? move(id, body);
+        moves.set(body.request_id, answered);
+        return answered;
+      }
+      case "GET /devices/#/suggestions":
+        return seen.has(id) ? ok(places(id)) : refused(404, "never");
+      case "POST /devices/#/suggestions":
+        if (!deviceOf(id).online) return refused(504, "silent");
+        seen.set(id, clock() * 1000);
+        return ok(places(id));
+      case "PUT /devices/#/suggestions/hidden":
+        hidden.set(id, [
+          ...(hidden.get(id) ?? []).filter((path) => !(body.show ?? []).includes(path)),
+          ...(body.hide ?? []),
+        ]);
+        return ok();
       case "POST /enrollments":
         return ok(data.enrollment(clock()));
       case "GET /downloads":
@@ -399,6 +442,10 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
         jobs.splice(jobs.indexOf(jobOf(id)), 1);
         runs = runs.filter((run) => run.job_id !== id);
         return ok();
+      case "GET /jobs/#/large": {
+        const newest = runs.find((run) => run.job_id === id && run.restorable);
+        return newest ? found(data.large(newest, query.get("path"))) : refused(409, "no_backup");
+      }
       case "POST /jobs/#/run": {
         if (jobOf(id).held === "restoring") return refused(409, "restoring_files");
         const entry = backUp(jobOf(id), body.kind);
@@ -440,11 +487,15 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
           [...going.flatMap(({ run }) => run ?? []), ...runs]
             .filter((run) => job === null || run.job_id === Number(job))
             .filter((run) => before === null || run.id < Number(before))
-            .slice(0, Number(query.get("limit"))),
+            .slice(0, Number(query.get("limit")))
+            .map(listed),
         );
       }
-      case "GET /runs/#":
-        return found(runOf(id) ?? going.find(({ run }) => run?.id === id)?.run);
+      case "GET /runs/#": {
+        const run = runOf(id) ?? going.find((one) => one.run?.id === id)?.run;
+        const { message, reason, warnings } = run ?? {};
+        return run ? ok({ ...listed(run), message, reason, warnings }) : NOT_FOUND;
+      }
       case "GET /snapshots/#/entries":
         return found(runOf(id) && data.snapshotFolder(runOf(id), query.get("path")));
       case "GET /snapshots/#/search":
@@ -503,7 +554,7 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
         });
         return ok();
       case "GET /copy":
-        return ok({ ...copy, running: progress("copy") });
+        return ok({ ...copy, running: progress("copy"), looking: false });
       case "PUT /copy":
         copy.settings = body;
         return ok();

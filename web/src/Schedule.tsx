@@ -4,7 +4,6 @@ import { useId, useState } from "react";
 
 import {
   METHODS,
-  type Job,
   type JobSettings,
   type Kind,
   type Method,
@@ -39,17 +38,17 @@ export function sentence({ kind, weekdays, minute }: Schedule): string {
 }
 
 /** On the page of the job. */
-export function ScheduleText({ job }: { job: JobSettings & Pick<Job, "held"> }) {
-  if (job.schedules.length === 0) return <p className="muted">{text("schedule.none")}</p>;
+export function ScheduleText({ job }: { job: JobSettings }) {
+  const { onConnect } = job;
+  if (job.schedules.length === 0 && !onConnect)
+    return <p className="muted">{text("schedule.none")}</p>;
   return (
-    <>
-      <ul>
-        {job.schedules.map((schedule, index) => (
-          <li key={index}>{sentence(schedule)}</li>
-        ))}
-      </ul>
-      {!job.enabled && !job.held && <p className="notice">{text("schedule.paused")}</p>}
-    </>
+    <ul>
+      {job.schedules.map((schedule, index) => (
+        <li key={index}>{sentence(schedule)}</li>
+      ))}
+      {onConnect && <li>{text("connect.text", { hours: onConnect.everyHours })}</li>}
+    </ul>
   );
 }
 

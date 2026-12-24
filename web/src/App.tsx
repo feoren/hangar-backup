@@ -8,6 +8,7 @@ import { forgetDrafts, keepDrafts, releaseDrafts } from "./draft";
 import { EditJob, NewJob } from "./JobForm";
 import type { MessageKey } from "./i18n";
 import { Icon, type IconName } from "./Icon";
+import { LargePage } from "./LargePage";
 import { MovedPage, MovePage } from "./MovePage";
 import { Overview } from "./Overview";
 import { RestorePage } from "./RestorePage";
@@ -96,7 +97,7 @@ const NAVIGATION: { to: string; icon: IconName; name: MessageKey; pages: Route["
     to: "/",
     icon: "overview",
     name: "nav.overview",
-    pages: ["overview", "device", "new_job", "job", "edit_job", "search", "move", "moved"],
+    pages: ["overview", "device", "new_job", "job", "edit_job", "large", "search", "move", "moved"],
   },
   {
     to: "/runs",
@@ -200,11 +201,19 @@ function Page({ route, session, refresh }: SignedInProps & { route: Route }) {
     case "device":
       return <DevicePage key={route.id} id={route.id} />;
     case "new_job":
-      return <NewJob key={route.id} deviceId={route.id} />;
+      return (
+        <NewJob
+          key={`${String(route.id)} ${route.paths.join("\n")}`}
+          deviceId={route.id}
+          paths={route.paths}
+        />
+      );
     case "job":
       return <JobPage key={route.id} id={route.id} />;
     case "edit_job":
       return <EditJob key={route.id} id={route.id} />;
+    case "large":
+      return <LargePage key={route.id} id={route.id} path={route.path} />;
     case "run":
       return <RunPage key={route.id} id={route.id} />;
     case "restore":

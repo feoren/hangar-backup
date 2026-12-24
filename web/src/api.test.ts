@@ -93,6 +93,7 @@ it("knows the runs that are images", async () => {
     device_name: "d",
     kind: "full",
     state: "succeeded",
+    trigger: "schedule",
     started_at: 1,
     finished_at: 2,
     stats: {
