@@ -10,6 +10,7 @@ mod mail;
 mod send;
 mod settings;
 mod texts;
+mod weekly;
 
 use hangar_backup_protocol::watch::{NoticeEvent, NoticeSettings, NoticeTest};
 use sqlx::SqlitePool;
@@ -17,18 +18,21 @@ use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use zeroize::Zeroizing;
 
+use crate::clock::now_ms;
 use crate::outgoing::Outgoing;
 use crate::store::{Seal, SealError, Store};
 use look::Notice;
 use send::send;
 use settings::shown;
+pub use weekly::CopyFigure;
 
 const PURPOSE: &str = "notices";
 const SETTINGS_KEY: &str = "notices";
 const MAX_SETTINGS_BYTES: usize = 256 * 1024;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const DEFAULT_OVERDUE_DAYS: u32 = 5;
-const EVENTS: [NoticeEvent; 8] = [
+/// All but [`NoticeEvent::Weekly`], which has a setting of its own.
+const EVENTS: [NoticeEvent; 9] = [
     NoticeEvent::BackupFailed,
     NoticeEvent::BackupGaps,
     NoticeEvent::BackupOverdue,
@@ -37,6 +41,7 @@ const EVENTS: [NoticeEvent; 8] = [
     NoticeEvent::CopyFailed,
     NoticeEvent::DiskLow,
     NoticeEvent::TrialFailed,
+    NoticeEvent::QuotaNear,
 ];
 
 #[derive(Debug, thiserror::Error)]
@@ -89,6 +94,7 @@ impl Notices {
                 events: EVENTS.to_vec(),
                 overdue_days: DEFAULT_OVERDUE_DAYS,
                 language: "en".to_owned(),
+                weekly: None,
             });
         };
         self.seal
@@ -112,11 +118,17 @@ impl Notices {
         let plain = serde_json::to_vec(&settings).map(Zeroizing::new);
         let plain = plain.map_err(|_| NoticeError::Unreadable)?;
         let sealed = self.seal.seal(PURPOSE.as_bytes(), &plain)?;
+        let planned_anew = settings.weekly != self.stored().await?.weekly;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)")
             .bind(SETTINGS_KEY)
             .bind(sealed)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
+        if planned_anew {
+            weekly::plan(&mut tx, now_ms()).await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 
@@ -128,7 +140,6 @@ impl Notices {
         now_ms: i64,
     ) -> Result<NoticeTest, NoticeError> {
         let settings = self.completed(settings).await?;
-        let _one = self.trials.acquire().await;
         let notice = Notice {
             event: NoticeEvent::BackupFailed,
             over: false,
@@ -138,7 +149,21 @@ impl Notices {
             days: None,
             trial: true,
             milder: false,
+            paused: false,
+            report: None,
         };
+        Ok(self.try_out(out, settings, notice, now_ms).await)
+    }
+
+    /// Sends one notice through every channel right away and tells what came of it.
+    async fn try_out(
+        &self,
+        out: &Outgoing,
+        settings: NoticeSettings,
+        notice: Notice,
+        now_ms: i64,
+    ) -> NoticeTest {
+        let _one = self.trials.acquire().await;
         let mut sending = JoinSet::new();
         for (index, channel) in settings.channels.iter().cloned().enumerate() {
             let (out, notice, settings) = (out.clone(), notice.clone(), settings.clone());
@@ -161,6 +186,6 @@ impl Notices {
                 errors[index] = error;
             }
         }
-        Ok(NoticeTest { errors })
+        NoticeTest { errors }
     }
 }

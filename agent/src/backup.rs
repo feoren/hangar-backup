@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hangar_backup_protocol::agent::{FinishRun, Progress, StartRun};
+use hangar_backup_protocol::ease::PausedBy;
 use hangar_backup_protocol::{
     reason, BackupKind, Job, Reason, RunState, RunStats, Trigger, MAX_MESSAGE_CHARS,
 };
@@ -23,6 +24,7 @@ use crate::exclude::{ExcludeError, Excludes};
 use crate::hooks::{self, HookError};
 use crate::image::{self, ReadError, Reading, Source};
 use crate::log::log;
+use crate::pause::{Book, Gate};
 use crate::running;
 use crate::shared::{Said, Shared};
 use crate::upload::{ChannelSink, Uploader, BUDGET_KIB, QUEUE_ITEMS};
@@ -41,11 +43,13 @@ pub enum RunError {
         /// `None` when there was no run yet.
         run_id: Option<i64>,
         error: ApiError,
+        /// Whose pause had ended it before the server could be told.
+        paused: Option<PausedBy>,
     },
 }
 
 /// What to back up, and how.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Order {
     pub job_id: i64,
     pub kind: BackupKind,
@@ -61,6 +65,14 @@ pub struct Order {
     pub hand: bool,
 }
 
+impl Order {
+    /// A job that is switched off stops the schedule and whoever sits at the computer, not what the
+    /// admin orders.
+    pub fn may_run(&self, job: &Job) -> bool {
+        self.trigger == Trigger::Manual || job.settings.enabled
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Finished {
     pub run_id: i64,
@@ -71,6 +83,8 @@ pub struct Finished {
     /// For a job that waits for a drive: that was there with a path of the job on it, and no path was
     /// left out for it.
     pub whole_drive: bool,
+    /// It ended because the computer was paused, and by whom; it is made after the pause.
+    pub paused: Option<PausedBy>,
 }
 
 /// How the reading of a run ended, when it was not stopped.
@@ -184,17 +198,32 @@ fn pay(dir: &Path, owed: &running::Owed) {
     }
 }
 
-/// Calls `begun` with the run once the server knows it. `dir` is the agent's folder with its hooks.
+/// What this computer adds to a job.
+pub struct Here<'a> {
+    /// The agent's folder with its hooks.
+    pub dir: &'a Path,
+    /// Where the drive the job waits for was seen last.
+    pub place: Option<String>,
+    pub pause: Arc<Book>,
+}
+
+/// Calls `begun` with the run once the server knows it.
 pub async fn execute(
     api: &Api,
     job: &Job,
     order: Order,
     control: Arc<Control>,
-    dir: &Path,
-    place: Option<String>,
+    here: Here<'_>,
     begun: impl FnOnce(i64),
 ) -> Result<Finished, RunError> {
+    let Here { dir, place, pause } = here;
     let timing = *api.timing();
+    let hooks_before = job
+        .settings
+        .hooks
+        .as_ref()
+        .is_some_and(|hooks| hooks.before.is_some());
+    let gate = Arc::new(Gate::new(pause, timing.hold_limit, hooks_before));
     let start = StartRun {
         job_id: job.id,
         kind: order.kind,
@@ -207,6 +236,7 @@ pub async fn execute(
             return Err(RunError::BrokeOff {
                 run_id: order.after,
                 error,
+                paused: None,
             })
         }
         Err(error) => return Err(error.into()),
@@ -216,6 +246,7 @@ pub async fn execute(
     let broke_off = |error| RunError::BrokeOff {
         run_id: Some(run_id),
         error,
+        paused: gate.ended_by(),
     };
     let shared = Arc::new(Shared::of(&job.settings.paths));
     // The run exists now, so whatever goes wrong from here is told to the server.
@@ -241,6 +272,7 @@ pub async fn execute(
         state,
         stats: shared.stats(),
         whole_drive,
+        paused: None,
     };
     // What is still owed from before is told with this run.
     let left = running::owed(dir);
@@ -289,6 +321,7 @@ pub async fn execute(
         run_id,
         shared.clone(),
         control.clone(),
+        gate.clone(),
         timing.progress_interval,
     ));
 
@@ -376,7 +409,13 @@ pub async fn execute(
                     .map(Walked::Files)
                 })
             };
-            let uploader = Uploader::new(api.clone(), run_id, shared.clone(), control.clone());
+            let uploader = Uploader::new(
+                api.clone(),
+                run_id,
+                shared.clone(),
+                control.clone(),
+                gate.clone(),
+            );
 
             let piped = tokio::select! {
                 done = uploader.drive(queue) => done,
@@ -435,6 +474,10 @@ pub async fn execute(
             false => error.into(),
         }),
         Err(ApiError::Halted(Halt::Shutdown)) => Ok(End::failed(stopped())),
+        Err(ApiError::Halted(Halt::Paused)) => Ok(End::failed(Said::new(
+            reason::PAUSED,
+            "The backups of this computer were paused.",
+        ))),
         Err(error) => {
             let why = error.to_string();
             let code = match error.is_break() {
@@ -537,7 +580,13 @@ pub async fn execute(
     match (broken, sent) {
         (_, Err(error @ (ApiError::Removed | ApiError::Protocol))) => Err(error.into()),
         (Some(error), _) => Err(broke_off(error)),
-        (None, Ok(())) => Ok(finished(end.state, whole_drive)),
+        (None, Ok(())) => Ok(Finished {
+            paused: gate.ended_by().filter(|_| {
+                let why = end.reason.as_ref();
+                why.is_some_and(|why| why.code == reason::PAUSED)
+            }),
+            ..finished(end.state, whole_drive)
+        }),
         (None, Err(error)) => {
             // The server refused the end it was given (a missing chunk or page, say): the run
             // must not stay open.
@@ -619,6 +668,7 @@ async fn keep_alive(api: Api, run_id: i64, shared: Arc<Shared>, interval: Durati
         let progress = Progress {
             stats: shared.stats(),
             current_path: None,
+            held: false,
         };
         let _ = api.progress(run_id, &progress, &Control::idle()).await;
     }
@@ -631,6 +681,7 @@ async fn report(
     run_id: i64,
     shared: Arc<Shared>,
     control: Arc<Control>,
+    gate: Arc<Gate>,
     interval: Duration,
 ) -> ApiError {
     let never = || async { pending::<Infallible>().await };
@@ -642,6 +693,7 @@ async fn report(
         let progress = Progress {
             stats: shared.stats(),
             current_path: shared.current(),
+            held: gate.holding(),
         };
         match api.progress(run_id, &progress, &control).await {
             Ok(answer) if answer.cancel => {

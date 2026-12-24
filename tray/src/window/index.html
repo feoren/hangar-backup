@@ -21,6 +21,18 @@
         </div>
       </div>
       <button type="button" class="start" id="start" hidden></button>
+      <div class="paused" id="paused" hidden>
+        <p id="paused-until"></p>
+        <button type="button" class="start" id="resume" data-wish="resume"></button>
+      </div>
+      <details class="pausing" id="pausing" hidden>
+        <summary id="t-pause"></summary>
+        <div>
+          <button type="button" id="pause-hour" data-wish="pause:hour"></button>
+          <button type="button" id="pause-morning" data-wish="pause:morning"></button>
+          <button type="button" id="pause-open" data-wish="pause:open"></button>
+        </div>
+      </details>
       <p class="note" id="note" role="alert"></p>
       <p class="spoken" id="spoken" role="status"></p>
       <div class="busy" aria-hidden="true"></div>

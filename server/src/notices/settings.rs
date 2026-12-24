@@ -2,10 +2,13 @@
 
 use std::collections::HashSet;
 
-use hangar_backup_protocol::watch::{NoticeChannel, NoticeSettings, MAX_CHANNELS, SECRET_KEPT};
+use hangar_backup_protocol::watch::{
+    NoticeChannel, NoticeEvent, NoticeSettings, MAX_CHANNELS, SECRET_KEPT,
+};
 
 use super::mail::{is_address, is_host};
 use super::texts::Texts;
+use super::weekly::is_plan;
 use super::{NoticeError, Notices};
 use crate::outgoing::Address;
 
@@ -27,6 +30,12 @@ impl Notices {
         }
         if Texts::of(&new.language).is_none() {
             return invalid("the language");
+        }
+        if new.events.contains(&NoticeEvent::Weekly) {
+            return invalid("the weekly report is no event, it has a setting of its own");
+        }
+        if !new.weekly.as_ref().is_none_or(is_plan) {
+            return invalid("the time of the weekly report");
         }
         let mut seen = HashSet::new();
         new.events.retain(|event| seen.insert(*event));

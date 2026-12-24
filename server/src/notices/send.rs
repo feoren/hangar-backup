@@ -16,12 +16,14 @@ use super::look::Notice;
 use super::mail::{MailError, Mailbox};
 use super::texts::Texts;
 use super::{mail, NoticeError, Notices, DAY_MS};
-use crate::names::parse;
+use crate::names::{from_json, parse};
 use crate::outgoing::{Address, Outgoing, OutgoingError};
 
 /// For one request to ntfy or a webhook.
 const WEB_LIMIT: Duration = Duration::from_secs(30);
 const MAX_ANSWER_BYTES: usize = 64 * 1024;
+/// Above 4096 bytes ntfy makes a file of a message, which many servers do not take.
+const MAX_NTFY_BYTES: usize = 3900;
 /// A notice a channel does not take is tried again after a minute, then after twice as long each
 /// time, and given up when it is this old.
 const RETRY_MS: i64 = 60 * 1000;
@@ -61,6 +63,8 @@ struct Waiting {
     tries: i64,
     next_ms: i64,
     untried: bool,
+    paused: bool,
+    report: Option<String>,
 }
 
 impl Notices {
@@ -133,6 +137,8 @@ async fn deliver_queue(
             days: row.days,
             trial: false,
             milder: row.untried,
+            paused: row.paused,
+            report: row.report.as_deref().map(from_json).transpose()?,
         };
         let sent = send(out, channel, settings, &notice, now_ms).await;
         let kind = match channel {
@@ -180,8 +186,16 @@ async fn deliver_queue(
 }
 
 /// Title and text.
-pub(super) fn written(settings: &NoticeSettings, notice: &Notice) -> Option<(String, String)> {
+pub(super) fn written(
+    settings: &NoticeSettings,
+    notice: &Notice,
+    max_report_bytes: usize,
+) -> Option<(String, String)> {
     let texts = Texts::of(&settings.language)?;
+    if let Some(figures) = &notice.report {
+        let title = texts.report.title.to_owned();
+        return Some((title, figures.written(texts, max_report_bytes)));
+    }
     if notice.trial {
         return Some((texts.trial.to_owned(), texts.trial_text.to_owned()));
     }
@@ -202,7 +216,12 @@ pub(super) fn written(settings: &NoticeSettings, notice: &Notice) -> Option<(Str
     line(texts.device, &notice.device);
     line(texts.job, &notice.job);
     if !notice.over {
-        lines.push(format!("\n{}", words.hint));
+        let hint = if notice.paused {
+            texts.paused
+        } else {
+            words.hint
+        };
+        lines.push(format!("\n{hint}"));
     }
     Some((title, lines.join("\n")))
 }
@@ -215,7 +234,11 @@ pub(super) async fn send(
     notice: &Notice,
     now_ms: i64,
 ) -> Result<Vec<MailError>, SendError> {
-    let (title, text) = written(settings, notice).ok_or(SendError::Channel)?;
+    let room = match channel {
+        NoticeChannel::Ntfy { .. } => MAX_NTFY_BYTES,
+        _ => usize::MAX,
+    };
+    let (title, text) = written(settings, notice, room).ok_or(SendError::Channel)?;
     match channel {
         NoticeChannel::Mail {
             host,
@@ -240,6 +263,7 @@ pub(super) async fn send(
         }
         NoticeChannel::Ntfy { url, topic, token } => {
             let (tag, priority) = match (notice.trial, notice.over) {
+                _ if notice.report.is_some() => ("bar_chart", 3),
                 (false, false) => ("warning", 4),
                 _ => ("white_check_mark", 3),
             };

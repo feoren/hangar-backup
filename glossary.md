@@ -70,3 +70,7 @@ One English term per German domain term. Code, comments and documentation use th
 | Sichern beim Anstecken | on connect | a job begins once its drive is there, known by the id of the volume and not by its letter |
 | Vorlage (für Skripte) | hook template | a pair of programs before and after a backup for a database or Docker, written at the device |
 | Grund | reason | code beside a message, so that the interface says it in the language of the admin |
+| Speichergrenze (eines Computers) | quota | what its backups may take; above it no new one begins, nothing is deleted |
+| Aufwecken | wake | the computer wakes from sleep for its schedule |
+| Wochenbericht | weekly report | notice once a week with how the backups went |
+| Signatur des Agenten | signed program | proves that a new agent comes from the maker of the releases, not only from the server |

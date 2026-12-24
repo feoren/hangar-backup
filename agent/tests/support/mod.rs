@@ -13,7 +13,10 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use hangar_backup_agent::{Settings, Timing};
+use hangar_backup_protocol::agent::DevicePause;
 use hangar_backup_protocol::agent::*;
+use hangar_backup_protocol::ease::{Pause, PausedBy};
+use hangar_backup_protocol::image::ImagePage;
 use hangar_backup_protocol::{
     BackupKind, ChunkId, Entry, EntryKind, Job, JobSettings, Retention, PROTOCOL_HEADER,
 };
@@ -207,6 +210,7 @@ pub struct State {
     pub results: Vec<(i64, CommandResult)>,
     pub chunks: HashMap<ChunkId, Vec<u8>>,
     pub pages: Vec<EntryPage>,
+    pub blocks: Vec<ImagePage>,
     pub starts: Vec<StartRun>,
     pub progress: Vec<Progress>,
     pub finish: Option<FinishRun>,
@@ -245,6 +249,18 @@ pub struct State {
     /// An error status for the next ends of a run: `(status, how many)`.
     pub finish_error: Option<(u16, u32)>,
     pub finish_attempts: u32,
+    /// What the config says of pauses, and the pause itself.
+    pub takes_pause: bool,
+    pub limits: hangar_backup_protocol::agent::DeviceLimits,
+    pub pause: Option<Pause>,
+    /// Set as the pause, with a new revision, once the agent asks which chunks are missing.
+    pub pause_at_query: Option<Pause>,
+    /// What the agent told of pauses made at the computer.
+    pub device_pauses: Vec<DevicePause>,
+    /// An error status for the next of them: `(status, how many)`.
+    pub pause_error: Option<(u16, u32)>,
+    /// The clock of the server is this far ahead, in seconds.
+    pub clock_ahead: i64,
 }
 
 pub struct Mock {
@@ -375,7 +391,7 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
     }
 
     // A chunk upload loses its connection after its first part, when told to.
-    if parts.method == Method::PUT {
+    if parts.method == Method::PUT && route.starts_with("/chunks/") {
         let first = body.frame().await;
         let mut data = match first {
             Some(Ok(frame)) => frame.into_data().map(|d| d.to_vec()).unwrap_or_default(),
@@ -420,6 +436,30 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
         .unwrap_or_default();
 
     match (&parts.method, route) {
+        (&Method::PUT, "/pause") => {
+            let Some(told) = parse::<DevicePause>(&bytes) else {
+                return status(400);
+            };
+            let mut state = lock();
+            if let Some((code, left)) = &mut state.pause_error {
+                if *left > 0 {
+                    *left -= 1;
+                    let code = *code;
+                    return status(code);
+                }
+            }
+            // As the server: what was made at the computer counts from then on.
+            let now = jiff::Timestamp::now().as_millisecond() + state.clock_ahead * 1000;
+            let since = now - i64::try_from(told.seconds_ago).unwrap() * 1000;
+            state.pause = told.pause.map(|pause| Pause {
+                since_ms: since,
+                until_ms: pause.minutes.map(|m| since + i64::from(m) * 60_000),
+                by: PausedBy::Device,
+            });
+            state.device_pauses.push(told);
+            state.revision += 1;
+            nothing()
+        }
         (&Method::POST, "/enroll") => {
             let Some(request) = parse::<serde_json::Value>(&bytes) else {
                 return status(400);
@@ -468,6 +508,9 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
                         revision: state.revision,
                         jobs: state.jobs.clone(),
                         takes_reasons: state.takes_reasons,
+                        takes_pause: state.takes_pause,
+                        pause: state.pause,
+                        limits: state.limits,
                         ..AgentConfig::default()
                     }),
                     commands: state
@@ -481,7 +524,17 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
             if response.config.is_none() && response.commands.is_empty() {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
-            json(&response)
+            let mut answer = json(&response)?;
+            let ahead = lock().clock_ahead;
+            if ahead != 0 {
+                let now = jiff::Timestamp::now().as_second() + ahead;
+                let now = jiff::Timestamp::from_second(now).unwrap();
+                let date = jiff::fmt::rfc2822::DateTimePrinter::new()
+                    .timestamp_to_rfc9110_string(&now)
+                    .unwrap();
+                answer.headers_mut().insert("date", date.parse().unwrap());
+            }
+            Ok(answer)
         }
         (&Method::GET, route) if route.starts_with("/commands/") => {
             let page = query
@@ -560,7 +613,14 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
             let Some(query) = parse::<ChunkQuery>(&bytes) else {
                 return status(400);
             };
-            let delay = lock().missing_delay;
+            let delay = {
+                let mut state = lock();
+                if let Some(pause) = state.pause_at_query.take() {
+                    state.pause = Some(pause);
+                    state.revision += 1;
+                }
+                state.missing_delay
+            };
             tokio::time::sleep(delay).await;
             let state = lock();
             if query.run_id != 1 || query.ids.len() > MAX_CHUNK_QUERY {
@@ -593,6 +653,13 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
             state.pages.push(page);
             nothing()
         }
+        (&Method::POST, "/runs/1/blocks") => {
+            let Some(page) = parse::<ImagePage>(&bytes) else {
+                return status(400);
+            };
+            lock().blocks.push(page);
+            nothing()
+        }
         (&Method::POST, "/runs/1/progress") => {
             let Some(progress) = parse::<Progress>(&bytes) else {
                 return status(400);
@@ -616,7 +683,9 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
                     return status(code);
                 }
             }
-            if finish.state.has_snapshot() && finish.pages as usize != state.pages.len() {
+            if finish.state.has_snapshot()
+                && finish.pages as usize != state.pages.len() + state.blocks.len()
+            {
                 return status(422);
             }
             state.finishes.push(finish.clone());
@@ -666,6 +735,7 @@ pub fn fast() -> Timing {
         settle: Duration::from_secs(3),
         listing_limit: Duration::from_millis(500),
         owed_limit: Duration::from_secs(30),
+        hold_limit: Duration::from_secs(60),
     }
 }
 

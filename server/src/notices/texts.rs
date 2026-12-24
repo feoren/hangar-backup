@@ -27,6 +27,30 @@ pub struct Texts {
     tried: Words,
     /// The same event when the device could not even try.
     untried: Words,
+    quota: Words,
+    /// Instead of the hint when a job is overdue because its device is paused.
+    pub paused: &'static str,
+    pub report: ReportWords,
+}
+
+/// The words of the weekly report. Numbers and times stand behind them, so none has to be bent.
+pub struct ReportWords {
+    pub title: &'static str,
+    pub week: &'static str,
+    pub good: &'static str,
+    pub gaps: &'static str,
+    pub failed: &'static str,
+    pub newest: &'static str,
+    pub never: &'static str,
+    pub overdue: &'static str,
+    pub paused: &'static str,
+    pub stored: &'static str,
+    pub grown: &'static str,
+    pub checked: &'static str,
+    pub copied: &'static str,
+    pub off: &'static str,
+    /// Whether a decimal comma is used.
+    pub comma: bool,
 }
 
 impl Texts {
@@ -49,6 +73,8 @@ impl Texts {
             NoticeEvent::StoreDamaged => &self.damaged,
             NoticeEvent::CopyFailed => &self.copy,
             NoticeEvent::DiskLow => &self.disk,
+            // The report has words of its own, see [`ReportWords`].
+            NoticeEvent::QuotaNear | NoticeEvent::Weekly => &self.quota,
             NoticeEvent::TrialFailed if milder => &self.untried,
             NoticeEvent::TrialFailed => &self.tried,
         }
@@ -125,6 +151,29 @@ const EN: Texts = Texts {
         over: "Trial restores are possible again",
         hint: "Whether the newest backup comes back could not be checked. That does not mean it is damaged. The job in the web interface shows why, such as too little free space on the computer.",
     },
+    quota: Words {
+        wrong: "The backups of a computer need at least 80 % of its storage limit",
+        over: "The backups of the computer are clearly below its storage limit again",
+        hint: "At the limit no new backup of this computer begins. Raise the limit or delete backups you do not need.",
+    },
+    paused: "The backups of this computer are paused. Until you go on with them in the web interface or at the computer, there will be no new one.",
+    report: ReportWords {
+        title: "Weekly backup report",
+        week: "Backups of the last 7 days",
+        good: "Good",
+        gaps: "With gaps",
+        failed: "Failed",
+        newest: "Newest backup",
+        never: "never",
+        overdue: "Overdue",
+        paused: "Backups are paused",
+        stored: "Storage used",
+        grown: "in 7 days",
+        checked: "Last check of the store",
+        copied: "Second copy complete",
+        off: "not set up",
+        comma: false,
+    },
 };
 
 const DE: Texts = Texts {
@@ -181,6 +230,29 @@ const DE: Texts = Texts {
         wrong: "Das Backup konnte dreimal in Folge nicht geprüft werden",
         over: "Das Backup kann wieder geprüft werden",
         hint: "Die Probe-Wiederherstellung war nicht möglich. Das heißt nicht, dass das Backup beschädigt ist. Den Grund zeigt der Auftrag in der Weboberfläche, zum Beispiel zu wenig freier Platz auf dem Computer.",
+    },
+    quota: Words {
+        wrong: "Die Backups eines Computers brauchen mindestens 80 % seiner Speichergrenze",
+        over: "Die Backups des Computers liegen wieder deutlich unter seiner Speichergrenze",
+        hint: "Ist die Grenze erreicht, beginnt kein neues Backup dieses Computers. Erhöhe sie oder lösche Backups, die du nicht brauchst.",
+    },
+    paused: "Die Backups dieses Computers sind pausiert. Bis du sie in der Weboberfläche oder am Computer fortsetzt, kommt kein neues dazu.",
+    report: ReportWords {
+        title: "Wochenbericht deiner Backups",
+        week: "Backups der letzten 7 Tage",
+        good: "Gut",
+        gaps: "Mit Lücken",
+        failed: "Fehlgeschlagen",
+        newest: "Neuestes Backup",
+        never: "noch nie",
+        overdue: "Überfällig",
+        paused: "Backups sind pausiert",
+        stored: "Belegter Speicher",
+        grown: "in 7 Tagen",
+        checked: "Letzte Prüfung des Speichers",
+        copied: "Zweite Kopie vollständig",
+        off: "nicht eingerichtet",
+        comma: true,
     },
 };
 
@@ -239,6 +311,29 @@ const EL: Texts = Texts {
         over: "Το αντίγραφο μπορεί να ελεγχθεί ξανά",
         hint: "Η δοκιμαστική επαναφορά δεν ήταν δυνατή. Αυτό δεν σημαίνει ότι το αντίγραφο είναι κατεστραμμένο. Η εργασία στη διεπαφή ιστού δείχνει την αιτία, για παράδειγμα λίγο ελεύθερο χώρο στον υπολογιστή.",
     },
+    quota: Words {
+        wrong: "Τα αντίγραφα ενός υπολογιστή χρειάζονται τουλάχιστον το 80 % του ορίου του",
+        over: "Τα αντίγραφα του υπολογιστή είναι ξανά αρκετά κάτω από το όριό του",
+        hint: "Όταν φτάσει το όριο, δεν ξεκινά νέο αντίγραφο αυτού του υπολογιστή. Αύξησε το όριο ή διάγραψε αντίγραφα που δεν χρειάζεσαι.",
+    },
+    paused: "Τα αντίγραφα αυτού του υπολογιστή είναι σε παύση. Μέχρι να τα συνεχίσεις στο περιβάλλον ιστού ή στον υπολογιστή, δεν θα υπάρξει νέο.",
+    report: ReportWords {
+        title: "Εβδομαδιαία αναφορά αντιγράφων",
+        week: "Αντίγραφα των τελευταίων 7 ημερών",
+        good: "Καλά",
+        gaps: "Με κενά",
+        failed: "Απέτυχαν",
+        newest: "Νεότερο αντίγραφο",
+        never: "ποτέ",
+        overdue: "Εκπρόθεσμα",
+        paused: "Τα αντίγραφα είναι σε παύση",
+        stored: "Χώρος σε χρήση",
+        grown: "σε 7 ημέρες",
+        checked: "Τελευταίος έλεγχος του χώρου",
+        copied: "Πλήρες δεύτερο αντίγραφο",
+        off: "δεν έχει ρυθμιστεί",
+        comma: true,
+    },
 };
 
 const ES: Texts = Texts {
@@ -295,6 +390,29 @@ const ES: Texts = Texts {
         wrong: "No se pudo comprobar la copia tres veces seguidas",
         over: "La copia se puede comprobar de nuevo",
         hint: "La restauración de prueba no fue posible. Eso no significa que la copia esté dañada. La tarea en la interfaz web muestra el motivo, por ejemplo, poco espacio libre en el equipo.",
+    },
+    quota: Words {
+        wrong: "Las copias de un equipo ocupan al menos el 80 % de su límite",
+        over: "Las copias del equipo vuelven a estar claramente por debajo de su límite",
+        hint: "Al llegar al límite no empieza ninguna copia nueva de este equipo. Aumenta el límite o elimina copias que no necesites.",
+    },
+    paused: "Las copias de este equipo están en pausa. Hasta que las reanudes en la interfaz web o en el equipo, no habrá ninguna nueva.",
+    report: ReportWords {
+        title: "Informe semanal de copias",
+        week: "Copias de los últimos 7 días",
+        good: "Buenas",
+        gaps: "Con huecos",
+        failed: "Fallidas",
+        newest: "Copia más reciente",
+        never: "nunca",
+        overdue: "Atrasadas",
+        paused: "Las copias están en pausa",
+        stored: "Espacio usado",
+        grown: "en 7 días",
+        checked: "Última comprobación del almacenamiento",
+        copied: "Segunda copia completa",
+        off: "sin configurar",
+        comma: true,
     },
 };
 
@@ -353,6 +471,29 @@ const FR: Texts = Texts {
         over: "La sauvegarde peut de nouveau être vérifiée",
         hint: "La restauration d'essai n'a pas été possible. Cela ne veut pas dire que la sauvegarde est endommagée. La tâche dans l'interface web indique la raison, par exemple trop peu d'espace libre sur l'ordinateur.",
     },
+    quota: Words {
+        wrong: "Les sauvegardes d'un ordinateur occupent au moins 80 % de sa limite",
+        over: "Les sauvegardes de l'ordinateur sont de nouveau nettement sous sa limite",
+        hint: "Une fois la limite atteinte, aucune nouvelle sauvegarde de cet ordinateur ne commence. Augmente la limite ou supprime les sauvegardes inutiles.",
+    },
+    paused: "Les sauvegardes de cet ordinateur sont en pause. Tant que tu ne les reprends pas dans l'interface web ou sur l'ordinateur, il n'y en aura pas de nouvelle.",
+    report: ReportWords {
+        title: "Rapport hebdomadaire des sauvegardes",
+        week: "Sauvegardes des 7 derniers jours",
+        good: "Bonnes",
+        gaps: "Avec des lacunes",
+        failed: "Échouées",
+        newest: "Sauvegarde la plus récente",
+        never: "jamais",
+        overdue: "En retard",
+        paused: "Les sauvegardes sont en pause",
+        stored: "Espace utilisé",
+        grown: "en 7 jours",
+        checked: "Dernière vérification du stockage",
+        copied: "Deuxième copie complète",
+        off: "non configurée",
+        comma: true,
+    },
 };
 
 const IT: Texts = Texts {
@@ -409,6 +550,29 @@ const IT: Texts = Texts {
         wrong: "Non è stato possibile controllare il backup per tre volte di seguito",
         over: "Il backup può di nuovo essere controllato",
         hint: "Il ripristino di prova non è stato possibile. Questo non significa che il backup sia danneggiato. L'attività nell'interfaccia web mostra il motivo, per esempio poco spazio libero sul computer.",
+    },
+    quota: Words {
+        wrong: "I backup di un computer occupano almeno l'80 % del suo limite",
+        over: "I backup del computer sono di nuovo ben sotto il suo limite",
+        hint: "Raggiunto il limite, non inizia nessun nuovo backup di questo computer. Aumenta il limite o elimina i backup che non ti servono.",
+    },
+    paused: "I backup di questo computer sono in pausa. Finché non li riprendi nell'interfaccia web o sul computer, non ce ne saranno di nuovi.",
+    report: ReportWords {
+        title: "Rapporto settimanale dei backup",
+        week: "Backup degli ultimi 7 giorni",
+        good: "Riusciti",
+        gaps: "Con lacune",
+        failed: "Non riusciti",
+        newest: "Backup più recente",
+        never: "mai",
+        overdue: "In ritardo",
+        paused: "I backup sono in pausa",
+        stored: "Spazio usato",
+        grown: "in 7 giorni",
+        checked: "Ultimo controllo dell'archivio",
+        copied: "Seconda copia completa",
+        off: "non configurata",
+        comma: true,
     },
 };
 
@@ -467,6 +631,29 @@ const JA: Texts = Texts {
         over: "バックアップを再び確認できるようになりました",
         hint: "復元テストを実行できませんでした。バックアップが壊れているという意味ではありません。コンピューターの空き容量不足などの理由は、ウェブ画面のジョブに表示されます。",
     },
+    quota: Words {
+        wrong: "コンピューターのバックアップが上限の 80 % 以上を使っています",
+        over: "コンピューターのバックアップは再び上限を十分に下回っています",
+        hint: "上限に達すると、このコンピューターの新しいバックアップは始まりません。上限を上げるか、不要なバックアップを削除してください。",
+    },
+    paused: "このコンピューターのバックアップは一時停止中です。Web 画面またはコンピューターで再開するまで、新しいバックアップは作成されません。",
+    report: ReportWords {
+        title: "バックアップの週間レポート",
+        week: "過去 7 日間のバックアップ",
+        good: "正常",
+        gaps: "不足あり",
+        failed: "失敗",
+        newest: "最新のバックアップ",
+        never: "なし",
+        overdue: "遅延",
+        paused: "バックアップは一時停止中です",
+        stored: "使用中の容量",
+        grown: "7 日間",
+        checked: "ストアの最終チェック",
+        copied: "2 つ目のコピーの完了",
+        off: "未設定",
+        comma: false,
+    },
 };
 
 const PL: Texts = Texts {
@@ -523,6 +710,29 @@ const PL: Texts = Texts {
         wrong: "Trzy razy z rzędu nie udało się sprawdzić kopii",
         over: "Kopię można znów sprawdzać",
         hint: "Próbne przywracanie nie było możliwe. To nie znaczy, że kopia jest uszkodzona. Przyczynę pokazuje zadanie w interfejsie WWW, na przykład za mało wolnego miejsca na komputerze.",
+    },
+    quota: Words {
+        wrong: "Kopie komputera zajmują co najmniej 80 % jego limitu",
+        over: "Kopie komputera są znów wyraźnie poniżej jego limitu",
+        hint: "Po osiągnięciu limitu nie zaczyna się żadna nowa kopia tego komputera. Zwiększ limit albo usuń niepotrzebne kopie.",
+    },
+    paused: "Kopie tego komputera są wstrzymane. Dopóki nie wznowisz ich w interfejsie albo na komputerze, nie będzie nowej.",
+    report: ReportWords {
+        title: "Tygodniowy raport o kopiach",
+        week: "Kopie z ostatnich 7 dni",
+        good: "Dobre",
+        gaps: "Z brakami",
+        failed: "Nieudane",
+        newest: "Najnowsza kopia",
+        never: "nigdy",
+        overdue: "Zaległe",
+        paused: "Kopie są wstrzymane",
+        stored: "Zajęte miejsce",
+        grown: "w 7 dni",
+        checked: "Ostatnie sprawdzenie magazynu",
+        copied: "Pełna druga kopia",
+        off: "nie skonfigurowano",
+        comma: true,
     },
 };
 
@@ -581,6 +791,29 @@ const PT: Texts = Texts {
         over: "A cópia pode ser verificada de novo",
         hint: "O restauro de teste não foi possível. Isso não significa que a cópia esteja danificada. A tarefa na interface web mostra o motivo, por exemplo, pouco espaço livre no computador.",
     },
+    quota: Words {
+        wrong: "As cópias de um computador ocupam pelo menos 80 % do seu limite",
+        over: "As cópias do computador estão de novo claramente abaixo do seu limite",
+        hint: "Ao chegar ao limite, não começa nenhuma cópia nova deste computador. Aumenta o limite ou elimina cópias de que não precisas.",
+    },
+    paused: "As cópias deste computador estão em pausa. Até as retomares na interface web ou no computador, não haverá nenhuma nova.",
+    report: ReportWords {
+        title: "Relatório semanal das cópias",
+        week: "Cópias dos últimos 7 dias",
+        good: "Boas",
+        gaps: "Com falhas",
+        failed: "Falhadas",
+        newest: "Cópia mais recente",
+        never: "nunca",
+        overdue: "Em atraso",
+        paused: "As cópias estão em pausa",
+        stored: "Espaço usado",
+        grown: "em 7 dias",
+        checked: "Última verificação do armazenamento",
+        copied: "Segunda cópia completa",
+        off: "não configurada",
+        comma: true,
+    },
 };
 
 const RU: Texts = Texts {
@@ -637,6 +870,29 @@ const RU: Texts = Texts {
         wrong: "Копию не удалось проверить три раза подряд",
         over: "Копию снова можно проверять",
         hint: "Пробное восстановление было невозможно. Это не значит, что копия повреждена. Причина указана в задании в веб-интерфейсе, например мало свободного места на компьютере.",
+    },
+    quota: Words {
+        wrong: "Копии компьютера занимают не меньше 80 % его предела места",
+        over: "Копии компьютера снова заметно ниже его предела места",
+        hint: "Когда предел достигнут, новые копии этого компьютера не начинаются. Увеличь его или удали ненужные копии.",
+    },
+    paused: "Копирование этого компьютера приостановлено. Пока ты не продолжишь его в веб-интерфейсе или на компьютере, новых копий не будет.",
+    report: ReportWords {
+        title: "Еженедельный отчёт о копиях",
+        week: "Копии за последние 7 дней",
+        good: "Хорошие",
+        gaps: "С пропусками",
+        failed: "Неудачные",
+        newest: "Самая новая копия",
+        never: "ещё не было",
+        overdue: "Просрочено",
+        paused: "Копирование приостановлено",
+        stored: "Занято места",
+        grown: "за 7 дней",
+        checked: "Последняя проверка хранилища",
+        copied: "Вторая копия полная",
+        off: "не настроена",
+        comma: true,
     },
 };
 
@@ -695,6 +951,29 @@ const TR: Texts = Texts {
         over: "Yedek yeniden denetlenebiliyor",
         hint: "Deneme geri yüklemesi yapılamadı. Bu, yedeğin bozuk olduğu anlamına gelmez. Nedeni web arayüzündeki görevde yazar, örneğin bilgisayarda yeterli boş alan olmaması.",
     },
+    quota: Words {
+        wrong: "Bir bilgisayarın yedekleri sınırının en az %80'ini kullanıyor",
+        over: "Bilgisayarın yedekleri yeniden sınırının epey altında",
+        hint: "Sınıra ulaşılınca bu bilgisayarın yeni yedeği başlamaz. Sınırı yükselt ya da gereksiz yedekleri sil.",
+    },
+    paused: "Bu bilgisayarın yedeklemeleri duraklatıldı. Web arayüzünde ya da bilgisayarda devam ettirene kadar yeni yedek olmayacak.",
+    report: ReportWords {
+        title: "Haftalık yedek raporu",
+        week: "Son 7 günün yedekleri",
+        good: "İyi",
+        gaps: "Eksikli",
+        failed: "Başarısız",
+        newest: "En yeni yedek",
+        never: "hiç",
+        overdue: "Gecikmiş",
+        paused: "Yedeklemeler duraklatıldı",
+        stored: "Kullanılan alan",
+        grown: "7 günde",
+        checked: "Deponun son denetimi",
+        copied: "İkinci kopya tamamlandı",
+        off: "ayarlanmadı",
+        comma: true,
+    },
 };
 
 const ZH: Texts = Texts {
@@ -752,6 +1031,29 @@ const ZH: Texts = Texts {
         over: "又可以检查备份了",
         hint: "未能进行试恢复。这并不表示备份已损坏。原因请查看网页界面中的任务，例如电脑的可用空间不足。",
     },
+    quota: Words {
+        wrong: "电脑的备份已用到其上限的 80 % 以上",
+        over: "电脑的备份又明显低于其上限了",
+        hint: "达到上限后，这台电脑不会再开始新的备份。请提高上限或删除不需要的备份。",
+    },
+    paused: "这台电脑的备份已暂停。在网页界面或电脑上继续之前，不会有新的备份。",
+    report: ReportWords {
+        title: "每周备份报告",
+        week: "最近 7 天的备份",
+        good: "成功",
+        gaps: "有缺失",
+        failed: "失败",
+        newest: "最新备份",
+        never: "从未",
+        overdue: "逾期",
+        paused: "备份已暂停",
+        stored: "已用空间",
+        grown: "7 天内",
+        checked: "上次检查存储",
+        copied: "第二份副本完整",
+        off: "未设置",
+        comma: false,
+    },
 };
 
 #[cfg(test)]
@@ -773,13 +1075,34 @@ mod tests {
                 &texts.tried,
                 &texts.untried,
                 &texts.warned,
+                &texts.quota,
             ];
             for (index, words) in kinds.iter().enumerate() {
                 assert_ne!(words.wrong, words.over, "{code}");
                 assert_eq!(words.wrong.contains("{days}"), index == 2, "{code}");
                 assert!(!words.over.contains('{') && !words.hint.contains('{'));
             }
-            let own = [texts.device, texts.job, texts.trial, texts.trial_text];
+            let own = [
+                texts.device,
+                texts.job,
+                texts.trial,
+                texts.trial_text,
+                texts.paused,
+                texts.report.title,
+                texts.report.week,
+                texts.report.good,
+                texts.report.gaps,
+                texts.report.failed,
+                texts.report.newest,
+                texts.report.never,
+                texts.report.overdue,
+                texts.report.paused,
+                texts.report.stored,
+                texts.report.grown,
+                texts.report.checked,
+                texts.report.copied,
+                texts.report.off,
+            ];
             let all = kinds
                 .iter()
                 .flat_map(|words| [words.wrong, words.over, words.hint]);

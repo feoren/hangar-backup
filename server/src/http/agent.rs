@@ -14,9 +14,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use hangar_backup_protocol::agent::{
-    ChunkQuery, EnrollRequest, EnrollResponse, EntryPage, EntryPageResponse, MissingChunks,
-    PollResponse, Progress, ProgressResponse, RestoreCount, StartRun, StartedRun, MAX_CHUNK_QUERY,
-    MAX_PAGE_BYTES,
+    ChunkQuery, DevicePause, EnrollRequest, EnrollResponse, EntryPage, EntryPageResponse,
+    MissingChunks, PollResponse, Progress, ProgressResponse, RestoreCount, StartRun, StartedRun,
+    MAX_CHUNK_QUERY, MAX_PAGE_BYTES,
 };
 use hangar_backup_protocol::image::ImagePage;
 use hangar_backup_protocol::{ChunkId, MAX_CHUNK_BYTES, PROTOCOL_HEADER, PROTOCOL_VERSION};
@@ -42,6 +42,7 @@ struct DeviceId(i64);
 pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
     let with_token = Router::new()
         .route("/poll", get(poll))
+        .route("/pause", put(pause))
         .route("/runs", post(start_run))
         .route("/runs/{id}/progress", post(progress))
         .route("/commands/{id}/progress", post(restore_progress))
@@ -131,6 +132,9 @@ struct PollQuery {
     /// What the agent can do that older ones cannot, separated by commas.
     #[serde(default)]
     features: String,
+    /// The system the agent was built for; older ones do not say it.
+    #[serde(default)]
+    target: String,
 }
 
 /// Held open until there is something to say.
@@ -148,7 +152,13 @@ async fn poll(
         );
     }
     app.devices
-        .seen(device.0, &query.agent_version, &query.features, now_ms())
+        .seen(
+            device.0,
+            &query.agent_version,
+            &query.features,
+            &query.target,
+            now_ms(),
+        )
         .await?;
     app.commands.sign(device.0, &working, now_ms()).await?;
     let newer = app.take_poll(device.0);
@@ -175,6 +185,19 @@ async fn poll(
         }
         return Ok(Json(PollResponse::default()));
     }
+}
+
+/// Somebody at the device paused its backups or goes on.
+async fn pause(
+    State(app): State<Arc<App>>,
+    Extension(device): Extension<DeviceId>,
+    Body(change): Body<DevicePause>,
+) -> ApiResult<StatusCode> {
+    app.devices
+        .pause_from_device(device.0, change, now_ms())
+        .await?;
+    app.changes.send_replace(());
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn command_result(
@@ -367,7 +390,10 @@ async fn progress(
     Body(progress): Body<Progress>,
 ) -> ApiResult<Json<ProgressResponse>> {
     let of = run_of(device, path)?;
-    let cancel = app.store.progress(of, &progress.stats).await?;
+    let cancel = app
+        .store
+        .progress(of, &progress.stats, progress.held)
+        .await?;
     app.set_path(of, progress.current_path);
     Ok(Json(ProgressResponse { cancel }))
 }

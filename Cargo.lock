@@ -1357,6 +1357,7 @@ name = "hangar-backup-agent"
 version = "0.2.0"
 dependencies = [
  "anyhow",
+ "aws-lc-rs",
  "bytes",
  "fastcdc",
  "globset",
@@ -1388,6 +1389,7 @@ dependencies = [
 name = "hangar-backup-protocol"
 version = "0.2.0"
 dependencies = [
+ "aws-lc-rs",
  "serde",
  "serde_json",
  "sha2 0.11.3",

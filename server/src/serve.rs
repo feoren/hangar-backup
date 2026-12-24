@@ -51,6 +51,8 @@ pub async fn serve(
     let own = app.clone();
     background.spawn(async move { own.watch_over().await });
     let own = app.clone();
+    background.spawn(async move { own.measure_devices().await });
+    let own = app.clone();
     background.spawn(async move { own.send_notices().await });
     let own = app.clone();
     background.spawn(async move { own.check_store().await });

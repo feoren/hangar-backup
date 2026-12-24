@@ -10,13 +10,18 @@ use resvg::{tiny_skia, usvg};
 
 const LOGO: &str = "../web/public/logo.svg";
 /// Name in the code and color of the dot. Green and gray are Hangar Drive's.
-const DOTS: [(&str, &str); 5] = [
+const DOTS: [(&str, &str); 6] = [
     ("IDLE", "#8592a3"),
     ("SAVED", "#3fb950"),
     ("MISSING", "#f2c037"),
     ("FAILED", "#ff3b3b"),
     ("RUNNING", "#4d9fff"),
+    (PAUSED, "#f2e3c6"),
 ];
+/// Its dot carries two bars, so the color is not the only sign.
+const PAUSED: &str = "PAUSED";
+/// Left edges of the bars, their width and height, in the logo's units.
+const BARS: ([u32; 2], u32, u32) = ([178, 208], 14, 44);
 /// The tile of the logo: the ring cuts the dot free from the letter and from any taskbar.
 const RING: &str = "#141a24";
 /// In the logo's 256 units: at 16 px the dot covers exactly the pixels 10 to 14.
@@ -40,7 +45,8 @@ fn main() {
         let _ = writeln!(code, "const {name}: &[(u32, &[u8])] = &[");
         for size in SIZES {
             let file = format!("{name}-{size}.rgba");
-            std::fs::write(out.join(&file), draw(&logo, color, size)).expect("OUT_DIR is writable");
+            let drawn = draw(&logo, color, size, name == PAUSED);
+            std::fs::write(out.join(&file), drawn).expect("OUT_DIR is writable");
             let _ = writeln!(
                 code,
                 "    ({size}, include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{file}\"))),"
@@ -51,7 +57,7 @@ fn main() {
     std::fs::write(out.join("icons.rs"), code).expect("OUT_DIR is writable");
 }
 
-fn draw(logo: &str, color: &str, size: u32) -> Vec<u8> {
+fn draw(logo: &str, color: &str, size: u32, bars: bool) -> Vec<u8> {
     let end = logo.rfind("</svg>").expect("the logo is an SVG");
     let lines = logo[..end].lines();
     let mut svg: String = lines
@@ -62,6 +68,16 @@ fn draw(logo: &str, color: &str, size: u32) -> Vec<u8> {
             svg,
             "<circle cx=\"{CENTER}\" cy=\"{CENTER}\" r=\"{radius}\" fill=\"{color}\"/>"
         );
+    }
+    if bars {
+        let (left, width, height) = BARS;
+        let top = CENTER - height / 2;
+        for x in left {
+            let _ = write!(
+                svg,
+                "<rect x=\"{x}\" y=\"{top}\" width=\"{width}\" height=\"{height}\" fill=\"{RING}\"/>"
+            );
+        }
     }
     svg.push_str("</svg>");
     let tree = usvg::Tree::from_str(&svg, &usvg::Options::default()).expect("the icon is valid");

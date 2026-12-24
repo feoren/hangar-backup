@@ -4,6 +4,7 @@
 mod moving;
 mod suggestions;
 pub(crate) mod trials;
+mod updates;
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -14,21 +15,23 @@ use hangar_backup_protocol::admin::{
 use hangar_backup_protocol::agent::{
     Action, BrowseEntry, Command, CommandResult, Existing, ImageRestoreOrder, Platform,
     RestoreOrder, RestoreTarget, FEATURE_FOLDERS, FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_KEEP_BOTH,
-    FEATURE_MOVED, FEATURE_TRIAL, MAX_BROWSE_ENTRIES, MAX_RESTORE_PATHS,
+    FEATURE_MOVED, FEATURE_TRIAL, FEATURE_UPDATE, MAX_BROWSE_ENTRIES, MAX_RESTORE_PATHS,
 };
 use hangar_backup_protocol::copy::{copy_suffix, is_copy_label, is_copy_suffix};
 use hangar_backup_protocol::image::validate_image_path;
-use hangar_backup_protocol::{is_hook_name, validate_path, BackupKind, RunState, MAX_PATH_BYTES};
+use hangar_backup_protocol::{
+    is_hook_name, reason, validate_path, BackupKind, Reason, RunState, MAX_PATH_BYTES,
+};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use sqlx::{SqliteConnection, SqlitePool};
 use tokio::sync::oneshot;
 
 use crate::clock::now_ms;
-use crate::devices::has_feature;
+use crate::devices::{has_feature, is_paused};
 use crate::jobs::{current, is_being_filled, JobsError};
 use crate::names::{parse, to_json};
-use crate::store::{shortened, sound, Report, Seal};
+use crate::store::{is_over_quota, shortened, sound, Report, Seal};
 
 /// An order nobody took for so long is withdrawn: a device that comes back after weeks should not
 /// start what somebody wanted then. One the device works on lives as long as the device says so.
@@ -154,6 +157,16 @@ impl Part {
     }
 }
 
+/// What was found for a poll.
+pub struct Found {
+    device: i64,
+    working: Vec<i64>,
+    features: String,
+    commands: Vec<Command>,
+    /// What the agent could not read.
+    refused: Vec<Command>,
+}
+
 impl Commands {
     pub fn new(pool: SqlitePool, seal: Seal) -> Self {
         Self {
@@ -191,6 +204,12 @@ impl Commands {
         let (device, settings) = current(&mut tx, job).await?;
         if !settings.method.allows(kind) || (settings.image.is_some() && kind != BackupKind::Full) {
             return Err(JobsError::Method);
+        }
+        if is_paused(&mut tx, device, now_ms).await? {
+            return Err(JobsError::Paused);
+        }
+        if is_over_quota(&mut tx, device).await? {
+            return Err(JobsError::Quota);
         }
         if is_being_filled(&mut tx, job).await? {
             return Err(JobsError::RestoringFiles);
@@ -454,7 +473,8 @@ impl Commands {
                     | Action::TryRestore { .. }
                     | Action::Browse { .. }
                     | Action::ListHooks
-                    | Action::ListFolders => None,
+                    | Action::ListFolders
+                    | Action::UpdateAgent { .. } => None,
                 }
             })
             .collect())
@@ -536,9 +556,14 @@ impl Commands {
             Action::RunJob { .. }
             | Action::Browse { .. }
             | Action::ListHooks
-            | Action::ListFolders => None,
+            | Action::ListFolders
+            | Action::UpdateAgent { .. } => None,
         };
         let trial = matches!(action, Action::TryRestore { .. });
+        let updates_to = match action {
+            Action::UpdateAgent { version } => Some(version),
+            _ => None,
+        };
         let restores = open
             .iter()
             .filter(|command| {
@@ -550,13 +575,14 @@ impl Commands {
         }
         // The id is part of the encryption, so the row comes first.
         let id = sqlx::query(
-            "INSERT INTO commands (device_id, action, snapshot_id, trial, created_ms)
-             VALUES (?, x'', ?, ?, ?)",
+            "INSERT INTO commands (device_id, action, snapshot_id, trial, created_ms, updates_to)
+             VALUES (?, x'', ?, ?, ?, ?)",
         )
         .bind(device)
         .bind(snapshot)
         .bind(trial)
         .bind(now_ms)
+        .bind(updates_to)
         .execute(&mut *tx)
         .await?
         .last_insert_rowid();
@@ -594,13 +620,13 @@ impl Commands {
             .collect())
     }
 
-    /// What a poll hands out.
+    /// What a poll is to hand out, for [`Commands::hand_over`].
     pub async fn for_device(
         &self,
         connection: &mut SqliteConnection,
         device: i64,
         working: &[i64],
-    ) -> Result<Vec<Command>, JobsError> {
+    ) -> Result<Found, JobsError> {
         let mut commands = self
             .open(connection, device, working, MAX_HANDED_OUT)
             .await?;
@@ -616,6 +642,38 @@ impl Commands {
             .into_iter()
             .partition(|command| lacks_feature(command, &features).is_some());
         commands = rest;
+        // Backups and trials wait for the end of the pause. Whoever wants files back does not.
+        if is_paused(&mut *connection, device, now_ms()).await? {
+            commands.retain(|command| !waits_in_pause(&command.action));
+        }
+        Ok(Found {
+            device,
+            working: working.to_vec(),
+            features,
+            commands,
+            refused,
+        })
+    }
+
+    /// The last step of a poll. The caller holds no connection.
+    pub async fn hand_over(&self, found: Found) -> Result<Vec<Command>, JobsError> {
+        let Found {
+            device,
+            working,
+            features,
+            mut commands,
+            refused,
+        } = found;
+        // The last step before they go out, so that a withdrawal either comes before it or not at all.
+        let mut stopped = Vec::new();
+        for command in &commands {
+            if matches!(command.action, Action::UpdateAgent { .. })
+                && !self.hand_out(command.id, now_ms()).await?
+            {
+                stopped.push(command.id);
+            }
+        }
+        commands.retain(|command| !stopped.contains(&command.id));
         for command in refused {
             if let Some(reason) = lacks_feature(&command, &features) {
                 self.close(command.id, &failed(reason), now_ms()).await?;
@@ -699,7 +757,8 @@ impl Commands {
             Action::RunJob { .. }
             | Action::Browse { .. }
             | Action::ListHooks
-            | Action::ListFolders => Err(JobsError::Over),
+            | Action::ListFolders
+            | Action::UpdateAgent { .. } => Err(JobsError::Over),
         }
     }
 
@@ -718,12 +777,16 @@ impl Commands {
         })
     }
 
-    /// Takes a command back. A device in the middle of a restore notices with its next request.
+    /// Takes a command back. A device in the middle of a restore notices with its next request. One
+    /// that replaces its agent does not, so that order stays once it was handed out.
     pub async fn cancel(&self, id: i64, now_ms: i64) -> Result<(), JobsError> {
-        match self.close(id, &CommandResult::Cancelled, now_ms).await? {
-            true => Ok(()),
-            // Says that it is unknown when it is.
-            false => self.status(id).await.and(Err(JobsError::Over)),
+        if self.close(id, &CommandResult::Cancelled, now_ms).await? {
+            return Ok(());
+        }
+        // Says that it is unknown when it is.
+        match self.status(id).await?.result {
+            Some(_) => Err(JobsError::Over),
+            None => Err(JobsError::Handed),
         }
     }
 
@@ -740,17 +803,33 @@ impl Commands {
                 self.close(id, &unreadable, now_ms).await?;
             }
         }
-        let silent: Vec<i64> = sqlx::query_scalar(
+        let silent: Vec<(i64, i64, bool, bool)> = sqlx::query_as(
             // A trial is a matter of minutes. However often its device says that it is at it, it does
             // not hold a backup for longer.
-            "SELECT id FROM commands
-             WHERE result IS NULL AND IIF(trial = 1, created_ms, COALESCE(sign_ms, created_ms)) <= ?",
+            "SELECT id, device_id, sign_ms IS NOT NULL, trial FROM commands
+             WHERE result IS NULL AND IIF(trial = 1, created_ms, COALESCE(sign_ms, handed_ms, created_ms)) <= ?",
         )
         .bind(now_ms - COMMAND_LIFE_MS)
         .fetch_all(&self.pool)
         .await?;
-        let withdrawn = failed("the device did not answer");
-        for id in silent {
+        for (id, device, taken, trial) in silent {
+            // Nobody asked a device that is paused.
+            let mut connection = self.pool.acquire().await?;
+            let paused = !taken && is_paused(&mut connection, device, now_ms).await?;
+            drop(connection);
+            let withdrawn = match paused {
+                // Is no attempt that went wrong.
+                true if trial => CommandResult::Cancelled,
+                true => CommandResult::Failed {
+                    message: "the backups of the device were paused for too long".into(),
+                    reason: Some(Reason {
+                        code: reason::PAUSED.to_owned(),
+                        detail: None,
+                    }),
+                    warnings: Vec::new(),
+                },
+                false => failed("the device did not answer"),
+            };
             self.close(id, &withdrawn, now_ms).await?;
         }
         for forget in [
@@ -810,7 +889,8 @@ impl Commands {
         }
     }
 
-    /// Ends a command without its device. `false` when there is a result already.
+    /// Ends a command without its device. `false` when there is a result already, and for a withdrawal
+    /// of an order to replace the agent that was handed out.
     async fn close(&self, id: i64, result: &CommandResult, now_ms: i64) -> Result<bool, JobsError> {
         self.close_by(id, result, None, now_ms).await
     }
@@ -826,11 +906,13 @@ impl Commands {
     ) -> Result<bool, JobsError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let closed = sqlx::query(
-            "UPDATE commands SET result = ?, answered_ms = ? WHERE id = ? AND result IS NULL",
+            "UPDATE commands SET result = ?, answered_ms = ?
+             WHERE id = ? AND result IS NULL AND NOT (? AND handed_ms IS NOT NULL)",
         )
         .bind(self.lock(Part::Result, id, result)?)
         .bind(now_ms)
         .bind(id)
+        .bind(answered.is_none() && matches!(result, CommandResult::Cancelled))
         .execute(&mut *tx)
         .await?;
         if closed.rows_affected() == 0 {
@@ -878,8 +960,16 @@ fn lacks_feature(command: &Command, features: &str) -> Option<&'static str> {
         Action::TryRestore { .. } if !has_feature(features, FEATURE_TRIAL) => {
             Some("the agent cannot try out a restore")
         }
+        Action::UpdateAgent { .. } if !has_feature(features, FEATURE_UPDATE) => {
+            Some("the agent cannot replace itself")
+        }
         _ => None,
     }
+}
+
+/// Whether a command starts a backup or a trial, which a pause holds back.
+fn waits_in_pause(action: &Action) -> bool {
+    matches!(action, Action::RunJob { .. } | Action::TryRestore { .. })
 }
 
 fn failed(message: &str) -> CommandResult {
@@ -893,7 +983,9 @@ fn failed(message: &str) -> CommandResult {
 /// Whether a result is one this command can have.
 fn answers(result: &CommandResult, action: &Action) -> bool {
     match result {
-        CommandResult::Done => matches!(action, Action::RunJob { .. }),
+        CommandResult::Done => {
+            matches!(action, Action::RunJob { .. } | Action::UpdateAgent { .. })
+        }
         CommandResult::Restored { .. } => {
             matches!(
                 action,

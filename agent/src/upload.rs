@@ -17,6 +17,7 @@ use tokio::task::{JoinError, JoinSet};
 use crate::api::{Api, ApiError};
 use crate::control::Control;
 use crate::page::PageBuilder;
+use crate::pause::Gate;
 use crate::shared::Shared;
 use crate::walk::{Sink, Stopped};
 
@@ -101,6 +102,7 @@ pub struct Uploader {
     pub run_id: i64,
     pub shared: Arc<Shared>,
     pub control: Arc<Control>,
+    gate: Arc<Gate>,
     uploads: JoinSet<Result<(), ApiError>>,
     pending: Vec<Pending>,
     page: PageBuilder,
@@ -108,12 +110,19 @@ pub struct Uploader {
 }
 
 impl Uploader {
-    pub fn new(api: Api, run_id: i64, shared: Arc<Shared>, control: Arc<Control>) -> Self {
+    pub fn new(
+        api: Api,
+        run_id: i64,
+        shared: Arc<Shared>,
+        control: Arc<Control>,
+        gate: Arc<Gate>,
+    ) -> Self {
         Self {
             api,
             run_id,
             shared,
             control,
+            gate,
             uploads: JoinSet::new(),
             pending: Vec::new(),
             page: PageBuilder::default(),
@@ -127,6 +136,8 @@ impl Uploader {
             if let Some(reason) = self.control.halted() {
                 return Err(ApiError::Halted(reason));
             }
+            // Between two parts: what is read meanwhile fills the queue, and the reader waits.
+            self.gate.pass(&self.control).await?;
             let item = match queue.try_recv() {
                 Ok(item) => Some(item),
                 Err(TryRecvError::Disconnected) => None,
@@ -191,6 +202,7 @@ impl Uploader {
             if !missing.contains(&chunk.id) {
                 continue;
             }
+            self.gate.pass(&self.control).await?;
             while self.uploads.len() >= MAX_UPLOADS {
                 if let Some(joined) = self.uploads.join_next().await {
                     check(joined)?;

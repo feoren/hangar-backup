@@ -142,6 +142,14 @@ impl Clock {
         times.ordered.then_some(now)
     }
 
+    /// The first time of any job after `after`.
+    pub fn next(&self, after: Timestamp, zone: &TimeZone) -> Option<Timestamp> {
+        let schedules = self.jobs.values().flat_map(|times| &times.schedules);
+        schedules
+            .filter_map(|schedule| next_time(schedule, after, zone))
+            .min()
+    }
+
     /// Whether a time has come that no backup was ordered for yet.
     pub fn has_due(&self, now: Timestamp, zone: &TimeZone) -> bool {
         self.jobs.values().any(|times| {
@@ -229,6 +237,24 @@ fn has_passed(schedule: &Schedule, done: Timestamp, now: Timestamp, zone: &TimeZ
             .to_zoned_datetime(zone.clone())
             .is_ok_and(|time| done < time.timestamp() && time.timestamp() <= now)
     })
+}
+
+/// The first time of this schedule after `after`; a week holds every weekday.
+fn next_time(schedule: &Schedule, after: Timestamp, zone: &TimeZone) -> Option<Timestamp> {
+    let (hour, minute) = (schedule.minute / 60, schedule.minute % 60);
+    let (hour, minute) = (i8::try_from(hour).ok()?, i8::try_from(minute).ok()?);
+    let today = ZonedDateTime::new(after, zone.clone()).date();
+    (0..=7)
+        .filter_map(|days| today.checked_add(days.days()).ok())
+        .filter(|date| {
+            let weekday = date.weekday().to_monday_zero_offset();
+            u8::try_from(weekday).is_ok_and(|day| schedule.weekdays.contains(&day))
+        })
+        .filter_map(|date| {
+            let time = date.at(hour, minute, 0, 0).to_zoned_datetime(zone.clone());
+            time.ok().map(|time| time.timestamp())
+        })
+        .find(|time| *time > after)
 }
 
 #[cfg(test)]
@@ -358,6 +384,24 @@ mod tests {
             let due = kinds(&mut clock, &times);
             assert_eq!(due, [None, Some(BackupKind::Full), None], "{begin}");
         }
+    }
+
+    #[test]
+    fn the_next_time_is_the_earliest_of_all_schedules() {
+        let dir = TempDir::new("schedule-next");
+        let mut clock = Clock::load(dir.path(), "here");
+        // 2026-12-14 is a Monday.
+        let jobs = [job(vec![
+            schedule(BackupKind::Full, &[6], 3, 0),
+            schedule(BackupKind::Incremental, &[0, 2], 12, 30),
+        ])];
+        clock.set_jobs(&jobs, at("2026-12-14T00:00Z")).unwrap();
+        let next = |time| clock.next(at(time), &berlin());
+        assert_eq!(next("2026-12-14T11:29Z"), Some(at("2026-12-14T11:30Z")));
+        assert_eq!(next("2026-12-14T11:30Z"), Some(at("2026-12-16T11:30Z")));
+        assert_eq!(next("2026-12-16T12:00Z"), Some(at("2026-12-20T02:00Z")));
+        let empty = Clock::load(&dir.path().join("none"), "here");
+        assert_eq!(empty.next(at("2026-12-14T00:00Z"), &berlin()), None);
     }
 
     #[test]

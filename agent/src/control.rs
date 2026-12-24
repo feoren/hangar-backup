@@ -13,6 +13,8 @@ pub enum Halt {
     Shutdown,
     /// Another part of the run failed; the rest has to stop.
     Failed,
+    /// The computer is paused and the run cannot wait for the end of it.
+    Paused,
 }
 
 pub struct Control {

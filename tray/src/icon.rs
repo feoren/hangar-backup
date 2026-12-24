@@ -6,18 +6,18 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context as _;
 use hangar_backup_agent::{
-    ask_for_backup, default_dir, platform, read_journal, read_status, system, Asked, Journal,
-    Status, DIR_VARIABLE,
+    ask_for_backup, ask_for_pause, default_dir, platform, read_journal, read_status, system, Asked,
+    Journal, PauseFor, Status, DIR_VARIABLE,
 };
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
-use tray_icon::menu::{Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
+use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use wry::WebContext;
 
 use crate::desktop;
 use crate::reminder::{self, Memory};
-use crate::texts::Texts;
+use crate::texts::{shows_pause, Texts};
 use crate::window::Window;
 
 include!(concat!(env!("OUT_DIR"), "/icons.rs"));
@@ -41,6 +41,40 @@ pub enum Signal {
     Start(i64),
     /// What the agent said to it; `None` when it did not answer.
     Answered(i64, Option<Asked>),
+    /// The page asks to pause the backups, or to go on with `None`.
+    Pause(Option<PauseFor>),
+    /// What the agent said to that.
+    PauseAnswered(Option<Asked>),
+}
+
+/// The word of the page or the id of a menu entry: a pause, or `Some(None)` to go on.
+pub fn pause_wish(word: &str) -> Option<Option<PauseFor>> {
+    match word {
+        "pause:hour" => Some(Some(PauseFor::Hour)),
+        "pause:morning" => Some(Some(PauseFor::Morning)),
+        "pause:open" => Some(Some(PauseFor::Open)),
+        "resume" => Some(None),
+        _ => None,
+    }
+}
+
+/// What the menu offers about pauses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Offer {
+    /// The agent takes none, or does not run.
+    Nothing,
+    Pause,
+    Resume,
+}
+
+fn offer(status: Status, journal: Option<&Journal>) -> Offer {
+    match journal {
+        Some(journal) if status != Status::Idle && journal.can_pause => match journal.pause {
+            Some(_) => Offer::Resume,
+            None => Offer::Pause,
+        },
+        _ => Offer::Nothing,
+    }
 }
 
 struct Wish {
@@ -86,7 +120,9 @@ impl Wishes {
             Some(Asked::Soon) => Some("noteSoon"),
             Some(Asked::HooksSoon) => Some("noteHooksSoon"),
             Some(Asked::Unknown) => Some("noteUnknown"),
-            None => Some("noteFailed"),
+            Some(Asked::Paused) => Some("notePaused"),
+            // `Done` answers no wish for a backup.
+            Some(Asked::Done) | None => Some("noteFailed"),
         };
         if let Some(note) = note {
             self.note = Some((job, note));
@@ -130,6 +166,23 @@ fn ask(proxy: &EventLoopProxy<Signal>, dir: PathBuf, job: i64) {
     if asking.is_err() {
         // Fails only when the loop has ended.
         let _ = proxy.send_event(Signal::Answered(job, None));
+    }
+}
+
+/// As [`ask`], for a pause.
+fn ask_pause(proxy: &EventLoopProxy<Signal>, dir: PathBuf, pause: Option<PauseFor>) {
+    let answer_to = proxy.clone();
+    let asking = std::thread::Builder::new()
+        .name("ask".into())
+        .spawn(move || {
+            let answer = ask_for_pause(&dir, pause);
+            if let Err(error) = &answer {
+                eprintln!("hangar-backup-tray: the agent does not answer: {error}");
+            }
+            let _ = answer_to.send_event(Signal::PauseAnswered(answer.ok()));
+        });
+    if asking.is_err() {
+        let _ = proxy.send_event(Signal::PauseAnswered(None));
     }
 }
 
@@ -199,15 +252,44 @@ pub fn show() -> anyhow::Result<()> {
             Event::NewEvents(StartCause::Init | StartCause::ResumeTimeReached { .. }) => {
                 look = true;
             }
+            Event::UserEvent(Signal::Menu(chosen)) if pause_wish(&chosen.id.0).is_some() => {
+                if let Some(pause) = pause_wish(&chosen.id.0) {
+                    let (_, _, agent) = state();
+                    ask_pause(&proxy, agent, pause);
+                }
+            }
+            Event::UserEvent(Signal::Pause(pause)) => {
+                wishes.note = None;
+                let (_, _, agent) = state();
+                ask_pause(&proxy, agent, pause);
+            }
+            Event::UserEvent(Signal::PauseAnswered(answer)) => {
+                if answer != Some(Asked::Done) {
+                    // Without the window there is nowhere else to say it.
+                    match (&window, &shown) {
+                        (Some(_), _) => wishes.note = Some((0, "notePauseFailed")),
+                        (None, Some(icon)) => {
+                            if let Err(error) = desktop::notify(&icon.tray, APP, texts.pause_failed)
+                            {
+                                eprintln!("hangar-backup-tray: {error}");
+                            }
+                        }
+                        (None, None) => {}
+                    }
+                }
+                look = true;
+            }
             Event::UserEvent(Signal::Menu(chosen)) => match &shown {
-                Some(icon) if chosen.id == icon.quit => {
+                Some(icon) if chosen.id == *icon.quit.id() => {
                     // Takes the icon away now and not when the mouse next passes over it.
                     window = None;
                     shown = None;
                     *flow = ControlFlow::Exit;
                     return;
                 }
-                Some(icon) if icon.open.as_ref() == Some(&chosen.id) => open = true,
+                Some(icon) if icon.open.as_ref().map(MenuItem::id) == Some(&chosen.id) => {
+                    open = true
+                }
                 _ => {}
             },
             Event::UserEvent(Signal::Tray(TrayIconEvent::Click {
@@ -265,12 +347,19 @@ pub fn show() -> anyhow::Result<()> {
             let (status, journal, _) = state();
             wishes.look(journal.as_ref(), Instant::now());
             let held = journal.as_ref().and_then(|journal| journal.held);
-            let text = texts.line(status, held);
+            let paused = journal
+                .as_ref()
+                .is_some_and(|journal| journal.pause.is_some());
+            let text = texts.line(status, held, paused);
+            let offered = offer(status, journal.as_ref());
+            let bars = paused && shows_pause(status);
             let drawn = match &mut shown {
-                Some(shown) => shown.change(status, text, size),
-                None => {
-                    Shown::new(status, text, texts, size, windowed).map(|new| shown = Some(new))
-                }
+                Some(shown) => shown.change(status, bars, offered, text, texts, size),
+                None => Shown::new(status, text, texts, size, windowed).and_then(|mut new| {
+                    let changed = new.change(status, bars, offered, text, texts, size);
+                    shown = Some(new);
+                    changed
+                }),
             };
             if let (Some(shown), Some(journal)) = (&shown, &journal) {
                 if reminder::may_speak(status) && started.elapsed() >= CATCH_UP {
@@ -341,13 +430,16 @@ fn without_dock_entry(mut events: EventLoop<Signal>) -> EventLoop<Signal> {
 
 struct Shown {
     status: Status,
+    /// The icon shows the pause in place of the state.
+    paused: bool,
+    offer: Offer,
     /// What the menu and the tooltip say about it.
     text: &'static str,
     tray: TrayIcon,
     line: MenuItem,
     /// `None` where there is no window to open.
-    open: Option<MenuId>,
-    quit: MenuId,
+    open: Option<MenuItem>,
+    quit: MenuItem,
 }
 
 impl Shown {
@@ -362,41 +454,77 @@ impl Shown {
         // Only what works is offered: without a web view there is no window to show.
         let open = windowed.then(|| MenuItem::new(texts.open, true, None));
         let quit = MenuItem::new(texts.quit, true, None);
-        let menu = Menu::new();
-        let separator = PredefinedMenuItem::separator();
-        menu.append(&line)?;
-        if let Some(open) = &open {
-            menu.append(open)?;
-        }
-        menu.append_items(&[&separator, &quit])?;
+        let menu = menu(&line, open.as_ref(), &quit, Offer::Nothing, texts)?;
         let tray = TrayIconBuilder::new()
             .with_menu(Box::new(menu))
             // The left button opens the window, the right one the menu.
             .with_menu_on_left_click(false)
-            .with_icon(icon(status, size)?)
+            .with_icon(icon(status, false, size)?)
             .with_tooltip(tooltip(text))
             .build()?;
         Ok(Self {
             status,
+            paused: false,
+            offer: Offer::Nothing,
             text,
             tray,
             line,
-            open: open.map(|open| open.id().clone()),
-            quit: quit.id().clone(),
+            open,
+            quit,
         })
     }
 
-    fn change(&mut self, status: Status, text: &'static str, size: u32) -> anyhow::Result<()> {
-        if status == self.status && text == self.text {
+    fn change(
+        &mut self,
+        status: Status,
+        paused: bool,
+        offered: Offer,
+        text: &'static str,
+        texts: &Texts,
+        size: u32,
+    ) -> anyhow::Result<()> {
+        if offered != self.offer {
+            let menu = menu(&self.line, self.open.as_ref(), &self.quit, offered, texts)?;
+            self.tray.set_menu(Some(Box::new(menu)));
+            self.offer = offered;
+        }
+        if (status, paused, text) == (self.status, self.paused, self.text) {
             return Ok(());
         }
-        self.tray.set_icon(Some(icon(status, size)?))?;
+        self.tray.set_icon(Some(icon(status, paused, size)?))?;
         // The color is never the only sign.
         self.tray.set_tooltip(Some(tooltip(text)))?;
         self.line.set_text(text);
-        (self.status, self.text) = (status, text);
+        (self.status, self.paused, self.text) = (status, paused, text);
         Ok(())
     }
+}
+
+fn menu(
+    line: &MenuItem,
+    open: Option<&MenuItem>,
+    quit: &MenuItem,
+    offered: Offer,
+    texts: &Texts,
+) -> anyhow::Result<Menu> {
+    let menu = Menu::new();
+    menu.append(line)?;
+    if let Some(open) = open {
+        menu.append(open)?;
+    }
+    match offered {
+        Offer::Nothing => {}
+        Offer::Resume => menu.append(&MenuItem::with_id("resume", texts.resume, true, None))?,
+        Offer::Pause => {
+            let hour = MenuItem::with_id("pause:hour", texts.pause_hour, true, None);
+            let morning = MenuItem::with_id("pause:morning", texts.pause_morning, true, None);
+            let until = MenuItem::with_id("pause:open", texts.pause_open, true, None);
+            let pause = Submenu::with_items(texts.pause, true, &[&hour, &morning, &until])?;
+            menu.append(&pause)?;
+        }
+    }
+    menu.append_items(&[&PredefinedMenuItem::separator(), quit])?;
+    Ok(menu)
 }
 
 fn tooltip(text: &str) -> String {
@@ -425,8 +553,9 @@ fn size(events: &EventLoop<Signal>) -> u32 {
     (16.0 * scale).round() as u32
 }
 
-fn icon(status: Status, size: u32) -> anyhow::Result<Icon> {
+fn icon(status: Status, paused: bool, size: u32) -> anyhow::Result<Icon> {
     let icons = match status {
+        _ if paused => PAUSED,
         Status::Idle => IDLE,
         Status::Saved => SAVED,
         Status::Missing => MISSING,
@@ -505,8 +634,24 @@ mod tests {
     }
 
     #[test]
+    fn a_pause_is_offered_only_where_the_agent_takes_it() {
+        let mut journal = Journal::default();
+        assert_eq!(offer(Status::Saved, None), Offer::Nothing);
+        assert_eq!(offer(Status::Saved, Some(&journal)), Offer::Nothing);
+        journal.can_pause = true;
+        assert_eq!(offer(Status::Saved, Some(&journal)), Offer::Pause);
+        assert_eq!(offer(Status::Idle, Some(&journal)), Offer::Nothing);
+        journal.pause = Some(hangar_backup_agent::Paused { until: None });
+        assert_eq!(offer(Status::Failed, Some(&journal)), Offer::Resume);
+        for word in ["pause:hour", "pause:morning", "pause:open", "resume"] {
+            assert!(pause_wish(word).is_some(), "{word}");
+        }
+        assert_eq!(pause_wish("start:1"), None);
+    }
+
+    #[test]
     fn every_state_has_an_icon_of_its_own_in_every_size() {
-        let all = [IDLE, SAVED, MISSING, FAILED, RUNNING];
+        let all = [IDLE, SAVED, MISSING, FAILED, RUNNING, PAUSED];
         for (index, icons) in all.iter().enumerate() {
             for (size, pixels) in *icons {
                 assert_eq!(pixels.len(), (size * size * 4) as usize);
@@ -522,7 +667,8 @@ mod tests {
             }
         }
         for size in [1, 16, 17, 32, 500] {
-            icon(Status::Saved, size).unwrap();
+            icon(Status::Saved, false, size).unwrap();
+            icon(Status::Saved, true, size).unwrap();
         }
     }
 }

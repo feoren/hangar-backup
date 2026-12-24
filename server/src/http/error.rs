@@ -8,6 +8,7 @@ use axum::Json;
 use hangar_backup_protocol::admin::ErrorBody;
 
 use crate::admin::AdminError;
+use crate::app::UpdateError;
 use crate::check::CheckError;
 use crate::copy::CopyingError;
 use crate::devices::DeviceError;
@@ -178,12 +179,24 @@ impl From<DeviceError> for ApiError {
             DeviceError::Version => (StatusCode::UNPROCESSABLE_ENTITY, "version"),
             DeviceError::Unknown => (StatusCode::NOT_FOUND, "not_found"),
             DeviceError::Limits => (StatusCode::UNPROCESSABLE_ENTITY, "limits"),
+            DeviceError::Pause => (StatusCode::UNPROCESSABLE_ENTITY, "pause"),
+            DeviceError::Quota => (StatusCode::UNPROCESSABLE_ENTITY, "quota"),
             DeviceError::Unsupported => (StatusCode::CONFLICT, "unsupported"),
             DeviceError::Restoring => (StatusCode::CONFLICT, "restoring"),
             DeviceError::Token => (StatusCode::UNAUTHORIZED, "token"),
             DeviceError::Random(_) | DeviceError::Database(_) => return Self::internal(&error),
         };
         Self::new(status, code, error.to_string())
+    }
+}
+
+impl From<UpdateError> for ApiError {
+    fn from(error: UpdateError) -> Self {
+        match error {
+            UpdateError::Device(error) => error.into(),
+            UpdateError::Jobs(error) => error.into(),
+            UpdateError::Agents(error) => error.into(),
+        }
     }
 }
 
@@ -198,6 +211,9 @@ impl From<JobsError> for ApiError {
             JobsError::NotImage => (StatusCode::CONFLICT, "not_image"),
             JobsError::InUse => (StatusCode::CONFLICT, "in_use"),
             JobsError::Running => (StatusCode::CONFLICT, "already_running"),
+            JobsError::Paused => (StatusCode::CONFLICT, "paused"),
+            JobsError::Quota => (StatusCode::CONFLICT, "quota"),
+            JobsError::NoUpdate => (StatusCode::CONFLICT, "no_update"),
             JobsError::NoBackup => (StatusCode::CONFLICT, "no_backup"),
             JobsError::TrialDays => (StatusCode::UNPROCESSABLE_ENTITY, "trials"),
             JobsError::Move => (StatusCode::UNPROCESSABLE_ENTITY, "move"),
@@ -210,6 +226,7 @@ impl From<JobsError> for ApiError {
             JobsError::Unsupported => (StatusCode::CONFLICT, "unsupported"),
             JobsError::Copy => (StatusCode::UNPROCESSABLE_ENTITY, "copy"),
             JobsError::TooMany => (StatusCode::CONFLICT, "too_many_restores"),
+            JobsError::Handed => (StatusCode::CONFLICT, "handed_out"),
             JobsError::Over => (StatusCode::CONFLICT, "over"),
             JobsError::Restoring => (StatusCode::CONFLICT, "restoring"),
             JobsError::RestoringFiles => (StatusCode::CONFLICT, "restoring_files"),
@@ -275,6 +292,8 @@ impl From<StoreError> for ApiError {
             StoreError::NoJob(_) => (StatusCode::NOT_FOUND, "not_found"),
             StoreError::NotRunning(_) => (StatusCode::CONFLICT, "not_running"),
             StoreError::Cancelled => (StatusCode::CONFLICT, "cancelled"),
+            StoreError::Quota => (StatusCode::CONFLICT, "quota"),
+            StoreError::Paused => (StatusCode::CONFLICT, "paused"),
             StoreError::RestoringFiles => (StatusCode::CONFLICT, "restoring_files"),
             StoreError::PageConflict { .. } => (StatusCode::CONFLICT, "page_conflict"),
             StoreError::NoSnapshot(_) => (StatusCode::NOT_FOUND, "not_found"),

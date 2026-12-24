@@ -17,6 +17,14 @@ pub struct Texts {
     pub remind_failed: &'static str,
     pub remind_overdue: &'static str,
     pub versions_failed: &'static str,
+    /// The computer is paused; not the same as a job that is switched off.
+    paused: &'static str,
+    pub pause: &'static str,
+    pub pause_hour: &'static str,
+    pub pause_morning: &'static str,
+    pub pause_open: &'static str,
+    pub resume: &'static str,
+    pub pause_failed: &'static str,
 }
 
 impl Texts {
@@ -30,10 +38,14 @@ impl Texts {
         }
     }
 
-    /// The line of the icon and the window. Why a due backup waits takes the place of the state
+    /// The line of the icon and the window. A pause takes the place of the state unless the agent
+    /// does not run or something failed. Why a due backup waits takes the place of the state
     /// only where one could run and nothing is wrong: an agent that does not run waits for nothing,
     /// and a failure stays in sight.
-    pub fn line(&self, status: Status, held: Option<Held>) -> &'static str {
+    pub fn line(&self, status: Status, held: Option<Held>, paused: bool) -> &'static str {
+        if paused && shows_pause(status) {
+            return self.paused;
+        }
         match held {
             Some(reason) if matches!(status, Status::Saved | Status::Missing) => self.held(reason),
             _ => self.of(status),
@@ -57,6 +69,12 @@ impl Texts {
     }
 }
 
+/// Whether a pause is what there is to say: not of an agent that does not run, and a failure
+/// stays in sight.
+pub fn shows_pause(status: Status) -> bool {
+    !matches!(status, Status::Idle | Status::Failed)
+}
+
 const ENGLISH: Texts = Texts {
     idle: "The agent is not running or has no job",
     saved: "Everything is backed up",
@@ -70,6 +88,13 @@ const ENGLISH: Texts = Texts {
     remind_failed: "The last backup failed: {jobs}",
     remind_overdue: "No good backup for too long: {jobs}",
     versions_failed: "The earlier versions could not be opened.",
+    paused: "Backups are paused",
+    pause: "Pause backups",
+    pause_hour: "For one hour",
+    pause_morning: "Until 6 in the morning",
+    pause_open: "Until I resume",
+    resume: "Resume",
+    pause_failed: "The agent does not answer. The pause was not changed.",
 };
 
 const LANGUAGES: &[(&str, Texts)] = &[
@@ -88,6 +113,14 @@ const LANGUAGES: &[(&str, Texts)] = &[
             remind_failed: "Das letzte Backup ist fehlgeschlagen: {jobs}",
             remind_overdue: "Zu lange kein gutes Backup: {jobs}",
             versions_failed: "Die früheren Versionen konnten nicht geöffnet werden.",
+            paused: "Backups sind pausiert",
+            pause: "Backups pausieren",
+            pause_hour: "Für eine Stunde",
+            pause_morning: "Bis 6 Uhr früh",
+            pause_open: "Bis ich fortsetze",
+            resume: "Fortsetzen",
+            pause_failed:
+                "Der Agent antwortet nicht. An der Backup-Pause hat sich nichts geändert.",
         },
     ),
     (
@@ -105,6 +138,13 @@ const LANGUAGES: &[(&str, Texts)] = &[
             remind_failed: "Το τελευταίο backup απέτυχε: {jobs}",
             remind_overdue: "Εδώ και πολύ καιρό κανένα σωστό backup: {jobs}",
             versions_failed: "Δεν ήταν δυνατό το άνοιγμα των προηγούμενων εκδόσεων.",
+            paused: "Τα backup έχουν τεθεί σε παύση",
+            pause: "Παύση των backup",
+            pause_hour: "Για μία ώρα",
+            pause_morning: "Μέχρι τις 6 το πρωί",
+            pause_open: "Μέχρι να συνεχίσω",
+            resume: "Συνέχιση",
+            pause_failed: "Ο agent δεν απαντά. Η παύση του backup δεν άλλαξε.",
         },
     ),
     (
@@ -122,6 +162,13 @@ const LANGUAGES: &[(&str, Texts)] = &[
             remind_failed: "La última copia de seguridad falló: {jobs}",
             remind_overdue: "Demasiado tiempo sin una copia de seguridad correcta: {jobs}",
             versions_failed: "No se pudieron abrir las versiones anteriores.",
+            paused: "Las copias de seguridad están en pausa",
+            pause: "Pausar las copias de seguridad",
+            pause_hour: "Durante una hora",
+            pause_morning: "Hasta las 6 de la mañana",
+            pause_open: "Hasta que yo reanude",
+            resume: "Reanudar",
+            pause_failed: "El agente no responde. La pausa de la copia no ha cambiado.",
         },
     ),
     (
@@ -139,6 +186,13 @@ const LANGUAGES: &[(&str, Texts)] = &[
             remind_failed: "La dernière sauvegarde a échoué : {jobs}",
             remind_overdue: "Aucune sauvegarde correcte depuis trop longtemps : {jobs}",
             versions_failed: "Impossible d'ouvrir les versions précédentes.",
+            paused: "Les sauvegardes sont en pause",
+            pause: "Mettre les sauvegardes en pause",
+            pause_hour: "Pendant une heure",
+            pause_morning: "Jusqu'à 6 h du matin",
+            pause_open: "Jusqu'à ce que je reprenne",
+            resume: "Reprendre",
+            pause_failed: "L'agent ne répond pas. La pause de la sauvegarde n'a pas changé.",
         },
     ),
     (
@@ -156,6 +210,13 @@ const LANGUAGES: &[(&str, Texts)] = &[
             remind_failed: "L'ultimo backup è fallito: {jobs}",
             remind_overdue: "Nessun backup riuscito da troppo tempo: {jobs}",
             versions_failed: "Non è stato possibile aprire le versioni precedenti.",
+            paused: "I backup sono in pausa",
+            pause: "Metti in pausa i backup",
+            pause_hour: "Per un'ora",
+            pause_morning: "Fino alle 6 del mattino",
+            pause_open: "Finché non riprendo",
+            resume: "Riprendi",
+            pause_failed: "L'agente non risponde. La pausa del backup non è cambiata.",
         },
     ),
     (
@@ -173,6 +234,13 @@ const LANGUAGES: &[(&str, Texts)] = &[
             remind_failed: "前回のバックアップが失敗しました: {jobs}",
             remind_overdue: "長い間、正常なバックアップがありません: {jobs}",
             versions_failed: "以前のバージョンを開けませんでした。",
+            paused: "バックアップは一時停止中です",
+            pause: "バックアップを一時停止",
+            pause_hour: "1時間",
+            pause_morning: "朝6時まで",
+            pause_open: "再開するまで",
+            resume: "再開",
+            pause_failed: "エージェントが応答しません。一時停止は変更されていません。",
         },
     ),
     (
@@ -190,6 +258,13 @@ const LANGUAGES: &[(&str, Texts)] = &[
             remind_failed: "Ostatni backup nie powiódł się: {jobs}",
             remind_overdue: "Od zbyt dawna brak poprawnego backupu: {jobs}",
             versions_failed: "Nie udało się otworzyć poprzednich wersji.",
+            paused: "Backupy są wstrzymane",
+            pause: "Wstrzymaj backupy",
+            pause_hour: "Na godzinę",
+            pause_morning: "Do 6 rano",
+            pause_open: "Dopóki nie wznowię",
+            resume: "Wznów",
+            pause_failed: "Agent nie odpowiada. Wstrzymanie backupu się nie zmieniło.",
         },
     ),
     (
@@ -207,6 +282,13 @@ const LANGUAGES: &[(&str, Texts)] = &[
             remind_failed: "A última cópia de segurança falhou: {jobs}",
             remind_overdue: "Nenhuma cópia de segurança correta há tempo demais: {jobs}",
             versions_failed: "Não foi possível abrir as versões anteriores.",
+            paused: "As cópias de segurança estão em pausa",
+            pause: "Pausar as cópias de segurança",
+            pause_hour: "Durante uma hora",
+            pause_morning: "Até às 6 da manhã",
+            pause_open: "Até eu retomar",
+            resume: "Retomar",
+            pause_failed: "O agente não responde. A pausa da cópia de segurança não mudou.",
         },
     ),
     (
@@ -224,6 +306,13 @@ const LANGUAGES: &[(&str, Texts)] = &[
             remind_failed: "Последний бэкап не удался: {jobs}",
             remind_overdue: "Слишком давно нет исправного бэкапа: {jobs}",
             versions_failed: "Не удалось открыть предыдущие версии.",
+            paused: "Бэкапы приостановлены",
+            pause: "Приостановить бэкапы",
+            pause_hour: "На один час",
+            pause_morning: "До 6 утра",
+            pause_open: "Пока я не возобновлю",
+            resume: "Возобновить",
+            pause_failed: "Агент не отвечает. Приостановка бэкапа не изменилась.",
         },
     ),
     (
@@ -241,6 +330,13 @@ const LANGUAGES: &[(&str, Texts)] = &[
             remind_failed: "Son backup başarısız oldu: {jobs}",
             remind_overdue: "Uzun süredir düzgün bir backup yok: {jobs}",
             versions_failed: "Önceki sürümler açılamadı.",
+            paused: "Backup'lar duraklatıldı",
+            pause: "Backup'ları duraklat",
+            pause_hour: "Bir saatliğine",
+            pause_morning: "Sabah 6'ya kadar",
+            pause_open: "Ben devam ettirene kadar",
+            resume: "Devam et",
+            pause_failed: "Ajan yanıt vermiyor. Backup duraklatması değişmedi.",
         },
     ),
     (
@@ -258,6 +354,13 @@ const LANGUAGES: &[(&str, Texts)] = &[
             remind_failed: "上次备份失败：{jobs}",
             remind_overdue: "太久没有成功的备份：{jobs}",
             versions_failed: "无法打开早期版本。",
+            paused: "备份已暂停",
+            pause: "暂停备份",
+            pause_hour: "一小时",
+            pause_morning: "到早上 6 点",
+            pause_open: "直到我继续",
+            resume: "继续",
+            pause_failed: "代理没有响应。备份暂停状态未改变。",
         },
     ),
 ];
@@ -279,8 +382,21 @@ mod tests {
             (Status::Failed, texts.failed),
             (Status::Running, texts.running),
         ] {
-            assert_eq!(texts.line(status, held), told, "{status:?}");
-            assert_eq!(texts.line(status, None), texts.of(status), "{status:?}");
+            assert_eq!(texts.line(status, held, false), told, "{status:?}");
+            assert_eq!(
+                texts.line(status, None, false),
+                texts.of(status),
+                "{status:?}"
+            );
+        }
+        for (status, told) in [
+            (Status::Idle, texts.idle),
+            (Status::Saved, texts.paused),
+            (Status::Missing, texts.paused),
+            (Status::Running, texts.paused),
+            (Status::Failed, texts.failed),
+        ] {
+            assert_eq!(texts.line(status, held, true), told, "{status:?}");
         }
     }
 
@@ -302,6 +418,9 @@ mod tests {
                 texts.held_metered,
                 texts.remind_failed,
                 texts.remind_overdue,
+                texts.paused,
+                texts.pause,
+                texts.pause_failed,
             ] {
                 assert!(text.to_lowercase().contains(word), "{language}: {text}");
             }

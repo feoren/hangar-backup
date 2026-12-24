@@ -247,3 +247,57 @@ test("the German texts call a backup a backup", () => {
     assert.ok(!text.includes("Sicherung"), `${key}: ${text}`);
   }
 });
+
+const paused = (window, pause, extra = {}) =>
+  show(window, [], {
+    journal: { jobs: JOBS, runs: [], can_start: true, can_pause: true, pause },
+    ...extra,
+  });
+
+test("the computer is paused with one of three fixed choices", () => {
+  const { window, document, sent } = page();
+  paused(window, null);
+  assert.equal(document.getElementById("pausing").hidden, false);
+  assert.equal(document.getElementById("paused").hidden, true);
+  assert.equal(document.getElementById("t-pause").textContent, "Pause backups");
+  for (const id of ["pause-hour", "pause-morning", "pause-open"]) {
+    assert.notEqual(document.getElementById(id).textContent, "");
+    document.getElementById(id).click();
+  }
+  assert.deepEqual(sent, ["pause:hour", "pause:morning", "pause:open"]);
+});
+
+test("a paused computer offers to go on and nothing to start", () => {
+  const { window, document, sent } = page();
+  paused(window, { until: 90000 }, { asked: [] });
+  assert.match(document.getElementById("paused-until").textContent, /^Paused until /);
+  assert.equal(document.getElementById("pausing").hidden, true);
+  assert.equal(document.getElementById("start").hidden, true);
+  assert.equal(document.querySelectorAll("#jobs button").length, 0);
+  // A job that is switched off stays that, and the others are not called so.
+  const lines = [...document.querySelectorAll("#jobs .sub")].map((line) => line.textContent);
+  assert.equal(lines.filter((line) => line.includes("switched off")).length, 1);
+  assert.ok(document.body.hasAttribute("data-paused"));
+  document.getElementById("resume").click();
+  assert.deepEqual(sent, ["resume"]);
+  paused(window, { until: null });
+  assert.equal(document.getElementById("paused-until").textContent, "Paused until you resume");
+});
+
+test("no pause is offered or shown without an agent that takes it", () => {
+  const { window, document } = page();
+  const hidden = (id) => document.getElementById(id).hidden;
+  withJobs(window, JOBS);
+  assert.ok(hidden("pausing") && hidden("paused"));
+  paused(window, null, { status: "idle" });
+  assert.ok(hidden("pausing") && hidden("paused"));
+  paused(window, { until: null }, { status: "idle" });
+  assert.ok(hidden("paused"));
+  assert.equal(document.body.hasAttribute("data-paused"), false);
+});
+
+test("a pause that came to nothing is explained without the name of a job", () => {
+  const { window, document } = page();
+  paused(window, null, { note: [0, "notePauseFailed"] });
+  assert.equal(document.getElementById("note").textContent, TEXTS.en.notePauseFailed);
+});

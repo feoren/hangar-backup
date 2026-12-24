@@ -34,6 +34,7 @@ static TAKEN: Mutex<()> = Mutex::new(());
 static SLOW: AtomicU64 = AtomicU64::new(0);
 static DRIVES_ASKED: AtomicU64 = AtomicU64::new(0);
 static HIDDEN: AtomicBool = AtomicBool::new(false);
+static ON_BATTERY: AtomicBool = AtomicBool::new(false);
 
 /// The mount point and volume of the drive `path` lies on, for a test of a job that waits for it.
 pub fn drive_of(path: &str) -> Option<(String, String)> {
@@ -71,6 +72,11 @@ impl Hooks {
         SLOW.store(wait.as_millis() as u64, Ordering::SeqCst);
     }
 
+    /// Whether the computer says that it runs on its battery.
+    pub fn on_battery(&self, on: bool) {
+        ON_BATTERY.store(on, Ordering::SeqCst);
+    }
+
     /// The drives are there again after [`hide_drives`].
     pub fn show_drives(&self) {
         HIDDEN.store(false, Ordering::SeqCst);
@@ -99,6 +105,7 @@ fn reset() {
     SLOW.store(0, Ordering::SeqCst);
     DRIVES_ASKED.store(0, Ordering::SeqCst);
     HIDDEN.store(false, Ordering::SeqCst);
+    ON_BATTERY.store(false, Ordering::SeqCst);
     *BEFORE_OPEN.lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
@@ -130,6 +137,10 @@ pub(crate) fn count_statfs() {
 /// As when every drive is pulled out from here on.
 pub fn hide_drives() {
     HIDDEN.store(true, Ordering::SeqCst);
+}
+
+pub(crate) fn runs_on_battery() -> bool {
+    ON_BATTERY.load(Ordering::SeqCst)
 }
 
 pub(crate) fn drives_hidden() -> bool {

@@ -38,8 +38,12 @@ pub enum StoreError {
     NotRunning(i64),
     #[error("the admin cancelled the run this one would go on with")]
     Cancelled,
+    #[error("the backups of this device need more than its limit")]
+    Quota,
     #[error("the files of this job are still being restored to the device")]
     RestoringFiles,
+    #[error("the backups of the device are paused")]
+    Paused,
     #[error("{0} is not a snapshot")]
     NoSnapshot(i64),
     #[error("a device restores from snapshot {0}")]

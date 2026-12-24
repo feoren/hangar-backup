@@ -66,11 +66,12 @@ fn unit(program: &Path) -> String {
          # It reads every file and writes restored ones, so it needs the rights of root, but these not.\n\
          # No option here may hide a folder: it would be missing in the backups. ProtectKernelModules\n\
          # does that.\n\
-         CapabilityBoundingSet=~CAP_SYS_MODULE CAP_SYS_BOOT\n\
+         CapabilityBoundingSet=~CAP_SYS_MODULE CAP_SYS_BOOT CAP_SYS_TIME\n\
          NoNewPrivileges=yes\n\
          ProtectKernelTunables=yes\n\
          ProtectControlGroups=yes\n\
-         ProtectClock=yes\n\
+         # Not ProtectClock: it also takes the right to wake the computer. The clock itself is\n\
+         # protected by CAP_SYS_TIME above.\n\
          RestrictRealtime=yes\n\
          LockPersonality=yes\n\
          \n\
@@ -149,6 +150,9 @@ mod tests {
         let text = unit(Path::new("/usr/local/bin/hangar-backup-agent"));
         assert!(text.contains("\nExecStart=/usr/local/bin/hangar-backup-agent service\n"));
         assert!(text.contains("\nRestart=on-failure\n"));
+        // Waking needs CAP_WAKE_ALARM, which these would take.
+        assert!(!text.contains("\nProtectClock="));
+        assert!(!text.contains("CAP_WAKE_ALARM"));
         // An empty folder in the place of `/usr/lib/modules` would look like a complete backup.
         for hides in [
             "ProtectKernelModules=",

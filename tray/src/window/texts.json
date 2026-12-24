@@ -27,7 +27,16 @@
     "noteHooksSoon": "Dieser Auftrag führt Programme aus. Von hier lässt er sich frühestens 15 Minuten nach dem letzten Backup wieder starten.",
     "noteUnknown": "Dieser Auftrag lässt sich gerade nicht starten. Warte kurz und versuch es noch einmal.",
     "noteFailed": "Der Agent antwortet nicht. Das Backup wurde nicht gestartet.",
-    "good": "{good} von {all} erfolgreich"
+    "good": "{good} von {all} erfolgreich",
+    "pause": "Backups pausieren",
+    "pauseHour": "Für eine Stunde",
+    "pauseMorning": "Bis 6 Uhr früh",
+    "pauseOpen": "Bis ich fortsetze",
+    "resume": "Fortsetzen",
+    "pausedUntil": "Pausiert bis {time}",
+    "pausedOpen": "Pausiert, bis du fortsetzt",
+    "notePaused": "Die Backups sind pausiert. Setz sie zuerst fort.",
+    "notePauseFailed": "Der Agent antwortet nicht. An der Backup-Pause hat sich nichts geändert."
   },
   "en": {
     "last": "Last backup",
@@ -57,7 +66,16 @@
     "noteHooksSoon": "This job runs programs. It can be started here again 15 minutes after its last backup at the soonest.",
     "noteUnknown": "This job cannot be started right now. Wait a moment and try again.",
     "noteFailed": "The agent does not answer. The backup was not started.",
-    "good": "{good} of {all} succeeded"
+    "good": "{good} of {all} succeeded",
+    "pause": "Pause backups",
+    "pauseHour": "For one hour",
+    "pauseMorning": "Until 6 in the morning",
+    "pauseOpen": "Until I resume",
+    "resume": "Resume",
+    "pausedUntil": "Paused until {time}",
+    "pausedOpen": "Paused until you resume",
+    "notePaused": "The backups are paused. Resume first.",
+    "notePauseFailed": "The agent does not answer. The pause was not changed."
   },
   "el": {
     "last": "Τελευταίο αντίγραφο",
@@ -87,7 +105,16 @@
     "noteHooksSoon": "Αυτή η εργασία εκτελεί προγράμματα. Από εδώ μπορεί να ξεκινήσει ξανά το νωρίτερο 15 λεπτά μετά το τελευταίο αντίγραφο.",
     "noteUnknown": "Αυτή η εργασία δεν μπορεί να ξεκινήσει τώρα. Περιμένετε λίγο και δοκιμάστε ξανά.",
     "noteFailed": "Ο agent δεν απαντά. Το αντίγραφο δεν ξεκίνησε.",
-    "good": "{good} από {all} επιτυχή"
+    "good": "{good} από {all} επιτυχή",
+    "pause": "Παύση των backup",
+    "pauseHour": "Για μία ώρα",
+    "pauseMorning": "Μέχρι τις 6 το πρωί",
+    "pauseOpen": "Μέχρι να συνεχίσω",
+    "resume": "Συνέχιση",
+    "pausedUntil": "Σε παύση έως {time}",
+    "pausedOpen": "Σε παύση μέχρι να συνεχίσετε",
+    "notePaused": "Τα backup είναι σε παύση. Συνεχίστε πρώτα.",
+    "notePauseFailed": "Ο agent δεν απαντά. Η παύση δεν άλλαξε."
   },
   "es": {
     "last": "Última copia",
@@ -117,7 +144,16 @@
     "noteHooksSoon": "Esta tarea ejecuta programas. Desde aquí se puede volver a iniciar como pronto 15 minutos después de la última copia.",
     "noteUnknown": "Esta tarea no se puede iniciar ahora. Espera un momento e inténtalo de nuevo.",
     "noteFailed": "El agente no responde. La copia no se ha iniciado.",
-    "good": "{good} de {all} correctas"
+    "good": "{good} de {all} correctas",
+    "pause": "Pausar las copias",
+    "pauseHour": "Durante una hora",
+    "pauseMorning": "Hasta las 6 de la mañana",
+    "pauseOpen": "Hasta que yo reanude",
+    "resume": "Reanudar",
+    "pausedUntil": "En pausa hasta {time}",
+    "pausedOpen": "En pausa hasta que reanudes",
+    "notePaused": "Las copias están en pausa. Reanúdalas primero.",
+    "notePauseFailed": "El agente no responde. La pausa no ha cambiado."
   },
   "fr": {
     "last": "Dernière sauvegarde",
@@ -147,7 +183,16 @@
     "noteHooksSoon": "Cette tâche lance des programmes. Elle peut être relancée d'ici au plus tôt 15 minutes après la dernière sauvegarde.",
     "noteUnknown": "Cette tâche ne peut pas démarrer pour le moment. Attends un peu et réessaie.",
     "noteFailed": "L'agent ne répond pas. La sauvegarde n'a pas démarré.",
-    "good": "{good} sur {all} réussies"
+    "good": "{good} sur {all} réussies",
+    "pause": "Mettre les sauvegardes en pause",
+    "pauseHour": "Pendant une heure",
+    "pauseMorning": "Jusqu'à 6 h du matin",
+    "pauseOpen": "Jusqu'à ce que je reprenne",
+    "resume": "Reprendre",
+    "pausedUntil": "En pause jusqu'au {time}",
+    "pausedOpen": "En pause jusqu'à ce que tu reprennes",
+    "notePaused": "Les sauvegardes sont en pause. Reprends-les d'abord.",
+    "notePauseFailed": "L'agent ne répond pas. La pause n'a pas changé."
   },
   "it": {
     "last": "Ultimo backup",
@@ -177,7 +222,16 @@
     "noteHooksSoon": "Questa attività esegue programmi. Da qui si può riavviare non prima di 15 minuti dall'ultimo backup.",
     "noteUnknown": "Questa attività non si può avviare ora. Aspetta un momento e riprova.",
     "noteFailed": "L'agente non risponde. Il backup non è stato avviato.",
-    "good": "{good} su {all} riusciti"
+    "good": "{good} su {all} riusciti",
+    "pause": "Metti in pausa i backup",
+    "pauseHour": "Per un'ora",
+    "pauseMorning": "Fino alle 6 del mattino",
+    "pauseOpen": "Finché non riprendo",
+    "resume": "Riprendi",
+    "pausedUntil": "In pausa fino a {time}",
+    "pausedOpen": "In pausa finché non riprendi",
+    "notePaused": "I backup sono in pausa. Riprendili prima.",
+    "notePauseFailed": "L'agente non risponde. La pausa non è cambiata."
   },
   "ja": {
     "last": "前回のバックアップ",
@@ -207,7 +261,16 @@
     "noteHooksSoon": "このジョブはプログラムを実行します。ここから再び開始できるのは、前回のバックアップから 15 分後です。",
     "noteUnknown": "このジョブは今は開始できません。少し待ってからもう一度お試しください。",
     "noteFailed": "エージェントが応答しません。バックアップは開始されませんでした。",
-    "good": "{all} 件中 {good} 件成功"
+    "good": "{all} 件中 {good} 件成功",
+    "pause": "バックアップを一時停止",
+    "pauseHour": "1時間",
+    "pauseMorning": "朝6時まで",
+    "pauseOpen": "再開するまで",
+    "resume": "再開",
+    "pausedUntil": "{time} まで一時停止中",
+    "pausedOpen": "再開するまで一時停止中",
+    "notePaused": "バックアップは一時停止中です。先に再開してください。",
+    "notePauseFailed": "エージェントが応答しません。一時停止は変更されていません。"
   },
   "pl": {
     "last": "Ostatnia kopia",
@@ -237,7 +300,16 @@
     "noteHooksSoon": "To zadanie uruchamia programy. Stąd można je uruchomić ponownie najwcześniej 15 minut po ostatniej kopii.",
     "noteUnknown": "Tego zadania nie można teraz uruchomić. Poczekaj chwilę i spróbuj ponownie.",
     "noteFailed": "Agent nie odpowiada. Kopia nie została uruchomiona.",
-    "good": "Udane: {good} z {all}"
+    "good": "Udane: {good} z {all}",
+    "pause": "Wstrzymaj backupy",
+    "pauseHour": "Na godzinę",
+    "pauseMorning": "Do 6 rano",
+    "pauseOpen": "Dopóki nie wznowię",
+    "resume": "Wznów",
+    "pausedUntil": "Wstrzymane do {time}",
+    "pausedOpen": "Wstrzymane, dopóki nie wznowisz",
+    "notePaused": "Backupy są wstrzymane. Najpierw je wznów.",
+    "notePauseFailed": "Agent nie odpowiada. Wstrzymanie się nie zmieniło."
   },
   "pt": {
     "last": "Última cópia",
@@ -267,7 +339,16 @@
     "noteHooksSoon": "Esta tarefa executa programas. A partir daqui só pode ser iniciada de novo 15 minutos depois da última cópia.",
     "noteUnknown": "Esta tarefa não pode ser iniciada agora. Espera um pouco e tenta de novo.",
     "noteFailed": "O agente não responde. A cópia não foi iniciada.",
-    "good": "{good} de {all} bem-sucedidas"
+    "good": "{good} de {all} bem-sucedidas",
+    "pause": "Pausar as cópias de segurança",
+    "pauseHour": "Durante uma hora",
+    "pauseMorning": "Até às 6 da manhã",
+    "pauseOpen": "Até eu retomar",
+    "resume": "Retomar",
+    "pausedUntil": "Em pausa até {time}",
+    "pausedOpen": "Em pausa até retomares",
+    "notePaused": "As cópias de segurança estão em pausa. Retoma primeiro.",
+    "notePauseFailed": "O agente não responde. A pausa não mudou."
   },
   "ru": {
     "last": "Последняя копия",
@@ -297,7 +378,16 @@
     "noteHooksSoon": "Это задание запускает программы. Отсюда его можно снова запустить не раньше чем через 15 минут после последнего копирования.",
     "noteUnknown": "Это задание сейчас нельзя запустить. Подождите немного и попробуйте снова.",
     "noteFailed": "Агент не отвечает. Копирование не запущено.",
-    "good": "Успешно: {good} из {all}"
+    "good": "Успешно: {good} из {all}",
+    "pause": "Приостановить бэкапы",
+    "pauseHour": "На один час",
+    "pauseMorning": "До 6 утра",
+    "pauseOpen": "Пока я не возобновлю",
+    "resume": "Возобновить",
+    "pausedUntil": "Приостановлено до {time}",
+    "pausedOpen": "Приостановлено, пока ты не возобновишь",
+    "notePaused": "Бэкапы приостановлены. Сначала возобнови их.",
+    "notePauseFailed": "Агент не отвечает. Приостановка не изменилась."
   },
   "tr": {
     "last": "Son yedek",
@@ -327,7 +417,16 @@
     "noteHooksSoon": "Bu görev programlar çalıştırıyor. Buradan en erken son yedeklemeden 15 dakika sonra yeniden başlatılabilir.",
     "noteUnknown": "Bu görev şu anda başlatılamıyor. Biraz bekleyip yeniden dene.",
     "noteFailed": "Ajan yanıt vermiyor. Yedekleme başlatılmadı.",
-    "good": "{all} yedekten {good} tanesi başarılı"
+    "good": "{all} yedekten {good} tanesi başarılı",
+    "pause": "Backup'ları duraklat",
+    "pauseHour": "Bir saatliğine",
+    "pauseMorning": "Sabah 6'ya kadar",
+    "pauseOpen": "Ben devam ettirene kadar",
+    "resume": "Devam et",
+    "pausedUntil": "{time} tarihine kadar duraklatıldı",
+    "pausedOpen": "Sen devam ettirene kadar duraklatıldı",
+    "notePaused": "Backup'lar duraklatıldı. Önce devam ettir.",
+    "notePauseFailed": "Ajan yanıt vermiyor. Duraklatma değişmedi."
   },
   "zh": {
     "last": "上次备份",
@@ -357,6 +456,15 @@
     "noteHooksSoon": "此任务会运行程序。最早在上次备份 15 分钟后才能从这里再次启动。",
     "noteUnknown": "现在无法启动此任务。请稍等片刻再试。",
     "noteFailed": "代理没有响应。备份未启动。",
-    "good": "{all} 次中 {good} 次成功"
+    "good": "{all} 次中 {good} 次成功",
+    "pause": "暂停备份",
+    "pauseHour": "一小时",
+    "pauseMorning": "到早上 6 点",
+    "pauseOpen": "直到我继续",
+    "resume": "继续",
+    "pausedUntil": "暂停至 {time}",
+    "pausedOpen": "暂停中，直到你继续",
+    "notePaused": "备份已暂停。请先继续。",
+    "notePauseFailed": "代理没有响应。暂停状态未改变。"
   }
 }

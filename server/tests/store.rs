@@ -439,7 +439,10 @@ async fn a_device_learns_nothing_about_the_chunks_of_another_one() {
         store.put_page(foreign, 1, page()).await.err(),
         put(&store, foreign, b"x").await.err(),
         store.missing_chunks(foreign, vec![]).await.err(),
-        store.progress(foreign, &RunStats::default()).await.err(),
+        store
+            .progress(foreign, &RunStats::default(), false)
+            .await
+            .err(),
         store
             .finish_run(foreign, end(RunState::Failed, 0))
             .await
@@ -574,21 +577,30 @@ async fn a_job_runs_once_at_a_time_and_a_silent_run_fails() {
     let lost = run;
     let run = start(&store, job).await;
     assert!(matches!(
-        store.progress(lost, &RunStats::default()).await,
+        store.progress(lost, &RunStats::default(), false).await,
         Err(StoreError::NotRunning(_))
     ));
     let other = start(&store, add_job(&store, 2).await).await;
-    assert!(!store.progress(run, &RunStats::default()).await.unwrap());
+    assert!(!store
+        .progress(run, &RunStats::default(), false)
+        .await
+        .unwrap());
     store.cancel_run(run.run).await.unwrap();
-    assert!(store.progress(run, &RunStats::default()).await.unwrap());
-    assert!(!store.progress(other, &RunStats::default()).await.unwrap());
+    assert!(store
+        .progress(run, &RunStats::default(), false)
+        .await
+        .unwrap());
+    assert!(!store
+        .progress(other, &RunStats::default(), false)
+        .await
+        .unwrap());
 
     assert_eq!(store.fail_runs(0).await.unwrap(), [0i64; 0]);
     let mut failed = store.fail_runs(i64::MAX).await.unwrap();
     failed.sort();
     assert_eq!(failed, [run.run, other.run]);
     assert!(matches!(
-        store.progress(run, &RunStats::default()).await,
+        store.progress(run, &RunStats::default(), false).await,
         Err(StoreError::NotRunning(_))
     ));
     assert!(matches!(

@@ -4,7 +4,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::ease::{Drive, KnownFolder};
+use crate::ease::{Drive, KnownFolder, Pause, PauseRequest};
 use crate::image::ImagePage;
 use crate::{
     is_below, BackupKind, ChunkId, Entry, EntryKind, Job, Reason, RunState, RunStats, Trigger,
@@ -51,6 +51,7 @@ pub struct EnrollResponse {
 /// Answer to `GET /agent/v1/poll?revision=<n>&agent_version=<v>&working=<ids>`, held open for up to
 /// 25 seconds until there is something to say. `working` names the commands the agent is busy with,
 /// separated by commas: they are not handed out again, and the server knows they are still alive.
+/// `target` is the system and processor the agent was built for, such as `windows-x86_64`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PollResponse {
     /// Set when the server's revision differs from the one the agent named.
@@ -69,6 +70,25 @@ pub struct AgentConfig {
     /// has any, so the agent leaves them out without this.
     #[serde(default)]
     pub takes_reasons: bool,
+    /// Whether the server knows of pauses: it takes [`DevicePause`] and [`Progress::held`].
+    #[serde(default)]
+    pub takes_pause: bool,
+    #[serde(default)]
+    pub pause: Option<Pause>,
+    /// Whether to wake the computer for the schedule.
+    #[serde(default)]
+    pub wake: bool,
+}
+
+/// `PUT /agent/v1/pause`: somebody at the computer paused the backups or goes on. What was changed
+/// last counts, so an agent without a connection tells it later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DevicePause {
+    /// `None` to go on. The time runs from the change, not from this request.
+    pub pause: Option<PauseRequest>,
+    /// How long ago it was changed; the clocks need not agree.
+    pub seconds_ago: u64,
 }
 
 /// How much a device holds back, also `PUT /api/v1/devices/{id}/limits`. What somebody orders by
@@ -134,6 +154,12 @@ pub enum Action {
     /// Names the usual folders of everybody with a home at the device and its drives, answered as
     /// [`CommandResult::Folders`]. Only for agents that report [`FEATURE_FOLDERS`].
     ListFolders,
+    /// Fetches the program of this version and its [`crate::ease::SignedProgram`] from
+    /// `/downloads`, checks both and takes its place. `Done` comes from the new agent once it runs,
+    /// `Failed` from the one that stays. Only for agents that report [`FEATURE_UPDATE`].
+    UpdateAgent {
+        version: String,
+    },
 }
 
 /// Writes the image of a snapshot to a file or a device and reads it back to check every block.
@@ -188,8 +214,14 @@ pub const FEATURE_MOVED: &str = "moved";
 pub const FEATURE_FOLDERS: &str = "folders";
 /// The agent backs up when a drive is connected, see [`crate::OnConnect`].
 pub const FEATURE_DRIVES: &str = "drives";
-/// Everything this version of the agent knows, as the poll names it.
-pub const AGENT_FEATURES: &str = "keep_both,image,hooks,limits,trial,moved,folders,drives";
+/// The agent keeps to [`AgentConfig::pause`] (ADR 0007).
+pub const FEATURE_PAUSE: &str = "pause";
+/// The agent can wake this computer, see [`AgentConfig::wake`].
+pub const FEATURE_WAKE: &str = "wake";
+/// The agent holds the public key of the releases and can replace itself.
+pub const FEATURE_UPDATE: &str = "update";
+/// Everything this version of the agent knows everywhere, as the poll names it.
+pub const AGENT_FEATURES: &str = "keep_both,image,hooks,limits,trial,moved,folders,drives,pause";
 
 pub const MAX_RESTORE_PATHS: usize = 1000;
 
@@ -394,7 +426,14 @@ pub struct EntryPageResponse {
 pub struct Progress {
     pub stats: RunStats,
     pub current_path: Option<String>,
+    /// It waits for the end of a pause. Only to a server that [`AgentConfig::takes_pause`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
 }
+
+/// A held run keeps deleted data on the server and the snapshot of the disk on the device, so after
+/// this it ends with the reason `paused`, and the backup is made after the pause.
+pub const MAX_HOLD_SECONDS: u64 = 2 * 60 * 60;
 
 pub const RUN_TIMEOUT_SECONDS: u64 = 10 * 60;
 
@@ -517,6 +556,7 @@ mod tests {
             FEATURE_MOVED,
             FEATURE_FOLDERS,
             FEATURE_DRIVES,
+            FEATURE_PAUSE,
         ];
         assert_eq!(named, all);
     }

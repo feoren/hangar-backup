@@ -11,12 +11,12 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
 use hangar_backup_protocol::agent::Platform;
-use hangar_backup_protocol::Target;
+use hangar_backup_protocol::{Target, VERSION};
 
 use crate::api::Api;
 use crate::place::Places;
 use crate::setup::tag_of;
-use crate::{connect, log, Access, ConnectError, Settings};
+use crate::{connect, log, update, Access, ConnectError, Settings};
 
 #[cfg(windows)]
 mod menu;
@@ -148,6 +148,13 @@ pub(crate) fn own_places(dir: &Path, status_dir: &Path) -> Places {
             true => places.folders.push(layout.data),
             false => places.folders.push(layout.base),
         }
+        // An update writes the program beside its place and keeps the one before there.
+        places
+            .files
+            .push(update::beside(&layout.agent, update::NEW));
+        places
+            .files
+            .push(update::beside(&layout.agent, update::OLD));
         places.files.push(layout.agent);
         places.files.extend(layout.tray);
     }
@@ -181,6 +188,8 @@ pub async fn install(
         (None, true) => keep_access(&layout.data)?,
     }
     os::make_folders(&layout)?;
+    // An update that was under way is over: this program takes its place.
+    update::forget(&layout.data);
     if let Some(invite) = invite {
         connect::connect(&layout.settings(), invite, name, replace).await?;
     }
@@ -221,6 +230,7 @@ pub fn uninstall(with_data: bool) -> Result<Vec<PathBuf>, SystemError> {
     os::check_admin()?;
     let layout = Layout::system()?;
     os::stop()?;
+    crate::wake::remove_all();
     let registered = os::unregister()?;
     remove(&layout, with_data, registered)
 }
@@ -414,18 +424,26 @@ impl Drop for Program {
     }
 }
 
-/// A program the server handed out, written beside the place it will have. Nothing comes of it
-/// that does not look like one.
+/// A program the server handed out, written beside the place it will have. An agent built with the
+/// key of the releases takes only a signed one of its own version, like an update; without a key
+/// nothing comes of it that does not look like a program.
 async fn download_program(
     api: &Api,
     file: &str,
     to: &Path,
     platform: Platform,
 ) -> Result<Program, String> {
-    let bytes = api
-        .download(file, MAX_DOWNLOAD_BYTES)
-        .await
-        .map_err(|error| error.to_string())?;
+    let keys = update::built_keys();
+    let bytes = match keys.is_empty() {
+        true => api
+            .download(file, MAX_DOWNLOAD_BYTES)
+            .await
+            .map_err(|error| error.to_string())?,
+        false => update::fetch(api, &keys, file, update::base(VERSION))
+            .await
+            .map_err(|error| error.to_string())?
+            .into(),
+    };
     if !looks_like_program(platform, &bytes) {
         return Err("what the server sent is not a program".into());
     }
@@ -506,6 +524,17 @@ fn save(mut content: impl Read, to: &Path) -> io::Result<()> {
     target.sync_all()
 }
 
+/// Writes a program an update brought, complete and synced, with the rights of an installed one.
+pub(crate) fn save_program(content: &[u8], to: &Path) -> io::Result<()> {
+    save(content, to)
+}
+
+/// Puts `content` in the place of the program `to`, which may run; the one before goes as soon as
+/// it can.
+pub(crate) fn replace_program(content: &[u8], to: &Path) -> io::Result<()> {
+    Program::downloaded(content, to)?.place()
+}
+
 /// The program and what updates left beside it.
 fn remains(program: &Path) -> impl Iterator<Item = PathBuf> {
     let name = program.file_name().unwrap_or_default().to_owned();
@@ -559,7 +588,8 @@ mod tests {
         let layout = Layout::system().unwrap();
         let own = std::env::current_exe().unwrap();
         let mut folders = vec![dir.to_owned(), status.to_owned()];
-        let mut files = vec![own, layout.agent];
+        let beside = |extension| layout.agent.with_added_extension(extension);
+        let mut files = vec![own, beside("new"), beside("old"), layout.agent.clone()];
         files.extend(layout.tray);
         #[cfg(windows)]
         folders.push(layout.base);

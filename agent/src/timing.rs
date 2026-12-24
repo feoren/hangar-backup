@@ -2,6 +2,8 @@
 
 use std::time::Duration;
 
+use hangar_backup_protocol::agent::MAX_HOLD_SECONDS;
+
 #[derive(Debug, Clone, Copy)]
 pub struct Timing {
     /// How long one request, retries included, may take before the run gives up.
@@ -39,6 +41,8 @@ pub struct Timing {
     /// How long one try of a program after a backup that is still owed may take: everything else
     /// waits for it.
     pub owed_limit: Duration,
+    /// How long a running backup waits for the end of a pause, all its waiting together.
+    pub hold_limit: Duration,
 }
 
 impl Default for Timing {
@@ -61,6 +65,7 @@ impl Default for Timing {
             settle: Duration::from_secs(60),
             listing_limit: Duration::from_secs(30),
             owed_limit: Duration::from_secs(5 * 60),
+            hold_limit: Duration::from_secs(MAX_HOLD_SECONDS),
         }
     }
 }

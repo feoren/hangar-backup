@@ -31,7 +31,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates/ crates/
 COPY server/ server/
 # The Linux agent of this architecture is built too and handed out by the server (ADR 0004).
-COPY agent/Cargo.toml agent/
+COPY agent/Cargo.toml agent/build.rs agent/
 COPY agent/src/ agent/src/
 # Cargo reads every workspace member; the icon is not built here (Linux has none).
 COPY tray/Cargo.toml tray/
@@ -39,6 +39,8 @@ RUN mkdir -p tray/src && echo 'fn main() {}' > tray/src/main.rs
 COPY --from=web /web/dist web/dist
 # The number of commits, shown behind the version: --build-arg HANGAR_BACKUP_BUILD=$(git rev-list --count HEAD)
 ARG HANGAR_BACKUP_BUILD=
+# The public key of the releases, so the agent can replace itself; empty for a build without that.
+ARG HANGAR_BACKUP_UPDATE_KEY=
 # The names of ADR 0004: x86_64 or aarch64, as `uname -m` says on Linux.
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
@@ -49,6 +51,11 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
  && mkdir /empty /agents \
  && cp target/release/hangar-backup-agent "/agents/hangar-backup-agent-linux-$arch" \
  && chmod 0755 /agents "/agents/hangar-backup-agent-linux-$arch"
+
+# The Linux agent alone, so a release can sign it and hand the same bytes to the image:
+#   docker build -f server/Dockerfile --target linux-agent --output type=local,dest=<folder> .
+FROM scratch AS linux-agent
+COPY --from=build /agents/ /
 
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
 LABEL org.opencontainers.image.title="Hangar Backup server" \

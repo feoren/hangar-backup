@@ -15,7 +15,7 @@ use tao::window::{Icon, Window as Frame, WindowBuilder, WindowId};
 use wry::http::{header, Request, Response, StatusCode};
 use wry::{NewWindowResponse, WebContext, WebView, WebViewBuilder};
 
-use crate::icon::Signal;
+use crate::icon::{pause_wish, Signal};
 
 const SCHEME: &str = "hangar";
 /// Where the pages are, as the web view of each system names a scheme of its own.
@@ -102,7 +102,11 @@ impl Window {
                     "close" => Signal::Close,
                     other => match other.strip_prefix("start:").map(str::parse) {
                         Some(Ok(job)) => Signal::Start(job),
-                        _ => return,
+                        Some(Err(_)) => return,
+                        None => match pause_wish(other) {
+                            Some(pause) => Signal::Pause(pause),
+                            None => return,
+                        },
                     },
                 };
                 // Fails only when the loop has ended.

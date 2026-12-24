@@ -122,7 +122,24 @@ function jobLine(job, last, data, single) {
 }
 
 /** Only an agent that runs and takes such wishes is offered one. */
-const canStart = (data) => data.status !== "idle" && data.journal?.can_start === true;
+const canStart = (data) =>
+  data.status !== "idle" && data.journal?.can_start === true && !data.journal.pause;
+
+/** The pause of the computer, which is not a job that is switched off. */
+function showPause(data) {
+  const alive = data.status !== "idle";
+  const pause = alive ? (data.journal?.pause ?? null) : null;
+  const can = alive && data.journal?.can_pause === true;
+  // What failed stays in sight.
+  document.body.toggleAttribute("data-paused", pause !== null && data.status !== "failed");
+  $("paused").hidden = pause === null;
+  $("resume").hidden = !can;
+  $("pausing").hidden = !can || pause !== null;
+  if (pause !== null) $("pausing").open = false;
+  const until = pause?.until;
+  $("paused-until").textContent =
+    until == null ? say("pausedOpen") : say("pausedUntil", { time: when(until) });
+}
 
 function runLine(run, name) {
   const line = element("li", "line");
@@ -175,10 +192,16 @@ function show(data) {
     ["t-chart", "chart"],
     ["empty", "empty"],
     ["start", "start"],
+    ["resume", "resume"],
+    ["t-pause", "pause"],
+    ["pause-hour", "pauseHour"],
+    ["pause-morning", "pauseMorning"],
+    ["pause-open", "pauseOpen"],
   ]) {
     $(id).textContent = say(key);
   }
   const journal = data.journal ?? { jobs: [], runs: [] };
+  showPause(data);
   const names = new Map(journal.jobs.map((job) => [job.id, job.name]));
   const nameOf = (run) => names.get(run.job) ?? `#${run.job}`;
   const runs = [...journal.runs].reverse();
@@ -236,6 +259,9 @@ function show(data) {
 }
 
 window.show = show;
+for (const button of document.querySelectorAll("[data-wish]")) {
+  button.addEventListener("click", () => window.ipc.postMessage(button.dataset.wish));
+}
 $("start").addEventListener("click", () => start(startable));
 window.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !event.defaultPrevented) window.ipc.postMessage("close");

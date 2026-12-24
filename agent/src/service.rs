@@ -4,6 +4,8 @@
 use crate::connected::Connections;
 use crate::running;
 use crate::shared::Said;
+use crate::update::{self, Start};
+use crate::upkeep::Upkeep;
 use crate::{drives, folders};
 use hangar_backup_protocol::agent::FinishRun;
 use hangar_backup_protocol::ease::Drive;
@@ -11,30 +13,33 @@ use hangar_backup_protocol::reason;
 use hangar_backup_protocol::RunStats;
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use hangar_backup_protocol::agent::{
     Action, Command, CommandResult, DeviceLimits, ImageRestoreOrder, Progress, RestoreOrder,
 };
-use hangar_backup_protocol::{BackupKind, Job, RunState, Trigger};
+use hangar_backup_protocol::{BackupKind, Job, RunState, Trigger, VERSION};
 use jiff::tz::TimeZone;
-use jiff::Timestamp;
+use jiff::{Timestamp, ToSpan as _, ZonedDateTime};
 use tokio::sync::{mpsc, watch, Notify};
 use tokio::task::JoinHandle;
 
 use crate::access::{Access, AccessError, Readers};
 use crate::api::{Api, ApiError};
-use crate::ask::{Asked, Channel};
+use crate::ask::{Asked, Channel, PauseFor, Wish};
 use crate::backup::{self, Order, RunError};
 use crate::control::Control;
+use crate::pause::Book;
 use crate::power::{self, Conditions};
 use crate::schedule::{thoroughness, Clock};
-use crate::status::{write_server, Board, Held, Outcome, Server};
+use crate::status::{write_server, Board, Held, Outcome, Paused, Server};
 use crate::system::own_places;
 use crate::trial::Trial;
 use crate::{browse, hooks, image_restore, log, restore, trial, Settings};
+use hangar_backup_protocol::ease::{PauseRequest, PausedBy, MAX_PAUSE_MINUTES};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
@@ -46,6 +51,9 @@ pub enum ServiceError {
     Running,
     #[error("the agent's folder cannot be used: {0}")]
     Folder(#[from] std::io::Error),
+    /// Ends the program with a failure, so the system starts the one now in its place.
+    #[error("the agent was replaced and starts again")]
+    Restart,
 }
 
 /// Holds the lock of the agent's folder for as long as it lives: two agents with the same access
@@ -90,13 +98,41 @@ struct State {
     limits: DeviceLimits,
     /// What keeps the schedule waiting now.
     held: Option<Held>,
+    /// Backups that ended for a pause and are made after it, each not before its time.
+    after_pause: Vec<(Instant, Order)>,
+    /// The server has named the jobs. Before that nothing says whether an order is still wanted.
+    named: bool,
 }
 
 impl State {
+    /// Until when the programs of a job are not to run again for whoever is at the computer.
+    fn programs_rest(&self, job: &Job, now: Instant) -> Option<Instant> {
+        let until = *self.ran.get(&job.id)? + HOOK_GAP;
+        (has_programs(job) && now < until).then_some(until)
+    }
+
+    /// Whether a backup of the job waits for its turn or for the time after a pause.
+    fn waits(&self, job_id: i64) -> bool {
+        let later = self.after_pause.iter().map(|(_, order)| order);
+        let mut waiting = self.queue.iter().map(|(_, order)| order).chain(later);
+        waiting.any(|order| order.job_id == job_id)
+    }
+
+    /// Whether somebody waits for files. A trial can wait for the end of a pause.
+    fn restore_waits(&self) -> bool {
+        let mut waiting = self.restores.iter();
+        waiting.any(|(_, order)| !matches!(order, Restoring::Trial(_)))
+    }
+
     /// Tells the icon whose backup waits. After every change of the queue that it should see at once;
     /// the look at the schedule catches up on the others.
     fn note_waiting(&mut self) {
-        let queued = self.queue.iter().map(|(_, order)| order.job_id);
+        let later = self.after_pause.iter().map(|(_, order)| order.job_id);
+        let queued = self
+            .queue
+            .iter()
+            .map(|(_, order)| order.job_id)
+            .chain(later);
         let waiting = queued
             .chain(self.current)
             .filter(|job| !self.board.is_running(*job))
@@ -106,8 +142,8 @@ impl State {
 
     /// Takes what only the schedule wants out of the queue while the schedule waits. It is due
     /// again, once, when the reason is gone.
-    /// Returns the jobs whose order was given up.
-    fn drop_held(&mut self) -> Vec<i64> {
+    /// Returns the orders that were given up.
+    fn drop_held(&mut self) -> Vec<Order> {
         let mut dropped = Vec::new();
         if self.held.is_none() {
             return dropped;
@@ -116,12 +152,31 @@ impl State {
         self.queue.retain(|(_, order)| {
             if !order.hand {
                 clock.drop(order.job_id);
-                dropped.push(order.job_id);
+                dropped.push(*order);
             }
             order.hand
         });
         dropped
     }
+}
+
+fn has_programs(job: &Job) -> bool {
+    let hooks = job.settings.hooks.as_ref();
+    hooks.is_some_and(|hooks| hooks.before.is_some() || hooks.after.is_some())
+}
+
+/// When the programs of each job ran, as an earlier agent noted it: a restart, which any user may
+/// cause, does not let them run sooner. A time that is still to come counts as now.
+fn programs_ran(dir: &Path) -> HashMap<i64, Instant> {
+    let (now, now_ms) = (Instant::now(), Timestamp::now().as_millisecond());
+    let at = |(job, at_ms): (i64, i64)| {
+        let ago = Duration::from_millis(u64::try_from(now_ms - at_ms).unwrap_or(0));
+        (ago < HOOK_GAP).then(|| (job, now.checked_sub(ago).unwrap_or(now)))
+    };
+    running::programs_ran(dir)
+        .into_iter()
+        .filter_map(at)
+        .collect()
 }
 
 const MAX_TAKEN: usize = 1000;
@@ -168,6 +223,8 @@ struct Shared {
     origin: String,
     /// The backup an earlier agent was in the middle of, until the server has named the jobs.
     interrupted: Mutex<Option<(Order, Option<i64>)>>,
+    /// One at a time writes down what is made later. Taken last, and nothing else under it.
+    notes: Mutex<()>,
     /// The jobs that wait for their drive.
     connections: Mutex<Connections>,
     /// The question for the drives that is still open, as a dead drive keeps it.
@@ -180,6 +237,12 @@ struct Shared {
     answered: watch::Sender<()>,
     /// Held by the thread that writes a restore, also one that was left behind.
     restoring: restore::Lane,
+    /// Waking the computer and replacing the program.
+    upkeep: Upkeep,
+    /// Whether the computer is paused.
+    pause: Arc<Book>,
+    /// The config is to be asked for anew: the server has just heard of a pause made here.
+    refetch: AtomicBool,
 }
 
 impl Shared {
@@ -213,6 +276,21 @@ impl Shared {
             order.hand = true;
             return Some(CommandResult::Done);
         }
+        // One that waits since a pause need not wait any longer, and is not made twice.
+        let since_pause =
+            |(_, order): &(Instant, Order)| order.job_id == job_id && order.kind == kind;
+        if let Some(at) = state.after_pause.iter().position(since_pause) {
+            let (_, order) = state.after_pause.remove(at);
+            let order = Order {
+                trigger: Trigger::Manual,
+                hand: true,
+                ..order
+            };
+            self.note_later(&order);
+            state.queue.push_back((None, order));
+            self.wake.notify_one();
+            return Some(CommandResult::Done);
+        }
         state.working.push(command);
         let order = Order {
             job_id,
@@ -236,16 +314,17 @@ impl Shared {
         let Some(job) = known.filter(|job| job.settings.enabled) else {
             return Asked::Unknown;
         };
+        if self.pause.paused() {
+            return Asked::Paused;
+        }
         let method = job.settings.method.kind();
         let whole = job.settings.image.is_some();
-        let hooks = job.settings.hooks.as_ref();
-        let hooked = hooks.is_some_and(|hooks| hooks.before.is_some() || hooks.after.is_some());
-        let waits = state.queue.iter().any(|(_, order)| order.job_id == job_id);
+        let resting = state.programs_rest(job, now).is_some();
+        let waits = state.waits(job_id);
         if waits || state.current == Some(job_id) {
             return Asked::Busy;
         }
-        let ran = state.ran.get(&job_id);
-        if hooked && ran.is_some_and(|ran| now.saturating_duration_since(*ran) < HOOK_GAP) {
+        if resting {
             return Asked::HooksSoon;
         }
         let last = state.asked.get(&job_id);
@@ -280,6 +359,21 @@ impl Shared {
             .ran
             .retain(|id, _| jobs.iter().any(|job| job.id == *id));
         state.jobs = jobs;
+        state.named = true;
+    }
+
+    /// The programs of the job are about to run, or just did. Noted before, too, so that a restart in
+    /// between does not hide it.
+    fn programs_run(&self, job: &Job) {
+        self.ended(job.id, Instant::now());
+        if !has_programs(job) {
+            return;
+        }
+        let now_ms = Timestamp::now().as_millisecond();
+        let keep_ms = HOOK_GAP.as_millis() as i64;
+        if let Err(error) = running::note_programs(&self.dir, job.id, now_ms, keep_ms) {
+            log(format!("the run of the programs cannot be noted: {error}"));
+        }
     }
 
     /// A run of the job is over, however it ended.
@@ -301,11 +395,30 @@ impl Shared {
     fn note_running(&self, order: &Order, run_id: Option<i64>) {
         if let Err(error) = running::save(&self.dir, &self.origin, order, run_id) {
             log(format!("the running backup cannot be noted: {error}"));
+            return;
+        }
+        // Only now: at every moment one of the two notes is there.
+        self.note_not_later(order);
+    }
+
+    fn note_later(&self, order: &Order) {
+        let _alone = self.notes.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Err(error) = running::put_off_until_later(&self.dir, &self.origin, order) {
+            log(format!(
+                "the backup after the pause cannot be noted: {error}"
+            ));
+        }
+    }
+
+    fn note_not_later(&self, order: &Order) {
+        let _alone = self.notes.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Err(error) = running::no_longer_later(&self.dir, order) {
+            log(format!("the note of a backup after a pause stays: {error}"));
         }
     }
 
     /// The backup an earlier agent was in the middle of goes on: its run is told as failed, and a
-    /// new one goes on where it was. Not when the job is gone or switched off, nor after
+    /// new one goes on where it was. Not when the job is gone or was switched off, nor after
     /// [`MAX_RUNS`] runs; an admin who cancelled it is heard by the server, which starts none after.
     async fn resume(&self, api: &Api, shutdown: &watch::Receiver<bool>) {
         let interrupted = *self
@@ -321,6 +434,7 @@ impl Shared {
             let progress = Progress {
                 stats: RunStats::default(),
                 current_path: None,
+                held: false,
             };
             let control = Control::new(shutdown.clone());
             let answer = api.progress(run_id, &progress, &control).await;
@@ -366,7 +480,7 @@ impl Shared {
             && state
                 .jobs
                 .iter()
-                .any(|job| job.id == order.job_id && job.settings.enabled);
+                .any(|job| job.id == order.job_id && order.may_run(job));
         if !goes_on {
             // Given up: its time is over, or the schedule would order it again and again.
             if let Some(until) = order.until {
@@ -383,8 +497,55 @@ impl Shared {
             ..order
         };
         log(format!("run of job {} goes on", again.job_id));
+        let job = state.jobs.iter().find(|job| job.id == again.job_id);
+        if let Some(until) = job.and_then(|job| state.programs_rest(job, Instant::now())) {
+            self.note_later(&again);
+            running::clear(&self.dir);
+            state.after_pause.push((until, again));
+            return;
+        }
         state.queue.push_front((None, again));
         self.wake.notify_one();
+    }
+
+    /// An order to update; kept in `working` while it waits.
+    fn order_update(&self, command: i64, version: String) -> Option<CommandResult> {
+        let result = self.upkeep.order(&self.dir, command, version);
+        if result.is_none() {
+            let mut state = self.state();
+            if !state.working.contains(&command) {
+                state.working.push(command);
+            }
+            drop(state);
+            self.wake.notify_one();
+        }
+        result
+    }
+
+    /// Whether an update waits and may be made now. The caller has found no restore and no backup
+    /// to run; a backup that broke off or a program that is owed still go first.
+    fn update_due(&self) -> bool {
+        self.upkeep.pending().is_some() && !self.goes_on_first() && !running::to_run(&self.dir)
+    }
+
+    /// Wakes the computer for the schedule, as far as the server asks for it.
+    fn tend_wake(&self, on_battery: bool) {
+        let owed = running::to_run(&self.dir);
+        let pause = self.pause.until();
+        let (limits, busy) = {
+            let state = self.state();
+            // What waits for the end of a pause keeps no computer awake.
+            let waits = !state.queue.is_empty() || !state.after_pause.is_empty();
+            let busy = owed
+                || state.current.is_some()
+                || (waits && pause.is_none())
+                || !state.restores.is_empty()
+                || self.upkeep.pending().is_some();
+            (state.limits, busy)
+        };
+        self.upkeep.tend(pause, limits, on_battery, busy, |after| {
+            self.state().clock.next(after, &TimeZone::system())
+        });
     }
 
     fn set_limits(&self, limits: DeviceLimits) {
@@ -399,14 +560,16 @@ impl Shared {
         }
         state.held = held;
         self.give_up(state.drop_held());
+        self.show_pause(&mut state);
         let due = state.clock.has_due(Timestamp::now(), &TimeZone::system());
         state.board.set_held(held.filter(|_| due));
     }
 
     /// Jobs whose drive is to be heeded anew: their order was dropped before it began.
-    fn give_up(&self, jobs: Vec<i64>) {
-        for job in jobs {
-            noted(self.connections().given_up(job));
+    fn give_up(&self, orders: Vec<Order>) {
+        for order in orders {
+            self.note_not_later(&order);
+            noted(self.connections().given_up(order.job_id));
         }
     }
 
@@ -459,9 +622,10 @@ impl Shared {
             }
             let there = drive.is_some();
             let due = connections.due(job.id, wanted, there, now_ms);
-            let busy = state.current == Some(job.id)
-                || state.queue.iter().any(|(_, order)| order.job_id == job.id);
-            if !due || busy || state.held.is_some() {
+            let busy = state.current == Some(job.id) || state.waits(job.id);
+            // As for a wish: taking the drive out and putting it back is one, too.
+            let resting = state.programs_rest(job, Instant::now()).is_some();
+            if !due || busy || resting || state.held.is_some() || self.pause.paused() {
                 continue;
             }
             noted(connections.begun(job.id, now_ms));
@@ -474,6 +638,8 @@ impl Shared {
                 broken: 0,
                 hand: false,
             };
+            // The drive counts as heeded from now on, so a restart must not forget the order.
+            self.note_later(&order);
             state.queue.push_back((None, order));
             self.wake.notify_one();
         }
@@ -484,15 +650,19 @@ impl Shared {
         let mut state = self.state();
         // Until the server has named the jobs nothing can begin. They are late meanwhile.
         // While the schedule waits, the times stay open and count as one later.
-        if state.jobs.is_empty() || state.held.is_some() || self.goes_on_first() {
+        let waits = state.held.is_some() || self.pause.paused();
+        if state.jobs.is_empty() || waits || self.goes_on_first() {
             return;
         }
         for due in state.clock.due(Timestamp::now(), &TimeZone::system()) {
             // One that waits and reads as much does for both.
-            let waits = |(_, order): &&mut (Option<i64>, Order)| {
+            let does = |order: &&mut Order| {
                 order.job_id == due.job_id && thoroughness(order.kind) >= thoroughness(due.kind)
             };
-            if let Some((_, order)) = state.queue.iter_mut().find(waits) {
+            let state = &mut *state;
+            let later = state.after_pause.iter_mut().map(|(_, order)| order);
+            let mut waiting = state.queue.iter_mut().map(|(_, order)| order).chain(later);
+            if let Some(order) = waiting.find(does) {
                 order.until = Some(due.until);
                 // Its snapshot is one of the schedule now and counts like the others.
                 if order.trigger == Trigger::Local {
@@ -535,6 +705,7 @@ impl Shared {
         if !state.working.contains(&command) {
             state.working.push(command);
             state.restores.push_back((command, order));
+            self.pause.set_restore_waits(state.restore_waits());
             self.wake.notify_one();
         }
         None
@@ -552,10 +723,17 @@ impl Shared {
     fn next(&self) -> Option<Task> {
         let mut state = self.state();
         state.current = None;
-        // Also a run of the schedule that broke off and was to go on.
+        let paused = self.pause.paused();
+        // First what was interrupted: only one backup has its note, see [`running`].
+        let ready = !paused && !self.goes_on_first();
+        if ready && state.named {
+            self.requeue_paused(&mut state);
+        }
+        // Also a run of the schedule that broke off or was paused and was to go on.
         let dropped = state.drop_held();
         self.give_up(dropped);
-        let task = Self::take(&mut state);
+        let task = self.take(&mut state, paused, ready);
+        self.pause.set_restore_waits(state.restore_waits());
         if let Some(Task::Backup(_, job, _)) = &task {
             state.current = Some(job.id);
         }
@@ -563,16 +741,21 @@ impl Shared {
         task
     }
 
-    fn take(state: &mut State) -> Option<Task> {
-        if let Some((command, order)) = state.restores.pop_front() {
+    fn take(&self, state: &mut State, paused: bool, ready: bool) -> Option<Task> {
+        // A restore never waits for the end of a pause, also not behind a trial, which does.
+        let may_run =
+            |(_, order): &(i64, Restoring)| !paused || !matches!(order, Restoring::Trial(_));
+        let restore = state.restores.iter().position(may_run);
+        if let Some((command, order)) = restore.and_then(|at| state.restores.remove(at)) {
             return Some(Task::Restore(command, order));
+        }
+        if !ready {
+            return None;
         }
         while let Some((command, mut order)) = state.queue.pop_front() {
             // Disabled meanwhile: that stops the schedule and whoever sits at the device, not what
             // the admin orders.
-            let wanted = |job: &&Job| {
-                job.id == order.job_id && (order.trigger == Trigger::Manual || job.settings.enabled)
-            };
+            let wanted = |job: &&Job| job.id == order.job_id && order.may_run(job);
             let job = state.jobs.iter().find(wanted);
             if let Some(job) = job.cloned() {
                 // Ordered by hand, perhaps while the schedule waits or before it was looked at.
@@ -587,12 +770,134 @@ impl Shared {
                 return Some(Task::Backup(command, job, order));
             }
             state.clock.drop(order.job_id);
+            self.note_not_later(&order);
             // Comes again and is answered then.
             state.working.retain(|id| Some(*id) != command);
             state.taken.retain(|id| Some(*id) != command);
         }
         None
     }
+}
+
+impl Shared {
+    /// What the icon is told about the pause.
+    fn show_pause(&self, state: &mut State) {
+        let until = self.pause.until();
+        let shown = until.map(|until| Paused {
+            until: until.map(|ms| ms / 1000),
+        });
+        state.board.set_pause(self.pause.takes(), shown);
+    }
+
+    /// Somebody at this computer pauses the backups, or goes on with `None`.
+    fn ask_pause(&self, pause: Option<PauseFor>) -> Asked {
+        let request = pause.map(|pause| PauseRequest {
+            minutes: match pause {
+                PauseFor::Hour => Some(60),
+                PauseFor::Morning => {
+                    Some(minutes_to_morning(Timestamp::now(), &TimeZone::system()))
+                }
+                PauseFor::Open => None,
+            },
+        });
+        let mut state = self.state();
+        if !self.pause.set_here(request) {
+            return Asked::Unknown;
+        }
+        log(match request {
+            Some(_) => "backups paused at this computer".to_owned(),
+            None => "backups go on: asked for at this computer".to_owned(),
+        });
+        self.show_pause(&mut state);
+        self.wake.notify_one();
+        Asked::Done
+    }
+
+    /// Keeps a backup that ended for a pause, to be made after it. A job with programs waits as
+    /// long as one that is asked for here when somebody here made the pause, also when it is over
+    /// by now: whoever sits at the computer must not run the administrator's programs as often as
+    /// they like.
+    fn after_pause(&self, job: &Job, order: Order, by: PausedBy, not_before: Instant) {
+        let not_before = match has_programs(job) && by == PausedBy::Device {
+            true => not_before.max(Instant::now() + HOOK_GAP),
+            false => not_before,
+        };
+        // No run goes on after a restart: the server has heard how it ended.
+        self.note_later(&order);
+        running::clear(&self.dir);
+        log(format!(
+            "run of job {} is made after the pause",
+            order.job_id
+        ));
+        self.state().after_pause.push((not_before, order));
+    }
+
+    fn requeue_paused(&self, state: &mut State) {
+        let now = Instant::now();
+        let ready = state.after_pause.extract_if(.., |(at, _)| *at <= now);
+        let ready: Vec<Order> = ready.map(|(_, order)| order).collect();
+        // Behind a run that broke off: only that one has its note, see [`running`].
+        let broken = |(_, order): &&(Option<i64>, Order)| order.broken > 0;
+        let at = state.queue.iter().take_while(broken).count();
+        for order in ready.into_iter().rev() {
+            state.queue.insert(at, (None, order));
+        }
+    }
+}
+
+/// Until it is six o'clock in the morning the next time.
+fn minutes_to_morning(now: Timestamp, zone: &TimeZone) -> u32 {
+    let local = ZonedDateTime::new(now, zone.clone());
+    let days = i64::from(local.hour() >= 6);
+    let morning = local
+        .date()
+        .checked_add(days.days())
+        .ok()
+        .and_then(|date| date.at(6, 0, 0, 0).to_zoned_datetime(zone.clone()).ok());
+    let minutes = morning.map_or(12 * 60, |morning| {
+        (morning.timestamp().as_second() - now.as_second()) / 60
+    });
+    u32::try_from(minutes)
+        .unwrap_or(1)
+        .clamp(1, MAX_PAUSE_MINUTES)
+}
+
+/// Tells the server of a pause made here, as soon as it can be reached.
+async fn tell_pause(shared: Arc<Shared>, api: Api, shutdown: watch::Receiver<bool>) {
+    let mut stopped = shutdown.clone();
+    let mut answered = shared.answered.subscribe();
+    loop {
+        if let Some((at, change)) = shared.pause.unsent() {
+            let control = Control::new(shutdown.clone());
+            match api.pause(&change, &control).await {
+                Ok(()) => {
+                    // Before it counts as told: the next config is the server's last word.
+                    shared.refetch.store(true, Ordering::Relaxed);
+                    shared.pause.sent(at);
+                    continue;
+                }
+                Err(error) if refused(&error) => {
+                    log(format!("the server did not take the pause: {error}"));
+                    shared.refetch.store(true, Ordering::Relaxed);
+                    shared.pause.sent(at);
+                    continue;
+                }
+                Err(ApiError::Halted(_)) => return,
+                // Tried again with the next answer of the server.
+                Err(_) => {}
+            }
+        }
+        tokio::select! {
+            () = shared.pause.changed.notified() => {}
+            _ = answered.changed() => {}
+            _ = stopped.wait_for(|stop| *stop) => return,
+        }
+    }
+}
+
+/// The server has seen it and says no: sending it again would change nothing.
+fn refused(error: &ApiError) -> bool {
+    !error.is_break() && matches!(error.status(), Some(400..=499))
 }
 
 /// The line of the log when what keeps the schedule waiting changes. No job is named.
@@ -623,7 +928,10 @@ async fn listen(shared: Arc<Shared>, dir: PathBuf, public: bool, shutdown: watch
         match Channel::open(&dir, public) {
             Ok(channel) => {
                 shared.state().board.set_can_start();
-                let answer = |job| shared.ask(job, Instant::now());
+                let answer = |wish| match wish {
+                    Wish::Backup(job) => shared.ask(job, Instant::now()),
+                    Wish::Pause(pause) => shared.ask_pause(pause),
+                };
                 return channel.serve(shutdown, answer).await;
             }
             Err(error) if !told => {
@@ -639,6 +947,16 @@ async fn listen(shared: Arc<Shared>, dir: PathBuf, public: bool, shutdown: watch
     }
 }
 
+async fn conditions(limits: DeviceLimits) -> Conditions {
+    match limits.wait_on_battery || limits.wait_on_metered {
+        // Asking the system may take a moment.
+        true => tokio::task::spawn_blocking(power::conditions)
+            .await
+            .unwrap_or_default(),
+        false => Conditions::default(),
+    }
+}
+
 /// Looks at the schedule until the agent stops.
 async fn keep_schedule(shared: Arc<Shared>, interval: Duration, shutdown: watch::Receiver<bool>) {
     let mut stopped = shutdown.clone();
@@ -647,18 +965,21 @@ async fn keep_schedule(shared: Arc<Shared>, interval: Duration, shutdown: watch:
         .is_err()
     {
         let limits = shared.state().limits;
-        let now = match limits.wait_on_battery || limits.wait_on_metered {
-            // Asking the system may take a moment.
-            true => tokio::task::spawn_blocking(power::conditions)
-                .await
-                .unwrap_or_default(),
-            false => Conditions::default(),
-        };
+        let now = conditions(limits).await;
         shared.hold(power::holds(limits, now));
         shared.enqueue_due();
         shared.enqueue_connected().await;
+        if shared.upkeep.can_wake() {
+            let tending = shared.clone();
+            let on_battery = now.on_battery;
+            let _ = tokio::task::spawn_blocking(move || tending.tend_wake(on_battery)).await;
+        }
         let mut state = shared.state();
         state.note_waiting();
+        // A pause that is over, or an order that has waited long enough.
+        if !state.queue.is_empty() || !state.after_pause.is_empty() {
+            shared.wake.notify_one();
+        }
         let late = state.clock.late(Timestamp::now(), &TimeZone::system());
         state.board.refresh(late);
     }
@@ -670,6 +991,12 @@ pub async fn run(
     settings: &Settings,
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), ServiceError> {
+    // Before anything that could fail: a new program that does is counted and gives way.
+    if let Ok(program) = std::env::current_exe() {
+        if update::on_start(&settings.dir, &program, VERSION) == Start::Restart {
+            return Err(ServiceError::Restart);
+        }
+    }
     // The file is looked at and read through one handle: a server named in a file that others could
     // change is not to be trusted with the data or the orders.
     let (access, readers) = Access::load_protected(&settings.dir)?;
@@ -688,6 +1015,8 @@ pub async fn run(
         Some(access.token),
         timing,
     )?;
+    let upkeep = Upkeep::new(settings);
+    api.announce(upkeep.features());
     let (stop_sender, shutdown) = watch::channel(false);
     let stop_sender = Arc::new(stop_sender);
     let forward = stop_sender.clone();
@@ -699,9 +1028,21 @@ pub async fn run(
         address: access.address.clone(),
         device_id: access.device_id,
     };
+    let interrupted = running::load(&settings.dir, &origin);
+    // Stopped between the two notes: the one of the running backup counts.
+    let begun = |order: &Order| {
+        let same = |other: &Order| other.job_id == order.job_id && other.kind == order.kind;
+        interrupted.as_ref().is_some_and(|(other, _)| same(other))
+    };
+    let later: Vec<Order> = running::load_later(&settings.dir, &origin)
+        .into_iter()
+        .filter(|order| !begun(order))
+        .collect();
+    let ran = programs_ran(&settings.dir);
     let shared = Arc::new(Shared {
         dir: settings.dir.clone(),
-        interrupted: Mutex::new(running::load(&settings.dir, &origin)),
+        interrupted: Mutex::new(interrupted),
+        notes: Mutex::default(),
         origin: origin.clone(),
         connections: Mutex::new(Connections::load(&settings.dir, &origin)),
         asking: Mutex::new(None),
@@ -718,14 +1059,27 @@ pub async fn run(
             undelivered: HashMap::new(),
             taken: VecDeque::new(),
             asked: HashMap::new(),
-            ran: HashMap::new(),
+            ran: ran.clone(),
             limits: DeviceLimits::default(),
             held: None,
+            after_pause: later
+                .into_iter()
+                .map(|order| {
+                    let rested = ran.get(&order.job_id).map(|ran| *ran + HOOK_GAP);
+                    (rested.unwrap_or_else(Instant::now), order)
+                })
+                .collect(),
+            named: false,
         }),
         wake: Notify::new(),
         answered: watch::channel(()).0,
         restoring: Default::default(),
+        upkeep,
+        pause: Arc::new(Book::load(&settings.dir, &origin)),
+        refetch: AtomicBool::new(false),
     });
+    shared.show_pause(&mut shared.state());
+    let telling = tokio::spawn(tell_pause(shared.clone(), api.clone(), shutdown.clone()));
     if let Err(error) = write_server(&settings.status_dir, public, &server) {
         log(format!("the icon cannot open the web interface: {error}"));
     }
@@ -746,6 +1100,15 @@ pub async fn run(
         timing.schedule_interval,
         shutdown.clone(),
     ));
+    let trial = update::on_trial(&settings.dir, VERSION).then(|| {
+        let (shared, mut stopped) = (shared.clone(), shutdown.clone());
+        tokio::spawn(async move {
+            tokio::select! {
+                () = shared.upkeep.give_up_the_new_one(&shared.dir) => {}
+                _ = stopped.wait_for(|stop| *stop) => {}
+            }
+        })
+    });
     log(format!(
         "connected as device {} to {}",
         access.device_id, access.address
@@ -756,12 +1119,19 @@ pub async fn run(
     stop_sender.send_replace(true);
     let _ = runner.await;
     let _ = schedule.await;
+    let _ = telling.await;
     if let Some(asking) = asking {
         let _ = asking.await;
     }
+    if let Some(trial) = trial {
+        let _ = trial.await;
+    }
     shared.state().board.leave();
     watcher.abort();
-    result.map_err(ServiceError::from)
+    match shared.upkeep.restarting() {
+        true => Err(ServiceError::Restart),
+        false => result.map_err(ServiceError::from),
+    }
 }
 
 async fn poll_loop(
@@ -778,22 +1148,39 @@ async fn poll_loop(
     loop {
         let started = Instant::now();
         let working = shared.state().working.clone();
+        if shared.refetch.swap(false, Ordering::Relaxed) {
+            revision = 0;
+        }
         let polled = tokio::select! {
             polled = api.poll(revision, &working) => polled,
             _ = stopped.wait_for(|stop| *stop) => return Ok(()),
             Some(error) = fatal.recv() => return Err(error),
+            () = shared.upkeep.restart_asked() => return Ok(()),
         };
         let pause = match polled {
             Ok(response) => {
                 error_wait = timing.poll_error_first;
+                shared.upkeep.confirm(&shared.dir, api);
                 if let Some(config) = response.config {
                     revision = config.revision;
                     let rate = config.limits.is_valid();
                     api.limit_upload(config.limits.upload_kib_per_second.filter(|_| rate));
                     api.send_reasons(config.takes_reasons);
                     shared.set_limits(config.limits);
+                    shared.upkeep.set_wake(config.wake);
+                    let server_now = api.server_now_ms();
+                    shared
+                        .pause
+                        .apply(config.takes_pause, config.pause, server_now);
+                    shared.show_pause(&mut shared.state());
+                    // Before anything of the schedule can begin.
+                    if !shared.state().named {
+                        let now = conditions(config.limits).await;
+                        shared.hold(power::holds(config.limits, now));
+                    }
                     shared.set_jobs(config.jobs);
                     shared.resume(api, shutdown).await;
+                    shared.wake.notify_one();
                 }
                 for command in response.commands {
                     answer(api, shared, shutdown, fatal_sender, command).await;
@@ -822,6 +1209,7 @@ async fn poll_loop(
                 () = tokio::time::sleep(pause) => {}
                 _ = stopped.wait_for(|stop| *stop) => return Ok(()),
                 Some(error) = fatal.recv() => return Err(error),
+                () = shared.upkeep.restart_asked() => return Ok(()),
             }
         }
     }
@@ -855,6 +1243,7 @@ async fn answer(
             };
             shared.enqueue_restore(command.id, Restoring::Trial(trial))
         }
+        Action::UpdateAgent { version } => shared.order_update(command.id, version),
         Action::ListFolders => {
             // On its own, like browsing: asking every profile may take a while.
             let mut state = shared.state();
@@ -890,6 +1279,7 @@ async fn answer(
     if let Some(result) = result {
         if deliver(api, shutdown, fatal, command.id, &result).await {
             shared.state().undelivered.remove(&command.id);
+            shared.upkeep.answered(&shared.dir, command.id);
         }
     }
 }
@@ -1091,6 +1481,22 @@ async fn runner(
                 }
                 continue;
             }
+            if shared.update_due() {
+                let failed = tokio::select! {
+                    failed = shared.upkeep.update(&api) => failed,
+                    _ = stopped.wait_for(|stop| *stop) => return,
+                };
+                let Some((command, result)) = failed else {
+                    // The program is replaced, or nothing was left to do.
+                    if shared.upkeep.restarting() {
+                        return;
+                    }
+                    continue;
+                };
+                deliver(&api, &shutdown, &fatal, command, &result).await;
+                shared.state().working.retain(|id| *id != command);
+                continue;
+            }
             tokio::select! {
                 () = shared.wake.notified() => {}
                 () = tokio::time::sleep(OWED_RETRY) => {}
@@ -1122,6 +1528,7 @@ async fn runner(
             }
         };
         log(format!("run of job {} starts", job.id));
+        let _awake = shared.upkeep.awake_for_backup();
         let control = Control::new(shutdown.clone());
         // Before the server is asked: an order it has heard about is not given a second time.
         shared.note_running(&order, None);
@@ -1131,8 +1538,14 @@ async fn runner(
         };
         let place = shared.connections().place(job.id);
         let dir = &shared.dir;
-        let ended = backup::execute(&api, &job, order, control, dir, place, begun).await;
-        shared.ended(job.id, Instant::now());
+        let here = backup::Here {
+            dir,
+            place,
+            pause: shared.pause.clone(),
+        };
+        shared.programs_run(&job);
+        let ended = backup::execute(&api, &job, order, control, here, begun).await;
+        shared.programs_run(&job);
         // It has just failed; the next try can wait.
         let after = job.settings.hooks.as_ref().and_then(|h| h.after.as_deref());
         if after.is_some_and(|name| running::failed_after(&shared.dir, name, &job.settings.name)) {
@@ -1144,6 +1557,30 @@ async fn runner(
         if good {
             let now = Timestamp::now().as_millisecond();
             noted(shared.connections().good(job.id, now));
+        }
+        // Ended for a pause, or one began just as the run was asked for: it is made later, and
+        // that is no result and no broken off run.
+        let later = match &ended {
+            Ok(finished) => finished
+                .paused
+                .map(|by| (Some(finished.run_id), by, Instant::now())),
+            // No program ran for it, so it does not matter whose pause it is.
+            Err(RunError::Api(error)) if error.is_paused() => {
+                let not_before = Instant::now() + api.timing().schedule_interval;
+                Some((order.after, PausedBy::Admin, not_before))
+            }
+            // Another way out of the same pause: without the server it could not even be told.
+            Err(RunError::BrokeOff {
+                run_id,
+                paused: Some(by),
+                ..
+            }) => Some((*run_id, *by, Instant::now())),
+            Err(_) => None,
+        };
+        if let Some((after, by, not_before)) = later.filter(|_| !*shutdown.borrow()) {
+            shared.state().board.end(&job, None);
+            shared.after_pause(&job, Order { after, ..order }, by, not_before);
+            continue;
         }
         // A backup that was complete before the agent stopped counts.
         let complete = matches!(&ended, Ok(finished) if finished.state.has_snapshot());
@@ -1179,7 +1616,7 @@ async fn runner(
             Err(RunError::Api(ApiError::Removed)) => {
                 let _ = fatal.send(ApiError::Removed);
             }
-            Err(RunError::BrokeOff { run_id, error }) if order.broken + 1 < MAX_RUNS => {
+            Err(RunError::BrokeOff { run_id, error, .. }) if order.broken + 1 < MAX_RUNS => {
                 log(format!(
                     "run of job {} broke off and starts again once the server answers: {error}",
                     job.id
@@ -1194,7 +1631,15 @@ async fn runner(
                 if !shared.wait_for_server(&shutdown).await {
                     return;
                 }
-                shared.state().queue.push_front((None, again));
+                let mut state = shared.state();
+                // Whoever can take the network away must not run the programs again with it.
+                if let Some(until) = state.programs_rest(&job, Instant::now()) {
+                    shared.note_later(&again);
+                    running::clear(&shared.dir);
+                    state.after_pause.push((until, again));
+                } else {
+                    state.queue.push_front((None, again));
+                }
                 continue;
             }
             Err(error) => log(format!("run of job {} failed: {error}", job.id)),
@@ -1246,6 +1691,7 @@ mod tests {
             dir: dir.path().to_owned(),
             origin: "here".into(),
             interrupted: Mutex::new(None),
+            notes: Mutex::default(),
             connections: Mutex::new(Connections::load(dir.path(), "here")),
             asking: Mutex::new(None),
             listing: Default::default(),
@@ -1264,10 +1710,15 @@ mod tests {
                 ran: HashMap::new(),
                 limits: DeviceLimits::default(),
                 held: None,
+                after_pause: Vec::new(),
+                named: false,
             }),
             wake: Notify::new(),
             answered: watch::channel(()).0,
             restoring: Default::default(),
+            upkeep: Upkeep::default(),
+            pause: Arc::new(Book::load(dir.path(), "here")),
+            refetch: AtomicBool::new(false),
         };
         shared.set_jobs(vec![job(true)]);
         shared
@@ -1470,6 +1921,251 @@ mod tests {
         assert_eq!(shared.ask(1, ran + HOOK_GAP + ASK_GAP), Asked::Queued);
     }
 
+    fn paused(shared: &Shared, paused: bool) {
+        shared.pause.apply(true, None, None);
+        shared
+            .pause
+            .set_here(paused.then_some(PauseRequest { minutes: None }));
+    }
+
+    #[test]
+    fn a_pause_holds_back_the_schedule_which_is_made_up_once() {
+        let dir = TempDir::new("service-pause");
+        let shared = late(&dir);
+        paused(&shared, true);
+        shared.enqueue_due();
+        assert!(shared.state().queue.is_empty());
+        assert_eq!(shared.ask(1, Instant::now()), Asked::Paused);
+        // One that was in the queue when the pause began waits there.
+        assert_eq!(shared.enqueue(7, 1, BackupKind::Full), None);
+        assert!(shared.next().is_none());
+        assert_eq!(shared.state().queue.len(), 1);
+        paused(&shared, false);
+        shared.enqueue_due();
+        let Some(Task::Backup(Some(7), _, order)) = shared.next() else {
+            panic!("the order waits");
+        };
+        shared.settle(order, false);
+        shared.enqueue_due();
+        assert!(shared.next().is_none(), "once");
+    }
+
+    #[test]
+    fn a_pause_holds_back_a_drive() {
+        let dir = TempDir::new("service-pause-drive");
+        let shared = late(&dir);
+        let (waits, drive) = waiting_for(&shared);
+        let (waits, drives) = ([waits], [drive]);
+        paused(&shared, true);
+        shared.connect(&waits, &drives);
+        assert!(shared.state().queue.is_empty());
+        paused(&shared, false);
+        shared.connect(&waits, &drives);
+        assert_eq!(shared.state().queue.len(), 1);
+    }
+
+    /// Whoever sits at the computer must not run the programs of a job by pausing and going on.
+    #[test]
+    fn a_job_with_programs_paused_here_is_made_a_quarter_hour_later() {
+        let dir = TempDir::new("service-pause-hooks");
+        let shared = late(&dir);
+        let mut hooked = job(true);
+        hooked.settings.hooks = Some(Hooks {
+            before: Some("before.ps1".into()),
+            after: None,
+        });
+        shared.set_jobs(vec![hooked.clone()]);
+        assert_eq!(shared.ask(1, Instant::now()), Asked::Queued);
+        let Some(Task::Backup(None, _, order)) = shared.next() else {
+            panic!("the backup waits");
+        };
+        // Going on before the run is over changes nothing.
+        paused(&shared, true);
+        paused(&shared, false);
+        shared.after_pause(&hooked, order, PausedBy::Device, Instant::now());
+        assert!(shared.next().is_none(), "not yet");
+        assert_eq!(shared.state().after_pause.len(), 1);
+        assert_eq!(shared.ask(1, Instant::now()), Asked::Busy);
+        // The schedule makes no second one of it, and the admin need not wait.
+        shared.state().after_pause[0].1.kind = BackupKind::Full;
+        let order = Order {
+            kind: BackupKind::Full,
+            ..order
+        };
+        shared.enqueue_due();
+        assert!(shared.state().queue.is_empty());
+        let done = shared.enqueue(7, 1, order.kind);
+        assert_eq!(done, Some(CommandResult::Done));
+        assert!(matches!(shared.next(), Some(Task::Backup(None, ..))));
+        assert!(shared.next().is_none(), "once");
+    }
+
+    /// What whoever sits at the computer can bring about: a restart, a drive taken out and put back.
+    #[tokio::test]
+    async fn neither_a_restart_nor_a_drive_runs_the_programs_sooner() {
+        let dir = TempDir::new("service-programs-rest");
+        let shared = late(&dir);
+        let (mut hooked, drive) = waiting_for(&shared);
+        hooked.settings.hooks = Some(Hooks {
+            before: None,
+            after: Some("after.ps1".into()),
+        });
+        shared.programs_run(&hooked);
+        shared.connect(std::slice::from_ref(&hooked), &[drive]);
+        assert!(shared.state().queue.is_empty(), "the drive");
+
+        let anew = late(&dir);
+        anew.state().ran = programs_ran(&anew.dir);
+        anew.set_jobs(vec![hooked.clone()]);
+        assert_eq!(anew.ask(hooked.id, Instant::now()), Asked::HooksSoon);
+        let order = Order {
+            job_id: hooked.id,
+            kind: BackupKind::Full,
+            trigger: Trigger::Connected,
+            until: None,
+            after: None,
+            broken: 0,
+            hand: false,
+        };
+        *anew.interrupted.lock().unwrap() = Some((order, None));
+        let (_stop, shutdown) = watch::channel(false);
+        anew.resume(&api(), &shutdown).await;
+        assert!(anew.next().is_none(), "what was interrupted");
+        assert_eq!(running::load_later(&anew.dir, "here").len(), 1);
+
+        // Long ago, and by a clock that was ahead.
+        let now_ms = Timestamp::now().as_millisecond();
+        let gap_ms = HOOK_GAP.as_millis() as i64;
+        running::note_programs(&anew.dir, 1, now_ms - gap_ms, i64::MAX).unwrap();
+        running::note_programs(&anew.dir, 2, now_ms + 9 * gap_ms, i64::MAX).unwrap();
+        let ran = programs_ran(&anew.dir);
+        assert!(!ran.contains_key(&1) && ran[&2] <= Instant::now());
+    }
+
+    /// The runner looks for work before the server has answered the first time.
+    #[test]
+    fn a_backup_for_after_the_pause_waits_for_the_names_of_the_jobs() {
+        let dir = TempDir::new("service-pause-named");
+        let shared = late(&dir);
+        let order = |hand| Order {
+            job_id: 1,
+            kind: BackupKind::Full,
+            trigger: match hand {
+                true => Trigger::Manual,
+                false => Trigger::Schedule,
+            },
+            until: None,
+            after: None,
+            broken: 0,
+            hand,
+        };
+        shared.note_later(&order(true));
+        {
+            let mut state = shared.state();
+            state.after_pause = vec![(Instant::now(), order(true))];
+            (state.jobs, state.named) = (Vec::new(), false);
+        }
+        assert!(shared.next().is_none());
+        assert_eq!(running::load_later(&shared.dir, "here").len(), 1);
+        shared.set_jobs(vec![job(true)]);
+        assert!(shared.next().is_some());
+
+        // One of the schedule heeds the limits of the device, and leaves no note.
+        shared.note_later(&order(false));
+        let mut state = shared.state();
+        state.after_pause = vec![(Instant::now(), order(false))];
+        state.held = Some(Held::Battery);
+        drop(state);
+        assert!(shared.next().is_none());
+        assert!(running::load_later(&shared.dir, "here").is_empty());
+        // Nor does it push away the note of a run that broke off.
+        let mut state = shared.state();
+        state.held = None;
+        let broken = Order {
+            job_id: 2,
+            broken: 1,
+            ..order(true)
+        };
+        state.queue = VecDeque::from([(None, broken)]);
+        state.after_pause = vec![(Instant::now(), order(true))];
+        shared.requeue_paused(&mut state);
+        assert_eq!(state.queue[0].1.job_id, 2);
+    }
+
+    /// Only one backup has its note at a time, so the one that was interrupted goes first.
+    #[tokio::test]
+    async fn what_was_interrupted_goes_on_before_what_waited_for_the_pause() {
+        let dir = TempDir::new("service-pause-first");
+        let shared = late(&dir);
+        let order = |kind| Order {
+            job_id: 1,
+            kind,
+            trigger: Trigger::Manual,
+            until: None,
+            after: None,
+            broken: 0,
+            hand: true,
+        };
+        *shared.interrupted.lock().unwrap() = Some((order(BackupKind::Full), None));
+        shared.set_jobs(vec![job(true)]);
+        let later = order(BackupKind::Incremental);
+        shared.state().after_pause = vec![(Instant::now(), later)];
+        assert!(shared.next().is_none(), "not yet");
+        let (_stop, shutdown) = watch::channel(false);
+        shared.resume(&api(), &shutdown).await;
+        for kind in [BackupKind::Full, BackupKind::Incremental] {
+            let Some(Task::Backup(None, _, taken)) = shared.next() else {
+                panic!("{kind:?}");
+            };
+            assert_eq!(taken.kind, kind);
+        }
+    }
+
+    /// Neither another backup nor a restart makes the agent forget it, also when the admin ordered
+    /// it of a job that is switched off.
+    #[test]
+    fn a_backup_for_after_the_pause_is_kept_until_it_begins() {
+        let dir = TempDir::new("service-pause-kept");
+        let shared = late(&dir);
+        let order = |job_id| Order {
+            job_id,
+            kind: BackupKind::Full,
+            trigger: Trigger::Manual,
+            until: None,
+            after: Some(5),
+            broken: 0,
+            hand: true,
+        };
+        shared.after_pause(&job(false), order(1), PausedBy::Admin, Instant::now());
+        shared.note_running(&order(2), Some(9));
+        running::clear(&shared.dir);
+        assert!(running::load_later(&shared.dir, "there").is_empty());
+        let kept = running::load_later(&shared.dir, "here");
+        assert_eq!(kept, [order(1)]);
+        let shared = late(&dir);
+        shared.set_jobs(vec![job(false)]);
+        let later = kept.into_iter().map(|order| (Instant::now(), order));
+        shared.state().after_pause = later.collect();
+        let Some(Task::Backup(None, _, taken)) = shared.next() else {
+            panic!("it is made");
+        };
+        assert_eq!(taken.after, Some(5));
+        assert_eq!(running::load_later(&shared.dir, "here").len(), 1);
+        shared.note_running(&taken, None);
+        assert!(running::load_later(&shared.dir, "here").is_empty());
+    }
+
+    #[test]
+    fn the_morning_is_six_o_clock() {
+        let zone = TimeZone::UTC;
+        let at = |text: &str| minutes_to_morning(text.parse().unwrap(), &zone);
+        assert_eq!(at("2026-12-24T22:00:00Z"), 8 * 60);
+        assert_eq!(at("2026-12-24T03:00:00Z"), 3 * 60);
+        assert_eq!(at("2026-12-24T04:30:00Z"), 90);
+        assert_eq!(at("2026-12-24T06:00:00Z"), 24 * 60);
+        assert_eq!(at("2026-12-24T12:30:00Z"), 17 * 60 + 30);
+    }
+
     /// The missed time is full. A backup by hand while the schedule waits, also one that begins before
     /// the schedule is looked at again, stands for it when it reads as much.
     #[test]
@@ -1595,5 +2291,54 @@ mod tests {
         shared.enqueue_due();
         shared.set_jobs(vec![job(false)]);
         assert!(shared.next().is_none());
+    }
+
+    fn code(result: Option<CommandResult>) -> String {
+        match result {
+            Some(CommandResult::Failed {
+                reason: Some(reason),
+                ..
+            }) => reason.code,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn an_update_needs_an_installation_that_can_check_it() {
+        let dir = TempDir::new("service-update-none");
+        let shared = late(&dir);
+        let refused = code(shared.order_update(5, "99.0.0".into()));
+        assert!(refused.starts_with("update_"), "{refused}");
+        // The version that runs is the one asked for: done, whoever asks again.
+        let own = update::base(VERSION).to_owned();
+        assert_eq!(shared.order_update(6, own), Some(CommandResult::Done));
+        assert!(shared.state().working.is_empty());
+    }
+
+    #[test]
+    fn an_update_waits_for_backups_restores_and_owed_programs() {
+        let dir = TempDir::new("service-update-waits");
+        let mut shared = late(&dir);
+        shared.upkeep.release = Some(crate::update::Release {
+            keys: vec![[0; 32]],
+            target: "linux-x86_64".parse().unwrap(),
+            program: dir.path().join("agent"),
+            tray: None,
+            data: dir.path().to_owned(),
+        });
+        shared.enqueue(1, 1, BackupKind::Full);
+        assert_eq!(shared.order_update(5, "99.0.0".into()), None);
+        assert_eq!(shared.order_update(5, "99.0.0".into()), None);
+        assert_eq!(shared.state().working, [1, 5]);
+        // The runner updates only when nothing is left to take.
+        assert!(matches!(shared.next(), Some(Task::Backup(..))));
+        assert!(shared.next().is_none());
+        running::owe(dir.path(), &running::Owed::new("after", "Test")).unwrap();
+        assert!(!shared.update_due(), "a program is owed");
+        running::paid(dir.path(), &running::Owed::new("after", "Test")).unwrap();
+        interrupted(&shared, 0, None);
+        assert!(!shared.update_due(), "a backup goes on first");
+        *shared.interrupted.lock().unwrap() = None;
+        assert!(shared.update_due());
     }
 }

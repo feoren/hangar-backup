@@ -35,6 +35,13 @@ pub(super) async fn test_notices(
     Ok(Json(test.await?))
 }
 
+/// Sends the report of the last 7 days now.
+pub(super) async fn test_weekly(State(app): State<Arc<App>>) -> ApiResult<Json<NoticeTest>> {
+    let copy = app.copy_figure().await;
+    let test = app.notices.test_weekly(&app.outgoing, copy, now_ms());
+    Ok(Json(test.await?))
+}
+
 pub(super) async fn check(State(app): State<Arc<App>>) -> ApiResult<Json<CheckStatus>> {
     Ok(Json(app.check.status(&app.store).await?))
 }

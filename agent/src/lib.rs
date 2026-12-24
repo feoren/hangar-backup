@@ -31,6 +31,7 @@ mod numbers;
 mod pace;
 mod page;
 pub mod paths;
+mod pause;
 mod place;
 mod power;
 mod read;
@@ -50,8 +51,11 @@ mod templates;
 pub mod testing;
 mod timing;
 mod trial;
+mod update;
+mod upkeep;
 mod upload;
 mod versions;
+mod wake;
 mod walk;
 mod within;
 
@@ -68,16 +72,18 @@ const RUNTIME_GRACE: Duration = Duration::from_secs(5);
 
 pub use access::{default_dir, Access, AccessError, DIR_VARIABLE};
 pub use api::ApiError;
-pub use ask::{ask_for_backup, Asked};
+pub use ask::{ask_for_backup, ask_for_pause, Asked, PauseFor};
 pub use backup::RunError;
 pub use connect::{connect, ConnectError, Connected};
 pub use device::platform;
 pub use service::{run, ServiceError};
 pub use status::{
-    read as read_status, read_journal, read_server, Entry, Held, JobLine, Journal, Server, Status,
+    read as read_status, read_journal, read_server, Entry, Held, JobLine, Journal, Paused, Server,
+    Status,
 };
 pub use templates::{write as write_template, Template, TemplateError, Written};
 pub use timing::Timing;
+pub use update::PROBE_ARGUMENT as UPDATE_PROBE_ARGUMENT;
 pub use versions::{address as versions_address, VersionsError};
 
 #[derive(Debug, Clone)]
@@ -104,6 +110,29 @@ impl Settings {
 pub fn only_system_libraries() {
     #[cfg(windows)]
     real::only_system_libraries();
+}
+
+/// Whether this program, about to take the installed one's place, is the version wanted and
+/// reaches the server with the access in `dir`. Changes nothing.
+pub fn update_probe(version: &str, dir: &std::path::Path) -> Result<(), String> {
+    let own = update::base(hangar_backup_protocol::VERSION);
+    if version != own {
+        return Err(format!("this is version {own}"));
+    }
+    // Without the key it would be the last one that could ever be exchanged.
+    if update::built_keys().is_empty() {
+        return Err("it was built without the release key".into());
+    }
+    let (access, _) = Access::load_protected(dir).map_err(|error| error.to_string())?;
+    let api = api::Api::new(&access.address, access.fingerprint, None, Timing::default())
+        .map_err(|error| error.to_string())?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())?;
+    runtime
+        .block_on(api.health())
+        .map_err(|error| error.to_string())
 }
 
 /// Runs the agent until somebody stops this program.

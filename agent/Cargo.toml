@@ -30,6 +30,9 @@ hyper-rustls = { version = "0.27", default-features = false, features = ["http1"
 # Server certificates of the system, for a server behind a reverse proxy. Apache-2.0/MIT/ISC,
 # rustls. Alternative: webpki-roots, a copy of the roots that ignores a company's own authority.
 rustls-native-certs = "0.8"
+# The signature of a new version of the agent (Ed25519) and its hash. ISC/Apache-2.0, AWS; already in
+# the tree as the provider of rustls. Alternative: ed25519-dalek, a second crypto library.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
 # Content-defined chunking, version 2020 with a seed. MIT, nlfiedler. Alternative: writing the
 # gear hash ourselves, which the server's chunk sizes then depend on for good.
 fastcdc = { version = "5", default-features = false }
@@ -47,7 +50,7 @@ libc = "0.2"
 
 # Restores through open folders (`openat` and its kin) without unsafe code. Apache-2.0/MIT, Bytecode
 # Alliance; already in the tree through fs4. Alternative: the calls through libc, all unsafe.
-rustix = { version = "1", features = ["fs", "process"] }
+rustix = { version = "1", features = ["fs", "process", "time"] }
 
 # File attributes, names on the disk, folders only the agent may enter, and moving a file without replacing
 # another one: the standard library has none of it. MIT/Apache-2.0, Microsoft; already in the tree through tokio.

@@ -4,24 +4,24 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use hangar_backup_protocol::admin::{Run, SweepBlocked};
+use hangar_backup_protocol::admin::{CommandStatus, Device, Run, SweepBlocked};
 use hangar_backup_protocol::agent::{BrowseEntry, CommandResult, RUN_TIMEOUT_SECONDS};
-use hangar_backup_protocol::ease::Suggestions;
-use hangar_backup_protocol::{Fingerprint, RunState, MAX_PATH_BYTES};
+use hangar_backup_protocol::ease::{AgentUpdate, Suggestions, UpdateOrder};
+use hangar_backup_protocol::{Fingerprint, RunState, Target, MAX_PATH_BYTES};
 use tokio::sync::{watch, Notify, Semaphore};
 
 use crate::admin::{Admin, AdminError};
-use crate::agents::Agents;
+use crate::agents::{is_newer, Agents, AgentsError};
 use crate::attempts::Attempts;
 use crate::check::{Around, Check};
 use crate::clock::now_ms;
 use crate::commands::{Browsing, Commands};
 use crate::config::Config;
 use crate::copy::SecondCopy;
-use crate::devices::Devices;
+use crate::devices::{DeviceError, Devices};
 use crate::jobs::{Jobs, JobsError};
 pub use crate::limits::Paces;
-use crate::notices::{Disk, Notices};
+use crate::notices::{CopyFigure, Disk, Notices};
 use crate::outgoing::Outgoing;
 use crate::proxies::TrustedProxies;
 use crate::restores::Restores;
@@ -76,6 +76,8 @@ pub struct App {
     /// How long a device may take to list a folder.
     pub browse_wait: Duration,
     stored: Mutex<Stored>,
+    /// When the use of each device was measured, and how long that took.
+    measured: Mutex<HashMap<i64, (Instant, Duration)>>,
     sweeps: Mutex<Sweeps>,
     /// The open poll of each device. A new one ends it, so no device holds many connections.
     polls: Mutex<HashMap<i64, Arc<Notify>>>,
@@ -104,6 +106,10 @@ struct Stored {
 const STORED_LIFE: Duration = Duration::from_secs(10 * 60);
 /// A large store rests this many times as long as measuring it took, however many runs end.
 const STORED_REST: u32 = 20;
+
+/// A device whose backups change all the time is still measured that often. Until then its older
+/// number counts, see `use_holds`.
+const MAX_USE_REST: Duration = Duration::from_secs(6 * 60 * 60);
 
 /// Without a measurement for so long the server makes one.
 const NOTED_MS: i64 = 12 * 60 * 60 * 1000;
@@ -157,6 +163,17 @@ impl WaitsFor {
 
 /// After that the admin hears that there was no time for a sweep.
 const MAX_WAITING: Duration = Duration::from_secs(48 * 60 * 60);
+
+/// Why the newer agents of the devices cannot be told or ordered.
+#[derive(Debug, thiserror::Error)]
+pub enum UpdateError {
+    #[error(transparent)]
+    Device(#[from] DeviceError),
+    #[error(transparent)]
+    Jobs(#[from] JobsError),
+    #[error(transparent)]
+    Agents(#[from] AgentsError),
+}
 
 pub enum Browsed {
     Folder(Vec<BrowseEntry>, bool),
@@ -255,6 +272,7 @@ impl App {
             changes: watch::Sender::new(()),
             browse_wait: Duration::from_secs(20),
             stored: Mutex::default(),
+            measured: Mutex::default(),
             sweeps: Mutex::default(),
             polls: Mutex::default(),
             paths: Mutex::default(),
@@ -294,6 +312,7 @@ impl App {
         locked(&self.paths).remove(&device);
         locked(&self.polls).remove(&device);
         locked(&self.bodies.devices).remove(&device);
+        locked(&self.measured).remove(&device);
         self.restores.forget(device);
     }
 
@@ -334,6 +353,98 @@ impl App {
             }
             if let Err(error) = self.ask_weekly().await {
                 eprintln!("error: asking a device for its folders: {error}");
+            }
+        }
+    }
+
+    /// Measures what the backups of each device take, beside the rest: a large one takes minutes.
+    pub async fn measure_devices(&self) {
+        let mut stopping = self.stopping.subscribe();
+        while tokio::time::timeout(self.housekeeping, stopping.wait_for(|stop| *stop))
+            .await
+            .is_err()
+        {
+            if let Err(error) = self.measure_use(now_ms()).await {
+                eprintln!("error: measuring the backups of a device: {error}");
+            }
+        }
+    }
+
+    /// One round of that.
+    pub async fn measure_use(&self, now_ms: i64) -> Result<(), StoreError> {
+        for of in self.store.unmeasured().await? {
+            let last = locked(&self.measured).get(&of.device).copied();
+            let rests = last
+                .is_some_and(|(at, took)| at.elapsed() < (took * STORED_REST).min(MAX_USE_REST));
+            if rests {
+                continue;
+            }
+            let begin = Instant::now();
+            let stop = || *self.stopping.borrow();
+            let done = self.store.measure_device(&of, now_ms, stop).await;
+            // Also after an error: what cannot be read now is not read again right away.
+            locked(&self.measured).insert(of.device, (Instant::now(), begin.elapsed()));
+            if !done? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    /// The devices, with the newer agent the server has for each.
+    pub async fn devices(&self, now_ms: i64) -> Result<Vec<Device>, UpdateError> {
+        let mut devices = self.devices.list(now_ms).await?;
+        let targets: HashMap<i64, Target> = self.devices.targets().await?.into_iter().collect();
+        if targets.is_empty() {
+            return Ok(devices);
+        }
+        let mut orders = self.commands.updates().await?;
+        for device in &mut devices {
+            let Some(target) = targets.get(&device.id) else {
+                continue;
+            };
+            let offered = self.agents.offered_version(*target).await;
+            let Some(version) = offered.filter(|it| is_newer(it, &device.agent_version)) else {
+                continue;
+            };
+            // What came of an order for another version says nothing about this one.
+            let order = orders
+                .remove(&device.id)
+                .filter(|(of, order)| *of == version || *order == UpdateOrder::Waiting)
+                .map(|(_, order)| order);
+            device.update = Some(AgentUpdate { version, order });
+        }
+        Ok(devices)
+    }
+
+    /// Orders the newer agent for a device.
+    pub async fn order_update(&self, id: i64, now_ms: i64) -> Result<CommandStatus, UpdateError> {
+        let devices = self.devices.list(now_ms).await?;
+        let Some(device) = devices.into_iter().find(|device| device.id == id) else {
+            return Err(DeviceError::Unknown.into());
+        };
+        let targets = self.devices.targets().await?;
+        let Some((_, target)) = targets.into_iter().find(|(of, _)| *of == id) else {
+            return Err(DeviceError::Unsupported.into());
+        };
+        let version = self.agents.signed_version(target).await?;
+        let version = version
+            .filter(|version| is_newer(version, &device.agent_version))
+            .ok_or(JobsError::NoUpdate)?;
+        Ok(self.commands.order_update(id, &version, now_ms).await?)
+    }
+
+    /// How the second copy stands, for the weekly report.
+    pub async fn copy_figure(&self) -> CopyFigure {
+        match self.copy.status(&self.store).await {
+            Ok(status) if status.settings.target.is_none() => CopyFigure::Off,
+            Ok(status) => CopyFigure::Kept {
+                complete_ms: status.complete_at.map(|seconds| seconds * 1000),
+                failing: status.error.is_some(),
+            },
+            Err(error) => {
+                eprintln!("error: reading how the second copy stands: {error}");
+                CopyFigure::Unknown
             }
         }
     }
@@ -408,6 +519,17 @@ impl App {
         };
         if let Err(error) = self.notices.look(disk, now_ms).await {
             eprintln!("error: looking for something to tell: {error}");
+        }
+        let weekly = match self.notices.weekly_due(now_ms).await {
+            Ok(None) => Ok(()),
+            Ok(Some(due)) => {
+                let copy = self.copy_figure().await;
+                self.notices.report_week(due, copy, now_ms).await
+            }
+            Err(error) => Err(error),
+        };
+        if let Err(error) = weekly {
+            eprintln!("error: writing the weekly report: {error}");
         }
         if let Err(error) = self.notices.deliver(&self.outgoing, now_ms).await {
             eprintln!("error: sending the notices: {error}");
@@ -492,6 +614,13 @@ impl App {
         }
         if let Err(error) = self.store.forget_broken(now_ms - BROKEN_LIFE_MS).await {
             eprintln!("error: forgetting runs that broke off: {error}");
+        }
+        match self.devices.end_pauses(now_ms).await {
+            Ok(true) => {
+                self.changes.send_replace(());
+            }
+            Ok(false) => {}
+            Err(error) => eprintln!("error: ending the pauses that are over: {error}"),
         }
         if let Err(error) = self.commands.tidy(now_ms).await {
             eprintln!("error: withdrawing old commands: {error}");

@@ -6,7 +6,7 @@ use hangar_backup_protocol::admin::{
     DayFigures, Overview, PastRun, Run, HISTORY_DAYS, MAX_STATISTICS_DAYS,
 };
 use hangar_backup_protocol::agent::{
-    AgentConfig, Command, FEATURE_DRIVES, FEATURE_HOOKS, FEATURE_IMAGE,
+    AgentConfig, Command, FEATURE_DRIVES, FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_WAKE,
 };
 use hangar_backup_protocol::ease::HeldJob;
 use hangar_backup_protocol::watch::{JobStorage, StorageDay, StorageFigures};
@@ -16,7 +16,7 @@ use sqlx::SqlitePool;
 use crate::clock::now_ms;
 use crate::commands::trials::newest;
 use crate::commands::Commands;
-use crate::devices::{has_feature, limits_of};
+use crate::devices::{has_feature, limits_of, PauseRow};
 use crate::names::{from_json, is_whole, parse, to_json};
 use crate::store::SealError;
 
@@ -25,15 +25,26 @@ const MAX_RUNS: u32 = 200;
 /// Per job, so many runs cannot make the overview slow or push those of other jobs out of it.
 const MAX_HISTORY: u32 = 1000;
 
+/// A run a pause ended failed only by its state: it is made again after the pause.
+macro_rules! is_postponed {
+    () => {
+        "(state = 'failed' AND stopped_for IS 'paused')"
+    };
+}
+
 /// Every column of [`RunRow`].
 macro_rules! run_columns {
     () => {
-        "SELECT runs.id, job_id, json_extract(settings, '$.name') AS job_name,
+        concat!(
+            "SELECT runs.id, job_id, json_extract(settings, '$.name') AS job_name,
             runs.device_id, devices.name AS device_name, kind, started_by, local,
-            connected, state, started_ms, finished_ms, stats, has_snapshot, kept,
+            connected, state, state = 'running' AND held AS held, ",
+            is_postponed!(),
+            " AS postponed, started_ms, finished_ms, stats, has_snapshot, kept,
             has_snapshot AND runs.id IN (SELECT run_id FROM damaged_snapshots) AS damaged,
             json_type(settings, '$.image') IS NOT NULL AS image
      FROM runs JOIN jobs ON jobs.id = job_id JOIN devices ON devices.id = runs.device_id"
+        )
     };
 }
 
@@ -47,6 +58,7 @@ struct PastRow {
     has_snapshot: bool,
     files_skipped: i64,
     damaged: bool,
+    postponed: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -67,6 +79,12 @@ pub enum JobsError {
     InUse,
     #[error("the job is already running")]
     Running,
+    #[error("the backups of this device are paused")]
+    Paused,
+    #[error("the backups of this device take as much as they may")]
+    Quota,
+    #[error("the server has no newer agent for this device")]
+    NoUpdate,
     #[error("there is no backup of this job with a file in it yet")]
     NoBackup,
     #[error("a trial is made every 1 to 365 days")]
@@ -97,6 +115,8 @@ pub enum JobsError {
     Restoring,
     #[error("the files of this job are still being restored to the device")]
     RestoringFiles,
+    #[error("the agent has the order already and does not hear of a withdrawal")]
+    Handed,
     #[error("this is no answer to that command")]
     Answer,
     #[error("the server stops")]
@@ -135,6 +155,8 @@ struct RunRow {
     local: bool,
     connected: bool,
     state: String,
+    held: bool,
+    postponed: bool,
     started_ms: i64,
     finished_ms: Option<i64>,
     stats: String,
@@ -142,6 +164,17 @@ struct RunRow {
     kept: Option<String>,
     damaged: bool,
     image: bool,
+}
+
+/// What a device is told beside its jobs.
+#[derive(sqlx::FromRow)]
+struct ConfigRow {
+    config_revision: i64,
+    features: String,
+    limits: String,
+    wake: bool,
+    #[sqlx(flatten)]
+    pause: PauseRow,
 }
 
 impl Jobs {
@@ -277,15 +310,19 @@ impl Jobs {
     ) -> Result<Option<(Option<AgentConfig>, Vec<Command>)>, JobsError> {
         // One transaction, so revision and jobs belong together.
         let mut tx = self.pool.begin().await?;
-        let current: Option<(i64, String, String)> =
-            sqlx::query_as("SELECT config_revision, features, limits FROM devices WHERE id = ?")
-                .bind(device)
-                .fetch_optional(&mut *tx)
-                .await?;
-        let Some((current, features, limits)) = current else {
+        let row: Option<ConfigRow> = sqlx::query_as(
+            "SELECT config_revision, features, limits, wake,
+                    pause_since_ms, pause_until_ms, paused_by
+             FROM devices WHERE id = ?",
+        )
+        .bind(device)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(row) = row else {
             return Ok(None);
         };
-        let config = if current == revision {
+        let features = &row.features;
+        let config = if row.config_revision == revision {
             None
         } else {
             let rows: Vec<(i64, i64, String)> = sqlx::query_as(
@@ -296,27 +333,33 @@ impl Jobs {
             .await?;
             let mut jobs = rows.into_iter().map(job).collect::<Result<Vec<_>, _>>()?;
             // Older agents would not read a job with an image, and then no poll at all.
-            if !has_feature(&features, FEATURE_IMAGE) {
+            if !has_feature(features, FEATURE_IMAGE) {
                 jobs.retain(|job| job.settings.image.is_none());
             }
-            if !has_feature(&features, FEATURE_HOOKS) {
+            if !has_feature(features, FEATURE_HOOKS) {
                 jobs.retain(|job| job.settings.hooks.is_none());
             }
             // One that does not know this field still makes the backups of the schedule.
-            if !has_feature(&features, FEATURE_DRIVES) {
+            if !has_feature(features, FEATURE_DRIVES) {
                 for job in &mut jobs {
                     job.settings.on_connect = None;
                 }
             }
             Some(AgentConfig {
-                revision: current,
+                revision: row.config_revision,
                 jobs,
-                limits: limits_of(&limits)?,
+                limits: limits_of(&row.limits)?,
                 takes_reasons: true,
+                takes_pause: true,
+                pause: row.pause.pause(now_ms())?,
+                wake: row.wake && has_feature(features, FEATURE_WAKE),
             })
         };
-        let commands = commands.for_device(&mut tx, device, working).await?;
-        Ok(Some((config, commands)))
+        let found = commands.for_device(&mut tx, device, working).await?;
+        // Handing out writes with a connection of its own. Whoever holds one and waits for another
+        // stops the whole server once enough devices ask at the same time.
+        drop(tx);
+        Ok(Some((config, commands.hand_over(found).await?)))
     }
 
     pub async fn runs(&self, filter: RunFilter) -> Result<Vec<Run>, JobsError> {
@@ -358,8 +401,10 @@ impl Jobs {
         ))
         .fetch_all(&mut *tx)
         .await?;
-        let history: Vec<PastRow> = sqlx::query_as(
-            "SELECT runs.id, job_id, kind, state, started_ms, has_snapshot,
+        let history: Vec<PastRow> = sqlx::query_as(concat!(
+            "SELECT runs.id, job_id, kind, state, started_ms, has_snapshot, ",
+            is_postponed!(),
+            " AS postponed,
                CAST(COALESCE(json_extract(stats, '$.files_skipped'), 0) AS INTEGER)
                  AS files_skipped,
                has_snapshot AND runs.id IN (SELECT run_id FROM damaged_snapshots) AS damaged
@@ -367,8 +412,8 @@ impl Jobs {
                (SELECT id FROM runs AS own
                 WHERE own.job_id = jobs.id AND own.state <> 'running' AND own.started_ms > ?
                 ORDER BY own.id DESC LIMIT ?)
-             ORDER BY runs.id",
-        )
+             ORDER BY runs.id"
+        ))
         .bind(now_ms - HISTORY_DAYS as i64 * 24 * 60 * 60 * 1000)
         .bind(MAX_HISTORY)
         .fetch_all(&mut *tx)
@@ -383,6 +428,7 @@ impl Jobs {
                 restorable: row.has_snapshot,
                 files_skipped: row.files_skipped.unsigned_abs(),
                 damaged: row.damaged,
+                postponed: row.postponed,
             })
         };
         let runs = |rows: Vec<RunRow>| rows.into_iter().map(RunRow::run).collect::<Result<_, _>>();
@@ -422,7 +468,9 @@ impl Jobs {
                     COUNT(*) FILTER (WHERE state = 'warnings' AND NOT ",
             is_whole!(),
             "),
-                    COUNT(*) FILTER (WHERE state = 'failed'),
+                    COUNT(*) FILTER (WHERE state = 'failed' AND NOT ",
+            is_postponed!(),
+            "),
                     TOTAL(json_extract(stats, '$.bytes_uploaded'))
              FROM runs
              WHERE started_ms >= ?2 AND state IN ('succeeded', 'warnings', 'failed')
@@ -669,6 +717,8 @@ impl RunRow {
                 text => from_json(text)?,
             },
             current_path: None,
+            held: self.held,
+            postponed: self.postponed,
             message: None,
             restorable: self.has_snapshot,
             image: self.image,

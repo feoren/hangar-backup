@@ -2,28 +2,31 @@
 //! every request, and one method per route.
 
 use hangar_backup_protocol::Warning;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use hangar_backup_protocol::admin::ErrorBody;
 use hangar_backup_protocol::agent::{
-    ChunkQuery, CommandResult, DeviceToken, EnrollRequest, EnrollResponse, EntryPage,
+    ChunkQuery, CommandResult, DevicePause, DeviceToken, EnrollRequest, EnrollResponse, EntryPage,
     EntryPageResponse, FinishRun, MissingChunks, PollResponse, Progress, ProgressResponse,
     RestoreCount, StartRun, StartedRun, AGENT_FEATURES, MAX_PAGE_BYTES,
 };
 use hangar_backup_protocol::image::ImagePage;
 use hangar_backup_protocol::{
-    validate_address, ChunkId, Fingerprint, InviteError, PROTOCOL_HEADER, PROTOCOL_VERSION, VERSION,
+    validate_address, ChunkId, Fingerprint, InviteError, Target, PROTOCOL_HEADER, PROTOCOL_VERSION,
+    VERSION,
 };
 use http_body_util::{BodyExt as _, Full, LengthLimitError, Limited};
-use hyper::header::{HeaderValue, AUTHORIZATION, CONTENT_TYPE, RETRY_AFTER, USER_AGENT};
+use hyper::header::{HeaderValue, AUTHORIZATION, CONTENT_TYPE, DATE, RETRY_AFTER, USER_AGENT};
 use hyper::{Method, Request, StatusCode};
 use hyper_rustls::{HttpsConnector, HttpsConnectorBuilder};
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::rt::TokioExecutor;
+use jiff::fmt::rfc2822;
+use jiff::Timestamp;
 use rustls::{ClientConfig, RootCertStore};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -36,6 +39,8 @@ use crate::timing::Timing;
 /// with a little around it.
 const MAX_ANSWER_BYTES: usize = MAX_PAGE_BYTES + 1024;
 const BASE: &str = "/agent/v1";
+const MAX_HEALTH_BYTES: usize = 1024;
+const UNKNOWN: i64 = i64::MIN;
 /// A program of a few MB, also over a slow line.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(300);
 
@@ -66,6 +71,11 @@ pub enum ApiError {
 }
 
 impl ApiError {
+    /// No backup begins while the computer is paused.
+    pub fn is_paused(&self) -> bool {
+        matches!(self, Self::Status { status: 409, code: Some(code) } if code == "paused")
+    }
+
     pub fn status(&self) -> Option<u16> {
         match self {
             Self::Status { status, .. } => Some(*status),
@@ -105,6 +115,11 @@ struct Inner {
     pace: Pace,
     /// Whether the server's config says it takes the code beside a message.
     reasons: AtomicBool,
+    /// What the poll names; [`AGENT_FEATURES`] until told otherwise.
+    features: OnceLock<String>,
+    /// How far the clock of the server is ahead of this one, in ms; [`UNKNOWN`] before the first
+    /// answer.
+    ahead: AtomicI64,
 }
 
 struct Spec {
@@ -169,12 +184,31 @@ impl Api {
                 timing,
                 pace: Pace::default(),
                 reasons: AtomicBool::new(false),
+                features: OnceLock::new(),
+                ahead: AtomicI64::new(UNKNOWN),
             }),
         })
     }
 
     pub fn timing(&self) -> &Timing {
         &self.inner.timing
+    }
+
+    /// What this agent can do on this computer, for the polls from now on. Said once.
+    pub fn announce(&self, features: String) {
+        let _ = self.inner.features.set(features);
+    }
+
+    /// Whether the server answers and speaks this agent's protocol. No sign-in.
+    pub async fn health(&self) -> Result<(), ApiError> {
+        let body = self.public("/api/v1/health", MAX_HEALTH_BYTES).await?;
+        let spoken = serde_json::from_slice::<serde_json::Value>(&body)
+            .map_err(|_| ApiError::Answer)?["protocol_version"]
+            .as_u64();
+        match spoken == Some(u64::from(PROTOCOL_VERSION)) {
+            true => Ok(()),
+            false => Err(ApiError::Protocol),
+        }
     }
 
     /// How fast backups may send; `None` for as fast as it goes.
@@ -186,6 +220,25 @@ impl Api {
         let tries = Tries::Once(self.timing().attempt_timeout);
         self.json("/enroll".into(), request, tries, &Control::idle())
             .await
+    }
+
+    /// The time by the server's clock, to a second, as its last answer told it.
+    pub fn server_now_ms(&self) -> Option<i64> {
+        let ahead = self.inner.ahead.load(Ordering::Relaxed);
+        (ahead != UNKNOWN).then(|| Timestamp::now().as_millisecond().saturating_add(ahead))
+    }
+
+    /// One try: `seconds_ago` is only right now.
+    pub async fn pause(&self, pause: &DevicePause, control: &Control) -> Result<(), ApiError> {
+        let body = serde_json::to_vec(pause).map_err(|_| ApiError::Answer)?;
+        let spec = Spec {
+            method: Method::PUT,
+            path: "/pause".into(),
+            body: body.into(),
+            content_type: "application/json",
+        };
+        let tries = Tries::Once(self.timing().attempt_timeout);
+        self.exchange(&spec, tries, control).await.map(drop)
     }
 
     pub fn send_reasons(&self, takes: bool) {
@@ -200,11 +253,16 @@ impl Api {
     /// need not be handed out again.
     pub async fn poll(&self, revision: i64, working: &[i64]) -> Result<PollResponse, ApiError> {
         let working: Vec<String> = working.iter().map(i64::to_string).collect();
-        let path = format!(
-            "/poll?revision={revision}&agent_version={}&working={}&features={AGENT_FEATURES}",
+        let features = self.inner.features.get().map(String::as_str);
+        let mut path = format!(
+            "/poll?revision={revision}&agent_version={}&working={}&features={}",
             VERSION,
-            working.join(",")
+            working.join(","),
+            features.unwrap_or(AGENT_FEATURES)
         );
+        if let Some(target) = Target::this() {
+            path = format!("{path}&target={target}");
+        }
         let tries = Tries::Once(self.timing().poll_timeout);
         let reply = self
             .exchange(&empty(Method::GET, path), tries, &Control::idle())
@@ -409,10 +467,14 @@ impl Api {
     /// A program the server hands out (`GET /downloads/<file>`, public, one try). More than
     /// `limit` bytes is not the program.
     pub async fn download(&self, file: &str, limit: usize) -> Result<Bytes, ApiError> {
+        self.public(&format!("/downloads/{file}"), limit).await
+    }
+
+    async fn public(&self, path: &str, limit: usize) -> Result<Bytes, ApiError> {
         let inner = &self.inner;
         let request = Request::builder()
             .method(Method::GET)
-            .uri(format!("{}/downloads/{file}", inner.origin))
+            .uri(format!("{}{path}", inner.origin))
             .header(USER_AGENT, format!("hangar-backup-agent/{VERSION}"))
             .body(Full::new(Bytes::new()))
             .map_err(|_| ApiError::Answer)?;
@@ -554,6 +616,15 @@ impl Api {
                 .await
                 .map_err(|error| ApiError::Network(describe(&error)))?;
             let status = response.status();
+            let date = response
+                .headers()
+                .get(DATE)
+                .and_then(|value| value.to_str().ok())
+                .and_then(|text| rfc2822::DateTimeParser::new().parse_timestamp(text).ok());
+            if let Some(date) = date {
+                let ahead = date.as_millisecond() - Timestamp::now().as_millisecond();
+                inner.ahead.store(ahead, Ordering::Relaxed);
+            }
             let retry_after = response
                 .headers()
                 .get(RETRY_AFTER)

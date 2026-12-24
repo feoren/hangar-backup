@@ -44,8 +44,10 @@ async fn there(app: &App, now: i64) {
 /// What the device of the job is asked to try, with the id of the command.
 async fn asked(app: &App, job: NewRun) -> Option<(i64, i64, Vec<String>)> {
     let mut connection = app.store.pool().acquire().await.unwrap();
-    let commands = app.commands.for_device(&mut connection, job.device, &[]);
-    let mut commands = commands.await.unwrap();
+    let found = app.commands.for_device(&mut connection, job.device, &[]);
+    let found = found.await.unwrap();
+    drop(connection);
+    let mut commands = app.commands.hand_over(found).await.unwrap();
     assert!(commands.len() <= 1);
     commands.pop().map(|command| match command.action {
         Action::TryRestore {

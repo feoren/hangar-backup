@@ -5,7 +5,8 @@ use std::process::ExitCode;
 use anyhow::{bail, Context as _, Result};
 use hangar_backup_agent::{
     connect, default_dir, only_system_libraries, platform, run_in_foreground, setup, system,
-    write_template, ServiceError, Settings, Template, DIR_VARIABLE,
+    update_probe, write_template, ServiceError, Settings, Template, DIR_VARIABLE,
+    UPDATE_PROBE_ARGUMENT,
 };
 #[cfg(windows)]
 use hangar_backup_agent::{Access, AccessError};
@@ -96,6 +97,13 @@ fn start() -> Result<()> {
                 bail!("{USAGE}");
             };
             hook_template(template)
+        }
+        // Only for the agent that is about to be replaced.
+        Some(UPDATE_PROBE_ARGUMENT) => {
+            let (Some(version), Some(dir), None) = (args.next(), args.next(), args.next()) else {
+                bail!("{USAGE}");
+            };
+            update_probe(&version, dir.as_ref()).map_err(anyhow::Error::msg)
         }
         // Only for the system.
         Some("service") if args.next().is_none() => Ok(system::serve()?),

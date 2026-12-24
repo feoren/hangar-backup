@@ -10,7 +10,7 @@ use hangar_backup_protocol::{reason, Reason};
 use sqlx::SqliteConnection;
 
 use super::{Commands, Part};
-use crate::devices::{has_feature, ONLINE_MS};
+use crate::devices::{has_feature, is_paused, ONLINE_MS};
 use crate::jobs::{current, JobsError};
 use crate::names::{parse, to_json};
 use crate::restores::RestoreError;
@@ -115,6 +115,9 @@ impl Commands {
         if !has_feature(&features, FEATURE_TRIAL) {
             return Err(JobsError::Unsupported);
         }
+        if is_paused(&mut tx, device, now_ms).await? {
+            return Err(JobsError::Paused);
+        }
         let open: Option<i64> = sqlx::query_scalar(
             "SELECT commands.id FROM commands JOIN runs ON runs.id = snapshot_id
              WHERE trial = 1 AND result IS NULL AND job_id = ? LIMIT 1",
@@ -181,9 +184,12 @@ impl Commands {
                 match ordered.await {
                     Ok(_) => Ok(true),
                     // Changed in this moment; the next round looks again.
-                    Err(JobsError::Unknown | JobsError::NoBackup | JobsError::Unsupported) => {
-                        Ok(false)
-                    }
+                    Err(
+                        JobsError::Unknown
+                        | JobsError::NoBackup
+                        | JobsError::Unsupported
+                        | JobsError::Paused,
+                    ) => Ok(false),
                     Err(error) => Err(error.into()),
                 }
             }
@@ -256,7 +262,9 @@ impl Commands {
             "SELECT devices.id, jobs.id, features
              FROM jobs JOIN devices ON devices.id = device_id
                LEFT JOIN trials ON trials.job_id = jobs.id
-             WHERE last_seen_ms > ?1 AND json_type(settings, '$.image') IS NULL
+             WHERE last_seen_ms > ?1
+               AND (pause_since_ms IS NULL OR pause_until_ms <= ?3)
+               AND json_type(settings, '$.image') IS NULL
                AND (finished_ms IS NULL OR finished_ms > ?3
                     OR finished_ms <= IIF(outcome = 'untried', MAX(?2, ?4), ?2))
                AND EXISTS (SELECT 1 FROM runs WHERE job_id = jobs.id AND has_snapshot = 1)

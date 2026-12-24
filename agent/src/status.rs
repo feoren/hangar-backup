@@ -128,6 +128,18 @@ pub struct Journal {
     /// A backup is due and waits for this to end.
     #[serde(default)]
     pub held: Option<Held>,
+    /// The agent takes [`crate::ask_for_pause`]: its server knows of pauses.
+    #[serde(default)]
+    pub can_pause: bool,
+    /// The computer is paused.
+    #[serde(default)]
+    pub pause: Option<Paused>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Paused {
+    /// Seconds since 1970 by the clock of this computer; `None` until somebody goes on.
+    pub until: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -189,6 +201,8 @@ pub struct Board {
     /// The icon can ask for a backup.
     can_start: bool,
     held: Option<Held>,
+    can_pause: bool,
+    pause: Option<Paused>,
 }
 
 impl Board {
@@ -214,6 +228,8 @@ impl Board {
             waiting: Vec::new(),
             can_start: false,
             held: None,
+            can_pause: false,
+            pause: None,
         })
     }
 
@@ -233,6 +249,13 @@ impl Board {
     pub fn set_held(&mut self, held: Option<Held>) {
         if self.held != held {
             self.held = held;
+            self.tell();
+        }
+    }
+
+    pub fn set_pause(&mut self, can_pause: bool, pause: Option<Paused>) {
+        if (self.can_pause, self.pause) != (can_pause, pause) {
+            (self.can_pause, self.pause) = (can_pause, pause);
             self.tell();
         }
     }
@@ -351,6 +374,8 @@ impl Board {
         Journal {
             can_start: self.can_start,
             held: self.held,
+            can_pause: self.can_start && self.can_pause,
+            pause: self.pause,
             jobs: jobs.collect(),
             runs: self.stored.recent.iter().cloned().collect(),
         }

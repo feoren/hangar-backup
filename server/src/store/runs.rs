@@ -1,9 +1,12 @@
 //! The rows of runs, their pages and the chunks a device knows.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use hangar_backup_protocol::agent::{FinishRun, Platform};
-use hangar_backup_protocol::{reason, BackupKind, Reason, RunState, RunStats, Trigger};
+use hangar_backup_protocol::{
+    reason, BackupKind, JobSettings, Reason, RunState, RunStats, Schedule, Trigger,
+};
 use serde::{Deserialize, Serialize};
 
 use sqlx::SqliteConnection;
@@ -14,6 +17,7 @@ use super::objects::ObjectName;
 use super::report::Report;
 use super::{blocking, StoreError};
 use crate::clock::now_ms;
+use crate::devices::is_paused;
 use crate::jobs::is_being_filled;
 use crate::names::{from_json, name, parse, to_json};
 
@@ -24,6 +28,27 @@ pub struct NewRun {
     pub job: i64,
     pub kind: BackupKind,
     pub trigger: Trigger,
+}
+
+/// Whether the measured use of a device in `devices` still counts: all backups it had then are there.
+/// Newer ones only add to it.
+macro_rules! use_holds {
+    () => {
+        "(used_of IS (SELECT COUNT(*) || '/' || COALESCE(SUM(id), 0) FROM runs
+                      WHERE runs.device_id = devices.id AND has_snapshot = 1
+                        AND id <= used_until))"
+    };
+}
+pub(crate) use use_holds;
+
+/// Why a run failed without anything being wrong with the device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoppedFor {
+    /// It waited too long for the end of a pause.
+    Paused,
+    /// The backups of the device need more than its limit: it never began.
+    Quota,
 }
 
 /// A run as it was registered.
@@ -73,14 +98,19 @@ impl GivenUp {
                 "the agent or the computer stopped in the middle of the backup",
             ),
         };
-        Report {
-            warnings: Vec::new(),
-            message: Some(message.to_owned()),
-            reason: Some(Reason {
-                code: code.to_owned(),
-                detail: None,
-            }),
-        }
+        said(code, message)
+    }
+}
+
+/// What the server says about a run its device said nothing about.
+fn said(code: &str, message: &str) -> Report {
+    Report {
+        warnings: Vec::new(),
+        message: Some(message.to_owned()),
+        reason: Some(Reason {
+            code: code.to_owned(),
+            detail: None,
+        }),
     }
 }
 
@@ -131,6 +161,16 @@ impl Db {
             tx.commit().await?;
             return Err(StoreError::Cancelled);
         }
+        // No failed run is left: the device makes the backup after the pause.
+        if is_paused(&mut tx, new.device, now_ms()).await? {
+            tx.commit().await?;
+            return Err(StoreError::Paused);
+        }
+        if is_over_quota(&mut tx, new.device).await? {
+            turn_away(&mut tx, new, after).await?;
+            tx.commit().await?;
+            return Err(StoreError::Quota);
+        }
         // Every run of an image reads the source again, so there is nothing to build upon.
         let image: bool = sqlx::query_scalar(
             "SELECT json_type(settings, '$.image') IS NOT NULL FROM jobs
@@ -173,11 +213,7 @@ impl Db {
              RETURNING id",
         )
         .bind(name(kind)?)
-        .bind(name(match new.trigger {
-            Trigger::Local => Trigger::Manual,
-            Trigger::Connected => Trigger::Schedule,
-            other => other,
-        })?)
+        .bind(started_by(new.trigger)?)
         .bind(now_ms())
         .bind(baseline)
         .bind(resumes)
@@ -286,14 +322,20 @@ impl Db {
         Ok(parse(&kind.ok_or(StoreError::NotRunning(of.run))?)?)
     }
 
-    /// Whether the admin wants the run to end.
-    pub async fn progress(&self, of: RunOf, stats: &RunStats) -> Result<bool, StoreError> {
+    /// Whether the admin wants the run to end. `held`: it waits for the end of a pause.
+    pub async fn progress(
+        &self,
+        of: RunOf,
+        stats: &RunStats,
+        held: bool,
+    ) -> Result<bool, StoreError> {
         sqlx::query_scalar(
-            "UPDATE runs SET stats = ?, sign_ms = ?
+            "UPDATE runs SET stats = ?, sign_ms = ?, held = ?
              WHERE id = ? AND device_id = ? AND state = 'running' RETURNING cancel",
         )
         .bind(to_json(stats)?)
         .bind(now_ms())
+        .bind(held)
         .bind(of.run)
         .bind(of.device)
         .fetch_optional(&self.quick)
@@ -375,6 +417,7 @@ impl Db {
         end: &FinishRun,
         report: Option<&ObjectName>,
         lacks_path: bool,
+        paused: bool,
         manifests: &Arc<Manifests>,
     ) -> Result<(), StoreError> {
         let (state, pages, stats) = (end.state, end.pages, &end.stats);
@@ -382,7 +425,7 @@ impl Db {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let changed = sqlx::query(
             "UPDATE runs SET state = ?, finished_ms = ?, has_snapshot = ?, pages = ?, stats = ?,
-             report = ?, lacks_path = ?,
+             report = ?, lacks_path = ?, stopped_for = ?,
              to_compare = (? AND EXISTS (SELECT 1 FROM jobs WHERE jobs.id = job_id
                                          AND json_type(settings, '$.image') IS NULL))
              WHERE id = ? AND device_id = ? AND state = 'running'",
@@ -394,6 +437,7 @@ impl Db {
         .bind(to_json(stats)?)
         .bind(report.map(|report| report.as_bytes().as_slice()))
         .bind(lacks_path)
+        .bind(paused.then(|| name(StoppedFor::Paused)).transpose()?)
         .bind(snapshot)
         .bind(of.run)
         .bind(of.device)
@@ -505,21 +549,27 @@ impl Db {
             .collect()
     }
 
-    /// Where the report of a run lies, and why the server gave the run up.
-    pub async fn report(
-        &self,
-        run: i64,
-    ) -> Result<(Option<ObjectName>, Option<GivenUp>), StoreError> {
-        let row: Option<(Option<Vec<u8>>, Option<String>)> =
-            sqlx::query_as("SELECT report, ended_by FROM runs WHERE id = ?")
+    /// Where the report of a run lies, and what the server says about one without.
+    pub async fn report(&self, run: i64) -> Result<(Option<ObjectName>, Report), StoreError> {
+        type Row = (Option<Vec<u8>>, Option<String>, Option<String>);
+        let row: Option<Row> =
+            sqlx::query_as("SELECT report, ended_by, stopped_for FROM runs WHERE id = ?")
                 .bind(run)
                 .fetch_optional(&self.pool)
                 .await?;
-        let (report, given_up) = row.unwrap_or_default();
-        Ok((
-            report.map(object_name).transpose()?,
-            given_up.as_deref().map(parse).transpose()?,
-        ))
+        let (report, given_up, stopped_for) = row.unwrap_or_default();
+        let given_up: Option<GivenUp> = given_up.as_deref().map(parse).transpose()?;
+        let stopped_for: Option<StoppedFor> = stopped_for.as_deref().map(parse).transpose()?;
+        let own = match (given_up, stopped_for) {
+            (Some(why), _) => why.report(),
+            (None, Some(StoppedFor::Quota)) => said(
+                reason::QUOTA,
+                "the backups of the computer need more than its limit, so no new one begins",
+            ),
+            // Its device said why.
+            (None, Some(StoppedFor::Paused) | None) => Report::default(),
+        };
+        Ok((report.map(object_name).transpose()?, own))
     }
 
     pub async fn reports_in_use(&self) -> Result<Vec<ObjectName>, StoreError> {
@@ -622,6 +672,108 @@ pub(super) async fn forget_snapshot(tx: &mut SqliteConnection, run: i64) -> Resu
         .execute(&mut *tx)
         .await?;
     Ok(())
+}
+
+/// Whether the backups of a device take as much as it may have. Only by a measurement of the backups
+/// it has now: after some were deleted the old number must not keep it from backing up, and the
+/// next one is a matter of minutes.
+pub(crate) async fn is_over_quota(
+    tx: &mut SqliteConnection,
+    device: i64,
+) -> Result<bool, sqlx::Error> {
+    let over: Option<bool> = sqlx::query_scalar(concat!(
+        "SELECT COALESCE(used_bytes >= quota_bytes, 0) AND ",
+        use_holds!(),
+        " FROM devices WHERE id = ?"
+    ))
+    .bind(device)
+    .fetch_optional(tx)
+    .await?;
+    Ok(over.unwrap_or(false))
+}
+
+/// Leaves a failed run behind for a backup that may not begin, so that the admin sees it. An agent
+/// that tries the same again leaves no second one.
+async fn turn_away(
+    tx: &mut SqliteConnection,
+    new: NewRun,
+    after: Option<i64>,
+) -> Result<(), StoreError> {
+    let settings: Option<String> =
+        sqlx::query_scalar("SELECT settings FROM jobs WHERE id = ? AND device_id = ?")
+            .bind(new.job)
+            .bind(new.device)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let settings: JobSettings = from_json(&settings.ok_or(StoreError::NoJob(new.job))?)?;
+    let now_ms = now_ms();
+    let by_hand = matches!(new.trigger, Trigger::Manual | Trigger::Local) && after.is_none();
+    if !by_hand {
+        // The start does not say which time of the schedule it is for, so half the shortest time
+        // between two of them tells the next one from another try.
+        let since_ms = now_ms - shortest_gap_ms(&settings.schedules) / 2;
+        let noted: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM runs WHERE job_id = ? AND stopped_for = 'quota'
+                            AND started_ms > ? AND started_ms <= ?)",
+        )
+        .bind(new.job)
+        .bind(since_ms)
+        .bind(now_ms)
+        .fetch_one(&mut *tx)
+        .await?;
+        if noted {
+            return Ok(());
+        }
+    }
+    sqlx::query(
+        "INSERT INTO runs (device_id, job_id, kind, started_by, local, connected, state,
+                           stopped_for, started_ms, sign_ms, finished_ms)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'failed', ?7, ?8, ?8, ?8)",
+    )
+    .bind(new.device)
+    .bind(new.job)
+    .bind(name(new.kind)?)
+    .bind(started_by(new.trigger)?)
+    .bind(new.trigger == Trigger::Local)
+    .bind(new.trigger == Trigger::Connected)
+    .bind(name(StoppedFor::Quota)?)
+    .bind(now_ms)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+/// The shortest time between two backups a schedule names; a day without one.
+fn shortest_gap_ms(schedules: &[Schedule]) -> i64 {
+    const DAY: i64 = 24 * 60;
+    const WEEK: i64 = 7 * DAY;
+    let times: BTreeSet<i64> = schedules
+        .iter()
+        .flat_map(|schedule| {
+            let minute = i64::from(schedule.minute);
+            let days = schedule.weekdays.iter();
+            days.map(move |day| i64::from(*day) * DAY + minute)
+        })
+        .collect();
+    let Some(last) = times.last() else {
+        return DAY * 60 * 1000;
+    };
+    let mut before = last - WEEK;
+    let mut shortest = WEEK;
+    for time in times {
+        shortest = shortest.min(time - before);
+        before = time;
+    }
+    shortest * 60 * 1000
+}
+
+/// As the database spells it; the columns beside it tell the rest.
+fn started_by(trigger: Trigger) -> Result<String, sqlx::Error> {
+    name(match trigger {
+        Trigger::Local => Trigger::Manual,
+        Trigger::Connected => Trigger::Schedule,
+        other => other,
+    })
 }
 
 /// The snapshot a run compares with: the last one of the job, or its last full one.

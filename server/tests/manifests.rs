@@ -336,7 +336,10 @@ async fn a_cancelled_run_that_goes_on_is_ended() {
     let job = add_job(&store, 1).await;
     let run = start(&store, job).await;
     store.cancel_run(run.run).await.unwrap();
-    assert!(store.progress(run, &Default::default()).await.unwrap());
+    assert!(store
+        .progress(run, &Default::default(), false)
+        .await
+        .unwrap());
     assert!(store.fail_runs(0).await.unwrap().is_empty());
     let cancelled_before = sqlx::query("UPDATE runs SET cancel_ms = 5, sign_ms = 1000");
     cancelled_before.execute(&store.pool()).await.unwrap();

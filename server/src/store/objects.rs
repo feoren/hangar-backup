@@ -256,6 +256,15 @@ impl Objects {
         }
     }
 
+    /// What an object takes on the disk; nothing when it is not there.
+    pub fn stored_len(&self, name: &ObjectName) -> io::Result<u64> {
+        match fs::metadata(self.path(name)) {
+            Ok(file) => Ok(file.len()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
+            Err(error) => Err(error),
+        }
+    }
+
     /// Stores `plain`, whose id must be `id`. On success it is on the disk for good. An object
     /// that is there but damaged is replaced, and so is every one the sender sends for the
     /// [`Sent::First`] time. Nothing new is stored unless `reserve` bytes stay free.

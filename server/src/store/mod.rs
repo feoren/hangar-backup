@@ -71,10 +71,12 @@ pub use objects::{ObjectError, ObjectKind, ObjectName, Removed, Stored};
 use reading::{count_files, parse_listing, read_listing, read_page};
 pub use report::{shortened, sound, Report};
 use runs::GivenUp;
+pub(crate) use runs::{is_over_quota, use_holds};
 pub use runs::{NewRun, RunOf};
 pub use seal::{Seal, SealError};
 pub use sweep::{Sweep, Swept};
 use turns::blocking;
+pub use usage::Unmeasured;
 pub use walk::{Case, Walk};
 
 const DATABASE_FILE: &str = "hangar-backup.db";

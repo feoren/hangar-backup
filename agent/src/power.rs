@@ -25,6 +25,13 @@ pub fn holds(limits: DeviceLimits, now: Conditions) -> Option<Held> {
 
 /// Asks the system; may block for a few seconds.
 pub fn conditions() -> Conditions {
+    #[cfg(feature = "test-hooks")]
+    if crate::testing::runs_on_battery() {
+        return Conditions {
+            on_battery: true,
+            metered: false,
+        };
+    }
     os::conditions()
 }
 

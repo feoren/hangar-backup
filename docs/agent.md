@@ -78,7 +78,8 @@ quiet, so the agent can catch up. While a due backup waits for the limits below,
 **Back up now** starts every job that is switched on, the button beside a job only that one.
 Everybody signed in at the computer may do that, at most once a minute for each job, and for a job
 with [programs before or after it](#programs-before-and-after-a-backup) no sooner than 15 minutes after
-its last backup ended; everything else is managed in the web interface.
+its last backup ended. **Pause backups** and **Resume** are in the menu and the window, see
+[Pausing](#pausing); everything else is managed in the web interface.
 
 ## Limits
 
@@ -98,6 +99,34 @@ becomes held in the moment before it is replaced may still be replaced after the
 cancelled. While such a restore is left waiting, its message to the admin names the file, and the
 agent's process ends only once the file is free, also when the service is stopped. Closing the
 program that holds it or restarting the computer ends the wait.
+
+## Pausing
+
+The admin in the web interface, or whoever is signed in at the computer with the icon, can pause the
+backups of a computer. The icon offers one hour, until it is six in the morning the next time, or
+until somebody goes on; the web interface has its own times. This is not the same as a job that is
+switched off.
+While a computer is paused:
+
+- Neither the schedule nor a connected drive starts a backup, and the icon starts none either. What
+  was missed is made once, after the pause.
+- A restore runs as always, and a backup that is held at that moment ends for it and is made after
+  the pause. A trial restore waits.
+- A running backup is held between two parts and goes on afterwards, with the files as they are then
+  read. A cancel ends it at once. After 2 hours of waiting altogether the run ends as failed with the
+  reason `paused`, and the backup is made after the pause, building on what was already sent.
+- A job with a program before the backup is never held, since that program may have stopped something.
+  Its run ends at once, the program after it runs, and the backup begins anew after the pause. After a
+  pause made at the computer a job with programs begins no sooner than 15 minutes after that run.
+  The same holds after a restart, after a run whose end the server could not be told, and for a drive
+  that is taken out and put back.
+
+A pause made with the icon counts at once, also without the server, and is told to it later with the
+time since; of a change at the computer and one in the web interface the later one counts. The agent
+keeps the pause across restarts and ends it by the clock of the computer, so the two clocks need not
+agree. A server that knows of no pauses is told none, and the icon offers none. When the server cannot
+be reached for longer than a request is retried (15 minutes), a held run breaks off and goes on later
+like any other that lost the server.
 
 ## Trying out a restore
 
@@ -219,6 +248,30 @@ path of more than 128 names.
 On Windows the installation adds **Earlier versions (Hangar Backup)** to the menu of files in the
 Explorer (on Windows 11 under **Show more options**). It opens the web interface at that file, where
 you sign in as the admin. The agent itself hands out no old files.
+
+## Waking the computer
+
+The admin can let a computer wake from sleep for its schedule. The agent sets one alarm a minute
+before the next time, keeps the computer awake around it and while a backup runs, and never touches
+an alarm of another program. It offers this only where it can do it:
+
+| System | How | Offered when | Back to sleep |
+| --- | --- | --- | --- |
+| Windows | a waitable timer that resumes | sleep (S3) or hibernation, wake timers allowed on mains in the power plan; not on Modern Standby | Windows does it by itself |
+| Linux | `timerfd` with `CLOCK_REALTIME_ALARM` | the right `CAP_WAKE_ALARM` and a clock that may wake | the agent suspends a computer again that it woke, when nobody is signed in and it has been idle for 2 minutes; `systemd` 248 or newer |
+| macOS | `pmset schedule wake`, owner `hangar-backup` | the agent runs as root | macOS does it by itself |
+
+No wake during a pause, and not on battery where the schedule waits for mains. A Linux service
+installed by an earlier version has to be installed again once: its unit took the right to wake.
+
+## Updating itself
+
+The admin can order a newer agent in the web interface. The installed service takes it only when the
+release key signed it for this system and it is newer. It first runs the new program as a test
+(it has to start and reach the server), then changes places with it and keeps the old one beside it.
+A new agent that does not reach the server within 10 minutes, or fails to start 3 times, gives way
+to the old one. It waits for backups, restores and programs that are still owed. The icon is updated
+along with it. An agent built without the release key, and one run by hand, does not do this.
 
 ## Build it yourself
 

@@ -1,12 +1,99 @@
 //! How much the store takes and how much is free.
 
+use std::collections::HashSet;
+
 use hangar_backup_protocol::admin::MAX_STATISTICS_DAYS;
 
 use super::error::StoreError;
+use super::reading::read_listing;
+use super::runs::{object_name, use_holds};
 use super::turns::blocking;
 use super::{ObjectError, Store};
 
+/// A device whose backups are others than when it was measured last.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct Unmeasured {
+    pub device: i64,
+    /// The newest backup it has now, and which ones it has.
+    newest: i64,
+    backups: String,
+}
+
 impl Store {
+    /// The devices whose use has to be measured anew, those with a limit first.
+    pub async fn unmeasured(&self) -> Result<Vec<Unmeasured>, StoreError> {
+        Ok(sqlx::query_as(concat!(
+            "SELECT devices.id AS device, COALESCE(MAX(runs.id), 0) AS newest,
+                    COUNT(runs.id) || '/' || COALESCE(SUM(runs.id), 0) AS backups
+             FROM devices LEFT JOIN runs ON runs.device_id = devices.id AND has_snapshot = 1
+             GROUP BY devices.id
+             HAVING used_until IS NOT newest OR NOT ",
+            use_holds!(),
+            " ORDER BY quota_bytes IS NULL, COALESCE(used_ms, 0), devices.id"
+        ))
+        .fetch_all(&self.db.pool)
+        .await?)
+    }
+
+    /// Measures what the chunks of a device's backups take on the disk, each once, and keeps it. Reads
+    /// each page of its lists once: backups share those that did not change. A list that is damaged
+    /// or went meanwhile counts for nothing. `false` once `stop` says so.
+    pub async fn measure_device(
+        &self,
+        of: &Unmeasured,
+        now_ms: i64,
+        stop: impl Fn() -> bool,
+    ) -> Result<bool, StoreError> {
+        let pages: Vec<(i64, Vec<u8>)> = sqlx::query_as(
+            "SELECT MIN(run_id), object FROM run_pages JOIN runs ON runs.id = run_id
+             WHERE device_id = ? AND has_snapshot = 1 GROUP BY object",
+        )
+        .bind(of.device)
+        .fetch_all(&self.db.pool)
+        .await?;
+        let mut seen: HashSet<u128> = HashSet::new();
+        let mut used = 0;
+        for (snapshot, page) in pages {
+            if stop() {
+                return Ok(false);
+            }
+            let page = object_name(page)?;
+            let (lists, chunks) = (self.pages.clone(), self.chunks.clone());
+            let mut known = std::mem::take(&mut seen);
+            let (known, bytes) = self
+                .work(move || {
+                    let refs = match read_listing(&lists, snapshot, page) {
+                        Ok(listing) => listing.refs(),
+                        Err(error) if error.is_damage() => Vec::new(),
+                        Err(error) => return Err(error),
+                    };
+                    let mut bytes = 0;
+                    for chunk in refs {
+                        let name = chunks.name_of(&chunk.id);
+                        if known.insert(name.short()) {
+                            bytes += chunks.stored_len(&name).map_err(ObjectError::Io)?;
+                        }
+                    }
+                    Ok((known, bytes))
+                })
+                .await?;
+            seen = known;
+            used += bytes;
+        }
+        sqlx::query(
+            "UPDATE devices SET used_bytes = ?, used_ms = ?, used_until = ?, used_of = ?
+             WHERE id = ?",
+        )
+        .bind(i64::try_from(used).unwrap_or(i64::MAX))
+        .bind(now_ms)
+        .bind(of.newest)
+        .bind(&of.backups)
+        .bind(of.device)
+        .execute(&self.db.pool)
+        .await?;
+        Ok(true)
+    }
+
     /// What chunks and file lists take on the disk. Looks at every file of the store, or gives up
     /// with `None` once `stop` says so.
     pub async fn stored_bytes(

@@ -4,7 +4,9 @@ use std::collections::HashSet;
 
 use hangar_backup_protocol::agent::{FinishRun, StartedRun, MAX_PAGE_CHUNKS, MAX_PAGE_ENTRIES};
 use hangar_backup_protocol::image::ImagePage;
-use hangar_backup_protocol::{BackupKind, ChunkId, ChunkRef, Entry, EntryKind, RunState, RunStats};
+use hangar_backup_protocol::{
+    reason, BackupKind, ChunkId, ChunkRef, Entry, EntryKind, RunState, RunStats,
+};
 use serde::Serialize;
 
 use super::error::StoreError;
@@ -275,8 +277,13 @@ impl Store {
     }
 
     /// Takes the sign of life down and tells whether the admin wants the run to end.
-    pub async fn progress(&self, of: RunOf, stats: &RunStats) -> Result<bool, StoreError> {
-        self.db.progress(of, &stats.clone().limited()).await
+    pub async fn progress(
+        &self,
+        of: RunOf,
+        stats: &RunStats,
+        held: bool,
+    ) -> Result<bool, StoreError> {
+        self.db.progress(of, &stats.clone().limited(), held).await
     }
 
     pub async fn cancel_run(&self, run: i64) -> Result<(), StoreError> {
@@ -328,6 +335,12 @@ impl Store {
             .lists()
             .get(&of.run)
             .is_some_and(|list| lacks_path(&report.warnings, &list.paths, list.platform));
+        // The device kept to a pause, which is no trouble.
+        let paused = end.state == RunState::Failed
+            && report
+                .reason
+                .as_ref()
+                .is_some_and(|why| why.code == reason::PAUSED);
         let report = if report == Report::default() {
             None
         } else {
@@ -352,7 +365,14 @@ impl Store {
             )
         };
         self.db
-            .finish_run(of, &end, report.as_ref(), lacks_path, &self.manifests)
+            .finish_run(
+                of,
+                &end,
+                report.as_ref(),
+                lacks_path,
+                paused,
+                &self.manifests,
+            )
             .await?;
         self.lists().remove(&of.run);
         Ok(())
@@ -361,9 +381,9 @@ impl Store {
     /// What a run had to say at its end, or the server when it gave the run up; empty when it ended
     /// without words.
     pub async fn report(&self, run: i64) -> Result<Report, StoreError> {
-        let (name, given_up) = self.db.report(run).await?;
+        let (name, own) = self.db.report(run).await?;
         let Some(name) = name else {
-            return Ok(given_up.map(GivenUp::report).unwrap_or_default());
+            return Ok(own);
         };
         let pages = self.pages.clone();
         self.work(move || {

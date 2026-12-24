@@ -612,6 +612,48 @@ async fn a_backup_that_was_cut_off_is_told_and_goes_on_only_when_it_should() {
     assert_eq!(spent.state().starts.len(), 0, "it broke off too often");
 }
 
+/// The schedule looks at the battery only after a while; what waited for the start must not use that.
+#[tokio::test]
+async fn what_waited_for_the_start_waits_for_the_mains_too() {
+    let hooks = hangar_backup_agent::testing::Hooks::take();
+    for (left, on_battery) in [
+        ("running.json", true),
+        ("later.json", true),
+        ("later.json", false),
+    ] {
+        hooks.on_battery(on_battery);
+        let (_data, config, mock) =
+            prepare("battery-start", |data| vec![data.protocol("data")], &[]).await;
+        let origin = format!("\"origin\":\"{}\"", {
+            let access = Access {
+                address: mock.address.clone(),
+                fingerprint: None,
+                device_id: 7,
+                token: DeviceToken(TOKEN.into()),
+            };
+            access.origin()
+        });
+        let note = format!("{{{origin},\"job_id\":3,\"kind\":\"full\",\"trigger\":\"schedule\",\"until\":null,\"after\":null,\"broken\":0,\"hand\":false,\"run_id\":null}}");
+        let text = match left {
+            "later.json" => format!("[{note}]"),
+            _ => note,
+        };
+        fs::write(config.path().join(left), text).unwrap();
+        {
+            let mut state = mock.state();
+            state.commands.clear();
+            state.limits.wait_on_battery = true;
+        }
+        let mut settings = settings(config.path());
+        settings.timing.schedule_interval = Duration::from_secs(60);
+        let agent = Agent::start(settings);
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        let starts = mock.state().starts.len();
+        agent.stop().await.unwrap();
+        assert_eq!(starts, usize::from(!on_battery), "{left} {on_battery}");
+    }
+}
+
 /// A path of the job that is not there was not lost during the backup.
 #[tokio::test]
 async fn a_path_of_the_job_that_is_not_there_has_a_reason_of_its_own() {

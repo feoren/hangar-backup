@@ -7,10 +7,12 @@ use axum::extract::{Path, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::Json;
 use hangar_backup_protocol::admin::{
-    BrowseRequest, BrowseResponse, Device, DeviceName, Enrollment,
+    BrowseRequest, BrowseResponse, CommandStatus, Device, DeviceName, Enrollment,
 };
 use hangar_backup_protocol::agent::{BrowseEntry, DeviceLimits};
-use hangar_backup_protocol::ease::{HiddenSuggestions, Suggestions};
+use hangar_backup_protocol::ease::{
+    HiddenSuggestions, PauseRequest, QuotaRequest, Suggestions, WakeRequest,
+};
 use hangar_backup_protocol::watch::{FileVersions, HookList};
 use hangar_backup_protocol::{validate_address, Invite};
 use serde::Deserialize;
@@ -21,7 +23,7 @@ use crate::http::error::{ApiError, ApiResult};
 use crate::http::Body;
 
 pub(super) async fn devices(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<Device>>> {
-    Ok(Json(app.devices.list(now_ms()).await?))
+    Ok(Json(app.devices(now_ms()).await?))
 }
 
 pub(super) async fn rename_device(
@@ -123,6 +125,57 @@ pub(super) async fn set_limits(
     app.devices.set_limits(path?.0, &limits).await?;
     app.changes.send_replace(());
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Pauses the backups of the device.
+pub(super) async fn pause(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    Body(request): Body<PauseRequest>,
+) -> ApiResult<StatusCode> {
+    set_pause(&app, path?.0, Some(request)).await
+}
+
+pub(super) async fn go_on(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+) -> ApiResult<StatusCode> {
+    set_pause(&app, path?.0, None).await
+}
+
+async fn set_pause(app: &App, device: i64, request: Option<PauseRequest>) -> ApiResult<StatusCode> {
+    app.devices.set_pause(device, request, now_ms()).await?;
+    app.changes.send_replace(());
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(super) async fn set_wake(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    Body(request): Body<WakeRequest>,
+) -> ApiResult<StatusCode> {
+    app.devices.set_wake(path?.0, request.wake).await?;
+    app.changes.send_replace(());
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(super) async fn set_quota(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    Body(request): Body<QuotaRequest>,
+) -> ApiResult<StatusCode> {
+    app.devices.set_quota(path?.0, request.bytes).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Orders the newer agent the server has for the device.
+pub(super) async fn update(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+) -> ApiResult<Json<CommandStatus>> {
+    let status = app.order_update(path?.0, now_ms()).await?;
+    app.changes.send_replace(());
+    Ok(Json(status))
 }
 
 #[derive(Deserialize)]

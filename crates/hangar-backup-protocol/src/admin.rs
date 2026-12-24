@@ -4,6 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::agent::{BrowseEntry, CommandResult, DeviceLimits, Existing, Platform, RestoreTarget};
+use crate::ease::{AgentUpdate, Pause, Quota};
 use crate::watch::Alarm;
 use crate::{BackupKind, EntryKind, Reason, RunState, RunStats, Target, Trigger, Warning};
 
@@ -97,6 +98,18 @@ pub struct Device {
     pub can_try: bool,
     #[serde(default)]
     pub limits: DeviceLimits,
+    #[serde(default)]
+    pub can_pause: bool,
+    #[serde(default)]
+    pub pause: Option<Pause>,
+    #[serde(default)]
+    pub can_wake: bool,
+    #[serde(default)]
+    pub wake: bool,
+    #[serde(default)]
+    pub quota: Option<Quota>,
+    #[serde(default)]
+    pub update: Option<AgentUpdate>,
 }
 
 /// Answer to `POST /api/v1/enrollments`: the text the admin hands to the agent. See
@@ -138,6 +151,12 @@ pub struct Run {
     pub finished_at: Option<i64>,
     pub stats: RunStats,
     pub current_path: Option<String>,
+    /// It runs, and waits for the end of a pause.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
+    /// It failed only because a pause ended it, and is made after the pause: no trouble.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub postponed: bool,
     /// Only in [`RunDetails`].
     pub message: Option<String>,
     /// Whether its snapshot is still there (retention or the admin may have deleted it).
@@ -397,6 +416,9 @@ pub struct PastRun {
     /// As in [`Run::damaged`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub damaged: bool,
+    /// As [`Run::postponed`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub postponed: bool,
 }
 
 /// `POST /api/v1/recovery-key`, asked with the password.

@@ -14,3 +14,10 @@ sha2.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
+# The example that signs the programs of a release (Ed25519, SHA-256). ISC/Apache-2.0, AWS; already
+# in the tree as the provider of rustls. Not part of the library.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+
+[[example]]
+name = "sign-release"
+test = true

@@ -4,6 +4,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::ease::WeeklyReport;
+
 /// Written in place of a secret that is set. Sent back unchanged it keeps the one there is.
 pub const SECRET_KEPT: &str = "********";
 
@@ -26,6 +28,12 @@ pub enum NoticeEvent {
     DiskLow,
     /// A trial could not restore a file, or it was not the same.
     TrialFailed,
+    /// The backups of a computer need 80 % of its limit. Told again only after they needed less than
+    /// 75 %.
+    QuotaNear,
+    /// The report of the week. Set with [`NoticeSettings::weekly`] and never one of
+    /// [`NoticeSettings::events`].
+    Weekly,
 }
 
 /// `GET` and `PUT /api/v1/notices`.
@@ -39,6 +47,8 @@ pub struct NoticeSettings {
     pub overdue_days: u32,
     /// The language of the notices, one of the codes of the web interface.
     pub language: String,
+    #[serde(default)]
+    pub weekly: Option<WeeklyReport>,
 }
 
 pub const MAX_CHANNELS: usize = 10;

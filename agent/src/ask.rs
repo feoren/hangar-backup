@@ -2,8 +2,9 @@
 //! icon belongs to whoever is signed in, so there is a channel between them: a named pipe on
 //! Windows, a socket in the folder of the status elsewhere.
 //!
-//! It takes one thing only: the number of a job the admin has set up. Nobody can name a folder, a
-//! target or anything else here, and what comes back is one word. With a service every user who
+//! It takes two things only: the number of a job the admin has set up, or one of a few fixed words
+//! that pause the backups or let them go on. Nobody can name a folder, a target, a time or anything
+//! else here, and what comes back is one word. With a service every user who
 //! is signed in at the computer may ask; [`crate::service`] limits how often that starts something.
 
 use std::io;
@@ -17,7 +18,7 @@ use crate::log::log;
 
 /// How long one who asks may take. After that the next one has their turn.
 const PATIENCE: Duration = Duration::from_secs(2);
-/// The digits of an `i64`, its sign and the end of the line.
+/// The digits of an `i64`, its sign and the end of the line; no word is longer.
 const LONGEST: usize = 21;
 
 /// What became of the wish for a backup.
@@ -31,17 +32,23 @@ pub enum Asked {
     Soon,
     /// The job runs programs, and its last run ended less than a quarter of an hour ago.
     HooksSoon,
-    /// The agent has no such job that is switched on.
+    /// The agent has no such job that is switched on, or its server knows of no pauses.
     Unknown,
+    /// The computer is paused: no backup begins before somebody goes on.
+    Paused,
+    /// The pause was made or ended.
+    Done,
 }
 
 impl Asked {
-    const ALL: [Self; 5] = [
+    const ALL: [Self; 7] = [
         Self::Queued,
         Self::Busy,
         Self::Soon,
         Self::HooksSoon,
         Self::Unknown,
+        Self::Paused,
+        Self::Done,
     ];
 
     fn word(self) -> &'static str {
@@ -51,6 +58,43 @@ impl Asked {
             Self::Soon => "soon",
             Self::HooksSoon => "hooks-soon",
             Self::Unknown => "unknown",
+            Self::Paused => "paused",
+            Self::Done => "done",
+        }
+    }
+}
+
+/// How long the icon may pause the backups.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PauseFor {
+    Hour,
+    /// Until six o'clock of the next morning.
+    Morning,
+    /// Until somebody goes on.
+    Open,
+}
+
+/// What one line of the channel asks for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Wish {
+    Backup(i64),
+    /// `None` to go on.
+    Pause(Option<PauseFor>),
+}
+
+impl Wish {
+    const PAUSES: [(&'static str, Option<PauseFor>); 4] = [
+        ("pause:hour", Some(PauseFor::Hour)),
+        ("pause:morning", Some(PauseFor::Morning)),
+        ("pause:open", Some(PauseFor::Open)),
+        ("resume", None),
+    ];
+
+    fn read(line: &str) -> Option<Self> {
+        let pause = Self::PAUSES.iter().find(|(word, _)| *word == line);
+        match pause {
+            Some((_, pause)) => Some(Self::Pause(*pause)),
+            None => line.parse().ok().map(Self::Backup),
         }
     }
 }
@@ -59,9 +103,20 @@ impl Asked {
 /// when no agent listens there. Blocks until the agent answers, on Windows without a limit, so not
 /// for the thread that draws.
 pub fn ask_for_backup(dir: &Path, job: i64) -> io::Result<Asked> {
+    send(dir, &job.to_string())
+}
+
+/// As [`ask_for_backup`], to pause the backups of this computer, or to go on with `None`.
+pub fn ask_for_pause(dir: &Path, pause: Option<PauseFor>) -> io::Result<Asked> {
+    let found = Wish::PAUSES.iter().find(|(_, known)| *known == pause);
+    // Every value is in the list.
+    send(dir, found.map_or("resume", |(word, _)| word))
+}
+
+fn send(dir: &Path, line: &str) -> io::Result<Asked> {
     use io::{Read as _, Write as _};
     let mut agent = os::connect(dir, PATIENCE)?;
-    agent.write_all(format!("{job}\n").as_bytes())?;
+    agent.write_all(format!("{line}\n").as_bytes())?;
     let mut word = String::new();
     // One word and the end of its line: the agent closes only after this side has.
     let mut byte = [0];
@@ -86,7 +141,7 @@ impl Channel {
     pub async fn serve(
         mut self,
         mut shutdown: watch::Receiver<bool>,
-        answer: impl Fn(i64) -> Asked,
+        answer: impl Fn(Wish) -> Asked,
     ) {
         let mut told = false;
         loop {
@@ -113,7 +168,7 @@ impl Channel {
 
 async fn talk(
     mut asking: impl AsyncRead + AsyncWrite + Unpin,
-    answer: impl Fn(i64) -> Asked,
+    answer: impl Fn(Wish) -> Asked,
 ) -> io::Result<()> {
     let mut line = Vec::with_capacity(LONGEST);
     loop {
@@ -123,11 +178,11 @@ async fn talk(
             byte => line.push(byte),
         }
     }
-    let job = std::str::from_utf8(&line)
+    let wish = std::str::from_utf8(&line)
         .ok()
-        .and_then(|text| text.parse().ok())
+        .and_then(Wish::read)
         .ok_or(io::ErrorKind::InvalidData)?;
-    let word = answer(job).word();
+    let word = answer(wish).word();
     asking.write_all(format!("{word}\n").as_bytes()).await?;
     asking.flush().await?;
     // The other side closes once it has read the word; closing first could take it away.
@@ -305,7 +360,12 @@ mod tests {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let (stop, stopped) = watch::channel(false);
         let noted = asked.clone();
-        tokio::spawn(channel.serve(stopped, move |job| {
+        tokio::spawn(channel.serve(stopped, move |wish| {
+            let job = match wish {
+                Wish::Backup(job) => job,
+                Wish::Pause(None) => return Asked::Done,
+                Wish::Pause(Some(_)) => return Asked::Paused,
+            };
             noted.lock().unwrap().push(job);
             match job {
                 1 => Asked::Queued,
@@ -339,6 +399,26 @@ mod tests {
                 assert_eq!(ask(dir.path(), job).await.unwrap(), answer);
             }
             assert_eq!(*asked.lock().unwrap(), [1, 2, 3, i64::MIN]);
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn pauses_are_fixed_words_and_name_no_time() {
+        let dir = TempDir::new("ask-pause");
+        let (asked, _stop) = listen(dir.path(), false);
+        for (pause, answer) in [
+            (Some(PauseFor::Hour), Asked::Paused),
+            (Some(PauseFor::Morning), Asked::Paused),
+            (Some(PauseFor::Open), Asked::Paused),
+            (None, Asked::Done),
+        ] {
+            let dir = dir.path().to_owned();
+            let asked = tokio::task::spawn_blocking(move || ask_for_pause(&dir, pause));
+            assert_eq!(asked.await.unwrap().unwrap(), answer, "{pause:?}");
+        }
+        assert!(asked.lock().unwrap().is_empty());
+        for line in ["pause:5", "pause:", "Resume", " resume"] {
+            assert_eq!(Wish::read(line), None, "{line:?}");
         }
     }
 

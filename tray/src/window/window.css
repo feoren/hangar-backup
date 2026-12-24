@@ -185,6 +185,45 @@ button[aria-disabled="true"] {
   background: var(--accent-hover);
 }
 
+.paused {
+  display: grid;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.pausing {
+  border-top: 0;
+}
+
+.pausing summary {
+  padding: 0;
+}
+
+.pausing div {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.pausing button {
+  min-height: 34px;
+  color: var(--text);
+  background: var(--raised);
+  border-radius: 10px;
+}
+
+.pausing button:hover {
+  outline: 1px solid var(--accent);
+}
+
+[data-paused] .dot {
+  background: var(--mark) !important;
+}
+
+[data-paused] .busy {
+  display: none !important;
+}
+
 .note {
   font-size: 12px;
   color: var(--warn);

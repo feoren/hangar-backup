@@ -9,10 +9,12 @@ use serde_json::json;
 use sha2::Sha256;
 
 use super::send::is_urgent;
+use super::weekly::Figures;
 use super::{Disk, NoticeError, Notices, DAY_MS};
 use crate::commands::trials::UNTRIED_IS_WRONG;
 use crate::jobs::runs_by_itself;
 use crate::names::{from_json, is_whole, name, parse};
+use crate::store::use_holds;
 
 /// A second copy that cannot be reached for a moment is no news.
 const COPY_GRACE_MS: i64 = 60 * 60 * 1000;
@@ -38,13 +40,14 @@ enum State {
     Unknown,
 }
 
-/// The job, or 0 for the server itself.
+/// The job, the device for [`NoticeEvent::QuotaNear`], or 0 for the server itself.
 type Subject = i64;
 
 #[derive(sqlx::FromRow)]
 struct JobRow {
     id: i64,
     device_name: String,
+    device_paused: bool,
     settings: String,
     scheduled_ms: i64,
     last_state: Option<String>,
@@ -73,6 +76,28 @@ pub(super) struct Notice {
     /// The trial restores could not be made instead of having gone wrong, or the backup with
     /// warnings has every file.
     pub(super) milder: bool,
+    /// The backups of the device are paused.
+    pub(super) paused: bool,
+    /// The figures of a weekly report.
+    pub(super) report: Option<Figures>,
+}
+
+/// A device with a limit.
+#[derive(sqlx::FromRow)]
+struct QuotaRow {
+    id: i64,
+    name: String,
+    quota_bytes: i64,
+    used_bytes: i64,
+    holds: bool,
+}
+
+/// Which device and job a notice names, and what it says about them.
+struct Named {
+    device: String,
+    job: Option<String>,
+    days: Option<i64>,
+    paused: bool,
 }
 
 impl Notices {
@@ -94,15 +119,19 @@ impl Notices {
             return Ok(());
         }
         let jobs: Vec<JobRow> = sqlx::query_as(concat!(
+            // A run that ended for a pause is made again after it.
             "SELECT jobs.id, devices.name AS device_name, settings, scheduled_ms,
+               pause_since_ms IS NOT NULL AND COALESCE(pause_until_ms > ?1, 1) AS device_paused,
                (SELECT state FROM runs WHERE job_id = jobs.id
                   AND state IN ('succeeded', 'warnings', 'failed')
+                  AND stopped_for IS NOT 'paused'
                 ORDER BY id DESC LIMIT 1) AS last_state,
                (SELECT ",
             is_whole!(),
             "
                 FROM runs WHERE job_id = jobs.id
                   AND state IN ('succeeded', 'warnings', 'failed')
+                  AND stopped_for IS NOT 'paused'
                 ORDER BY id DESC LIMIT 1) AS last_whole,
                (SELECT started_ms FROM runs WHERE job_id = jobs.id
                   AND state IN ('succeeded', 'warnings')
@@ -116,6 +145,7 @@ impl Notices {
              FROM jobs JOIN devices ON devices.id = device_id
                LEFT JOIN trials ON trials.job_id = jobs.id"
         ))
+        .bind(now_ms)
         .fetch_all(&mut *tx)
         .await?;
         let mut told = told_lately(&mut tx, now_ms).await?;
@@ -133,7 +163,30 @@ impl Notices {
             }
             let limit = overdue_after_ms(&job.schedules, settings.overdue_days);
             let days = limit.map(|limit| limit / DAY_MS);
-            names.insert(row.id, (row.device_name, job.name, days));
+            let named = Named {
+                device: row.device_name,
+                job: Some(job.name),
+                days,
+                paused: row.device_paused,
+            };
+            names.insert((false, row.id), named);
+        }
+        let limited: Vec<QuotaRow> = sqlx::query_as(concat!(
+            "SELECT id, name, quota_bytes, used_bytes, ",
+            use_holds!(),
+            " AS holds FROM devices WHERE quota_bytes IS NOT NULL"
+        ))
+        .fetch_all(&mut *tx)
+        .await?;
+        for row in limited {
+            found.push(((NoticeEvent::QuotaNear, row.id), about_quota(&row)));
+            let named = Named {
+                device: row.name,
+                job: None,
+                days: None,
+                paused: false,
+            };
+            names.insert((true, row.id), named);
         }
         let (damaged, copy_error_ms): (bool, Option<i64>) = sqlx::query_as(
             "SELECT EXISTS (SELECT 1 FROM damaged_objects), error_since_ms FROM copy_state",
@@ -214,28 +267,30 @@ impl Notices {
                 }
             }
             for channel in &settings.channels {
-                let names = names.get(&subject);
-                let days = names.and_then(|names| names.2);
-                let days = days.filter(|_| event == NoticeEvent::BackupOverdue && !over);
+                let named = names.get(&(event == NoticeEvent::QuotaNear, subject));
+                let overdue = event == NoticeEvent::BackupOverdue && !over;
+                let days = named.and_then(|named| named.days).filter(|_| overdue);
+                let paused = named.is_some_and(|named| named.paused) && overdue;
                 sqlx::query(
                     "INSERT INTO notice_outbox
                        (channel, event, over, device_name, job_name, created_ms, next_ms, days,
-                        untried)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8)",
+                        untried, paused)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9)",
                 )
                 .bind(self.channel_id(channel))
                 .bind(name(event)?)
                 .bind(over)
-                .bind(names.map(|names| &names.0))
-                .bind(names.map(|names| &names.1))
+                .bind(named.map(|named| &named.device))
+                .bind(named.and_then(|named| named.job.as_ref()))
                 .bind(now_ms)
                 .bind(days)
                 .bind(milder)
+                .bind(paused)
                 .execute(&mut *tx)
                 .await?;
             }
         }
-        // Its job is gone.
+        // Its job or device is gone, or the limit of the device.
         for (event, subject) in known.into_keys() {
             forget(&mut tx, event, subject).await?;
         }
@@ -312,7 +367,7 @@ async fn forget(
 /// How old the last good backup may get, `None` without a schedule. The setting holds for all jobs,
 /// but one that is planned more rarely is given the longest time between two of its backups and a
 /// day more. The icon beside the clock reckons the same way.
-fn overdue_after_ms(schedules: &[Schedule], overdue_days: u32) -> Option<i64> {
+pub(super) fn overdue_after_ms(schedules: &[Schedule], overdue_days: u32) -> Option<i64> {
     const MINUTE_MS: i64 = 60 * 1000;
     let times: BTreeSet<i64> = schedules
         .iter()
@@ -380,6 +435,21 @@ fn about_job(
             },
         ),
     ])
+}
+
+/// The end needs less than the beginning, so that one backup more or less does not tell both.
+fn about_quota(row: &QuotaRow) -> State {
+    let parts = |of: i64| i128::from(row.quota_bytes) * i128::from(of);
+    let used = i128::from(row.used_bytes) * 100;
+    if !row.holds {
+        State::Unknown
+    } else if used >= parts(80) {
+        State::Wrong
+    } else if used < parts(75) {
+        State::Fine
+    } else {
+        State::Unknown
+    }
 }
 
 fn about_disk(disk: Option<Disk>) -> State {

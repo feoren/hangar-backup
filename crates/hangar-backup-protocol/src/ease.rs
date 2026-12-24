@@ -4,7 +4,6 @@
 use serde::{Deserialize, Serialize};
 
 use crate::admin::SnapshotEntryKind;
-use crate::agent::Platform;
 use crate::{Job, Reason};
 
 /// `PUT /trials`: how often every job proves that it restores.
@@ -307,10 +306,152 @@ pub struct WeeklyReport {
     pub offset_minutes: i32,
 }
 
-/// `Device.update`: a newer agent the server has for it, with a signature that fits.
-/// `POST /devices/{id}/update` orders it.
+/// `PUT /devices/{id}/pause`; `DELETE` goes on. The server counts by its own clock, so the browser
+/// says for how long and not until when.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PauseRequest {
+    /// 1 to [`MAX_PAUSE_MINUTES`]; `None` until somebody goes on.
+    pub minutes: Option<u32>,
+}
+
+pub const MAX_PAUSE_MINUTES: u32 = 7 * 24 * 60;
+
+/// The computer makes no backups for now. Neither its schedule nor a drive starts one, a running one
+/// is held and goes on later; a restore is never held up. Not the same as a job that is off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pause {
+    pub since_ms: i64,
+    /// By the clock of the server; `None` until somebody goes on.
+    pub until_ms: Option<i64>,
+    pub by: PausedBy,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PausedBy {
+    Admin,
+    /// Somebody at the computer, with the icon.
+    Device,
+}
+
+/// `PUT /devices/{id}/wake`: whether the computer wakes from sleep for its schedule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct WakeRequest {
+    pub wake: bool,
+}
+
+/// `Device.update`: a newer agent the server has for it. `POST /devices/{id}/update` orders it. Only
+/// for agents that report [`crate::agent::FEATURE_UPDATE`], and only the device decides whether the
+/// signature is good.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AgentUpdate {
     pub version: String,
-    pub platform: Platform,
+    /// While an order for it is open or since the last one failed.
+    pub order: Option<UpdateOrder>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum UpdateOrder {
+    /// The device has not taken it, or waits for a backup to end.
+    Waiting,
+    Failed {
+        at_ms: i64,
+        reason: Option<Reason>,
+    },
+}
+
+/// What lies beside a program of a release as `<name>.sig`, as JSON. The signature is Ed25519 over
+/// [`SignedProgram::message`]; its key never lies on a server.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SignedProgram {
+    /// The name of the file, such as `hangar-backup-agent-windows-x86_64.exe`: it says for which
+    /// system the program is, so none passes for another.
+    pub name: String,
+    pub version: String,
+    pub size: u64,
+    /// SHA-256 in hex, lower case.
+    pub sha256: String,
+    /// In hex, lower case.
+    pub signature: String,
+}
+
+impl SignedProgram {
+    /// The bytes the signature covers. No part can hold a line break, see
+    /// [`SignedProgram::is_well_formed`], so no two programs share a message.
+    pub fn message(&self) -> Vec<u8> {
+        let Self {
+            name,
+            version,
+            size,
+            sha256,
+            ..
+        } = self;
+        format!("hangar-backup program 1\n{name}\n{version}\n{size}\n{sha256}\n").into_bytes()
+    }
+
+    /// Whether it can be one at all. Checked before the signature.
+    pub fn is_well_formed(&self) -> bool {
+        let is_hex = |text: &str, len: usize| {
+            text.len() == len && text.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        };
+        let is_word = |text: &str, max: usize| {
+            let sound = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_' | b'+');
+            (1..=max).contains(&text.len()) && text.bytes().all(sound)
+        };
+        is_word(&self.name, 100)
+            && is_word(&self.version, 40)
+            && (1..=MAX_PROGRAM_BYTES).contains(&self.size)
+            && is_hex(&self.sha256, 64)
+            && is_hex(&self.signature, 128)
+    }
+}
+
+pub const MAX_PROGRAM_BYTES: u64 = 256 * 1024 * 1024;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn program() -> SignedProgram {
+        SignedProgram {
+            name: "hangar-backup-agent-linux-x86_64".into(),
+            version: "0.2.0".into(),
+            size: 7,
+            sha256: "ab".repeat(32),
+            signature: "0f".repeat(64),
+        }
+    }
+
+    #[test]
+    fn the_signature_covers_every_part() {
+        let whole = program();
+        let hash = "ab".repeat(32);
+        let expected = format!(
+            "hangar-backup program 1\nhangar-backup-agent-linux-x86_64\n0.2.0\n7\n{hash}\n"
+        );
+        assert_eq!(whole.message(), expected.into_bytes());
+    }
+
+    #[test]
+    fn a_part_that_could_pass_for_two_is_refused() {
+        assert!(program().is_well_formed());
+        let spoilt: [fn(&mut SignedProgram); 7] = [
+            |p| p.name = "a\n0.3.0".into(),
+            |p| p.name = "../agent".into(),
+            |p| p.version = String::new(),
+            |p| p.version = "0.2.0\n".into(),
+            |p| p.size = 0,
+            |p| p.sha256 = "AB".repeat(32),
+            |p| p.signature.truncate(10),
+        ];
+        for spoil in spoilt {
+            let mut program = program();
+            spoil(&mut program);
+            assert!(!program.is_well_formed(), "{program:?}");
+        }
+    }
 }

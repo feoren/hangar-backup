@@ -120,6 +120,16 @@ pub const IMAGE_TARGET: &str = "image_target";
 pub const IMAGE_DIFFERS: &str = "image_differs";
 /// The drive of the job was taken away while the backup ran.
 pub const DRIVE_REMOVED: &str = "drive_removed";
+/// The backups of the computer were paused for longer than a run can wait.
+pub const PAUSED: &str = "paused";
+/// The backups of the computer need more than its limit, so no new one begins.
+pub const QUOTA: &str = "quota";
+/// The new agent has no signature of the release key, or it does not fit.
+pub const UPDATE_UNSIGNED: &str = "update_unsigned";
+/// The new agent could not be fetched or put in place; `detail` is why.
+pub const UPDATE_FAILED: &str = "update_failed";
+/// The new agent did not start or did not reach the server; the old one is back.
+pub const UPDATE_TAKEN_BACK: &str = "update_taken_back";
 
 /// Those that say of a warning that a whole path of the job is not in the backup. An empty folder is
 /// one of them: a drive that is not mounted looks like it.
@@ -191,4 +201,9 @@ pub const REASONS: &[&str] = &[
     IMAGE_TARGET,
     IMAGE_DIFFERS,
     DRIVE_REMOVED,
+    PAUSED,
+    QUOTA,
+    UPDATE_UNSIGNED,
+    UPDATE_FAILED,
+    UPDATE_TAKEN_BACK,
 ];

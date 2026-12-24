@@ -2,10 +2,15 @@
 
 use hangar_backup_protocol::admin::Device;
 use hangar_backup_protocol::agent::{
-    DeviceLimits, DeviceToken, EnrollRequest, EnrollResponse, FEATURE_DRIVES, FEATURE_FOLDERS,
-    FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_KEEP_BOTH, FEATURE_LIMITS, FEATURE_MOVED, FEATURE_TRIAL,
+    DeviceLimits, DevicePause, DeviceToken, EnrollRequest, EnrollResponse, FEATURE_DRIVES,
+    FEATURE_FOLDERS, FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_KEEP_BOTH, FEATURE_LIMITS,
+    FEATURE_MOVED, FEATURE_PAUSE, FEATURE_TRIAL, FEATURE_UPDATE, FEATURE_WAKE,
 };
-use sqlx::SqlitePool;
+use hangar_backup_protocol::ease::{
+    Pause, PauseRequest, PausedBy, Quota, MAX_PAUSE_MINUTES, MIN_QUOTA,
+};
+use hangar_backup_protocol::Target;
+use sqlx::{SqliteConnection, SqlitePool};
 use zeroize::Zeroizing;
 
 use crate::names;
@@ -28,6 +33,10 @@ pub enum DeviceError {
     Unknown,
     #[error("the limit for sending is 64 to 10,000,000 KiB per second")]
     Limits,
+    #[error("a pause lasts 1 to {MAX_PAUSE_MINUTES} minutes, or until somebody goes on")]
+    Pause,
+    #[error("the limit of a device is at least {MIN_QUOTA} bytes")]
+    Quota,
     #[error("the agent of that device cannot do this yet")]
     Unsupported,
     #[error("another device is restoring a backup of this one")]
@@ -55,6 +64,53 @@ struct Row {
     last_seen_ms: Option<i64>,
     features: String,
     limits: String,
+    #[sqlx(flatten)]
+    pause: PauseRow,
+    wake: bool,
+    quota_bytes: Option<i64>,
+    used_bytes: i64,
+    used_ms: Option<i64>,
+}
+
+/// The pause of a device as the database has it.
+#[derive(sqlx::FromRow)]
+pub struct PauseRow {
+    pause_since_ms: Option<i64>,
+    pause_until_ms: Option<i64>,
+    paused_by: Option<String>,
+}
+
+impl PauseRow {
+    /// `None` without one, and once it is over: the server takes it away a little later.
+    pub fn pause(&self, now_ms: i64) -> Result<Option<Pause>, sqlx::Error> {
+        let (Some(since_ms), Some(by)) = (self.pause_since_ms, &self.paused_by) else {
+            return Ok(None);
+        };
+        if self.pause_until_ms.is_some_and(|until| until <= now_ms) {
+            return Ok(None);
+        }
+        Ok(Some(Pause {
+            since_ms,
+            until_ms: self.pause_until_ms,
+            by: names::parse(by)?,
+        }))
+    }
+}
+
+/// Whether the backups of a device are paused.
+pub async fn is_paused(
+    connection: &mut SqliteConnection,
+    device: i64,
+    now_ms: i64,
+) -> Result<bool, sqlx::Error> {
+    let row: Option<PauseRow> = sqlx::query_as(
+        "SELECT pause_since_ms, pause_until_ms, paused_by FROM devices WHERE id = ?",
+    )
+    .bind(device)
+    .fetch_optional(connection)
+    .await?;
+    let pause = row.map(|row| row.pause(now_ms)).transpose()?;
+    Ok(pause.flatten().is_some())
 }
 
 impl Devices {
@@ -129,12 +185,14 @@ impl Devices {
     }
 
     /// Notes a sign of life. `features` is what the agent says it can do; only the ones this
-    /// server knows are kept.
+    /// server knows are kept. `target` is the system it was built for, and kept only when there is
+    /// such a one.
     pub async fn seen(
         &self,
         id: i64,
         agent_version: &str,
         features: &str,
+        target: &str,
         now_ms: i64,
     ) -> Result<(), DeviceError> {
         check_version(agent_version)?;
@@ -142,11 +200,14 @@ impl Devices {
             .split(',')
             .filter(|feature| KNOWN_FEATURES.contains(feature))
             .collect();
+        let target = target.parse::<Target>().ok().map(|_| target);
         // An agent that gains a feature must be told of the jobs it was not given before, and of the
-        // limits an older version did not understand.
+        // limits, the pause and the waking up an older version did not understand.
         sqlx::query(
             "UPDATE devices SET last_seen_ms = ?1, agent_version = ?2, features = ?3,
-               config_revision = config_revision + (features <> ?3 AND (limits <> '{}' OR EXISTS
+               target = ?5,
+               config_revision = config_revision + (features <> ?3 AND (limits <> '{}' OR wake
+                 OR pause_since_ms IS NOT NULL OR EXISTS
                  (SELECT 1 FROM jobs WHERE device_id = devices.id
                   AND COALESCE(json_type(settings, '$.image'),
                                json_type(settings, '$.hooks'),
@@ -157,6 +218,7 @@ impl Devices {
         .bind(agent_version)
         .bind(known.join(","))
         .bind(id)
+        .bind(target)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -165,7 +227,8 @@ impl Devices {
     pub async fn list(&self, now_ms: i64) -> Result<Vec<Device>, DeviceError> {
         let rows: Vec<Row> = sqlx::query_as(
             "SELECT id, name, platform, os_version, agent_version, enrolled_ms, last_seen_ms,
-                    features, limits
+                    features, limits, pause_since_ms, pause_until_ms, paused_by, wake,
+                    quota_bytes, used_bytes, used_ms
              FROM devices ORDER BY name COLLATE NOCASE, id",
         )
         .fetch_all(&self.pool)
@@ -183,20 +246,127 @@ impl Devices {
         (changed == 1).then_some(()).ok_or(DeviceError::Unknown)
     }
 
+    /// What the agents that can replace themselves were built for.
+    pub async fn targets(&self) -> Result<Vec<(i64, Target)>, DeviceError> {
+        let rows: Vec<(i64, String, String)> =
+            sqlx::query_as("SELECT id, features, target FROM devices WHERE target IS NOT NULL")
+                .fetch_all(&self.pool)
+                .await?;
+        Ok(rows
+            .into_iter()
+            .filter(|(_, features, _)| has_feature(features, FEATURE_UPDATE))
+            .filter_map(|(id, _, target)| Some((id, target.parse().ok()?)))
+            .collect())
+    }
+
+    /// Pauses the backups of a device, or goes on with `None`.
+    pub async fn set_pause(
+        &self,
+        id: i64,
+        request: Option<PauseRequest>,
+        now_ms: i64,
+    ) -> Result<(), DeviceError> {
+        check_pause(request)?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let row: Option<(String, bool)> =
+            sqlx::query_as("SELECT features, pause_since_ms IS NOT NULL FROM devices WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let (features, paused) = row.ok_or(DeviceError::Unknown)?;
+        // A pause from before the agent went back to an older version can always be ended.
+        let ends = request.is_none() && paused;
+        if !ends && !has_feature(&features, FEATURE_PAUSE) {
+            return Err(DeviceError::Unsupported);
+        }
+        store_pause(&mut tx, id, request, PausedBy::Admin, now_ms, now_ms).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// What somebody at the device changed, maybe long ago. The later change counts, also against
+    /// one of the admin.
+    pub async fn pause_from_device(
+        &self,
+        id: i64,
+        change: DevicePause,
+        now_ms: i64,
+    ) -> Result<(), DeviceError> {
+        check_pause(change.pause)?;
+        let ago_ms = i64::try_from(change.seconds_ago).unwrap_or(i64::MAX);
+        let changed_ms = now_ms.saturating_sub(ago_ms.saturating_mul(1000)).max(0);
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let last_ms: Option<i64> =
+            sqlx::query_scalar("SELECT pause_changed_ms FROM devices WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        // One from the future is of a clock that was wrong.
+        let last_ms = last_ms.ok_or(DeviceError::Unknown)?.min(now_ms);
+        if changed_ms < last_ms {
+            // The agent goes by its own change until it hears what counts instead.
+            sqlx::query("UPDATE devices SET config_revision = config_revision + 1 WHERE id = ?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        } else {
+            let by = PausedBy::Device;
+            store_pause(&mut tx, id, change.pause, by, changed_ms, now_ms).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Takes away the pauses that are over. `true` when a device has to hear of it.
+    pub async fn end_pauses(&self, now_ms: i64) -> Result<bool, DeviceError> {
+        let ended = sqlx::query(
+            "UPDATE devices SET pause_since_ms = NULL, pause_until_ms = NULL, paused_by = NULL,
+               config_revision = config_revision + 1
+             WHERE pause_until_ms <= ?",
+        )
+        .bind(now_ms)
+        .execute(&self.pool)
+        .await?;
+        Ok(ended.rows_affected() > 0)
+    }
+
+    /// Whether the computer wakes for its schedule.
+    pub async fn set_wake(&self, id: i64, wake: bool) -> Result<(), DeviceError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        require_feature(&mut tx, id, FEATURE_WAKE).await?;
+        sqlx::query(
+            "UPDATE devices SET wake = ?, config_revision = config_revision + 1 WHERE id = ?",
+        )
+        .bind(wake)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// How much its backups may take; `None` for no limit. Only the server looks at it.
+    pub async fn set_quota(&self, id: i64, bytes: Option<u64>) -> Result<(), DeviceError> {
+        if bytes.is_some_and(|bytes| bytes < MIN_QUOTA) {
+            return Err(DeviceError::Quota);
+        }
+        let bytes = bytes.map(i64::try_from).transpose();
+        let changed = sqlx::query("UPDATE devices SET quota_bytes = ? WHERE id = ?")
+            .bind(bytes.map_err(|_| DeviceError::Quota)?)
+            .bind(id)
+            .execute(&self.pool)
+            .await?
+            .rows_affected();
+        (changed == 1).then_some(()).ok_or(DeviceError::Unknown)
+    }
+
     /// The agent hears of it with its next poll.
     pub async fn set_limits(&self, id: i64, limits: &DeviceLimits) -> Result<(), DeviceError> {
         if !limits.is_valid() {
             return Err(DeviceError::Limits);
         }
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let features: Option<String> =
-            sqlx::query_scalar("SELECT features FROM devices WHERE id = ?")
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?;
-        if !has_feature(&features.ok_or(DeviceError::Unknown)?, FEATURE_LIMITS) {
-            return Err(DeviceError::Unsupported);
-        }
+        require_feature(&mut tx, id, FEATURE_LIMITS).await?;
         sqlx::query(
             "UPDATE devices SET limits = ?, config_revision = config_revision + 1 WHERE id = ?",
         )
@@ -252,12 +422,23 @@ impl Row {
             can_folders: has_feature(&self.features, FEATURE_FOLDERS),
             can_drives: has_feature(&self.features, FEATURE_DRIVES),
             limits: limits_of(&self.limits)?,
+            can_pause: has_feature(&self.features, FEATURE_PAUSE),
+            pause: self.pause.pause(now_ms)?,
+            can_wake: has_feature(&self.features, FEATURE_WAKE),
+            wake: self.wake,
+            quota: Some(Quota {
+                bytes: self.quota_bytes.map(i64::unsigned_abs),
+                used_bytes: self.used_bytes.unsigned_abs(),
+                measured_ms: self.used_ms,
+            }),
+            // [`crate::app::App::devices`] knows the programs.
+            update: None,
         })
     }
 }
 
 /// What a poll may name; the rest is not kept.
-const KNOWN_FEATURES: [&str; 8] = [
+const KNOWN_FEATURES: [&str; 11] = [
     FEATURE_KEEP_BOTH,
     FEATURE_IMAGE,
     FEATURE_HOOKS,
@@ -266,7 +447,64 @@ const KNOWN_FEATURES: [&str; 8] = [
     FEATURE_MOVED,
     FEATURE_FOLDERS,
     FEATURE_DRIVES,
+    FEATURE_PAUSE,
+    FEATURE_WAKE,
+    FEATURE_UPDATE,
 ];
+
+fn check_pause(request: Option<PauseRequest>) -> Result<(), DeviceError> {
+    let minutes = request.and_then(|request| request.minutes);
+    match minutes.is_none_or(|minutes| (1..=MAX_PAUSE_MINUTES).contains(&minutes)) {
+        true => Ok(()),
+        false => Err(DeviceError::Pause),
+    }
+}
+
+/// The time of a pause runs from the change; one that is over by now was none any more.
+async fn store_pause(
+    tx: &mut SqliteConnection,
+    device: i64,
+    request: Option<PauseRequest>,
+    by: PausedBy,
+    changed_ms: i64,
+    now_ms: i64,
+) -> Result<(), DeviceError> {
+    let until_ms = |request: PauseRequest| {
+        let minutes = request.minutes?;
+        Some(changed_ms + i64::from(minutes) * 60 * 1000)
+    };
+    let pause = request
+        .map(|request| (changed_ms, until_ms(request)))
+        .filter(|(_, until)| until.is_none_or(|until| until > now_ms));
+    sqlx::query(
+        "UPDATE devices SET pause_since_ms = ?, pause_until_ms = ?, paused_by = ?,
+           pause_changed_ms = ?, config_revision = config_revision + 1
+         WHERE id = ?",
+    )
+    .bind(pause.map(|(since, _)| since))
+    .bind(pause.and_then(|(_, until)| until))
+    .bind(pause.map(|_| names::name(by)).transpose()?)
+    .bind(changed_ms)
+    .bind(device)
+    .execute(tx)
+    .await?;
+    Ok(())
+}
+
+async fn require_feature(
+    tx: &mut SqliteConnection,
+    device: i64,
+    feature: &str,
+) -> Result<(), DeviceError> {
+    let features: Option<String> = sqlx::query_scalar("SELECT features FROM devices WHERE id = ?")
+        .bind(device)
+        .fetch_optional(tx)
+        .await?;
+    match has_feature(&features.ok_or(DeviceError::Unknown)?, feature) {
+        true => Ok(()),
+        false => Err(DeviceError::Unsupported),
+    }
+}
 
 /// As the database has them; a device that never got any has none.
 pub fn limits_of(text: &str) -> Result<DeviceLimits, sqlx::Error> {

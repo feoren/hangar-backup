@@ -390,6 +390,7 @@ impl Db {
              ON CONFLICT (id) DO UPDATE SET state = excluded.state, has_snapshot = 1,
                pages = excluded.pages, stats = excluded.stats, report = excluded.report,
                finished_ms = excluded.finished_ms, kept = excluded.kept, ended_by = NULL,
+               stopped_for = NULL, held = 0,
                lacks_path = excluded.lacks_path
              WHERE device_id = ?2 AND job_id = ?3 AND started_ms = ?10",
         )

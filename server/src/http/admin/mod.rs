@@ -23,8 +23,8 @@ use super::error::ApiError;
 use super::setup;
 use crate::app::App;
 use devices::{
-    ask_folders, browse, devices, hide_folders, hooks, invite, remove_device, rename_device,
-    set_limits, suggestions, versions,
+    ask_folders, browse, devices, go_on, hide_folders, hooks, invite, pause, remove_device,
+    rename_device, set_limits, set_quota, set_wake, suggestions, update, versions,
 };
 use jobs::{
     cancel_command, cancel_run, change_job, command, create_job, jobs, large, move_jobs,
@@ -41,7 +41,7 @@ use snapshots::{
 };
 use watch::{
     check, copy, dismiss_alarm, notices, prepare_copy, save_check, save_copy, save_notices,
-    start_check, start_copy, test_notices,
+    start_check, start_copy, test_notices, test_weekly,
 };
 
 /// Another website cannot send this header without the server's consent, which it never gives.
@@ -85,6 +85,7 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/second-factor/disable", post(disable_second_factor))
         .route("/notices", get(notices).put(save_notices))
         .route("/notices/test", post(test_notices))
+        .route("/notices/weekly/test", post(test_weekly))
         .route("/check", get(check).put(save_check))
         .route("/check/start", post(start_check))
         .route("/copy", get(copy).put(save_copy))
@@ -93,6 +94,10 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/statistics/storage", get(storage))
         .route("/alarms/{id}/dismiss", post(dismiss_alarm))
         .route("/devices/{id}/limits", put(set_limits))
+        .route("/devices/{id}/pause", put(pause).delete(go_on))
+        .route("/devices/{id}/wake", put(set_wake))
+        .route("/devices/{id}/quota", put(set_quota))
+        .route("/devices/{id}/update", post(update))
         .route("/devices/{id}/hooks", post(hooks))
         .route(
             "/devices/{id}/suggestions",

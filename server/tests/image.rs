@@ -520,7 +520,7 @@ async fn an_agent_that_does_not_know_images_is_not_given_their_jobs() {
     assert!(matches!(created, Err(JobsError::Unsupported)));
 
     app.devices
-        .seen(device, "0.1.0", "keep_both,image", 1)
+        .seen(device, "0.1.0", "keep_both,image", "", 1)
         .await
         .unwrap();
     let job = app
@@ -540,7 +540,7 @@ async fn an_agent_that_does_not_know_images_is_not_given_their_jobs() {
     // The agent goes back to an older version: it gets the config without the job, and the one it
     // gets back when it is new again.
     app.devices
-        .seen(device, "0.0.9", "keep_both", 2)
+        .seen(device, "0.0.9", "keep_both", "", 2)
         .await
         .unwrap();
     let (older, _) = app
@@ -552,7 +552,7 @@ async fn an_agent_that_does_not_know_images_is_not_given_their_jobs() {
     let older = older.expect("the revision changed with the features");
     assert!(older.jobs.is_empty());
     app.devices
-        .seen(device, "0.1.0", "keep_both,image", 3)
+        .seen(device, "0.1.0", "keep_both,image", "", 3)
         .await
         .unwrap();
     let (newer, _) = app
