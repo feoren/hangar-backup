@@ -340,8 +340,17 @@ async fn an_entry_that_does_not_add_up_is_refused() {
 async fn a_path_too_long_is_refused_and_the_next_trial_works() {
     let dir = TempDir::new("trial-long");
     let mock = Mock::start().await;
-    let long = format!("/data{}/a", format!("/{}", "n".repeat(200)).repeat(24));
-    let list = vec![listed(&mock, &long, b"deep")];
+    // The device can read the original, but not a copy of it below the folder for trials.
+    let longest = if cfg!(target_os = "macos") {
+        1023
+    } else {
+        4095
+    };
+    let left = longest - path(&dir, "").len() - 20;
+    let long = format!("{}/", "n".repeat(200)).repeat(left / 201);
+    let long = format!("{long}{}", "a".repeat(left % 201 + 1));
+    let list = vec![file(&mock, &dir, &long, b"deep")];
+    let long = path(&dir, &long);
     let message = refused(tried(&dir, &mock, &[long], vec![list]).await);
     assert!(message.contains("too long"), "{message}");
     nothing_left(dir.path());
