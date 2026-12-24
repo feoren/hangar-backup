@@ -20,7 +20,7 @@ use std::sync::Arc;
 #[cfg(windows)]
 pub use own::id_of;
 pub use own::{id_at, Own, Places};
-pub use private::{hooks_folder, Private};
+pub use private::{holds_other_files, own_file, own_folder, Private};
 #[cfg(unix)]
 pub use unix::{Dir, Key};
 #[cfg(windows)]

@@ -10,7 +10,7 @@ use hangar_backup_protocol::agent::{BrowseEntry, CommandResult, MAX_BROWSE_ENTRI
 use hangar_backup_protocol::validate_path;
 
 use crate::paths::{join, name_text, to_system};
-use crate::place::{hooks_folder, id_at, Private};
+use crate::place::{id_at, own_file, own_folder, Private};
 
 /// What lies directly in `path`, folders first; without a path the places everything begins at.
 pub fn list(path: Option<&str>, private: &Private) -> CommandResult {
@@ -76,7 +76,11 @@ fn children(
         let Some(name) = name_text(&name) else {
             continue;
         };
-        if own && !hooks_folder(name) {
+        let agents = match meta.is_dir() {
+            true => own_folder(name),
+            false => own_file(name),
+        };
+        if own && agents {
             continue;
         }
         if meta.is_dir() && private.is_folder_inside(id_at(&entry.path())) {
@@ -163,13 +167,14 @@ mod tests {
     }
 
     #[test]
-    fn of_the_agents_own_folder_only_the_hooks_are_listed() {
+    fn of_the_agents_own_folder_its_own_files_are_not_listed() {
         let dir = TempDir::new("browse-own");
         let data = dir.path().join("data");
-        for folder in ["hooks", "trial"] {
+        for folder in ["hooks", "trial", "photos"] {
             fs::create_dir_all(data.join(folder)).unwrap();
         }
         fs::write(data.join("access.json"), "token").unwrap();
+        fs::write(data.join("thesis.docx"), "mine").unwrap();
         let private = Private::new(std::slice::from_ref(&data)).unwrap();
         let listed = |folder: &std::path::Path| {
             let path = to_protocol(folder).unwrap();
@@ -181,7 +186,7 @@ mod tests {
                 .map(|entry| entry.name)
                 .collect::<Vec<_>>()
         };
-        assert_eq!(listed(&data), ["hooks"]);
+        assert_eq!(listed(&data), ["hooks", "photos", "thesis.docx"]);
         assert!(listed(&data.join("trial")).is_empty());
         assert_eq!(listed(dir.path()), ["data"]);
     }

@@ -16,12 +16,12 @@ async fn the_token_of_the_device_is_not_backed_up() {
     let data = drive.path().join("ProgramData/agent");
     std::fs::create_dir_all(data.join("hooks")).unwrap();
     std::fs::write(data.join("hooks/dump.ps1"), "the operator's").unwrap();
+    std::fs::write(data.join("thesis.docx"), "the operator's").unwrap();
     let mock = Mock::start().await;
     {
         let mut state = mock.state();
         state.revision = 1;
         state.jobs = vec![job(3, vec![drive.protocol("ProgramData")], &[])];
-        state.commands = vec![run_command(11, 3)];
     }
     Access {
         address: mock.address.clone(),
@@ -31,9 +31,18 @@ async fn the_token_of_the_device_is_not_backed_up() {
     }
     .save(&data)
     .unwrap();
-    let agent = Agent::start(settings(&data));
-    until(&mock, "finish", |state| state.finish.is_some()).await;
-    agent.stop().await.unwrap();
+    // Twice: the second run meets every file the agent wrote during the first.
+    for command in [11, 12] {
+        {
+            let mut state = mock.state();
+            state.commands = vec![run_command(command, 3)];
+            state.finish = None;
+            state.pages.clear();
+        }
+        let agent = Agent::start(settings(&data));
+        until(&mock, "finish", |state| state.finish.is_some()).await;
+        agent.stop().await.unwrap();
+    }
 
     let state = mock.state();
     let finish = state.finish.as_ref().unwrap();
@@ -45,5 +54,7 @@ async fn the_token_of_the_device_is_not_backed_up() {
             files.push(entry.path.rsplit('/').next().unwrap().to_owned());
         }
     }
-    assert_eq!(files, ["dump.ps1"]);
+    files.sort();
+    files.dedup();
+    assert_eq!(files, ["dump.ps1", "thesis.docx"]);
 }

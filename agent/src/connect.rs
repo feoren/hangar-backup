@@ -5,6 +5,9 @@ use hangar_backup_protocol::{Invite, InviteError};
 
 use crate::access::{Access, AccessError, Weakness};
 use crate::api::{Api, ApiError};
+use crate::log::log;
+use crate::place::holds_other_files;
+use crate::service::other_files;
 use crate::{device, Settings};
 
 #[derive(Debug, thiserror::Error)]
@@ -68,6 +71,9 @@ pub async fn connect(
         AccessError::Unprotected(weakness) => ConnectError::Folder(weakness),
         other => ConnectError::Prepare(other),
     })?;
+    if holds_other_files(&settings.dir) {
+        log(other_files(&settings.dir));
+    }
     let response = api
         .enroll(&EnrollRequest {
             code: invite.code,

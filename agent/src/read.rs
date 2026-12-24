@@ -292,8 +292,19 @@ impl From<Stopped> for Failure {
 /// on macOS, a user can give such a name to a file only the system may read, and the agent, which
 /// reads as the system, would back it up for them. A folder of the system's own is its business.
 #[cfg(any(unix, test))]
-pub fn second_name_of_another(names: u64, file_owner: u32, mode: u32, folder_owner: u32) -> bool {
-    names > 1 && file_owner != folder_owner && folder_owner != 0 && mode & 0o004 == 0
+pub fn second_name_of_another(
+    names: u64,
+    file_owner: u32,
+    mode: u32,
+    folder_owner: u32,
+    folder_mode: u32,
+) -> bool {
+    let by_owner = match folder_owner {
+        // In one of the system's that others may write to, as `/tmp`, anybody made the name.
+        0 => folder_mode & 0o022 != 0,
+        owner => file_owner != owner,
+    };
+    names > 1 && mode & 0o004 == 0 && by_owner
 }
 
 #[cfg(unix)]
@@ -308,6 +319,7 @@ pub fn foreign() -> Said {
 pub struct OwnNames<'a> {
     pub inner: &'a dyn Open,
     pub folder_owner: u32,
+    pub folder_mode: u32,
 }
 
 #[cfg(unix)]
@@ -316,7 +328,8 @@ impl Open for OwnNames<'_> {
         use std::os::unix::fs::MetadataExt as _;
         let file = self.inner.open(path)?;
         let meta = file.metadata()?;
-        match second_name_of_another(meta.nlink(), meta.uid(), meta.mode(), self.folder_owner) {
+        let folder = (self.folder_owner, self.folder_mode);
+        match second_name_of_another(meta.nlink(), meta.uid(), meta.mode(), folder.0, folder.1) {
             true => Err(Failure::Foreign),
             false => Ok(file),
         }
@@ -527,16 +540,26 @@ mod tests {
 
     #[test]
     fn only_a_second_name_for_a_file_its_folder_cannot_read_is_foreign() {
-        // (names, owner of the file, mode, owner of the folder)
-        assert!(second_name_of_another(2, 0, 0o100_600, 1000));
-        assert!(second_name_of_another(2, 1001, 0o100_640, 1000));
-        for (names, file, mode, folder) in [
-            (1, 0, 0o100_600, 1000),
-            (2, 1000, 0o100_600, 1000),
-            (2, 0, 0o100_644, 1000),
-            (2, 1000, 0o100_600, 0),
+        // (names, owner of the file, mode, owner of the folder, its mode)
+        for (names, file, mode, folder, of_folder) in [
+            (2, 0, 0o100_600, 1000, 0o40_700),
+            (2, 1001, 0o100_640, 1000, 0o40_755),
+            // In `/tmp` or a folder of a group, root's as they are, anybody may have made it.
+            (2, 0, 0o100_600, 0, 0o41_777),
+            (2, 1000, 0o100_600, 0, 0o40_775),
         ] {
-            assert!(!second_name_of_another(names, file, mode, folder));
+            let found = second_name_of_another(names, file, mode, folder, of_folder);
+            assert!(found, "{file} in a folder of {folder}, {of_folder:o}");
+        }
+        for (names, file, mode, folder, of_folder) in [
+            (1, 0, 0o100_600, 1000, 0o40_700),
+            (2, 1000, 0o100_600, 1000, 0o40_700),
+            (2, 0, 0o100_644, 1000, 0o40_700),
+            (2, 0, 0o100_644, 0, 0o41_777),
+            (2, 1000, 0o100_600, 0, 0o40_755),
+        ] {
+            let found = second_name_of_another(names, file, mode, folder, of_folder);
+            assert!(!found, "{file} in a folder of {folder}, {of_folder:o}");
         }
     }
 
@@ -555,6 +578,7 @@ mod tests {
             OwnNames {
                 inner: &within,
                 folder_owner,
+                folder_mode: 0o40_700,
             }
             .open(&dir.path().join("second"))
         };

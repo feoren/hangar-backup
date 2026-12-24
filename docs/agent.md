@@ -19,16 +19,22 @@ shows. To add a computer the easy way, choose **Add computer** in the web interf
 - Installed as a service, the agent backs up the files of every user, also when nobody is signed in.
   Run by hand, it backs up what your user may read.
 - Pipes, sockets and devices are left out, on Linux also `/proc`, `/sys`, `/dev` and `/run`.
-- The agent's own folders (its access to the server, its state, notes and temporary files) are never
-  backed up and cannot be browsed, under whatever name they are reached, also through links, shares
-  and shadow copies. The [programs in the hook folder](#programs-before-and-after-a-backup) are
-  backed up. This does not count as a gap: a job over the whole drive still succeeds. A path of a job
-  that names such a folder itself is reported with a warning. An image of a whole disk holds every
+- The files the agent writes into its own folders (its access to the server, its state, notes, logs,
+  temporary files and the `trial` folder) are never backed up and cannot be browsed, under whatever
+  name the folders are reached, also through links, shares and shadow copies. Everything else in
+  these folders is backed up, such as the
+  [programs in the hook folder](#programs-before-and-after-a-backup), their exports and, in a folder
+  chosen with `HANGAR_BACKUP_AGENT_DIR` that holds your own files, those files. Leaving the agent's
+  files out does not count as a gap: a job over the whole drive still succeeds. A path of a job that
+  names the agent's folder itself is reported with a warning. An image of a whole disk holds every
   byte of it, these files included, which is why only the admin can open or restore one.
-- On Linux and macOS a file with more than one name is left out, with a warning that names it, when
-  it belongs to somebody else than the folder it lies in, not everybody may read it, and the folder
-  is not root's: anybody may be able to give another user's file a second name in their own folder,
-  and the agent, which reads as root, would hand it over to them with the backup.
+- On Linux and macOS a file with more than one name that not everybody may read is left out, with a
+  warning that names it, when it belongs to somebody else than the folder it lies in, or when that
+  folder is root's and its group or others may write to it: anybody may be able to give another
+  user's file a second name there, and the agent, which reads as root, would hand it over with the
+  backup. This cannot be told once the original is gone and one name is left (an editor replaced it):
+  keep `fs.protected_hardlinks` on, as Linux distributions have it, and on macOS give accounts only
+  to people who may read what the backup reads.
 
 ## After a restart
 
@@ -268,6 +274,9 @@ under **Programs before and after**. On Windows the program is
   with the rights of the agent. A database without a write-ahead log (WAL) may then fail after a
   crash of the application, until the application has cleaned up by itself, which usually means
   starting it once. The copies are named `1.db`, `2.db` and so on, in the order of your lines.
+- Name only databases in folders that nobody but the system, the administrators and the
+  application itself can write to: whoever can write there can put another file in the place of the
+  database, and the copy of it goes into the backup.
 - The exports go into `export/<kind>` beside the hook folder, which only the system and the
   administrators can open. Add that folder to the job; the program after empties it. To get an export
   back, restore it into a folder of your choice: no restore writes into the agent's own folders.
@@ -439,4 +448,5 @@ hangar-backup-agent run
 
 It then keeps its access in your user folder; `HANGAR_BACKUP_AGENT_DIR` names another one. Choose a
 folder that nobody else can change, nor rename or delete in a folder above it; the agent says at its
-start when somebody can.
+start when somebody can. Use an empty folder: the agent deletes `trial` and `hive-` folders in it,
+writes no restore into it and says at its start when it holds other files.
