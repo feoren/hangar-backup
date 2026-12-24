@@ -10,6 +10,7 @@
 //! now and unchanged, never because it was there once.
 
 use crate::shared::Said;
+use hangar_backup_protocol::pattern::Excludes;
 use hangar_backup_protocol::reason;
 use std::collections::HashSet;
 use std::fs::Metadata;
@@ -19,8 +20,9 @@ use std::time::Duration;
 use hangar_backup_protocol::{compare_paths, is_below, validate_path, ChunkId, Entry, EntryKind};
 
 use crate::changed;
+#[cfg(test)]
+use crate::device::platform;
 use crate::earlier::Earlier;
-use crate::exclude::Excludes;
 use crate::numbers::Numbers;
 use crate::paths;
 use crate::read::{self, describe, Attrs, Failure, FileId, Outcome};
@@ -684,8 +686,10 @@ mod tests {
     }
 
     fn walk(paths: &[String], excludes: &[&str]) -> Walked {
-        let excludes =
-            Excludes::new(&excludes.iter().map(|e| (*e).to_owned()).collect::<Vec<_>>()).unwrap();
+        let excludes = Excludes::new(
+            &excludes.iter().map(|e| (*e).to_owned()).collect::<Vec<_>>(),
+            platform(),
+        );
         let mut sink = Collect::default();
         let shared = Shared::default();
         let summary = Walker::new(
@@ -726,7 +730,7 @@ mod tests {
         let mut earlier = Earlier::default();
         let pages = listed.chunks(4).map(<[Entry]>::to_vec).collect();
         earlier.add(Box::new(crate::earlier::Local(pages)));
-        let excludes = Excludes::new(&[]).unwrap();
+        let excludes = Excludes::new(&[], platform());
         let mut sink = Collect::default();
         let shared = Shared::default();
         let summary = Walker::new(&mut sink, &shared, &excludes, earlier, 0, SETTLE, &|| false)
@@ -1044,7 +1048,7 @@ mod tests {
         root: &str,
         hook: impl FnMut(&Entry),
     ) -> (Hook<impl FnMut(&Entry)>, Shared, Summary) {
-        let excludes = Excludes::new(&[]).unwrap();
+        let excludes = Excludes::new(&[], platform());
         let mut sink = Hook {
             inner: Collect::default(),
             hook,
@@ -1293,7 +1297,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn virtual_folders_are_skipped_unless_named() {
-        let excludes = Excludes::new(&[]).unwrap();
+        let excludes = Excludes::new(&[], platform());
         let mut sink = Collect::default();
         let shared = Shared::default();
         let mut walker = Walker::new(
@@ -1520,7 +1524,7 @@ mod tests {
     #[test]
     fn a_stop_ends_the_walk() {
         let (_dir, root) = tree("walk-stop");
-        let excludes = Excludes::new(&[]).unwrap();
+        let excludes = Excludes::new(&[], platform());
         let mut sink = Collect::default();
         let shared = Shared::default();
         let result = Walker::new(

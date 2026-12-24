@@ -22,7 +22,7 @@ pub const SERVER_UNREACHABLE: &str = "server_unreachable";
 pub const RUN_REJECTED: &str = "run_rejected";
 /// Something in the agent itself did not work; `detail` says what.
 pub const AGENT_FAILED: &str = "agent_failed";
-/// An exclude pattern of the job cannot be used.
+/// An exclude pattern of the job cannot be used. Only from agents before 0.2.0.
 pub const PATTERN_UNUSABLE: &str = "pattern_unusable";
 /// None of the paths of the job could be read completely.
 pub const NOTHING_READABLE: &str = "nothing_readable";

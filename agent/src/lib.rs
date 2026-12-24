@@ -20,7 +20,6 @@ mod device;
 mod disk;
 mod drives;
 mod earlier;
-mod exclude;
 mod fetch;
 mod folders;
 mod hooks;
