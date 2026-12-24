@@ -7,7 +7,7 @@ Catalog of all wiki pages. Updated on every ingest.
 
 ## Decisions
 - [[0001-foundation]]: scope, who can read the backups, chunk store, file lists and manifests, the three kinds, schedule, retention, agent, TLS, admin, formats, non-goals (sources: 1, updated: 2026-12-18)
-- [[0002-roadmap]]: order of work up to 0.1.0 in ten slices (sources: 0, updated: 2026-12-18)
+- [[0002-roadmap]]: order of work up to 0.1.0 in ten slices, then 0.2.0 (sources: 0, updated: 2026-12-24)
 - [[0003-version-scheme]]: X.Y.Z-Build, changelog as source of "What's new" (sources: 0, updated: 2026-12-17)
 - [[0004-setup-download]]: a download per system, the invite inside the Windows program, one line for Linux, the release puts every agent into the image (sources: 1, updated: 2026-12-18)
 - [[0005-disk-image]]: image of a whole Windows disk in fixed blocks, Debian boot stick, files through the ntfs crate (proposed) (sources: 0, updated: 2026-12-22)

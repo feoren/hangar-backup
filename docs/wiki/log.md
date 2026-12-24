@@ -195,3 +195,6 @@ Waking from sleep and the signed update of the agent are built, with the signing
 
 ## [2026-12-24] update | Running it built
 Slice C of ADR 0007 (limit per computer, waking, pausing, weekly report, signed update of the agents) is in `main`, reviewed for quality and security. Found by the reviews: a restore waited behind a held backup, three ways around the 15 minutes between two runs of the administrator's programs, and polls that waited for each other's database connections. Not checked: waking on real hardware, an update of an installed service with its way back, `release.yml`, which never ran. Changed: `decisions/0007-restoring-with-ease.md`, `decisions/0008-waking-and-self-update.md`.
+
+## [2026-12-24] update | Lock period and several users built
+Slice D of ADR 0007 is built, with two security reviews and a second look at the fixes. Found by the reviews: a folder target on another device of the same member could become code with the rights of the system there, notices could be muted before the period is lowered, on Unix a folder of somebody else got the owner of the backup, and a member could keep others from signing in. The exclude patterns are now read by one matcher in the protocol package; the web interface has a copy checked against the examples of the Rust tests. Changed: `decisions/0007-restoring-with-ease.md`, `decisions/0002-roadmap.md`.

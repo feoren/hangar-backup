@@ -178,6 +178,9 @@ Thin slices, in this order:
     **Slice 2a built 2026-12-22:** partition table read from the bytes, plan of the disk, free
     clusters left unread, bitmap call (Windows); shadow copy and virtual-disk tests planned as 2b.
 
+12. **0.2.0:** order of work and decisions in [[0006-watching-over-backups]] and [[0007-restoring-with-ease]];
+    all slices built by 2026-12-24.
+
 ## Consequences
 Server, agent and web can be worked on in parallel once the wire types are fixed for a slice. A
 change of the wire types is agreed first, in `crates/hangar-backup-protocol` and `docs/http-api.md`.

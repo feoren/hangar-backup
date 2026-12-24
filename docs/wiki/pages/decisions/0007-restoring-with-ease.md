@@ -78,6 +78,24 @@ Four slices, each tested and reviewed on its own.
   given to them, and only onto those. Settings, deleting, invites, keys and hooks stay with the
   admin. Every route is closed to members unless it is opened by name.
 
+**D built 2026-12-24.** Decided on the way:
+- A member restores only onto the device the backup is from. Below a folder the path of the source is
+  kept, so whoever may do everything on one device could place `/cron.d/x` below `/etc` of another.
+  Folders of the system and its programs are closed too (`is_of_the_system`): on Windows a file takes over
+  the rights of its folder, and the version folder of a PowerShell module is easy to imitate.
+- What a member orders says `no_links`: the agent follows no link on the way, and on Unix gives owner and
+  mode only to folders that already belong to the same user. It costs an agent of 0.2.0 or newer.
+- The lock period has a clock of its own that is never set forward and counts at most a day for a time the
+  server was off. Raising it asks for the password again: 365 days set by a thief of the session could
+  fill the disk for a year.
+- A channel that is taken out or changed gets a last notice, else notices could be muted before the
+  period is lowered.
+- What a member repeats is bounded: 30 orders an hour, one entry in the list of deeds for each hour, wrong
+  passwords counted for each person, one password check waiting for each name.
+- The period and the devices without access are also kept in the file `safeguards`, so that a restored
+  older database does not undo them.
+- "Back up now" stays closed to members: it starts programs and pushes older backups out.
+
 ## Consequences
 D changes every route, so it comes last and gets its own security review.
 
