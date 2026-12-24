@@ -1272,7 +1272,7 @@ export const pl: Messages = {
   "rescue.code.text":
     "Z tym kodem pendrive czyta kopie komputera {device}. Wcześniejszy kod i wciąż połączony pendrive tracą dostęp.",
   "rescue.code.expires":
-    "Kod działa raz, do {when}. Potem pendrive pozostaje połączony przez 24 godziny.",
+    "Kod działa raz, do {when}. Potem pendrive pozostaje połączony najwyżej przez 7 dni. Jeśli przez 24 godziny niczego nie odczyta, jego dostęp się skończy.",
   "rescue.code.letters":
     "Wielkość liter nie ma znaczenia. Okrągły znak to zawsze zero, kreska to zawsze jedynka.",
   "rescue.end": "Zakończ dostęp",

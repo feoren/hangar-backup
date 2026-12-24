@@ -1315,7 +1315,7 @@ export const fr: Messages = {
   "rescue.code.text":
     "Avec le code, la clé lit les sauvegardes de {device}. Un code précédent et une clé encore connectée perdent leur accès.",
   "rescue.code.expires":
-    "Le code sert une fois, jusqu'au {when}. Ensuite, la clé reste connectée 24 heures.",
+    "Le code sert une fois, jusqu'au {when}. Ensuite, la clé reste connectée 7 jours au plus. Si elle ne lit rien pendant 24 heures, son accès prend fin.",
   "rescue.code.letters":
     "Majuscule ou minuscule, peu importe. Un rond est toujours un zéro, un trait toujours un un.",
   "rescue.end": "Mettre fin à l'accès",

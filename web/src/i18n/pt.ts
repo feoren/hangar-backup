@@ -1274,7 +1274,7 @@ export const pt: Messages = {
   "rescue.code.text":
     "Com o código, a pen lê as cópias de {device}. Um código anterior e uma pen que ainda esteja ligada perdem o acesso.",
   "rescue.code.expires":
-    "O código funciona uma vez, até {when}. Depois a pen fica ligada durante 24 horas.",
+    "O código funciona uma vez, até {when}. Depois a pen fica ligada durante 7 dias no máximo. Se não ler nada durante 24 horas, o acesso dela termina.",
   "rescue.code.letters":
     "Tanto faz maiúsculas ou minúsculas. Um redondo é sempre um zero, um traço é sempre um um.",
   "rescue.end": "Terminar acesso",

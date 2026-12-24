@@ -1301,7 +1301,7 @@ export const de: Messages = {
   "rescue.code.text":
     "Mit dem Code liest der Stick die Backups von {device}. Ein früherer Code und ein Stick, der noch verbunden ist, verlieren den Zugang.",
   "rescue.code.expires":
-    "Der Code gilt einmal, bis {when}. Danach bleibt der Stick 24 Stunden verbunden.",
+    "Der Code gilt einmal, bis {when}. Danach bleibt der Stick höchstens 7 Tage verbunden. Liest er 24 Stunden lang nichts, endet sein Zugang.",
   "rescue.code.letters":
     "Groß oder klein ist egal. Rund ist immer eine Null, ein Strich immer eine Eins.",
   "rescue.end": "Zugang beenden",

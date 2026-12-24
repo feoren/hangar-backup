@@ -1164,7 +1164,8 @@ export const zh: Messages = {
   "rescue.code.again": "生成新代码",
   "rescue.code.text":
     "U 盘凭此代码读取 {device} 的备份。之前的代码和仍在连接的 U 盘会失去访问权限。",
-  "rescue.code.expires": "代码只能使用一次，有效期至 {when}。之后 U 盘会保持连接 24 小时。",
+  "rescue.code.expires":
+    "代码只能使用一次，有效期至 {when}。之后 U 盘最多保持连接 7 天。如果 24 小时内没有读取任何内容，其访问权限就会终止。",
   "rescue.code.letters": "不区分大小写。圆形的一定是数字零，竖线一定是数字一。",
   "rescue.end": "结束访问",
   "rescue.end.title": "要结束 U 盘的访问吗？",

@@ -192,7 +192,7 @@ const EN: Texts = Texts {
     used: Words {
         wrong: "A rescue stick used the code",
         over: "The rescue stick's access has ended",
-        hint: "From now on it can read every image of the computer for a day. Its address is under “Activity” in the web interface. If that was not you, change your password: that ends the access at once.",
+        hint: "From now on it can read every image of the computer, for 7 days at most. If it reads nothing for 24 hours, its access ends. Its address is under “Activity” in the web interface. If that was not you, change your password: that ends the access at once.",
     },
     silenced: Words {
         wrong: "The settings of the notices were changed",
@@ -302,7 +302,7 @@ const DE: Texts = Texts {
     used: Words {
         wrong: "Ein Boot-Stick hat den Code benutzt",
         over: "Der Zugang des Boot-Sticks ist beendet",
-        hint: "Er kann ab jetzt einen Tag lang alle Abbilder des Computers lesen. Seine Adresse steht in der Weboberfläche im Protokoll. Warst du das nicht, ändere dein Passwort: Das beendet den Zugang sofort.",
+        hint: "Er kann ab jetzt alle Abbilder des Computers lesen, höchstens 7 Tage lang. Liest er 24 Stunden lang nichts, endet sein Zugang. Seine Adresse steht in der Weboberfläche im Protokoll. Warst du das nicht, ändere dein Passwort: Das beendet den Zugang sofort.",
     },
     silenced: Words {
         wrong: "Die Einstellungen der Benachrichtigungen wurden geändert",
@@ -412,7 +412,7 @@ const EL: Texts = Texts {
     used: Words {
         wrong: "Ένα USB διάσωσης χρησιμοποίησε τον κωδικό",
         over: "Η πρόσβαση του USB διάσωσης τελείωσε",
-        hint: "Από τώρα μπορεί για μία ημέρα να διαβάζει όλα τα είδωλα του υπολογιστή. Η διεύθυνσή του φαίνεται στο Ημερολόγιο της διεπαφής ιστού. Αν δεν ήσουν εσύ, άλλαξε τον κωδικό πρόσβασής σου: αυτό τερματίζει την πρόσβαση αμέσως.",
+        hint: "Από τώρα μπορεί να διαβάζει όλα τα είδωλα του υπολογιστή, το πολύ για 7 ημέρες. Αν δεν διαβάσει τίποτα για 24 ώρες, η πρόσβασή του τελειώνει. Η διεύθυνσή του φαίνεται στο Ημερολόγιο της διεπαφής ιστού. Αν δεν ήσουν εσύ, άλλαξε τον κωδικό πρόσβασής σου: αυτό τερματίζει την πρόσβαση αμέσως.",
     },
     silenced: Words {
         wrong: "Οι ρυθμίσεις των ειδοποιήσεων άλλαξαν",
@@ -522,7 +522,7 @@ const ES: Texts = Texts {
     used: Words {
         wrong: "Un USB de arranque ha usado el código",
         over: "El acceso del USB de arranque ha terminado",
-        hint: "Desde ahora puede leer durante un día todas las imágenes del equipo. Su dirección aparece en el Registro de actividad de la interfaz web. Si no has sido tú, cambia tu contraseña: eso termina el acceso de inmediato.",
+        hint: "Desde ahora puede leer todas las imágenes del equipo, durante 7 días como máximo. Si no lee nada en 24 horas, su acceso termina. Su dirección aparece en el Registro de actividad de la interfaz web. Si no has sido tú, cambia tu contraseña: eso termina el acceso de inmediato.",
     },
     silenced: Words {
         wrong: "Se han cambiado los ajustes de los avisos",
@@ -632,7 +632,7 @@ const FR: Texts = Texts {
     used: Words {
         wrong: "Une clé de secours a utilisé le code",
         over: "L'accès de la clé de secours est terminé",
-        hint: "Elle peut désormais lire pendant un jour toutes les images de l'ordinateur. Son adresse figure dans le Journal de l'interface web. Si ce n'était pas toi, change ton mot de passe : cela met fin à l'accès tout de suite.",
+        hint: "Elle peut désormais lire toutes les images de l'ordinateur, pendant 7 jours au plus. Si elle ne lit rien pendant 24 heures, son accès prend fin. Son adresse figure dans le Journal de l'interface web. Si ce n'était pas toi, change ton mot de passe : cela met fin à l'accès tout de suite.",
     },
     silenced: Words {
         wrong: "Les réglages des notifications ont été modifiés",
@@ -742,7 +742,7 @@ const IT: Texts = Texts {
     used: Words {
         wrong: "Una chiavetta di avvio ha usato il codice",
         over: "L'accesso della chiavetta di avvio è terminato",
-        hint: "Da ora può leggere per un giorno tutte le immagini del computer. Il suo indirizzo è nel Registro attività dell'interfaccia web. Se non sei stato tu, cambia la password: l'accesso termina subito.",
+        hint: "Da ora può leggere tutte le immagini del computer, per 7 giorni al massimo. Se non legge nulla per 24 ore, il suo accesso termina. Il suo indirizzo è nel Registro attività dell'interfaccia web. Se non sei stato tu, cambia la password: l'accesso termina subito.",
     },
     silenced: Words {
         wrong: "Le impostazioni delle notifiche sono state modificate",
@@ -852,7 +852,7 @@ const JA: Texts = Texts {
     used: Words {
         wrong: "起動用 USB がコードを使用しました",
         over: "起動用 USB のアクセスは終了しました",
-        hint: "これから 1 日間、そのコンピューターのすべてのイメージを読み取れます。アクセス元のアドレスは Web 画面の「操作記録」に表示されます。心当たりがない場合は、パスワードを変更してください。アクセスはすぐに終了します。",
+        hint: "これから最長 7 日間、そのコンピューターのすべてのイメージを読み取れます。24 時間何も読み取らないと、アクセスは終了します。アクセス元のアドレスは Web 画面の「操作記録」に表示されます。心当たりがない場合は、パスワードを変更してください。アクセスはすぐに終了します。",
     },
     silenced: Words {
         wrong: "通知の設定が変更されました",
@@ -962,7 +962,7 @@ const PL: Texts = Texts {
     used: Words {
         wrong: "Pendrive ratunkowy użył kodu",
         over: "Dostęp pendrive'a ratunkowego się zakończył",
-        hint: "Od teraz przez jeden dzień może odczytywać wszystkie obrazy komputera. Jego adres jest widoczny w Dzienniku w interfejsie WWW. Jeśli to nie ty, zmień hasło: to od razu kończy dostęp.",
+        hint: "Od teraz może odczytywać wszystkie obrazy komputera, najwyżej przez 7 dni. Jeśli przez 24 godziny niczego nie odczyta, jego dostęp się skończy. Jego adres jest widoczny w Dzienniku w interfejsie WWW. Jeśli to nie ty, zmień hasło: to od razu kończy dostęp.",
     },
     silenced: Words {
         wrong: "Zmieniono ustawienia powiadomień",
@@ -1072,7 +1072,7 @@ const PT: Texts = Texts {
     used: Words {
         wrong: "Uma pen de arranque usou o código",
         over: "O acesso da pen de arranque terminou",
-        hint: "A partir de agora pode ler durante um dia todas as imagens do computador. O endereço dela está no Registo de atividade da interface web. Se não foste tu, muda a tua palavra-passe: isso termina o acesso de imediato.",
+        hint: "A partir de agora pode ler todas as imagens do computador, durante 7 dias no máximo. Se não ler nada durante 24 horas, o acesso dela termina. O endereço dela está no Registo de atividade da interface web. Se não foste tu, muda a tua palavra-passe: isso termina o acesso de imediato.",
     },
     silenced: Words {
         wrong: "As definições das notificações foram alteradas",
@@ -1182,7 +1182,7 @@ const RU: Texts = Texts {
     used: Words {
         wrong: "Загрузочная флешка использовала код",
         over: "Доступ загрузочной флешки завершён",
-        hint: "С этого момента она в течение суток может читать все образы компьютера. Её адрес указан в журнале действий в веб-интерфейсе. Если это был не ты, смени пароль: доступ сразу прекратится.",
+        hint: "С этого момента она может читать все образы компьютера, но не дольше 7 дней. Если она 24 часа ничего не читает, её доступ заканчивается. Её адрес указан в журнале действий в веб-интерфейсе. Если это был не ты, смени пароль: доступ сразу прекратится.",
     },
     silenced: Words {
         wrong: "Настройки уведомлений изменены",
@@ -1292,7 +1292,7 @@ const TR: Texts = Texts {
     used: Words {
         wrong: "Bir kurtarma belleği kodu kullandı",
         over: "Kurtarma belleğinin erişimi sona erdi",
-        hint: "Artık bir gün boyunca bilgisayarın tüm kalıplarını okuyabilir. Adresi web arayüzündeki etkinlik kaydında görünür. Bunu sen yapmadıysan parolanı değiştir: erişim hemen sona erer.",
+        hint: "Artık bilgisayarın tüm kalıplarını en fazla 7 gün boyunca okuyabilir. 24 saat boyunca hiçbir şey okumazsa erişimi sona erer. Adresi web arayüzündeki etkinlik kaydında görünür. Bunu sen yapmadıysan parolanı değiştir: erişim hemen sona erer.",
     },
     silenced: Words {
         wrong: "Bildirim ayarları değiştirildi",
@@ -1402,7 +1402,7 @@ const ZH: Texts = Texts {
     used: Words {
         wrong: "启动 U 盘已使用代码",
         over: "启动 U 盘的访问已结束",
-        hint: "从现在起一天之内，它可以读取该电脑的所有映像。其地址可在网页界面的“活动记录”中查看。如果不是你本人操作，请更改密码：访问会立即终止。",
+        hint: "从现在起，它可以读取该电脑的所有映像，最长 7 天。如果 24 小时内没有读取任何内容，其访问权限就会终止。其地址可在网页界面的“活动记录”中查看。如果不是你本人操作，请更改密码：访问会立即终止。",
     },
     silenced: Words {
         wrong: "通知设置已更改",

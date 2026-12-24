@@ -1275,7 +1275,7 @@ export const es: Messages = {
   "rescue.code.text":
     "Con el código, la memoria lee las copias de {device}. Un código anterior y una memoria que siga conectada pierden el acceso.",
   "rescue.code.expires":
-    "El código sirve una vez, hasta {when}. Después la memoria sigue conectada 24 horas.",
+    "El código sirve una vez, hasta {when}. Después la memoria sigue conectada 7 días como máximo. Si no lee nada en 24 horas, su acceso termina.",
   "rescue.code.letters":
     "Da igual mayúsculas o minúsculas. Lo redondo es siempre un cero y un palo es siempre un uno.",
   "rescue.end": "Terminar el acceso",

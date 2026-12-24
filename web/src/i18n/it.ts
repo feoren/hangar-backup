@@ -1287,7 +1287,7 @@ export const it: Messages = {
   "rescue.code.text":
     "Con il codice la chiavetta legge i backup di {device}. Un codice precedente e una chiavetta ancora collegata perdono l'accesso.",
   "rescue.code.expires":
-    "Il codice vale una volta, fino a {when}. Poi la chiavetta resta collegata per 24 ore.",
+    "Il codice vale una volta, fino a {when}. Poi la chiavetta resta collegata per 7 giorni al massimo. Se non legge nulla per 24 ore, il suo accesso termina.",
   "rescue.code.letters":
     "Maiuscole o minuscole non contano. Un tondo è sempre uno zero, un'asta è sempre un uno.",
   "rescue.end": "Termina accesso",

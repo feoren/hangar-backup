@@ -1263,7 +1263,7 @@ export const en = {
   "rescue.code.text":
     "With the code the stick reads the backups of {device}. An earlier code and a stick that is still connected lose their access.",
   "rescue.code.expires":
-    "The code works once, until {when}. After that the stick stays connected for 24 hours.",
+    "The code works once, until {when}. After that the stick stays connected for 7 days at most. If it reads nothing for 24 hours, its access ends.",
   "rescue.code.letters":
     "Capital or small does not matter. A round one is always a zero, a stroke always a one.",
   "rescue.end": "End access",

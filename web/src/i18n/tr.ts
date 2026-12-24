@@ -1249,7 +1249,8 @@ export const tr: Messages = {
   "rescue.code.again": "Yeni kod oluştur",
   "rescue.code.text":
     "Bellek bu kodla {device} yedeklerini okur. Önceki kod ve hâlâ bağlı olan bellek erişimini kaybeder.",
-  "rescue.code.expires": "Kod bir kez geçerli, son: {when}. Sonra bellek 24 saat bağlı kalır.",
+  "rescue.code.expires":
+    "Kod bir kez geçerli, son: {when}. Sonra bellek en fazla 7 gün bağlı kalır. 24 saat boyunca hiçbir şey okumazsa erişimi sona erer.",
   "rescue.code.letters":
     "Büyük küçük harf fark etmez. Yuvarlak olan her zaman sıfır, çizgi her zaman birdir.",
   "rescue.end": "Erişimi bitir",

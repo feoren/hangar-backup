@@ -33,6 +33,13 @@ describe("i18n", () => {
     expect(await said("ja", 1)).toBe("1 件のバックアップを削除");
   });
 
+  it.each(LANGUAGES)("says in %s how long the boot stick stays connected", async (language) => {
+    const { messages } = await loadTranslation(language);
+    const numbers = messages["rescue.code.expires"].match(/\d+/g);
+    // Days at most, and hours without reading.
+    expect(numbers?.filter((one) => one !== "1")).toEqual(["7", "24"]);
+  });
+
   it.each(LANGUAGES)("has every text with the same values in %s", async (language) => {
     const { messages, language: loaded } = await loadTranslation(language);
     expect(loaded).toBe(language);
