@@ -1,5 +1,10 @@
-# Only what the image is made from and tested with.
+# Only what the image is made from and tested with. The rest goes into the archive of the sources.
 *
 !image/
 !system/
 !test/
+!Dockerfile
+!README.md
+!build.sh
+!test.sh
+!.dockerignore

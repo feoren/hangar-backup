@@ -24,8 +24,14 @@ You need a USB stick of 1 GB or more. **Everything on it is lost.** Any computer
    shasum -a 256 -c hangar-backup-rescue-amd64.sha256
    ```
 
-   Where the file was built can be checked too, with the [GitHub CLI](https://cli.github.com):
-   `gh attestation verify hangar-backup-rescue-amd64.iso -R feoren/hangar-backup`
+   This finds a broken download, but not a release that somebody exchanged: whoever can replace the
+   image can replace the checksum beside it. Against that, check with the
+   [GitHub CLI](https://cli.github.com) that the image was built from the source code of Hangar
+   Backup:
+
+   ```sh
+   gh attestation verify hangar-backup-rescue-amd64.iso -R feoren/hangar-backup
+   ```
 3. Write it to the stick **as an image**, not by copying the file:
    - **[balenaEtcher](https://etcher.balena.io)** (Windows, macOS, Linux): choose the file, choose
      the stick, *Flash*.
@@ -46,6 +52,10 @@ stick for something else later, format it again.
 Make the stick before you need it, and start it once on the computer it is for: only that shows
 that the computer starts from it and finds its disk and its network card.
 
+**Keep the finished stick where nobody else gets at it**, or write it afresh from a checked image
+before you use it. Somebody who had it in their hands could have changed it, and the program on it
+is given your access to the backups.
+
 ## Start from it
 
 1. Connect the network cable and the stick, then switch the computer on.
@@ -56,7 +66,7 @@ that the computer starts from it and finds its disk and its network card.
    starts the program that asks for everything else.
 
 Once the program is on the screen you may pull the stick out: everything runs from memory. The stick
-never offers itself as the disk to write to.
+never offers itself as the disk to write to, nor a disk that it cannot read.
 
 ### Secure Boot
 
@@ -71,7 +81,8 @@ Microsoft's keys, which nearly every computer trusts. If it says that the stick 
   anything there: Windows may ask for it at the next start.
 
 Secure Boot covers the boot loader, the kernel and its drivers. The rest of the stick it does not
-check, on this stick as on every other Linux; that is what the checksum above is for.
+check, on this stick as on every other Linux. So check the image before you write it, and keep the
+stick safe afterwards.
 
 ## What it can do
 
@@ -107,12 +118,14 @@ port.
 | *The system on the stick is damaged* | Write it again; if that does not help, use another stick. |
 | The screen stays black after the menu | Start the stick again and choose *with messages* in the menu. |
 | No network | Is the cable in, and does the socket work? Without DHCP, type the address in. A few old cards need firmware that Debian does not have; `SOURCES.txt` on the stick lists them. A network adapter on USB helps. |
-| The certificate of the server is not valid yet, or no longer | The clock is wrong and no time server answers. Set the clock in the settings of the computer. |
-| A disk is missing | In the settings of the computer change *RAID* or *RST* to *AHCI* for the time of the restore, and back afterwards. |
+| The certificate of the server is not valid yet, or no longer | The clock is wrong, because no time server answers or it answers wrongly. Set the clock in the settings of the computer. |
+| A disk is missing | A disk that does not answer or cannot be read is never offered: check its cable. Otherwise, in the settings of the computer, change *RAID* or *RST* to *AHCI* for the time of the restore, and back afterwards. |
 
 ## What is on it
 
 Hangar Backup and unchanged packages of [Debian](https://www.debian.org) 13. `SOURCES.txt` on the
 stick, also attached to the release as `hangar-backup-rescue-amd64.sources.txt`, lists every package
-with its version and where its source code is; `licenses/` holds their licenses. How the stick is
-built and tested: [tools/rescue-stick](../tools/rescue-stick/README.md).
+with its version and source; `licenses/` holds their licenses. Their source code is attached to the
+same release as `hangar-backup-rescue-amd64.sources.tar`, and Debian keeps it on
+[snapshot.debian.org](https://snapshot.debian.org). You do not need it to use the stick. How the
+stick is built and tested: [tools/rescue-stick](../tools/rescue-stick/README.md).

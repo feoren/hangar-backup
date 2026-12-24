@@ -7,7 +7,9 @@ folder=/usr/share/hangar-rescue/keymaps
 case "${1-} $#" in
   'list 1') cat $folder/list ;;
   'set 2')
-    cut -f 1 $folder/list | grep -qxF -- "$2" || { echo "no such keyboard: $2" >&2; exit 2; }
+    found=
+    while IFS=$'\t' read -r name _; do [ "$name" != "$2" ] || found=1; done < $folder/list
+    [ -n "$found" ] || { echo "no such keyboard: $2" >&2; exit 2; }
     loadkeys -q -u -C /dev/tty1 "$folder/$2.map"
     ;;
   *) sed -n '2,4s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;

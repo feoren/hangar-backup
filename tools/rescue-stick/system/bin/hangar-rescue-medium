@@ -1,19 +1,52 @@
 #!/bin/bash
-# Prints every disk that holds a rescue stick, one path per line: these are never a target. Told by
-# the name of its file system, on the disk itself (written as an image, DVD) or on a partition
-# (copied by a program that makes a FAT stick). Only reads.
+# Prints the disks that are never a target, one per line: path <tab> reason.
+#   stick        holds a rescue stick
+#   unreadable   gave no answer within 5 seconds, or an error: nobody can say what is on it
+# A stick is told by the name of its file system, on the disk itself (written as an image, DVD) or
+# on a partition (copied by a program that makes a FAT stick). Only reads.
+set -u
 label=HBRESCUE
-for path in /sys/block/*; do
-  disk=/dev/${path##*/}
-  case $disk in /dev/loop* | /dev/ram*) continue ;; esac
+seconds=5
+work=$(mktemp -d /run/hangar-rescue-medium.XXXXXX) || exit 1
+trap 'rm -rf "$work"' EXIT
+
+look() {   # <name in /sys/block>: ends with 0 for a stick, 1 for another disk, 2 when it cannot be read
+  local path part name=${1//\!//}
   # The first record of an ISO 9660 file system: "CD001" and, 32 characters long, the name.
-  record=$(dd if="$disk" bs=1 skip=32769 count=71 status=none 2> /dev/null | tr '\0' ' ')
-  found=
-  [[ ${record:0:5} != CD001 || ${record:39:32} != "$label "* ]] || found=1
-  for part in "$path"/"${path##*/}"*/partition; do
-    [ -e "$part" ] || continue
-    part=$(dirname "$part")
-    [ "$(blkid -p -s LABEL -o value "/dev/${part##*/}" 2> /dev/null)" != $label ] || found=1
+  dd if="/dev/$name" of="$work/$1.record" bs=1 skip=32769 count=71 status=none || return 2
+  [ "$(stat -c %s "$work/$1.record")" = 71 ] || return 2
+  local record
+  record=$(tr '\0' ' ' < "$work/$1.record")
+  [[ ${record:0:5} != CD001 || ${record:39:32} != "$label "* ]] || return 0
+  for path in "/sys/block/$1/$1"*/partition; do
+    [ -e "$path" ] || continue
+    path=${path%/partition} part=${path##*/}
+    part=/dev/${part//\!//}
+    dd if="$part" of=/dev/null bs=512 count=1 status=none || return 2
+    [ "$(blkid -p -s LABEL -o value "$part")" != $label ] || return 0
   done
-  [ -z "$found" ] || echo "$disk"
+  return 1
+}
+
+names=()
+for path in /sys/block/*; do
+  name=${path##*/}
+  case $name in loop* | ram* | zram*) continue ;; esac
+  # A card reader without a card.
+  [ "$(cat "$path/size")" != 0 ] || continue
+  names+=("$name")
+  # All at the same time and cut off from our output: a broken disk can hold a program that reads
+  # from it for minutes, and not even `kill` ends that. So nobody waits for the program itself.
+  (look "$name"; echo $? > "$work/$name.new"; mv "$work/$name.new" "$work/$name") < /dev/null > /dev/null 2>&1 &
+done
+end=$((SECONDS + seconds))
+for name in "${names[@]}"; do
+  while [ ! -e "$work/$name" ] && [ $SECONDS -lt $end ]; do sleep 0.1; done
+  result=2
+  [ ! -e "$work/$name" ] || result=$(cat "$work/$name")
+  case $result in
+    0) printf '/dev/%s\tstick\n' "${name//\!//}" ;;
+    1) ;;
+    *) printf '/dev/%s\tunreadable\n' "${name//\!//}" ;;
+  esac
 done

@@ -18,7 +18,8 @@ list() { sed -E '/^(#|$)/d' "$1"; }
 mmdebstrap --mode=root --skip=check/canmount --variant=essential --format=directory \
   --include="$(list $stick/image/packages.txt | paste -sd,)" \
   --aptopt='APT::Install-Recommends "false"' --aptopt='Acquire::Check-Valid-Until "false"' \
-  --aptopt='Acquire::Retries "5"' \
+  --aptopt='Acquire::Retries "5"' --aptopt='APT::Update::Error-Mode "any"' \
+  --customize-hook='cd "$1/var/lib/apt/lists" && sha256sum --strict -c /etc/apt/releases.sha256' \
   --dpkgopt='path-exclude=/usr/share/man/*' --dpkgopt='path-exclude=/usr/share/info/*' \
   --dpkgopt='path-exclude=/usr/share/locale/*' --dpkgopt='path-exclude=/usr/share/bug/*' \
   trixie "$system" - < /etc/apt/sources.list
