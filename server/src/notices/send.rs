@@ -151,6 +151,8 @@ pub(super) fn is_urgent(event: NoticeEvent) -> bool {
             | NoticeEvent::MemberAdded
             | NoticeEvent::BackupsDeleted
             | NoticeEvent::CopyWeakened
+            | NoticeEvent::BackupsWeakened
+            | NoticeEvent::MemberAccess
     )
 }
 

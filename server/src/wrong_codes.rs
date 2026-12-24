@@ -76,7 +76,7 @@ pub async fn paused(
     Ok((left > 0).then(|| u64::try_from(left / 1000).unwrap_or(0) + 1))
 }
 
-/// The password was right and no code came with it.
+/// The password was right and no code came with it, or one that nobody guesses.
 pub async fn asked(tx: &mut SqliteConnection, line: Line, now_ms: i64) -> Result<(), sqlx::Error> {
     sqlx::query(
         "INSERT INTO wrong_codes (member_id, known, last_ms, asked_ms) VALUES (?1, ?2, ?3, ?3)

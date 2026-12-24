@@ -41,7 +41,7 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const DEFAULT_OVERDUE_DAYS: u32 = 5;
 /// All that can be chosen: the weekly report has a setting of its own, and the last word to a channel
 /// is always sent.
-const EVENTS: [NoticeEvent; 18] = [
+const EVENTS: [NoticeEvent; 20] = [
     NoticeEvent::BackupFailed,
     NoticeEvent::BackupGaps,
     NoticeEvent::BackupOverdue,
@@ -60,10 +60,12 @@ const EVENTS: [NoticeEvent; 18] = [
     NoticeEvent::MemberAdded,
     NoticeEvent::BackupsDeleted,
     NoticeEvent::CopyWeakened,
+    NoticeEvent::BackupsWeakened,
+    NoticeEvent::MemberAccess,
 ];
 /// Those that settings from before them cannot name. They are on until somebody saves the settings
 /// without them, which the key in `meta` tells.
-const NEWER: [(&str, &[NoticeEvent]); 3] = [
+const NEWER: [(&str, &[NoticeEvent]); 4] = [
     (
         "notices_know_lock",
         &[
@@ -84,6 +86,10 @@ const NEWER: [(&str, &[NoticeEvent]); 3] = [
             NoticeEvent::BackupsDeleted,
             NoticeEvent::CopyWeakened,
         ],
+    ),
+    (
+        "notices_know_weakened",
+        &[NoticeEvent::BackupsWeakened, NoticeEvent::MemberAccess],
     ),
 ];
 
@@ -124,14 +130,16 @@ fn is_same(one: &NoticeSettings, other: &NoticeSettings) -> bool {
     events(one) == events(other) && rest(one) == rest(other)
 }
 
-/// Whether somebody who heard of something before does not any more.
+/// Whether somebody who heard of something before does not any more, or only much later.
 fn silences(old: &NoticeSettings, new: &NoticeSettings) -> bool {
     let channel_goes = old
         .channels
         .iter()
         .any(|channel| !new.channels.contains(channel));
     let event_goes = old.events.iter().any(|event| !new.events.contains(event));
-    channel_goes || (event_goes && !old.channels.is_empty())
+    let is_later = new.overdue_days > old.overdue_days;
+    let report_goes = old.weekly.is_some() && new.weekly.is_none();
+    channel_goes || ((event_goes || is_later || report_goes) && !old.channels.is_empty())
 }
 
 pub struct Notices {

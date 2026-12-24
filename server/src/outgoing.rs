@@ -166,7 +166,8 @@ async fn open(address: SocketAddr) -> Result<TcpStream, OutgoingError> {
     Ok(stream)
 }
 
-#[derive(Debug, PartialEq, Eq)]
+/// The strictest last.
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Reach {
     OwnNetwork,
     Internet,
@@ -177,13 +178,43 @@ enum Reach {
 /// The one such address that looks like one of the own network.
 const AWS_METADATA: Ipv6Addr = Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254);
 
-/// The IPv4 address behind one of NAT64 (RFC 6052): a gateway in the own network leads there.
-fn behind_nat64(ip: Ipv6Addr) -> Option<Ipv4Addr> {
-    let [0x64, 0xff9b, 0, 0, 0, 0, high, low] = ip.segments() else {
-        return None;
-    };
-    let ([a, b], [c, d]) = (high.to_be_bytes(), low.to_be_bytes());
-    Some(Ipv4Addr::new(a, b, c, d))
+/// The same of Alibaba, Oracle and Azure, which look like one of a provider or of the internet.
+const CLOUD_METADATA: [Ipv4Addr; 3] = [
+    Ipv4Addr::new(100, 100, 100, 200),
+    Ipv4Addr::new(192, 0, 0, 192),
+    Ipv4Addr::new(168, 63, 129, 16),
+];
+
+/// The IPv4 addresses that may be behind an IPv6 one: a gateway in the own network leads there.
+/// Empty when it stands for itself.
+fn behind(ip: Ipv6Addr) -> Vec<Ipv4Addr> {
+    let bytes = ip.octets();
+    let at = |places: [usize; 4]| Ipv4Addr::from(places.map(|place| bytes[place]));
+    let last = at([12, 13, 14, 15]);
+    match ip.segments() {
+        // Itself, and none at all.
+        [0, 0, 0, 0, 0, 0, 0, 0 | 1] => Vec::new(),
+        // The old form of an IPv4 address in one of IPv6, and NAT64 (RFC 6052).
+        [0, 0, 0, 0, 0, 0, ..] | [0x64, 0xff9b, 0, 0, 0, 0, ..] => vec![last],
+        // NAT64 of the own network (RFC 8215). Only its gateway knows how long the prefix is, so
+        // each place it can have counts. "This network" is where another one has its zeros.
+        [0x64, 0xff9b, 1, ..] => {
+            let mut places = vec![
+                last,
+                at([9, 10, 11, 12]),
+                at([7, 9, 10, 11]),
+                at([6, 7, 9, 10]),
+            ];
+            places.retain(|ip| ip.octets()[0] != 0);
+            if places.is_empty() {
+                places.push(Ipv4Addr::UNSPECIFIED);
+            }
+            places
+        }
+        // 6to4 (RFC 3056).
+        [0x2002, ..] => vec![at([2, 3, 4, 5])],
+        _ => Vec::new(),
+    }
 }
 
 /// Between a provider and its customers (RFC 6598), and what Tailscale gives its devices: nobody on
@@ -194,10 +225,13 @@ fn is_shared(ip: Ipv4Addr) -> bool {
 }
 
 fn reach(address: IpAddr) -> Reach {
-    let address = match address.to_canonical() {
-        IpAddr::V6(ip) => behind_nat64(ip).map_or(IpAddr::V6(ip), IpAddr::V4),
-        address => address,
-    };
+    let address = address.to_canonical();
+    if let IpAddr::V6(ip) = address {
+        let all = behind(ip).into_iter().map(|ip| reach(IpAddr::V4(ip)));
+        if let Some(strictest) = all.max() {
+            return strictest;
+        }
+    }
     let (own, never) = match address {
         IpAddr::V4(ip) => (
             ip.is_private() || ip.is_loopback() || is_shared(ip),
@@ -205,7 +239,8 @@ fn reach(address: IpAddr) -> Reach {
                 // "This network": to some systems it is the machine itself.
                 || ip.octets()[0] == 0
                 || ip.is_multicast()
-                || ip.is_broadcast(),
+                || ip.is_broadcast()
+                || CLOUD_METADATA.contains(&ip),
         ),
         IpAddr::V6(ip) => (
             ip.is_unique_local() || ip.is_loopback(),
@@ -432,6 +467,31 @@ mod tests {
             ("64:ff9b::169.254.169.254", Reach::Never),
             ("64:ff9b::0.0.0.0", Reach::Never),
             ("64:ff9b::1.1.1.1", Reach::Internet),
+            // Alibaba, Oracle and Azure.
+            ("100.100.100.200", Reach::Never),
+            ("192.0.0.192", Reach::Never),
+            ("168.63.129.16", Reach::Never),
+            ("::ffff:100.100.100.200", Reach::Never),
+            ("64:ff9b::192.0.0.192", Reach::Never),
+            // NAT64 with a prefix of 96, 64, 56 and 48 bits.
+            ("64:ff9b:1::169.254.169.254", Reach::Never),
+            ("64:ff9b:1:0:a9:fea9:fe00:0", Reach::Never),
+            ("64:ff9b:1:a9:fe:a9fe::", Reach::Never),
+            ("64:ff9b:1:a9fe:a9:fe00::", Reach::Never),
+            ("64:ff9b:1::10.0.0.1", Reach::OwnNetwork),
+            ("64:ff9b:1::1.1.1.1", Reach::Internet),
+            ("64:ff9b:1::", Reach::Never),
+            // 6to4.
+            ("2002:a9fe:a9fe::1", Reach::Never),
+            ("2002:c0a8:102::1", Reach::OwnNetwork),
+            ("2002:101:101::1", Reach::Internet),
+            // The old form without ffff.
+            ("::169.254.169.254", Reach::Never),
+            ("::192.168.1.2", Reach::OwnNetwork),
+            ("::1.1.1.1", Reach::Internet),
+            ("::1", Reach::OwnNetwork),
+            ("::2", Reach::Never),
+            ("::", Reach::Never),
         ] {
             assert_eq!(reach(address.parse().unwrap()), expected, "{address}");
         }

@@ -21,7 +21,7 @@ use crate::admin::AdminSession;
 use crate::app::App;
 use crate::attempts::Guesser;
 use crate::clock::now_ms;
-use crate::confirmed::Asked;
+use crate::confirmed::{Asked, Confirmed};
 use crate::http::error::ApiResult;
 use crate::http::{Body, Client};
 use crate::members::MemberError;
@@ -92,40 +92,68 @@ pub(super) async fn invite_member(
     Body(request): Body<LoginRequest>,
 ) -> ApiResult<Json<MemberInvite>> {
     let id = path?.0;
+    let confirmed = confirm_about(&app, id, session, client, &headers, request).await?;
+    let asked = Asked::Confirmed(&confirmed);
+    Ok(Json(app.members.invite(id, asked, now_ms()).await?))
+}
+
+/// The password of the admin for something about a member.
+async fn confirm_about(
+    app: &App,
+    id: i64,
+    session: AdminSession,
+    client: Client,
+    headers: &HeaderMap,
+    request: LoginRequest,
+) -> ApiResult<Confirmed> {
     // Else a code is used up for a member who is gone.
     if app.members.name(id).await?.is_none() {
         return Err(MemberError::Unknown.into());
     }
     let password = Zeroizing::new(request.password);
     let code = request.code.as_deref();
-    let confirmed = confirm_again(&app, session, client, &headers, password, code).await?;
-    let asked = Asked::Confirmed(&confirmed);
-    Ok(Json(app.members.invite(id, asked, now_ms()).await?))
+    confirm_again(app, session, client, headers, password, code).await
 }
 
 pub(super) async fn lock_member(
-    _: AdminSession,
+    session: AdminSession,
     State(app): State<Arc<App>>,
+    client: Client,
+    headers: HeaderMap,
     path: Result<Path<i64>, PathRejection>,
-    Body(request): Body<MemberLock>,
+    Body(Confirming { settings, shown }): Body<Confirming<MemberLock>>,
 ) -> ApiResult<StatusCode> {
     let id = path?.0;
-    let locked = app.members.set_locked(id, request.locked, now_ms());
-    locked.await?;
-    if request.locked {
+    let locked = settings.locked;
+    let set = async |asked: Asked<'_>| app.members.set_locked(id, locked, asked, now_ms()).await;
+    match set(Asked::Session).await {
+        Err(MemberError::Unconfirmed) => {
+            let confirmed = confirm_with(&app, session, client, &headers, shown).await?;
+            set(Asked::Confirmed(&confirmed)).await?;
+        }
+        answer => answer?,
+    }
+    if locked {
         // Else they would go on once the member is let in again.
         app.commands.withdraw_of(id, now_ms()).await?;
     }
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(super) async fn remove_member_factor(
-    _: AdminSession,
+pub(super) async fn disable_member_factor(
+    session: AdminSession,
     State(app): State<Arc<App>>,
+    client: Client,
+    headers: HeaderMap,
     path: Result<Path<i64>, PathRejection>,
+    Body(request): Body<LoginRequest>,
 ) -> ApiResult<StatusCode> {
-    let removed = app.members.remove_second_factor(path?.0, now_ms());
-    removed.await?;
+    let id = path?.0;
+    let confirmed = confirm_about(&app, id, session, client, &headers, request).await?;
+    let asked = Asked::Confirmed(&confirmed);
+    app.members
+        .remove_second_factor(id, asked, now_ms())
+        .await?;
     Ok(StatusCode::NO_CONTENT)
 }
 

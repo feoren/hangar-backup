@@ -256,7 +256,12 @@ async fn locking_removing_and_a_new_invite_end_every_session_at_once() {
         let server = &server;
         async move {
             server
-                .web("PUT", &path, admin, json!({ "locked": locked }))
+                .web(
+                    "PUT",
+                    &path,
+                    admin,
+                    json!({ "locked": locked, "password": PASSWORD }),
+                )
                 .await
         }
     };
@@ -317,7 +322,10 @@ async fn signing_in_at_the_same_time_leaves_no_session() {
                 // Into the middle of the comparison of the password.
                 tokio::time::sleep(Duration::from_millis(round * 15)).await;
                 match way {
-                    "lock" => members.set_locked(id, true, now_ms()).await.unwrap(),
+                    "lock" => members
+                        .set_locked(id, true, Asked::Trusted, now_ms())
+                        .await
+                        .unwrap(),
                     "remove" => members.remove(id, now_ms()).await.unwrap(),
                     _ => drop(members.invite(id, Asked::Trusted, now_ms()).await.unwrap()),
                 }
@@ -429,8 +437,9 @@ async fn everybody_has_a_second_factor_of_their_own() {
 
     let listed = server.get("/members", &admin).await.body;
     assert_eq!(listed[0]["second_factor"], true);
-    let path = format!("/members/{id}/second-factor");
-    let removed = server.web("DELETE", &path, &admin, Value::Null).await;
+    let path = format!("/members/{id}/second-factor/disable");
+    let removed = json!({ "password": PASSWORD, "code": admin_codes[1] });
+    let removed = server.post(&path, &admin, removed).await;
     assert_eq!(removed.status, 204);
     assert_eq!(server.sign_in("Anna", MEMBER_PASSWORD).await.status, 204);
     assert_eq!(server.log_in(PASSWORD).await.code(), "code_needed");

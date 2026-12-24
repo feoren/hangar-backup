@@ -287,6 +287,7 @@ impl From<JobsError> for ApiError {
         let (status, code) = match &error {
             JobsError::Settings(_) => (StatusCode::UNPROCESSABLE_ENTITY, "job"),
             JobsError::Unknown => (StatusCode::NOT_FOUND, "not_found"),
+            JobsError::Unconfirmed => (StatusCode::FORBIDDEN, "wrong_password"),
             JobsError::Method => (StatusCode::CONFLICT, "method"),
             JobsError::Content => (StatusCode::CONFLICT, "content"),
             JobsError::IsImage => (StatusCode::CONFLICT, "image"),
