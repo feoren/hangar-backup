@@ -289,10 +289,15 @@ async fn note_period(
     before: Period,
     after: Period,
 ) -> Result<(), sqlx::Error> {
-    match before.deed(after) {
-        Some(deed) => note(tx, Person::Admin, deed, None, None, now_ms()).await,
-        None => Ok(()),
+    let Some(deed) = before.deed(after) else {
+        return Ok(());
+    };
+    if deed == Deed::LockRaised {
+        sqlx::query("UPDATE lock_state SET raise_told = 0")
+            .execute(&mut *tx)
+            .await?;
     }
+    note(tx, Person::Admin, deed, None, None, now_ms()).await
 }
 
 impl Store {
@@ -325,14 +330,28 @@ impl Store {
         })
     }
 
-    /// Asks for another period; `None` turns it off.
+    /// Asks for another period; `None` turns it off. The caller has made sure of who asks, see
+    /// [`Store::set_lock_unconfirmed`].
     pub async fn set_lock(&self, days: Option<u16>) -> Result<LockStatus, StoreError> {
+        self.ask_for(days, true).await
+    }
+
+    /// The same, but [`StoreError::LockUnconfirmed`] for a longer period than the one in force: that
+    /// cannot be taken back, so a session alone is not enough for it.
+    pub async fn set_lock_unconfirmed(&self, days: Option<u16>) -> Result<LockStatus, StoreError> {
+        self.ask_for(days, false).await
+    }
+
+    async fn ask_for(&self, days: Option<u16>, confirmed: bool) -> Result<LockStatus, StoreError> {
         if !is_period(days) {
             return Err(StoreError::LockDays);
         }
         let mut tx = self.db.pool.begin_with("BEGIN IMMEDIATE").await?;
         let clock_ms = self.lock_clock.save(&mut tx, now_ms()).await?;
         let before = stored(&mut tx).await?;
+        if !confirmed && count(days) > count(before.at(clock_ms).days) {
+            return Err(StoreError::LockUnconfirmed);
+        }
         let after = before.asked(days, clock_ms);
         self.change_period(&mut tx, before, after).await?;
         note_period(&mut tx, before.at(clock_ms), after).await?;

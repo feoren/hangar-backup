@@ -236,6 +236,21 @@ pub(super) async fn change_password(
     with_cookies(&app, None, who).await
 }
 
+/// Before the admin does what a session alone is not enough for.
+pub(super) async fn confirm_again(
+    app: &App,
+    client: Client,
+    headers: &HeaderMap,
+    password: Zeroizing<String>,
+    code: Option<&str>,
+) -> ApiResult<()> {
+    let who = Person::Admin;
+    let claim = app.admin.claim_of(who).await?;
+    let guesser = guesser(app, &claim, headers, client);
+    let check = app.admin.confirm_again(claim, password, code, now_ms());
+    guarded_for(app, guesser, who, check).await
+}
+
 /// Asks for the password and the code again.
 pub(super) async fn recovery_key(
     _: AdminSession,
@@ -244,13 +259,8 @@ pub(super) async fn recovery_key(
     headers: HeaderMap,
     Body(request): Body<LoginRequest>,
 ) -> ApiResult<Json<RecoveryKey>> {
-    let who = Person::Admin;
-    let claim = app.admin.claim_of(who).await?;
-    let guesser = guesser(&app, &claim, &headers, client);
     let password = Zeroizing::new(request.password);
-    let code = request.code.as_deref();
-    let check = app.admin.confirm_again(claim, password, code, now_ms());
-    guarded_for(&app, guesser, who, check).await?;
+    confirm_again(&app, client, &headers, password, request.code.as_deref()).await?;
     Ok(Json(RecoveryKey {
         key: app.store.recovery_key().to_string(),
     }))

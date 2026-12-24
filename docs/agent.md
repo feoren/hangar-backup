@@ -250,6 +250,13 @@ price:
 - On Windows nothing is restored to a share (`//server/share`), to a letter for one, or to a letter
   that stands for a folder: only the other computer knows what is a link there. The admin's own
   restores work there as before.
+- On Linux and macOS a folder that is there already keeps its owner, permissions and time unless it
+  belongs to the user it belonged to in the backup: somebody could have given a folder of another
+  user that name. Where others than its owner and root can rename the folder, it also keeps them
+  when the backup would let more people in or give it another group. The restore names each such folder.
+  New folders and all files come back as they were.
+- A restored link keeps the time of the restore where the system sets the time of a link only by its
+  name, as Linux before 5.8 does, and the restore names it.
 
 A restore on Linux and macOS holds every folder on the way open, so it goes only as many folders
 deep as the agent may have files open, less 128 (896 with a limit of 1024, 128 with 256). What lies

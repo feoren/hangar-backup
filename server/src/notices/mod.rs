@@ -5,6 +5,7 @@
 //!
 //! Notices name computers and jobs, never a path. The settings with their secrets rest sealed.
 
+mod former;
 mod look;
 mod mail;
 mod send;
@@ -12,14 +13,19 @@ mod settings;
 mod texts;
 mod weekly;
 
+use std::collections::HashSet;
+
+use hangar_backup_protocol::people::Deed;
 use hangar_backup_protocol::watch::{NoticeEvent, NoticeSettings, NoticeTest};
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use zeroize::Zeroizing;
 
+use crate::activity;
 use crate::clock::now_ms;
 use crate::outgoing::Outgoing;
+use crate::person::Person;
 use crate::store::{Seal, SealError, Store};
 use look::Notice;
 use send::send;
@@ -31,8 +37,9 @@ const SETTINGS_KEY: &str = "notices";
 const MAX_SETTINGS_BYTES: usize = 256 * 1024;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const DEFAULT_OVERDUE_DAYS: u32 = 5;
-/// All but [`NoticeEvent::Weekly`], which has a setting of its own.
-const EVENTS: [NoticeEvent; 11] = [
+/// All that can be chosen: the weekly report has a setting of its own, and the last word to a channel
+/// is always sent.
+const EVENTS: [NoticeEvent; 12] = [
     NoticeEvent::BackupFailed,
     NoticeEvent::BackupGaps,
     NoticeEvent::BackupOverdue,
@@ -43,11 +50,16 @@ const EVENTS: [NoticeEvent; 11] = [
     NoticeEvent::TrialFailed,
     NoticeEvent::QuotaNear,
     NoticeEvent::LockLowering,
+    NoticeEvent::LockRaised,
     NoticeEvent::ClockJumped,
 ];
 /// Those that settings from before them cannot name. They are on until somebody saves the settings
 /// without them, which this key in `meta` tells.
-const NEWER: [NoticeEvent; 2] = [NoticeEvent::LockLowering, NoticeEvent::ClockJumped];
+const NEWER: [NoticeEvent; 3] = [
+    NoticeEvent::LockLowering,
+    NoticeEvent::LockRaised,
+    NoticeEvent::ClockJumped,
+];
 const KNOWS_NEWER: &str = "notices_know_lock";
 
 #[derive(Debug, thiserror::Error)]
@@ -70,6 +82,17 @@ pub struct Disk {
     pub total: u64,
 }
 
+/// The events have no order.
+fn is_same(one: &NoticeSettings, other: &NoticeSettings) -> bool {
+    let events =
+        |settings: &NoticeSettings| -> HashSet<_> { settings.events.iter().copied().collect() };
+    let rest = |settings: &NoticeSettings| NoticeSettings {
+        events: Vec::new(),
+        ..settings.clone()
+    };
+    events(one) == events(other) && rest(one) == rest(other)
+}
+
 pub struct Notices {
     pool: SqlitePool,
     seal: Seal,
@@ -90,9 +113,17 @@ impl Notices {
 
     /// With every secret, for the server itself.
     async fn stored(&self) -> Result<NoticeSettings, NoticeError> {
+        let mut connection = self.pool.acquire().await?;
+        self.stored_in(&mut connection).await
+    }
+
+    async fn stored_in(
+        &self,
+        connection: &mut SqliteConnection,
+    ) -> Result<NoticeSettings, NoticeError> {
         let sealed: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM meta WHERE key = ?")
             .bind(SETTINGS_KEY)
-            .fetch_optional(&self.pool)
+            .fetch_optional(&mut *connection)
             .await?;
         let Some(sealed) = sealed else {
             return Ok(NoticeSettings {
@@ -111,7 +142,7 @@ impl Notices {
             .ok_or(NoticeError::Unreadable)?;
         let knows: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM meta WHERE key = ?)")
             .bind(KNOWS_NEWER)
-            .fetch_one(&self.pool)
+            .fetch_one(connection)
             .await?;
         if !knows {
             settings.events.extend(NEWER);
@@ -128,13 +159,20 @@ impl Notices {
         Ok(settings)
     }
 
+    /// Also puts the last word to the channels of before into the outbox, see [`former`].
     pub async fn save(&self, settings: NoticeSettings) -> Result<(), NoticeError> {
         let settings = self.completed(settings).await?;
         let plain = serde_json::to_vec(&settings).map(Zeroizing::new);
         let plain = plain.map_err(|_| NoticeError::Unreadable)?;
         let sealed = self.seal.seal(PURPOSE.as_bytes(), &plain)?;
-        let planned_anew = settings.weekly != self.stored().await?.weekly;
+        let now_ms = now_ms();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let before = self.stored_in(&mut tx).await?;
+        self.take_leave(&mut tx, &before, &settings, now_ms).await?;
+        if !is_same(&before, &settings) {
+            let deed = Deed::NoticesChanged;
+            activity::note(&mut tx, Person::Admin, deed, None, None, now_ms).await?;
+        }
         sqlx::query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)")
             .bind(SETTINGS_KEY)
             .bind(sealed)
@@ -144,8 +182,8 @@ impl Notices {
             .bind(KNOWS_NEWER)
             .execute(&mut *tx)
             .await?;
-        if planned_anew {
-            weekly::plan(&mut tx, now_ms()).await?;
+        if settings.weekly != before.weekly {
+            weekly::plan(&mut tx, now_ms).await?;
         }
         tx.commit().await?;
         Ok(())

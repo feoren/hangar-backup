@@ -1165,9 +1165,6 @@ fn lacks_feature(command: &Command, features: &str) -> Option<&'static str> {
         {
             Some("the agent cannot restore a folder under another name; update it")
         }
-        Action::Restore(order) if order.no_links && !has_feature(features, FEATURE_NO_LINKS) => {
-            Some("the agent cannot keep away from links; update it and give the order again")
-        }
         Action::RestoreImage(_) if !has_feature(features, FEATURE_IMAGE) => {
             Some("the agent cannot restore an image; update it and give the order again")
         }

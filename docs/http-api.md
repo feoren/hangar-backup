@@ -149,7 +149,7 @@ session the answer is 401. A session ends 24 hours after its last use and 30 day
 | ✓ `GET /commands/{id}`, `POST /commands/{id}/cancel` | `CommandStatus`, kept for 7 days after the answer; withdraws the command, the device hears of it with its next request, and its result is `cancelled`. An `update_agent` order can only be withdrawn until a poll handed it out, 409 `handed_out` from then on: the agent would not hear of it |
 | ✓ `GET /second-factor`, `POST /second-factor/begin` | `SecondFactor`; `PasswordRequest`, `SecondFactorSecret`: nothing is on yet, 409 `already_on` |
 | ✓ `POST /second-factor/confirm`, `POST /second-factor/disable` | `SecondFactorCode`, `RecoveryCodes` (10, shown once), 401 `code`, 409 `not_begun` more than 15 minutes after `begin` or after a restart; other sessions end. `LoginRequest`: password and a code, 401 as for `/login` |
-| ✓ `GET /notices`, `PUT /notices`, `POST /notices/test` | `NoticeSettings`, secrets as `SECRET_KEPT`; `NoticeSettings`: `SECRET_KEPT` keeps the secret only for the same place and user, a webhook goes by its hidden address; `NoticeSettings`, `NoticeTest`: one trial notice per channel, nothing is saved. 422 `notices` |
+| ✓ `GET /notices`, `PUT /notices`, `POST /notices/test` | `NoticeSettings`, secrets as `SECRET_KEPT`; `NoticeSettings`: `SECRET_KEPT` keeps the secret only for the same place and user, a webhook goes by its hidden address; `NoticeSettings`, `NoticeTest`: one trial notice per channel, nothing is saved. 422 `notices`. Saving may send a last word to the channels of before, see below |
 | ✓ `GET /check`, `PUT /check`, `POST /check/start` | `CheckStatus`, `CheckSettings`, none; 422 `check` for days other than 1 to 365, 409 `running`. `last.damaged` and `last.snapshots` go down as soon as something came back or no backup needs it any more; while `running`, `total` is an estimate until the lists are read |
 | ✓ `GET /copy`, `PUT /copy` | `CopyStatus`, the secret as `SECRET_KEPT`; `CopySettings`: `SECRET_KEPT` only for the same endpoint, bucket and access key. 422 `copy_target`, also for `folder` without `HANGAR_BACKUP_COPY`. A new place ends a copying that is going on; nothing is deleted at the old one. In `running`, `checked` and `total` are lists of files |
 | ✓ `POST /copy/prepare` | none; makes the folder or bucket the place of the copy, and does nothing when it is already. The copy of another server with the same key, of a clone of this one, or of this one before `rebuild-database`, is taken over; the other server stops. 409 `foreign` when a copy with another key, or a store or files without a marker, lie there, 409 `running`, 422 `copy_target` without a target, 502 `copy_place` when the place does not answer or refuses. A bucket needs it too. Copying begins by itself afterwards |
@@ -175,7 +175,7 @@ session the answer is 401. A session ends 24 hours after its last use and 30 day
 | ✓ `PUT /devices/{id}/quota` | `QuotaRequest`; `Device.quota`; 204, 422 `quota` below 1 GiB |
 | ✓ `POST /devices/{id}/update` | none, `CommandStatus`, the open one when there is one; `Device.update`; 409 `unsupported`, `no_update` |
 | ✓ `POST /notices/weekly/test` | none; sends the report of the last 7 days now to every saved channel; answers like `POST /notices/test`. The one of the week still comes |
-| ✓ `GET /lock`, `PUT /lock`, `DELETE /lock/lowering` | `LockStatus`; `LockRequest`, `LockStatus`; none: the lowering is withdrawn. 422 `lock` for days other than 1 to 365. See below |
+| ✓ `GET /lock`, `PUT /lock`, `DELETE /lock/lowering` | `LockStatus`; `LockRequest`, `LockStatus`; none: the lowering is withdrawn. 422 `lock` for days other than 1 to 365. A longer period than the one in force, also turning it on, needs `password`, and `code` with the second factor: 403 `wrong_password`, also without one, 401 `code_needed` or `code`, 429 as at the sign-in. See below |
 | ✓ `DELETE /devices/{id}/access` | none: the token of the device ends at once with what it asks for right now, its running backup is cancelled, its jobs are turned off, its backups stay; `Device.detached`. 204, also the second time. From then on 409 `detached` for a run, a job, a restore or a move to it, and 409 `unsupported` for what needs a feature of its agent; its backups can be restored on other devices |
 | ✓ `GET /members`, `POST /members` | `Member`; `MemberSettings`, `MemberInvite`; 422 `member` for a name or device that is none, 409 `name` when somebody has it, 409 `too_many` |
 | ✓ `PUT /members/{id}`, `DELETE /members/{id}` | `MemberSettings`, none; in force at once; removing ends the sessions and withdraws the restores that have not begun |
@@ -203,11 +203,19 @@ or the device is gone, so at most the few pieces read ahead still come.
 **Lock period.** While it is on, no backup is deleted before it is so many days old: by hand it is 409
 `locked`, a job or device with one cannot be deleted, 409 `locked`, both with `until`, `POST /snapshots/delete` names it as refused with the reason `locked`, and no rule, limit or move takes one. `Run.locked_until`
 says until when. A longer period is in force at once, for backups that are there too. A shorter one, or none, comes into force once the present
-one has passed since it was asked for; asking for a longer one than the lowering ends that. The days are counted by a clock
+one has passed since it was asked for; asking for the present one or a longer one ends that. Since a longer one cannot be taken back
+before its time, a session alone is not enough for it: `LockRequest` then needs `password` and, with the second factor on, `code`. A
+password that comes with a shorter or the same period is not looked at. The days are counted by a clock
 of their own that never goes faster than time passes while the server runs, and counts at most one day for the time it was off, so neither a wrong clock nor
 a jump of it lets a backup go early. It does not guard against somebody with access to the disk or the database.
-The event `lock_lowering` tells that a shorter period was asked for, and that it is in force or withdrawn; `clock_jumped` that
-the clock of the server jumped by more than a day while it ran.
+The event `lock_lowering` tells that a shorter period was asked for, and that it is in force or withdrawn; `lock_raised` that
+the period was made longer or turned on; `clock_jumped` that the clock of the server jumped by more than a day while it ran.
+
+**The last word to a channel.** Nobody makes the server silent without a word. A channel that `PUT /notices` takes out or changes, also only its
+password, still gets the event `notices_changed` with its old settings, and before it what waits for it about the lock period. When
+`lock_lowering` or `lock_raised` is turned off, every channel gets `notices_changed`. It cannot be chosen: in `events` it is 422 `notices`.
+Such a channel is kept sealed until that is sent, or for 3 days when it takes nothing; other notices that wait for it go. `GET /activity` lists
+every change of the settings as `notices_changed`.
 
 **Second factor.** The admin and every member have one of their own. While it is on, `POST /login`, `/password`, `/recovery-key` and `/second-factor/disable` take the optional
 field `code`: from the app, or a recovery code. `POST /second-factor/confirm` ends every other session of that person, and with the admin's every open invite for a device.
@@ -258,7 +266,7 @@ two planned backups of the job and one day more, whichever is longer: with 5 day
 after 8. The notice names the days that count for the job. A changed schedule starts the count anew. A job without a schedule, or one that is switched off, is never overdue.
 
 **Repeated notices.** The beginning of the same trouble of the same job is told at most every 6 hours, its end at once. One
-that is held back is told after that time if it is still so. `mass_change`, `store_damaged`, `lock_lowering` and `clock_jumped` are always told, also
+that is held back is told after that time if it is still so. `mass_change`, `store_damaged`, `lock_lowering`, `lock_raised` and `clock_jumped` are always told, also
 a new alarm while an earlier one of the same job is still open or was just dismissed. A mail that at least one recipient gets
 counts as sent; the test still names those the mail server refused.
 

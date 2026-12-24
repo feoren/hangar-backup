@@ -647,7 +647,17 @@ async fn a_refused_recipient_keeps_no_mail_from_the_others() {
     app.notices.deliver(&app.outgoing, now).await.unwrap();
     let lines = running.await.unwrap();
     assert!(!lines.contains(&"DATA".to_owned()));
-    assert_eq!(in_outbox(&app).await, 1);
+    let waiting: Vec<(String, bool)> =
+        sqlx::query_as("SELECT event, former IS NOT NULL FROM notice_outbox ORDER BY id")
+            .fetch_all(&app.store.pool())
+            .await
+            .unwrap();
+    // The first is the last word to the server of before, which is gone.
+    let expected = [("notices_changed", true), ("backup_failed", false)];
+    assert_eq!(
+        waiting,
+        expected.map(|(event, former)| (event.to_owned(), former))
+    );
 }
 
 async fn in_outbox(app: &App) -> i64 {

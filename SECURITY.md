@@ -30,13 +30,15 @@ Only the latest release receives security fixes.
   of its own newest backup, once a week per job unless set otherwise. A trial finds damage, not a
   device that lies about the result.
 - A member can write files to the devices given to them with the rights of the agent, also over newer
-  versions in their original place. Give a device only to people who may change its files.
+  versions in their original place. On Linux and macOS a folder that was there keeps its owner and
+  permissions unless it belongs to the same user as in the backup. Give a device only to people who may change its files.
 - The admin, and anyone who takes over the running server, can write files to every connected device
   through a restore, with the rights of the agent. That can be enough to run a program there. Only
   the agent's own folders are closed to restores.
 - While the lock period is on, nobody can delete a backup before its time through the web interface,
-  the API or a rule, not even the admin. A shorter period waits until the present one has passed, and a
-  notice tells of it. The days do not go by the clock of the system. The limit: whoever has access to
+  the API or a rule, not even the admin. A shorter period waits until the present one has passed; a
+  longer one holds at once and needs the password and the second factor again. A notice tells of both,
+  and a channel that is taken out or changed first gets a last one that says so. The days do not go by the clock of the system. The limit: whoever has access to
   the disk, the database, the key or the container can delete everything, and so can whoever can restart
   the server again and again with a clock set forward, which gains up to a day each time. Against
   them only a second copy that this server cannot delete helps.
