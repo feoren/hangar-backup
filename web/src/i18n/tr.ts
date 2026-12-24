@@ -1053,7 +1053,6 @@ export const tr: Messages = {
   "given.none.text": "Yönetici bir tane paylaşınca yedeklerini burada görürsün.",
   "given.update":
     "Bu bilgisayara henüz geri yüklenemiyor: önce programının güncellenmesi gerekiyor. Yöneticiden iste. İndirme çalışır.",
-  "given.original": "Yalnızca yedeğin alındığı bilgisayarda.",
   "given.folder.hint": "Orada yedeklenen bir klasöre. Hiçbir şeyin üzerine yazılmaz.",
   "given.folder": "Klasör",
   "given.folder.none": "Bu bilgisayarda yedeklenen klasör yok.",

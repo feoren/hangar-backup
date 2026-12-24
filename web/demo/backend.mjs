@@ -520,14 +520,14 @@ export function createBackend({
     if (/ \/(restores|commands)\/#/.test(route) && ordered.get(id) !== user.id) return NOT_FOUND;
     return route === "POST /snapshots/#/restore" ? closedTarget(runOf(id), body) : undefined;
   }
-  /** A member writes only to where a file was, or into what the jobs of the computer back up. */
+  /** A member writes only on the computer the backup is from: to where a file was, or into what its
+   * jobs back up. */
   function closedTarget(run, { device_id: to, target, existing }) {
     const device = deviceOf(to ?? run.device_id);
     if (!device || !given(device.id)) return NOT_FOUND;
+    if (device.id !== run.device_id) return refused(422, "target");
     if (!device.can_no_links) return refused(409, "unsupported");
-    if (target.type === "original") {
-      return device.id === run.device_id ? undefined : refused(422, "target");
-    }
+    if (target.type === "original") return undefined;
     const allowed = jobs
       .filter((job) => job.device_id === device.id && !job.image)
       .flatMap(({ paths }) => paths)

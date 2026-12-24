@@ -1070,7 +1070,6 @@ export const pl: Messages = {
   "given.none.text": "Gdy administrator go udostępni, zobaczysz tu jego kopie.",
   "given.update":
     "Na ten komputer nie można jeszcze przywracać: najpierw trzeba zaktualizować jego program. Poproś o to administratora. Pobieranie działa.",
-  "given.original": "Tylko na komputerze, z którego pochodzi kopia.",
   "given.folder.hint": "Do folderu, który jest tam zabezpieczany. Nic nie zostanie nadpisane.",
   "given.folder": "Folder",
   "given.folder.none": "Na tym komputerze nie jest zabezpieczany żaden folder.",

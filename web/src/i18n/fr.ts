@@ -1106,7 +1106,6 @@ export const fr: Messages = {
   "given.none.text": "Dès que l'admin en partage un, tu vois ses sauvegardes ici.",
   "given.update":
     "Impossible pour l'instant de restaurer sur cet ordinateur : son programme doit d'abord être mis à jour. Demande-le à l'admin. Le téléchargement fonctionne.",
-  "given.original": "Seulement sur l'ordinateur d'où vient la sauvegarde.",
   "given.folder.hint": "Dans un dossier sauvegardé sur cet ordinateur. Rien n'est écrasé.",
   "given.folder": "Dossier",
   "given.folder.none": "Aucun dossier de cet ordinateur n'est sauvegardé.",

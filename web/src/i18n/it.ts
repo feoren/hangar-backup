@@ -1082,7 +1082,6 @@ export const it: Messages = {
   "given.none.text": "Appena l'amministratore ne condivide uno, vedi qui i suoi backup.",
   "given.update":
     "Non si può ancora ripristinare su questo computer: prima va aggiornato il suo programma. Chiedilo all'amministratore. Il download funziona.",
-  "given.original": "Solo sul computer da cui proviene il backup.",
   "given.folder.hint": "In una cartella che lì viene salvata. Non si sovrascrive nulla.",
   "given.folder": "Cartella",
   "given.folder.none": "Su questo computer non viene salvata nessuna cartella.",

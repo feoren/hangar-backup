@@ -1071,7 +1071,6 @@ export const pt: Messages = {
   "given.none.text": "Assim que o administrador partilhar um, vês aqui as suas cópias.",
   "given.update":
     "Ainda não é possível restaurar para este computador: o seu programa tem de ser atualizado primeiro. Pede ao administrador. Transferir funciona.",
-  "given.original": "Só no computador de onde vem a cópia.",
   "given.folder.hint": "Para uma pasta que lá é copiada. Nada é substituído.",
   "given.folder": "Pasta",
   "given.folder.none": "Neste computador nenhuma pasta é copiada.",

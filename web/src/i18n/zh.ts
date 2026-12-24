@@ -985,7 +985,6 @@ export const zh: Messages = {
   "given.none": "还没有与你共享的电脑",
   "given.none.text": "管理员共享后，你会在这里看到其备份。",
   "given.update": "暂时无法恢复到这台电脑：需要先更新其程序。请联系管理员。可以下载。",
-  "given.original": "仅限备份所来自的电脑。",
   "given.folder.hint": "恢复到那里已备份的文件夹。不会覆盖任何内容。",
   "given.folder": "文件夹",
   "given.folder.none": "这台电脑没有正在备份的文件夹。",

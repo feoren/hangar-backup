@@ -1091,7 +1091,6 @@ export const de: Messages = {
   "given.none.text": "Sobald der Admin einen freigibt, siehst du hier seine Backups.",
   "given.update":
     "Auf diesen Computer lässt sich noch nichts wiederherstellen: Sein Programm muss zuerst aktualisiert werden. Bitte den Admin darum. Herunterladen geht.",
-  "given.original": "Nur auf dem Computer, von dem das Backup ist.",
   "given.folder.hint": "In einen Ordner, der dort gesichert wird. Überschrieben wird nichts.",
   "given.folder": "Ordner",
   "given.folder.none": "Auf diesem Computer wird kein Ordner gesichert.",

@@ -1073,7 +1073,6 @@ export const es: Messages = {
   "given.none.text": "En cuanto el administrador comparta uno, verás aquí sus copias.",
   "given.update":
     "Aún no se puede restaurar en este equipo: primero hay que actualizar su programa. Pídeselo al administrador. Descargar sí funciona.",
-  "given.original": "Solo en el equipo del que procede la copia.",
   "given.folder.hint": "En una carpeta que se copia allí. No se sobrescribe nada.",
   "given.folder": "Carpeta",
   "given.folder.none": "En este equipo no se copia ninguna carpeta.",

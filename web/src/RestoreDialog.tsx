@@ -41,7 +41,9 @@ export function RestoreDialog(props: RestoreDialogProps) {
   const { run, source, chosen, changed = false, close } = props;
   const { restoreAnywhere } = useRights();
   // One that was detached takes no order any more; its backups go to another one.
-  const devices = props.devices.filter(({ detached }) => !detached);
+  const devices = props.devices.filter(
+    ({ id, detached }) => !detached && (restoreAnywhere || id === source.id),
+  );
   const [device, setDevice] = useState(source.detached ? (devices[0] ?? source) : source);
   const [original, setOriginal] = useState(true);
   const [folder, setFolder] = useState<string | null>(null);
@@ -54,7 +56,7 @@ export function RestoreDialog(props: RestoreDialogProps) {
     form.current?.querySelector<HTMLElement>("#restore-device, input[name=where]:checked")?.focus();
   }, []);
   const { sending, error, send } = useSending();
-  const samePlace = restoreAnywhere ? device.platform === source.platform : device.id === source.id;
+  const samePlace = device.platform === source.platform;
   const toOriginal = original && samePlace;
   // Its agent might write through links, to where a member may not write.
   const outdated = !restoreAnywhere && !device.canNoLinks;
@@ -148,13 +150,7 @@ export function RestoreDialog(props: RestoreDialogProps) {
                     setOriginal(true);
                   }}
                   label={text("restore.original")}
-                  hint={text(
-                    samePlace
-                      ? "restore.original.hint"
-                      : restoreAnywhere
-                        ? "error.platform"
-                        : "given.original",
-                  )}
+                  hint={text(samePlace ? "restore.original.hint" : "error.platform")}
                   disabled={!samePlace}
                 />
                 <Option

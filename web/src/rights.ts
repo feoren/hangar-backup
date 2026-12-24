@@ -14,7 +14,8 @@ export interface Rights {
   manage: boolean;
   /**
    * Restores to any computer and folder, and looks into the folders of a computer. Without it only
-   * to the place a file came from, or into the folders its computer backs up.
+   * on the computer the backup is from: to the place a file came from, or into the folders that are
+   * backed up there.
    */
   restoreAnywhere: boolean;
   /** Whether there is a page for this address. */

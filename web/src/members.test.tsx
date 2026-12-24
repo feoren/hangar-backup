@@ -403,24 +403,14 @@ describe("a member", () => {
     expect(refused()).toEqual([]);
   });
 
-  it("can only choose the original place on the computer it is from", async () => {
+  it("restores only on the computer the backup is from", async () => {
     serveInvented({ members: true, as: "Mara" });
     await show(<App />);
     await go(`/backups/${String(await newestRun())}`);
     await click(text("restore.all"));
-    const select = dialog().querySelector<HTMLSelectElement>("#restore-device");
-    if (!select) throw new Error("no computers");
-    expect([...select.options].map((one) => one.textContent)).toEqual([
-      "Office PC",
-      "Family laptop",
-    ]);
-    act(() => {
-      select.value = "2";
-      select.dispatchEvent(new Event("change", { bubbles: true }));
-    });
-    await settle();
-    expect(dialog().querySelector<HTMLInputElement>('[name="where"]')?.disabled).toBe(true);
-    expect(dialog().textContent).toContain(text("given.original"));
+    // Another computer is shared, too, and still no choice.
+    expect(dialog().querySelector("#restore-device")).toBeNull();
+    expect(dialog().querySelector<HTMLInputElement>('[name="where"]')?.checked).toBe(true);
   });
 });
 

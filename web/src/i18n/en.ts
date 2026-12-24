@@ -1061,7 +1061,6 @@ export const en = {
   "given.none.text": "As soon as the admin shares one, you see its backups here.",
   "given.update":
     "Files cannot be restored to this computer yet: its program needs an update first. Ask the admin for it. Downloading works.",
-  "given.original": "Only on the computer the backup is from.",
   "given.folder.hint": "Into a folder that is backed up there. Nothing is overwritten.",
   "given.folder": "Folder",
   "given.folder.none": "No folder of this computer is backed up.",
