@@ -17,7 +17,7 @@ use crate::agents::{is_newer, Agents, AgentsError};
 use crate::attempts::Attempts;
 use crate::check::{Around, Check};
 use crate::clock::now_ms;
-use crate::commands::{Browsing, Commands};
+use crate::commands::{self, Browsing, Commands};
 use crate::config::Config;
 use crate::copy::SecondCopy;
 use crate::devices::{DeviceError, Devices};
@@ -56,6 +56,8 @@ pub struct App {
     pub restores: Restores,
     pub rescue: Rescue,
     pub attempts: Attempts,
+    /// Wrong codes of boot sticks alone, so guessing them keeps nobody from signing in.
+    pub rescue_attempts: Attempts,
     pub tls: bool,
     pub public_url: Option<String>,
     /// Whose `X-Forwarded-For` counts when the server has no TLS of its own.
@@ -274,7 +276,7 @@ impl App {
             activity: ActivityLog::new(store.pool()),
             devices: Devices::new(store.pool(), store.lock_clock()),
             jobs: Jobs::new(store.pool(), store.lock_clock()),
-            commands: Commands::new(store.pool(), store.seal("command")),
+            commands: Commands::new(store.pool(), store.seal(commands::PURPOSE)),
             restores: Restores::default(),
             rescue: Rescue::new(store.pool()),
             notices: Notices::of(&store),
@@ -283,6 +285,7 @@ impl App {
             outgoing: Outgoing::default(),
             store,
             attempts: Attempts::default(),
+            rescue_attempts: Attempts::default(),
             tls: config.tls,
             public_url: config.public_url.clone(),
             trusted_proxies: config.trusted_proxies.clone(),

@@ -12,7 +12,7 @@ when the connection comes from an address in `HANGAR_BACKUP_TRUSTED_PROXIES` (de
 `Strict-Transport-Security: max-age=31536000` when the server has TLS of its own or its public
 address begins with `https://`.
 
-Setting up, signing in, every other question for the password, enrolling and the code of a boot stick share a limit: after
+Setting up, signing in, every other question for the password, and enrolling share a limit: after
 10 wrong attempts from one address (IPv6: one /64), or 200 from everywhere, within 10 minutes the
 answer is 429 with `Retry-After`. Only the right password or setup code clears an address. After
 every right password the browser also gets the cookie `hangar_backup_browser`, named
@@ -136,7 +136,7 @@ session the answer is 401. A session ends 24 hours after its last use and 30 day
 | ✓ `GET /downloads` | `Downloads`: the systems whose agent the server has, and the pin of its own certificate's public key for `curl --pinnedpubkey`; no pin with `HANGAR_BACKUP_TLS=off` |
 | ✓ `POST /installers/{target}` | `InstallerRequest`, the Windows agent with the invite appended (ADR 0004) as `hangar-backup-setup.exe`; only checks that it is an invite, 422 `invite` otherwise; 404 for another system or one whose agent is missing; 503 `busy` as for `/downloads`. The invite stays out of the URL and every log |
 | ✓ `POST /devices/{id}/browse` | `BrowseRequest`, `BrowseResponse`: at most 5000 entries, folders first, without `path` the drives or `/`; no `GET`, because the device does something; 409 `not_listed` when the device cannot list it, 504 `silent` when it does not answer within 20 seconds |
-| ✓ `POST /devices/{id}/disks` | none, `DiskList`: the disks of the device and their partitions, at most 64, with `no_backup` and `no_restore` for what cannot be done and why. Asked and answered as `browse`: 409 `unsupported` for an agent without `disks`, 409 `not_listed` when the device cannot, 504 `silent`. The agent answers the command `list_disks` with `disks`; a list outside the limits, or with a disk that nobody could recognize and that is not refused both ways, is 422 `answer` to it, and the admin's request goes on waiting |
+| ✓ `POST /devices/{id}/disks` | none, `DiskList`: the disks of the device and their partitions, at most 64, with `no_backup` and `no_restore` for what cannot be done and why. Asked and answered as `browse`: 409 `unsupported` for an agent without `disks`, 409 `not_listed` when the device cannot, 504 `silent`. The agent answers the command `list_disks` with `disks`; a list outside the limits, with a disk that nobody could recognize or that shares serial number and size with another one and is not refused both ways, or with a control, format or direction character in a text, is 422 `answer` to it, and the admin's request goes on waiting |
 | ✓ `POST /devices/{id}/rescue` | `RescueCodeRequest`, `RescueCode`: a code for a boot stick, once and for an hour, see below. 403 `wrong_password`, 401 `code_needed` or `code` with the second factor on, 429 as at the sign-in, 409 `no_backup` when the device has no image, 404. A new code ends the earlier one and the session it opened |
 | ✓ `DELETE /devices/{id}/rescue` | none; the code and the session of the stick end at once. 204, also when there is none |
 | ✓ `GET /jobs`, `POST /devices/{id}/jobs` | `ListedJob` (a `Job` with `held` when a move keeps it off), `JobSettings`; a job with `image: { source }` backs up the image of a file or device of the device, named by an absolute path (no `paths`, no `excludes`, full schedules only, 422 `job` otherwise), 409 `unsupported` when its agent cannot read images; with `disk` in `image` it is a whole disk, found by serial number and size wherever it is, 409 `unsupported` for an agent without `disks` |
@@ -154,7 +154,7 @@ session the answer is 401. A session ends 24 hours after its last use and 30 day
 | ✓ `GET /snapshots/{id}/image/file?partition=&path=` | the content, always as a download, with its `Content-Length`: exactly the size of the file or the download breaks off, as with `/snapshots/{id}/file`. 409 `image_compressed` (NTFS compression and `compact.exe`), `image_encrypted` (EFS), `image_link`, `image_damaged`, `image_unsupported` (other reparse points, such as files a cloud service or deduplication keeps elsewhere), never an empty or shorter file. 404 for a folder. At most 4 at a time, 503 `busy` with `Retry-After` |
 | ✓ `GET /snapshots/{id}/image/zip?partition=&path=&offset_minutes=` | the folder, or the whole partition without `path`, as a ZIP, with the rules, the names and the places of `/snapshots/{id}/zip`. What cannot be read is left out and named with its reason in `hangar-backup-notes.txt`, which also counts the files with further contents; damage in the store breaks the ZIP off. 505 `http_version` for HTTP/1.0 |
 | ✓ `DELETE /snapshots/{id}` | 409 `restoring` while it is being restored, but an open trial of it is withdrawn (its result is `cancelled`); the run stays in the history, the space comes back with the next sweep |
-| ✓ `GET /restores`, `GET /restores/{id}` | `Restore`, the newest 20 that are open or were answered in the last 7 days, newest first; one by the id of its command, 404 when it is gone. While a restore runs, `progress` says how far: `files`, `bytes`, `kept` and `failed` from its agent, and `total_files` and `total_bytes` (files and links the order takes, size of the files) once the server has counted them in the file list, which it does once after the first word. Done are `files + kept + failed` of `total_files`. `progress` is `null` while it waits, once it is over (`GET /commands/{id}` has the figures) and for an agent that says nothing. Only in memory: a restart of the server drops it until the agent's next word. `state` is `cancelled` when the admin withdrew it. `rescue` marks what a boot stick wrote: it has no `progress`, runs until the stick tells its result or loses its access, and withdrawing it ends that access |
+| ✓ `GET /restores`, `GET /restores/{id}` | `Restore`, the newest 20 that are open or were answered in the last 7 days, newest first; one by the id of its command, 404 when it is gone. While a restore runs, `progress` says how far: `files`, `bytes`, `kept` and `failed` from its agent, and `total_files` and `total_bytes` (files and links the order takes, size of the files) once the server has counted them in the file list, which it does once after the first word. Done are `files + kept + failed` of `total_files`. `progress` is `null` while it waits, once it is over (`GET /commands/{id}` has the figures) and for an agent that says nothing. Only in memory: a restart of the server drops it until the agent's next word. `state` is `cancelled` when the admin withdrew it. `rescue` marks what a boot stick wrote: it has no `progress`, runs until the stick tells its result or loses its access, and withdrawing it ends that access. `rescue_disk` is the disk the stick says it wrote, once it told its result |
 | ✓ `GET /commands/{id}`, `POST /commands/{id}/cancel` | `CommandStatus`, kept for 7 days after the answer; withdraws the command, the device hears of it with its next request, and its result is `cancelled`. An `update_agent` order can only be withdrawn until a poll handed it out, 409 `handed_out` from then on: the agent would not hear of it |
 | ✓ `GET /second-factor`, `POST /second-factor/begin` | `SecondFactor`; `PasswordRequest`, `SecondFactorSecret`: nothing is on yet, 409 `already_on` |
 | ✓ `POST /second-factor/confirm`, `POST /second-factor/disable` | `SecondFactorCode`, `RecoveryCodes` (10, shown once), 401 `code`, 409 `not_begun` more than 15 minutes after `begin` or after a restart; other sessions end. `LoginRequest`: password and a code, 401 as for `/login` |
@@ -191,7 +191,7 @@ session the answer is 401. A session ends 24 hours after its last use and 30 day
 | ✓ `POST /members/{id}/invite` | none, `MemberInvite`: a new password; the old one, the second factor and all sessions end at once; one that is locked stays so, and joins only once unlocked |
 | ✓ `PUT /members/{id}/locked`, `DELETE /members/{id}/second-factor` | `MemberLock`, none; locking ends the sessions and withdraws the restores no device has begun |
 | ✓ `POST /join` | `JoinRequest`, no session needed; signs in. 403 `invite` for a code that is unknown, used or too old, 422 `password_length`; counts like a sign-in |
-| ✓ `GET /activity?before=&limit=` | `Activity`, newest first, 50 by default and 200 at most; `role` `member` without a `member` is a sign-in with a name nobody has; failed sign-ins, and downloads from the backups of one device, once an hour for each person; what else a member does again within an hour is counted in `count` of the one entry; of the admin at most the newest 5000 entries of each deed |
+| ✓ `GET /activity?before=&limit=` | `Activity`, newest first, 50 by default and 200 at most; `role` is `admin`, `member` or `stick`; `member` without a `member` is a sign-in with a name nobody has; failed sign-ins, and downloads from the backups of one device, once an hour for each person; what else a member does again within an hour is counted in `count` of the one entry; of the admin and of the boot sticks at most the newest 5000 entries of each deed |
 | ✓ `POST /devices/{id}/hooks` | `{}`, `HookList`; 409 `unsupported`, 504 `silent`. The agent answers the command `list_hooks` with `browsed`: first the folder, then the programs that may start now; names that are none are left out |
 
 **Boot stick, `/api/v1/rescue`.** The stick writes an image back without the installed system. It has no cookie: `POST /rescue/session` takes the code, every
@@ -199,7 +199,7 @@ other route `Authorization: Bearer <token>` of that session, and none of them as
 
 | Route | Body, answer |
 | --- | --- |
-| ✓ `POST /rescue/session` | `RescueSessionRequest`, `RescueSession`; 403 `rescue_code` for a code that is wrong, used, replaced or older than an hour, always the same answer; counts like a wrong password, 429 with `Retry-After` |
+| ✓ `POST /rescue/session` | `RescueSessionRequest`, `RescueSession`; 403 `rescue_code` for a code that is wrong, used, replaced or older than an hour, always the same answer. A right code always gets through. Only wrong ones are counted, apart from the limit for passwords and with the same numbers: beyond them a wrong one is 429 with `Retry-After` |
 | ✓ `GET /rescue/images` | `RescueImages`: the images of this one computer, newest first |
 | ✓ `GET /rescue/images/{snapshot}/blocks?page=` | `ImagePage`, from page 0 on. The first one begins to read the image: from then on it is in `GET /restores` and nothing deletes it. 404 `not_found` for what is no image of this computer, 404 once past the last page, 410 `damaged`, 409 `too_many_restores` when the session began 100 already |
 | ✓ `GET /rescue/images/{snapshot}/chunks/{chunk}?page=` | plain chunk bytes, only of a block that `page` of this image names, else 403 `not_included`; 409 `over` before a page was asked for and after the result; 410 `damaged` |
@@ -207,11 +207,13 @@ other route `Authorization: Bearer <token>` of that session, and none of them as
 
 A session lasts 24 hours and goes on after a break of the line, a restart of the stick that kept its token, or a restart of the server. It only reads,
 and only images of the computer the code was made for. It ends at once, with 401 `token`, by a new code, `DELETE /devices/{id}/rescue`, withdrawing its entry in
-the history, taking the access of the computer away or deleting it, and with a new password of the admin or a change of their second factor. What was still
-being read is then `cancelled`, or `failed` when the time ran out. The server keeps only hashes of code and token.
+the history, taking the access of the computer away or deleting it, and with a new password of the admin or when their second factor is turned on or off. What was still
+being read is then `cancelled`, or `failed` when the time ran out, and an answer on its way is cut off. Only `reset-password` is another process: while the server
+runs, new requests are refused at once, and an answer on its way ends within about 30 seconds. The server keeps only hashes of code and token.
 The code holds the start of the fingerprint of the server's certificate when that is one it made itself, as an invite does; with
 `HANGAR_BACKUP_TLS=off` it holds none, and only the certificates of the stick's system count. `GET /activity` lists `rescue_code`,
-`rescue_session`, `rescue_read`, `rescue_restored`, `rescue_failed` and `rescue_ended`, and the event `rescue_code` tells the admin of every code.
+`rescue_session`, `rescue_read`, `rescue_restored`, `rescue_failed` and `rescue_ended`, those of the stick with the
+`role` `stick`, and `rescue_session` with the `address` it came from. The events `rescue_code` and `rescue_used` tell the admin of every code and of its use.
 
 **Members.** `POST /login` takes `SignInRequest`. The session says who is signed in (`SessionInfo.role`, `name`). Every route
 is closed to members with 403 `admin_only`, before anything of the request is looked at, unless it is opened here:
@@ -242,14 +244,14 @@ the period was made longer or turned on; `clock_jumped` that the clock of the se
 
 **The last word to a channel.** Nobody makes the server silent without a word. A channel that `PUT /notices` takes out or changes, also only its
 password, still gets the event `notices_changed` with its old settings, and before it what waits for it about the lock period and rescue codes. When
-`lock_lowering`, `lock_raised` or `rescue_code` is turned off, every channel gets `notices_changed`. It cannot be chosen: in `events` it is 422 `notices`.
+`lock_lowering`, `lock_raised`, `rescue_code` or `rescue_used` is turned off, every channel gets `notices_changed`. It cannot be chosen: in `events` it is 422 `notices`.
 Such a channel is kept sealed until that is sent, or for 3 days when it takes nothing; other notices that wait for it go. At most 20 are
 kept: a `PUT /notices` that would add one more is 429 `notices_waiting` and changes nothing, until one of them has its notice or is given up.
 At most 8 channels are sent to at the same time, those of the settings first. `GET /activity` lists
 every change of the settings as `notices_changed`.
 
 **Second factor.** The admin and every member have one of their own. While it is on, `POST /login`, `/password`, `/recovery-key` and `/second-factor/disable` take the optional
-field `code`: from the app, or a recovery code. `POST /second-factor/confirm` ends every other session of that person, and with the admin's every open invite for a device or a member, every rescue code and every boot stick.
+field `code`: from the app, or a recovery code. What asks for the password again is done only while password, second factor and session are still the ones it was shown for, else 403 `wrong_password`. `POST /second-factor/disable` of the admin ends every rescue code and every boot stick. `POST /second-factor/confirm` ends every other session of that person, and with the admin's every open invite for a device or a member, every rescue code and every boot stick.
 `POST /login` answers 401 `code_needed` when the password is right and the code is missing: that
 neither clears the count of wrong attempts nor gives the browser its cookie. Wrong codes, 401 `code`, count like wrong
 passwords, and only a right one clears the count, never the password alone. A code works once, a recovery code too.
@@ -297,7 +299,7 @@ two planned backups of the job and one day more, whichever is longer: with 5 day
 after 8. The notice names the days that count for the job. A changed schedule starts the count anew. A job without a schedule, or one that is switched off, is never overdue.
 
 **Repeated notices.** The beginning of the same trouble of the same job is told at most every 6 hours, its end at once. One
-that is held back is told after that time if it is still so. `mass_change`, `store_damaged`, `lock_lowering`, `lock_raised`, `rescue_code` and `clock_jumped` are always told, also
+that is held back is told after that time if it is still so. `mass_change`, `store_damaged`, `lock_lowering`, `lock_raised`, `rescue_code`, `rescue_used` and `clock_jumped` are always told, also
 a new alarm while an earlier one of the same job is still open or was just dismissed. A mail that at least one recipient gets
 counts as sent; the test still names those the mail server refused.
 

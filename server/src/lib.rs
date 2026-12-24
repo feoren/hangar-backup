@@ -14,6 +14,7 @@ pub mod check;
 mod clock;
 pub mod commands;
 pub mod config;
+pub mod confirmed;
 pub mod copy;
 pub mod devices;
 pub mod http;

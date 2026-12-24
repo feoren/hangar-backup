@@ -21,6 +21,7 @@ use crate::admin::{AdminError, AdminSession, Claim, Session};
 use crate::app::App;
 use crate::attempts::Guesser;
 use crate::clock::now_ms;
+use crate::confirmed::Confirmed;
 use crate::http::error::{ApiError, ApiResult};
 use crate::http::{Body, Client};
 use crate::person::Person;
@@ -193,7 +194,16 @@ pub(super) async fn confirm_second_factor(
     let check = app
         .admin
         .confirm_second_factor(session, &request.code, now_ms());
-    Ok(Json(guarded_for(&app, guesser, who, check).await?))
+    let codes = guarded_for(&app, guesser, who, check).await?;
+    cut_off_sticks(&app, who);
+    Ok(Json(codes))
+}
+
+/// After the password or the second factor changed, which ended their access.
+fn cut_off_sticks(app: &App, who: Person) {
+    if who == Person::Admin {
+        app.rescue.forget_all();
+    }
 }
 
 pub(super) async fn disable_second_factor(
@@ -210,8 +220,9 @@ pub(super) async fn disable_second_factor(
     let code = request.code.as_deref();
     let check = app
         .admin
-        .disable_second_factor(claim, password, code, now_ms());
+        .disable_second_factor(session, claim, password, code, now_ms());
     guarded_for(&app, guesser, who, check).await?;
+    cut_off_sticks(&app, who);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -235,35 +246,42 @@ pub(super) async fn change_password(
     let code = request.code.as_deref();
     let check = app.admin.change_password(session, old, new, code, now_ms());
     guarded_for(&app, guesser, who, check).await?;
+    cut_off_sticks(&app, who);
     // Every earlier cookie of a browser belonged to the old password.
     with_cookies(&app, None, who).await
 }
 
-/// Before the admin does what a session alone is not enough for.
+/// Before the admin does what a session alone is not enough for. The answer is asked again where it is
+/// done: [`Confirmed::holds`].
 pub(super) async fn confirm_again(
     app: &App,
+    session: AdminSession,
     client: Client,
     headers: &HeaderMap,
     password: Zeroizing<String>,
     code: Option<&str>,
-) -> ApiResult<()> {
+) -> ApiResult<Confirmed> {
     let who = Person::Admin;
     let claim = app.admin.claim_of(who).await?;
     let guesser = guesser(app, &claim, headers, client);
-    let check = app.admin.confirm_again(claim, password, code, now_ms());
+    let check = app
+        .admin
+        .confirm_again(session.session(), claim, password, code, now_ms());
     guarded_for(app, guesser, who, check).await
 }
 
 /// Asks for the password and the code again.
 pub(super) async fn recovery_key(
-    _: AdminSession,
+    session: AdminSession,
     State(app): State<Arc<App>>,
     client: Client,
     headers: HeaderMap,
     Body(request): Body<LoginRequest>,
 ) -> ApiResult<Json<RecoveryKey>> {
     let password = Zeroizing::new(request.password);
-    confirm_again(&app, client, &headers, password, request.code.as_deref()).await?;
+    let code = request.code.as_deref();
+    let confirmed = confirm_again(&app, session, client, &headers, password, code).await?;
+    app.admin.require(&confirmed).await?;
     Ok(Json(RecoveryKey {
         key: app.store.recovery_key().to_string(),
     }))

@@ -17,6 +17,7 @@ pub mod pattern;
 pub mod people;
 pub mod reason;
 mod setup;
+mod text;
 pub mod watch;
 
 pub use chunk::{
@@ -36,6 +37,8 @@ pub use job::{
 pub use setup::{
     max_tag_bytes, read_tag, tag, Arch, Target, TargetError, MAX_TAG_INVITE_BYTES, TAG_MARK,
 };
+
+pub use text::is_invisible;
 
 /// The version of server, agent and icon as it is shown: `X.Y.Z-Build` (`build.rs`).
 pub const VERSION: &str = env!("HANGAR_BACKUP_VERSION");
