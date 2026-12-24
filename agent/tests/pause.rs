@@ -161,6 +161,7 @@ fn order_restore(setup: &Setup, command: i64) {
             },
             same_device: true,
             copy_suffix: None,
+            no_links: false,
         }),
     });
 }

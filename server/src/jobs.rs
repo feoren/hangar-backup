@@ -698,6 +698,7 @@ fn job((id, device_id, settings): (i64, i64, String)) -> Result<Job, JobsError> 
 impl RunRow {
     fn run(self) -> Result<Run, JobsError> {
         Ok(Run {
+            locked_until: None,
             id: self.id,
             job_id: self.job_id,
             job_name: self.job_name,

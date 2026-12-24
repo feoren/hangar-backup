@@ -406,6 +406,8 @@ impl Devices {
 impl Row {
     fn device(self, now_ms: i64) -> Result<Device, DeviceError> {
         Ok(Device {
+            can_no_links: false,
+            detached: false,
             id: self.id,
             name: self.name,
             platform: names::parse(&self.platform)?,

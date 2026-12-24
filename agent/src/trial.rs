@@ -355,6 +355,7 @@ pub async fn execute(
         platform,
         same_device: false,
         copy_suffix: None,
+        no_links: false,
     };
     // Nothing of the agent's own is kept out here: the folder is one of them.
     let budget = place::Budget::default;

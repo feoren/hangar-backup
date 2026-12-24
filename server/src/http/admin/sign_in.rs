@@ -65,6 +65,9 @@ pub(super) async fn session(
         server_version: (state == SessionState::SignedIn).then(|| VERSION.to_owned()),
         recovery_key_saved: state == SessionState::SignedIn
             && app.admin.recovery_key_saved().await?,
+        role: None,
+        name: None,
+        has_members: false,
     }))
 }
 

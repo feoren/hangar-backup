@@ -84,6 +84,7 @@ impl IntoResponse for ApiError {
         let body = ErrorBody {
             code: self.code.into(),
             message: self.message,
+            until: None,
         };
         let mut response = (self.status, Json(body)).into_response();
         if let Some(seconds) = self.retry_after {

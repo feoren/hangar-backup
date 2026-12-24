@@ -199,6 +199,7 @@ impl Commands {
                 platform,
                 same_device: false,
                 copy_suffix: None,
+                no_links: false,
             });
             let command = self
                 .order(&mut tx, request.to_device, &action, now_ms)

@@ -82,6 +82,7 @@ fn command(id: i64, dir: &TempDir, paths: &[&str]) -> Command {
             platform: Platform::Linux,
             same_device: false,
             copy_suffix: None,
+            no_links: false,
         }),
     }
 }

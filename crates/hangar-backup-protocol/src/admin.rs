@@ -13,6 +13,9 @@ use crate::{BackupKind, EntryKind, Reason, RunState, RunStats, Target, Trigger, 
 pub struct ErrorBody {
     pub code: String,
     pub message: String,
+    /// With `locked`: when what stands in the way can be deleted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub until: Option<i64>,
 }
 
 /// `GET /api/v1/session`.
@@ -33,6 +36,15 @@ pub struct SessionInfo {
     /// Whether the admin has saved the recovery key; the interface reminds until then. Always
     /// false while signed out.
     pub recovery_key_saved: bool,
+    /// Only for whoever is signed in.
+    #[serde(default)]
+    pub role: Option<crate::people::Role>,
+    /// Of the member who is signed in.
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Whether there are members, so signing in asks for a name.
+    #[serde(default)]
+    pub has_members: bool,
 }
 
 #[derive(Clone, Deserialize)]
@@ -96,6 +108,12 @@ pub struct Device {
     /// Whether the agent can try out a restore (ADR 0007).
     #[serde(default)]
     pub can_try: bool,
+    /// Whether members can restore onto it, see [`crate::agent::FEATURE_NO_LINKS`].
+    #[serde(default)]
+    pub can_no_links: bool,
+    /// Its access was taken away with `DELETE /devices/{id}/access`; its backups stay.
+    #[serde(default)]
+    pub detached: bool,
     #[serde(default)]
     pub limits: DeviceLimits,
     #[serde(default)]
@@ -168,6 +186,9 @@ pub struct Run {
     /// Why the admin keeps its snapshot, see [`crate::watch::KeepRequest`].
     #[serde(default)]
     pub kept: Option<String>,
+    /// Until when nobody can delete its snapshot, see [`crate::people::LockRequest`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locked_until: Option<i64>,
     /// Whether the check of the store found damage in its snapshot that is still there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub damaged: bool,

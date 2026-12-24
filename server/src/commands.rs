@@ -294,6 +294,7 @@ impl Commands {
             platform,
             same_device: device == source,
             copy_suffix,
+            no_links: false,
         });
         let status = self.order(&mut tx, device, &action, now_ms).await?;
         tx.commit().await?;
@@ -753,6 +754,7 @@ impl Commands {
                 platform,
                 same_device: true,
                 copy_suffix: None,
+                no_links: false,
             })),
             Action::RunJob { .. }
             | Action::Browse { .. }

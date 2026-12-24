@@ -194,6 +194,11 @@ pub struct RestoreOrder {
     /// [`FEATURE_KEEP_BOTH`] are given an order with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub copy_suffix: Option<String>,
+    /// Follow no link at all, not even one above what was chosen or on the way to the folder: a
+    /// member gave the order, and whoever uses the device could otherwise lead what the agent writes
+    /// with its rights to another place. Only for agents that report [`FEATURE_NO_LINKS`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub no_links: bool,
 }
 
 /// What an agent can do that older ones cannot, named in the poll's `features`, separated by
@@ -210,6 +215,8 @@ pub const FEATURE_LIMITS: &str = "limits";
 pub const FEATURE_TRIAL: &str = "trial";
 /// Restores to [`RestoreTarget::Moved`] (ADR 0007).
 pub const FEATURE_MOVED: &str = "moved";
+/// Keeps to [`RestoreOrder::no_links`] (ADR 0007). Members restore onto no other device.
+pub const FEATURE_NO_LINKS: &str = "no_links";
 /// The agent answers [`Action::ListFolders`].
 pub const FEATURE_FOLDERS: &str = "folders";
 /// The agent backs up when a drive is connected, see [`crate::OnConnect`].
@@ -495,6 +502,7 @@ mod tests {
                 platform: Platform::Linux,
                 same_device: true,
                 copy_suffix,
+                no_links: false,
             })
             .unwrap()
         };

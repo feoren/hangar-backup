@@ -104,6 +104,7 @@ async fn order(
                 platform: here(),
                 same_device: false,
                 copy_suffix: None,
+                no_links: false,
             }),
         }];
     }
