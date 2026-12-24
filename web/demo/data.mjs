@@ -123,7 +123,7 @@ function makePeople(now) {
   ];
   const done = [
     [now - 40 * MINUTE, null, "signed_in", null],
-    [now - 170 * MINUTE, "Mara", "restored", "Documents, Office PC"],
+    [now - 170 * MINUTE, "Mara", "restored", "Documents, Office PC", 3],
     [now - 175 * MINUTE, "Mara", "downloaded", "Documents, Office PC"],
     [now - 180 * MINUTE, "Mara", "signed_in", null],
     [now - 300 * MINUTE, null, "member_added", "Jonas"],

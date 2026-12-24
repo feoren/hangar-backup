@@ -244,7 +244,8 @@ export const de: Messages = {
   "error.already_running": "Dieser Auftrag läuft schon.",
   "error.not_running": "Das Backup ist schon beendet.",
   "error.restoring": "Daraus wird gerade etwas wiederhergestellt. Warte, bis das fertig ist.",
-  "error.too_many_restores": "Für diesen Computer warten schon zu viele Wiederherstellungen.",
+  "error.too_many_restores":
+    "Zu viele Wiederherstellungen auf einmal. Bitte versuch es später noch einmal.",
   "error.over": "Das ist schon beendet.",
   "error.not_listed": "Der Computer kann diesen Ordner nicht öffnen.",
   "error.silent": "Der Computer antwortet nicht.",

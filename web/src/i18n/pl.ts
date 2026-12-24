@@ -242,7 +242,7 @@ export const pl: Messages = {
   "error.already_running": "To zadanie już działa.",
   "error.not_running": "Tworzenie kopii już się zakończyło.",
   "error.restoring": "Trwa przywracanie z tych danych. Poczekaj na koniec.",
-  "error.too_many_restores": "Zbyt wiele przywróceń już czeka na ten komputer.",
+  "error.too_many_restores": "Za dużo przywracań naraz. Spróbuj ponownie później.",
   "error.over": "To już się zakończyło.",
   "error.not_listed": "Komputer nie może otworzyć tego folderu.",
   "error.silent": "Komputer nie odpowiada.",

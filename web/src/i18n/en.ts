@@ -242,7 +242,7 @@ export const en = {
   "error.already_running": "This job is already running.",
   "error.not_running": "The backup has already ended.",
   "error.restoring": "Something is being restored from it. Wait until that is done.",
-  "error.too_many_restores": "Too many restores already wait for this computer.",
+  "error.too_many_restores": "Too many restores at once. Please try again later.",
   "error.over": "This has already ended.",
   "error.not_listed": "The computer cannot open this folder.",
   "error.silent": "The computer does not answer.",

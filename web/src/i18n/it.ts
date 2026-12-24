@@ -244,7 +244,7 @@ export const it: Messages = {
   "error.already_running": "Questa attività è già in corso.",
   "error.not_running": "Il backup è già terminato.",
   "error.restoring": "È in corso un ripristino da questi dati. Attendi che finisca.",
-  "error.too_many_restores": "Troppi ripristini sono già in attesa per questo computer.",
+  "error.too_many_restores": "Troppi ripristini in una volta. Riprova più tardi.",
   "error.over": "Questo è già terminato.",
   "error.not_listed": "Il computer non può aprire questa cartella.",
   "error.silent": "Il computer non risponde.",

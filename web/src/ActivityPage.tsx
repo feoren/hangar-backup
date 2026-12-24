@@ -88,7 +88,9 @@ function Row({ at, member, deed, about, count: amount }: Activity) {
       <span className="row-time">{clock(at * 1000)}</span>
       <span className="row-what">
         {text(`deed.${deed}`)}
-        {amount !== null && `: ${count(amount)}`}
+        {/* How many backups, or how often within the hour. */}
+        {amount !== null &&
+          (deed === "backups_deleted" ? `: ${count(amount)}` : ` (${count(amount)}×)`)}
         {about !== null && <small>{about}</small>}
       </span>
       <span className="row-state">{member ?? text("admin")}</span>

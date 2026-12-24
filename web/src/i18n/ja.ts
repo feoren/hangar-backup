@@ -245,7 +245,8 @@ export const ja: Messages = {
   "error.already_running": "このジョブはすでに実行中です。",
   "error.not_running": "バックアップはすでに終了しています。",
   "error.restoring": "このバックアップから復元中です。完了するまでお待ちください。",
-  "error.too_many_restores": "このコンピューターで待機中の復元が多すぎます。",
+  "error.too_many_restores":
+    "一度に復元する数が多すぎます。しばらくしてからもう一度お試しください。",
   "error.over": "これはすでに終了しています。",
   "error.not_listed": "コンピューターがこのフォルダーを開けません。",
   "error.silent": "コンピューターが応答しません。",

@@ -239,7 +239,8 @@ export const tr: Messages = {
   "error.already_running": "Bu görev zaten çalışıyor.",
   "error.not_running": "Yedekleme zaten bitti.",
   "error.restoring": "Buradan şu anda bir geri yükleme yapılıyor. Bitmesini bekle.",
-  "error.too_many_restores": "Bu bilgisayar için zaten çok fazla geri yükleme bekliyor.",
+  "error.too_many_restores":
+    "Aynı anda çok fazla geri yükleme var. Lütfen daha sonra yeniden dene.",
   "error.over": "Bu zaten sona erdi.",
   "error.not_listed": "Bilgisayar bu klasörü açamıyor.",
   "error.silent": "Bilgisayar yanıt vermiyor.",

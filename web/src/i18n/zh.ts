@@ -225,7 +225,7 @@ export const zh: Messages = {
   "error.already_running": "此任务已在运行。",
   "error.not_running": "备份已经结束。",
   "error.restoring": "正在还原此备份中的内容，请等待完成。",
-  "error.too_many_restores": "这台电脑上排队等待的还原任务已太多。",
+  "error.too_many_restores": "一次恢复的数量过多，请稍后再试。",
   "error.over": "此操作已经结束。",
   "error.not_listed": "电脑无法打开此文件夹。",
   "error.silent": "电脑没有响应。",

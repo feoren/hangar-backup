@@ -246,7 +246,7 @@ export const es: Messages = {
   "error.already_running": "Esta tarea ya está en curso.",
   "error.not_running": "La copia de seguridad ya ha terminado.",
   "error.restoring": "Se está restaurando algo de ahí. Espera a que termine.",
-  "error.too_many_restores": "Ya hay demasiadas restauraciones esperando a este equipo.",
+  "error.too_many_restores": "Demasiadas restauraciones a la vez. Inténtalo de nuevo más tarde.",
   "error.over": "Esto ya ha terminado.",
   "error.not_listed": "El equipo no puede abrir esta carpeta.",
   "error.silent": "El equipo no responde.",

@@ -248,7 +248,7 @@ export const fr: Messages = {
   "error.not_running": "La sauvegarde est déjà terminée.",
   "error.restoring":
     "Une restauration à partir de ces données est en cours. Attends qu'elle soit terminée.",
-  "error.too_many_restores": "Trop de restaurations attendent déjà pour cet ordinateur.",
+  "error.too_many_restores": "Trop de restaurations à la fois. Réessaie plus tard.",
   "error.over": "Cela est déjà terminé.",
   "error.not_listed": "L'ordinateur ne peut pas ouvrir ce dossier.",
   "error.silent": "L'ordinateur ne répond pas.",

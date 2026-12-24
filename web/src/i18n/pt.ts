@@ -247,7 +247,7 @@ export const pt: Messages = {
   "error.already_running": "Esta tarefa já está em curso.",
   "error.not_running": "A cópia de segurança já terminou.",
   "error.restoring": "Está a decorrer um restauro a partir destes dados. Espera até terminar.",
-  "error.too_many_restores": "Já há demasiadas restaurações à espera deste computador.",
+  "error.too_many_restores": "Demasiados restauros de uma vez. Tenta de novo mais tarde.",
   "error.over": "Isto já terminou.",
   "error.not_listed": "O computador não consegue abrir esta pasta.",
   "error.silent": "O computador não responde.",
