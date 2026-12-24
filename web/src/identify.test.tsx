@@ -8,6 +8,7 @@ import { ActivityPage } from "./ActivityPage";
 import { fetchFolder, tryDownload } from "./api";
 import { App } from "./App";
 import { inSeconds } from "./format";
+import { EditJob } from "./JobForm";
 import { Members } from "./Members";
 import { NoticeCard } from "./NoticeCard";
 import { SecondCopy } from "./SecondCopy";
@@ -60,6 +61,12 @@ function field(label: string): HTMLInputElement {
   if (!(input instanceof HTMLInputElement)) throw new Error(`no field ${label}`);
   return input;
 }
+const byLabel = (label: string): HTMLInputElement => {
+  const found = [...document.querySelectorAll("label")].find((one) => one.textContent === label);
+  const input = found && document.getElementById(found.htmlFor);
+  if (!(input instanceof HTMLInputElement)) throw new Error(`no field ${label}`);
+  return input;
+};
 const said = () => dialog().querySelector("[role=alert]")?.textContent;
 const paused = (seconds: number) =>
   Response.json(
@@ -186,10 +193,16 @@ describe("the second copy", () => {
     await answer(text("save"));
   }
 
-  it("keeps deleted files longer without a question, and shorter only with the password", async () => {
+  it("asks for every other number of days, and says how long the old one still holds", async () => {
     serveInvented();
     await show(<SecondCopy />);
+    // Not to be taken back before they have passed, so more days ask as well.
     await keep("60");
+    type(field(text("password.label")), PASSWORD);
+    await answer(text("factor.confirm"));
+    expect(dialogs()).toHaveLength(0);
+    await click(text("edit"));
+    await answer(text("save"));
     expect(dialogs()).toHaveLength(0);
     await keep("7");
     expect(dialogs()).toHaveLength(2);
@@ -244,9 +257,75 @@ it("keeps a notice of who gets in until the password is shown", async () => {
   expect(dialogs()).toHaveLength(0);
   expect(box()?.checked).toBe(false);
   expect(shown()).toContain(text("saved"));
-  // Everything else needs none.
-  await click(text("notices.event.disk_low"));
+  // Hearing of more needs none.
+  await click(label);
   expect(dialogs()).toHaveLength(0);
+  expect(box()?.checked).toBe(true);
+});
+
+it("asks when a missing backup is told later than before, and not when earlier", async () => {
+  serveInvented();
+  await show(<NoticeCard />);
+  const days = () => {
+    const select = document.querySelector<HTMLSelectElement>("[aria-labelledby=notices] select");
+    if (!select) throw new Error("no choice of days");
+    return select;
+  };
+  const choose = async (value: string) => {
+    act(() => {
+      days().value = value;
+      days().dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await settle();
+  };
+  await choose("7");
+  expect(title()).toBe(text("identify"));
+  await answer(text("cancel"));
+  expect(days().value).toBe("3");
+  await choose("2");
+  expect(dialogs()).toHaveLength(0);
+  expect(days().value).toBe("2");
+});
+
+describe("a job that keeps fewer backups", () => {
+  const save = () =>
+    press([...document.querySelectorAll("button")].find((one) => one.textContent === text("save")));
+  const keepLast = (value: string) => {
+    type(byLabel(text("retention.last")), value);
+  };
+
+  it("is saved with the password, and going back leaves the form as it was", async () => {
+    history.replaceState(null, "", "/jobs/1/edit");
+    serveInvented();
+    await show(<EditJob id={1} />);
+    type(byLabel(text("name")), "Papers");
+    keepLast("2");
+    await save();
+    expect(title()).toBe(text("identify"));
+    expect(sent.at(-1)?.body).not.toHaveProperty("password");
+    await answer(text("cancel"));
+    expect(byLabel(text("name")).value).toBe("Papers");
+    expect(location.pathname).toBe("/jobs/1/edit");
+    await save();
+    type(field(text("password.label")), PASSWORD);
+    await answer(text("factor.confirm"));
+    expect(sent.at(-1)?.body).toMatchObject({
+      name: "Papers",
+      retention: { keep_last: 2 },
+      password: PASSWORD,
+    });
+    expect(location.pathname).toBe("/jobs/1");
+  });
+
+  it("asks nothing when it keeps as many or more", async () => {
+    history.replaceState(null, "", "/jobs/1/edit");
+    serveInvented();
+    await show(<EditJob id={1} />);
+    keepLast("40");
+    await save();
+    expect(dialogs()).toHaveLength(0);
+    expect(location.pathname).toBe("/jobs/1");
+  });
 });
 
 describe("signing in and setting up", () => {

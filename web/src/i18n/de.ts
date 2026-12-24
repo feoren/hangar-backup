@@ -815,7 +815,7 @@ export const de: Messages = {
   trial: "Probe zum Zurückholen",
   trials: "Proben zum Zurückholen",
   "trial.what":
-    "Der Computer holt zur Probe ein paar Dateien aus dem neuesten Backup, vergleicht sie und löscht sie wieder. Deine eigenen Dateien bleiben unberührt.",
+    "Der Computer holt zur Probe ein paar Dateien aus dem neuesten Backup, vergleicht sie und löscht sie wieder. Deine eigenen Dateien werden dafür nur gelesen.",
   "trial.after_first":
     "Nach dem ersten Backup lässt sich hier prüfen, ob die Dateien zurückkommen.",
   "trial.never": "Noch nicht geprüft, ob sich die Dateien zurückholen lassen.",
@@ -1073,6 +1073,9 @@ export const de: Messages = {
   "members.factor.text": "Das hilft, wenn das Handy weg ist. Danach genügt das Passwort allein.",
   "members.lock": "Sperren",
   "members.unlock": "Entsperren",
+  "members.unlock.title": "{name} entsperren?",
+  "members.unlock.text":
+    "Danach geht das Anmelden wieder. Die freigegebenen Computer sind dieselben wie vorher.",
   "members.lock.title": "{name} sperren?",
   "members.lock.text":
     "Alle Browser werden sofort abgemeldet, und Anmelden geht erst wieder, wenn du den Benutzer entsperrst. Die Freigaben bleiben, wie sie sind. Wiederherstellungen, die noch nicht begonnen haben, werden zurückgenommen.",
@@ -1350,14 +1353,15 @@ export const de: Messages = {
     "Dieses Passwort lässt sich zu leicht erraten. Nimm ein anderes, zum Beispiel mehrere Wörter, die nichts miteinander zu tun haben.",
   identify: "Bist du es?",
   "identify.text":
-    "Dieser Schritt nimmt Schutz weg oder gibt jemandem Zugang. Gib deshalb noch einmal dein Passwort ein.",
+    "Dieser Schritt ändert, wie gut deine Backups geschützt sind oder wer Zugang hat. Gib deshalb noch einmal dein Passwort ein.",
   "copy2.lowering": "Bis {when} bleibt Gelöschtes noch {before} in der Kopie, danach {after}.",
   "deed.code_missing": "Passwort richtig, aber kein Code eingegeben",
   "deed.code_missing.wrong":
     "Passwort richtig, aber {count?one=# falscher Code;other=# falsche Codes}",
-  "deed.copy_changed": "Zweite Kopie eingerichtet oder verlängert",
+  "deed.copy_changed": "Zweite Kopie eingerichtet oder geändert",
   "deed.copy_weakened": "Zweite Kopie abgeschaltet, verlegt oder verkürzt",
   "deed.retention_shortened": "Auftrag behält Backups kürzer",
+  "deed.job_narrowed": "Auftrag sichert weniger als vorher",
   "deed.job_off": "Auftrag ausgeschaltet",
   "deed.device_paused": "Backups eines Computers pausiert",
   "deed.quota_set": "Speichergrenze geändert",
@@ -1368,4 +1372,8 @@ export const de: Messages = {
   "notices.event.member_added": "Ein Benutzer wurde hinzugefügt oder neu eingeladen",
   "notices.event.backups_deleted": "Backups wurden gelöscht",
   "notices.event.copy_weakened": "Die zweite Kopie schützt weniger als vorher",
+  "notices.event.backups_weakened":
+    "Ein Auftrag sichert oder behält weniger, oder ein Computer wurde getrennt",
+  "notices.event.member_access":
+    "Ein Benutzer wurde entsperrt oder seine zweistufige Anmeldung abgeschaltet",
 };

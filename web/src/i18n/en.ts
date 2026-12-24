@@ -794,7 +794,7 @@ export const en = {
   trial: "Restore test",
   trials: "Restore tests",
   "trial.what":
-    "As a test, the computer fetches a few files from the newest backup, compares them and deletes them again. Your own files are not touched.",
+    "As a test, the computer fetches a few files from the newest backup, compares them and deletes them again. Your own files are only read for this.",
   "trial.after_first": "After the first backup you can check here whether the files come back.",
   "trial.never": "Not yet checked whether the files can be restored.",
   "trial.running": "Fetching and comparing a few files as a test …",
@@ -1042,6 +1042,9 @@ export const en = {
   "members.factor.text": "Helpful when the phone is lost. After that the password alone is enough.",
   "members.lock": "Lock",
   "members.unlock": "Unlock",
+  "members.unlock.title": "Unlock {name}?",
+  "members.unlock.text":
+    "Signing in works again after that. The shared computers are the same as before.",
   "members.lock.title": "Lock {name}?",
   "members.lock.text":
     "Every browser is signed out at once, and signing in is not possible until you unlock the user. The shared computers stay as they are. Restores that have not begun are withdrawn.",
@@ -1309,14 +1312,15 @@ export const en = {
     "This password is too easy to guess. Take another one, for example several words that have nothing to do with each other.",
   identify: "Is it you?",
   "identify.text":
-    "This step takes protection away or gives somebody access. That is why you enter your password again.",
+    "This step changes how well your backups are protected or who has access. That is why you enter your password again.",
   "copy2.lowering":
     "Until {when} what was deleted still stays in the copy for {before}, after that for {after}.",
   "deed.code_missing": "Right password, but no code entered",
   "deed.code_missing.wrong": "Right password, but {count?one=# wrong code;other=# wrong codes}",
-  "deed.copy_changed": "Second copy set up or kept longer",
+  "deed.copy_changed": "Second copy set up or changed",
   "deed.copy_weakened": "Second copy switched off, moved or shortened",
   "deed.retention_shortened": "Job keeps backups for less time",
+  "deed.job_narrowed": "Job backs up less than before",
   "deed.job_off": "Job switched off",
   "deed.device_paused": "Backups of a computer paused",
   "deed.quota_set": "Storage limit changed",
@@ -1327,4 +1331,6 @@ export const en = {
   "notices.event.member_added": "A user was added or invited again",
   "notices.event.backups_deleted": "Backups were deleted",
   "notices.event.copy_weakened": "The second copy protects less than before",
+  "notices.event.backups_weakened": "A job backs up or keeps less, or a computer was disconnected",
+  "notices.event.member_access": "A user was unlocked or their two-step sign-in was switched off",
 };

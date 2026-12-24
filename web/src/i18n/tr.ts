@@ -788,7 +788,7 @@ export const tr: Messages = {
   trial: "Geri alma denemesi",
   trials: "Geri alma denemeleri",
   "trial.what":
-    "Bilgisayar deneme için en yeni yedekten birkaç dosya alır, karşılaştırır ve yeniden siler. Kendi dosyalarına dokunulmaz.",
+    "Bilgisayar deneme için en yeni yedekten birkaç dosya alır, karşılaştırır ve yeniden siler. Kendi dosyaların bunun için yalnızca okunur.",
   "trial.after_first":
     "İlk yedekten sonra dosyaların geri gelip gelmediğini burada denetleyebilirsin.",
   "trial.never": "Dosyaların geri alınıp alınamadığı henüz denetlenmedi.",
@@ -1035,6 +1035,9 @@ export const tr: Messages = {
   "members.factor.text": "Telefon kaybolduysa işe yarar. Bundan sonra yalnızca parola yeter.",
   "members.lock": "Kilitle",
   "members.unlock": "Kilidi aç",
+  "members.unlock.title": "{name} kilidi açılsın mı?",
+  "members.unlock.text":
+    "Bundan sonra yeniden oturum açılabilir. Paylaşılan bilgisayarlar öncekiyle aynıdır.",
   "members.lock.title": "{name} kilitlensin mi?",
   "members.lock.text":
     "Tüm tarayıcılarda oturum hemen kapatılır ve sen kilidi açana kadar oturum açılamaz. Paylaşımlar olduğu gibi kalır. Henüz başlamamış geri yüklemeler geri çekilir.",
@@ -1294,14 +1297,15 @@ export const tr: Messages = {
     "Bu parola çok kolay tahmin edilir. Başka bir parola seç, örneğin birbiriyle ilgisi olmayan birkaç kelime.",
   identify: "Bu sen misin?",
   "identify.text":
-    "Bu adım korumayı azaltır ya da birine erişim verir. Bu yüzden parolanı yeniden gir.",
+    "Bu adım, yedeklerinin ne kadar iyi korunduğunu ya da kimin erişimi olduğunu değiştirir. Bu yüzden parolanı yeniden gir.",
   "copy2.lowering":
     "Silinenler {when} tarihine kadar kopyada {before} daha kalır, sonrasında {after}.",
   "deed.code_missing": "Parola doğru, ama kod girilmedi",
   "deed.code_missing.wrong": "Parola doğru, ama {count?one=# yanlış kod;other=# yanlış kod}",
-  "deed.copy_changed": "İkinci kopya kuruldu ya da uzatıldı",
+  "deed.copy_changed": "İkinci kopya kuruldu ya da değiştirildi",
   "deed.copy_weakened": "İkinci kopya kapatıldı, taşındı ya da kısaltıldı",
   "deed.retention_shortened": "Görev yedekleri daha kısa süre tutuyor",
+  "deed.job_narrowed": "Görev eskisinden daha az yedekliyor",
   "deed.job_off": "Görev kapatıldı",
   "deed.device_paused": "Bir bilgisayarın yedekleri duraklatıldı",
   "deed.quota_set": "Depolama sınırı değiştirildi",
@@ -1312,4 +1316,7 @@ export const tr: Messages = {
   "notices.event.member_added": "Bir kullanıcı eklendi ya da yeniden davet edildi",
   "notices.event.backups_deleted": "Yedekler silindi",
   "notices.event.copy_weakened": "İkinci kopya eskisinden daha az koruyor",
+  "notices.event.backups_weakened":
+    "Bir görev daha az yedekliyor ya da saklıyor veya bir bilgisayarın bağlantısı kaldırıldı",
+  "notices.event.member_access": "Bir kullanıcının kilidi açıldı ya da iki adımlı girişi kapatıldı",
 };

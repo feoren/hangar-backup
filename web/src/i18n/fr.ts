@@ -823,7 +823,7 @@ export const fr: Messages = {
   trial: "Essai de récupération",
   trials: "Essais de récupération",
   "trial.what":
-    "Pour essayer, l'ordinateur récupère quelques fichiers de la dernière sauvegarde, les compare et les efface. Tes propres fichiers ne sont pas touchés.",
+    "Pour essayer, l'ordinateur récupère quelques fichiers de la dernière sauvegarde, les compare et les efface. Tes propres fichiers sont seulement lus pour cela.",
   "trial.after_first":
     "Après la première sauvegarde, tu pourras vérifier ici si les fichiers reviennent.",
   "trial.never": "On n'a pas encore vérifié si les fichiers peuvent être récupérés.",
@@ -1085,6 +1085,9 @@ export const fr: Messages = {
   "members.factor.text": "Utile si le téléphone est perdu. Ensuite, le mot de passe seul suffit.",
   "members.lock": "Bloquer",
   "members.unlock": "Débloquer",
+  "members.unlock.title": "Débloquer {name} ?",
+  "members.unlock.text":
+    "La connexion est ensuite de nouveau possible. Les ordinateurs partagés restent les mêmes.",
   "members.lock.title": "Bloquer {name} ?",
   "members.lock.text":
     "Tous les navigateurs sont déconnectés aussitôt, et la connexion reste impossible jusqu'à ce que tu débloques l'utilisateur. Les partages restent inchangés. Les restaurations pas encore commencées sont annulées.",
@@ -1361,15 +1364,16 @@ export const fr: Messages = {
     "Ce mot de passe est trop facile à deviner. Choisis-en un autre, par exemple plusieurs mots sans rapport entre eux.",
   identify: "C'est bien toi ?",
   "identify.text":
-    "Cette étape retire une protection ou donne accès à quelqu'un. Saisis donc à nouveau ton mot de passe.",
+    "Cette étape change la protection de tes sauvegardes ou les accès. Saisis donc à nouveau ton mot de passe.",
   "copy2.lowering":
     "Jusqu'au {when}, ce qui a été supprimé reste encore {before} dans la copie, puis {after}.",
   "deed.code_missing": "Bon mot de passe, mais aucun code saisi",
   "deed.code_missing.wrong":
     "Bon mot de passe, mais {count?one=# code incorrect;many=# codes incorrects;other=# codes incorrects}",
-  "deed.copy_changed": "Deuxième copie configurée ou prolongée",
+  "deed.copy_changed": "Deuxième copie configurée ou modifiée",
   "deed.copy_weakened": "Deuxième copie désactivée, déplacée ou raccourcie",
   "deed.retention_shortened": "La tâche garde les sauvegardes moins longtemps",
+  "deed.job_narrowed": "La tâche sauvegarde moins qu'avant",
   "deed.job_off": "Tâche désactivée",
   "deed.device_paused": "Sauvegardes d'un ordinateur suspendues",
   "deed.quota_set": "Limite d'espace modifiée",
@@ -1380,4 +1384,8 @@ export const fr: Messages = {
   "notices.event.member_added": "Un utilisateur a été ajouté ou réinvité",
   "notices.event.backups_deleted": "Des sauvegardes ont été supprimées",
   "notices.event.copy_weakened": "La deuxième copie protège moins qu'avant",
+  "notices.event.backups_weakened":
+    "Une tâche sauvegarde ou garde moins, ou un ordinateur a été déconnecté",
+  "notices.event.member_access":
+    "Un utilisateur a été débloqué ou sa connexion en deux étapes désactivée",
 };

@@ -798,7 +798,7 @@ export const pl: Messages = {
   trial: "Próba odzyskiwania",
   trials: "Próby odzyskiwania",
   "trial.what":
-    "Na próbę komputer pobiera kilka plików z najnowszej kopii, porównuje je i znów usuwa. Twoje pliki pozostają nietknięte.",
+    "Na próbę komputer pobiera kilka plików z najnowszej kopii, porównuje je i znów usuwa. Twoje pliki są przy tym tylko odczytywane.",
   "trial.after_first": "Po pierwszej kopii można tu sprawdzić, czy pliki da się odzyskać.",
   "trial.never": "Jeszcze nie sprawdzono, czy pliki da się odzyskać.",
   "trial.running": "Trwa pobieranie i porównywanie kilku plików na próbę …",
@@ -1051,6 +1051,9 @@ export const pl: Messages = {
   "members.factor.text": "Pomaga, gdy telefon zaginął. Potem wystarczy samo hasło.",
   "members.lock": "Zablokuj",
   "members.unlock": "Odblokuj",
+  "members.unlock.title": "Odblokować: {name}?",
+  "members.unlock.text":
+    "Potem można się znowu zalogować. Udostępnione komputery są te same co wcześniej.",
   "members.lock.title": "Zablokować: {name}?",
   "members.lock.text":
     "Wszystkie przeglądarki zostaną od razu wylogowane, a logowanie będzie możliwe dopiero po odblokowaniu. Udostępnione komputery pozostają bez zmian. Nierozpoczęte przywracania zostaną wycofane.",
@@ -1316,15 +1319,16 @@ export const pl: Messages = {
     "To hasło zbyt łatwo odgadnąć. Wybierz inne, na przykład kilka słów, które nie mają ze sobą nic wspólnego.",
   identify: "Czy to ty?",
   "identify.text":
-    "Ten krok osłabia ochronę albo daje komuś dostęp. Dlatego wpisz jeszcze raz swoje hasło.",
+    "Ten krok zmienia to, jak dobrze chronione są twoje kopie albo kto ma dostęp. Dlatego wpisz jeszcze raz swoje hasło.",
   "copy2.lowering":
     "Do {when} usunięte dane zostają w drugiej kopii jeszcze {before}, potem {after}.",
   "deed.code_missing": "Hasło poprawne, ale nie podano kodu",
   "deed.code_missing.wrong":
     "Hasło poprawne, ale {count?one=# błędny kod;few=# błędne kody;many=# błędnych kodów;other=# błędnego kodu}",
-  "deed.copy_changed": "Skonfigurowano lub wydłużono drugą kopię",
+  "deed.copy_changed": "Skonfigurowano lub zmieniono drugą kopię",
   "deed.copy_weakened": "Wyłączono, przeniesiono lub skrócono drugą kopię",
   "deed.retention_shortened": "Zadanie krócej przechowuje kopie",
+  "deed.job_narrowed": "Zadanie obejmuje mniej niż wcześniej",
   "deed.job_off": "Wyłączono zadanie",
   "deed.device_paused": "Wstrzymano kopie komputera",
   "deed.quota_set": "Zmieniono limit miejsca",
@@ -1335,4 +1339,6 @@ export const pl: Messages = {
   "notices.event.member_added": "Dodano użytkownika lub zaproszono go ponownie",
   "notices.event.backups_deleted": "Usunięto kopie",
   "notices.event.copy_weakened": "Druga kopia chroni słabiej niż wcześniej",
+  "notices.event.backups_weakened": "Zadanie kopiuje lub przechowuje mniej albo odłączono komputer",
+  "notices.event.member_access": "Odblokowano użytkownika lub wyłączono mu logowanie dwuetapowe",
 };

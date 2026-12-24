@@ -84,6 +84,9 @@ export const es: Sentences = {
   folder_of_another: "La carpeta pertenece a otro usuario. Comprueba si te parece bien.",
   trial_too_large: "Los archivos son demasiados o demasiado grandes para una prueba.",
   trial_not_possible: "No se ha podido hacer la prueba. Eso no dice nada de la copia.",
+  trial_unproven:
+    "Ninguno de los archivos elegidos sigue en el equipo tal como está en la copia, así que no había nada que comparar. Si ocurre a menudo aunque apenas hayas cambiado nada, revisa los archivos del equipo: el software de rescate también los modifica.",
+  trial_unanswered: "El equipo no respondió a la prueba. Déjalo encendido un rato.",
   no_space_for_trial:
     "No hay suficiente espacio libre para una prueba. Libera algo de espacio en el equipo.",
   came_back_different:
@@ -100,6 +103,10 @@ export const es: Sentences = {
     "El equipo estuvo en pausa demasiado tiempo y la copia no podía esperar tanto. Se hace sola después de la pausa.",
   quota:
     "Se ha alcanzado el límite de espacio de este equipo, por eso no empieza ninguna copia nueva. Súbelo en la página del equipo o borra copias antiguas.",
+  quota_reached:
+    "La copia superó el límite de espacio de este equipo y por eso se detuvo. Súbelo en la página del equipo o borra copias antiguas.",
+  stalled:
+    "El equipo respondía, pero no envió datos durante horas, por eso se detuvo la copia. Si otro intento no ayuda, reinicia el equipo.",
   update_unsigned:
     "No está demostrado que la versión nueva venga del fabricante, por eso no se instaló. Pon en el servidor los archivos originales de una versión publicada.",
   update_failed:

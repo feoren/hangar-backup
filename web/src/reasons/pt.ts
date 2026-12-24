@@ -80,6 +80,9 @@ export const pt: Sentences = {
   folder_of_another: "A pasta pertence a outro utilizador. Verifica se está bem assim.",
   trial_too_large: "Os ficheiros são demasiados ou demasiado grandes para um teste.",
   trial_not_possible: "Não foi possível fazer o teste. Isso nada diz sobre a cópia.",
+  trial_unproven:
+    "Nenhum dos ficheiros escolhidos está ainda no computador tal como está na cópia, por isso não havia nada para comparar. Se isto se repetir embora quase nada tenhas mudado, vê os ficheiros no computador: o ransomware também os altera.",
+  trial_unanswered: "O computador não respondeu ao teste. Deixa-o ligado durante algum tempo.",
   no_space_for_trial:
     "Não há espaço livre suficiente para um teste. Liberta algum espaço no computador.",
   came_back_different:
@@ -96,6 +99,10 @@ export const pt: Sentences = {
     "O computador esteve em pausa demasiado tempo e a cópia não podia esperar tanto. É feita sozinha depois da pausa.",
   quota:
     "O limite de espaço deste computador foi atingido, por isso não começa nenhuma cópia nova. Aumenta-o na página do computador ou apaga cópias antigas.",
+  quota_reached:
+    "A cópia ultrapassou o limite de espaço deste computador e por isso foi terminada. Aumenta-o na página do computador ou apaga cópias antigas.",
+  stalled:
+    "O computador estava acessível, mas não enviou dados durante horas, por isso a cópia foi terminada. Se uma nova tentativa não ajudar, reinicia o computador.",
   update_unsigned:
     "Não está provado que a versão nova venha do fabricante, por isso não foi instalada. Coloca no servidor os ficheiros originais de uma versão publicada.",
   update_failed:

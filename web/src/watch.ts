@@ -28,6 +28,8 @@ export const NOTICE_EVENTS = [
   "member_added",
   "backups_deleted",
   "copy_weakened",
+  "backups_weakened",
+  "member_access",
 ] as const;
 export type NoticeEvent = (typeof NOTICE_EVENTS)[number];
 

@@ -802,7 +802,7 @@ export const pt: Messages = {
   trial: "Teste de recuperação",
   trials: "Testes de recuperação",
   "trial.what":
-    "Como teste, o computador recupera alguns ficheiros da cópia mais recente, compara-os e volta a apagá-los. Os teus ficheiros não são alterados.",
+    "Como teste, o computador recupera alguns ficheiros da cópia mais recente, compara-os e volta a apagá-los. Para isso, os teus ficheiros são apenas lidos.",
   "trial.after_first": "Depois da primeira cópia, podes verificar aqui se os ficheiros voltam.",
   "trial.never": "Ainda não foi verificado se os ficheiros se podem recuperar.",
   "trial.running": "A recuperar e comparar alguns ficheiros de teste …",
@@ -1049,6 +1049,9 @@ export const pt: Messages = {
   "members.factor.text": "Ajuda quando o telemóvel se perdeu. Depois basta a palavra-passe.",
   "members.lock": "Bloquear",
   "members.unlock": "Desbloquear",
+  "members.unlock.title": "Desbloquear {name}?",
+  "members.unlock.text":
+    "Depois já é possível entrar de novo. Os computadores partilhados são os mesmos de antes.",
   "members.lock.title": "Bloquear {name}?",
   "members.lock.text":
     "A sessão termina logo em todos os navegadores e só é possível entrar quando desbloqueares o utilizador. As partilhas ficam como estão. Os restauros que ainda não começaram são anulados.",
@@ -1320,14 +1323,15 @@ export const pt: Messages = {
     "Esta palavra-passe é demasiado fácil de adivinhar. Escolhe outra, por exemplo várias palavras que não tenham nada a ver umas com as outras.",
   identify: "És tu?",
   "identify.text":
-    "Este passo retira proteção ou dá acesso a alguém. Por isso, escreve de novo a tua palavra-passe.",
+    "Este passo muda a proteção das tuas cópias ou quem tem acesso. Por isso, escreve de novo a tua palavra-passe.",
   "copy2.lowering": "Até {when}, o que foi eliminado ainda fica {before} na cópia, depois {after}.",
   "deed.code_missing": "Palavra-passe certa, mas sem código",
   "deed.code_missing.wrong":
     "Palavra-passe certa, mas {count?one=# código errado;many=# códigos errados;other=# códigos errados}",
-  "deed.copy_changed": "Segunda cópia configurada ou prolongada",
+  "deed.copy_changed": "Segunda cópia configurada ou alterada",
   "deed.copy_weakened": "Segunda cópia desativada, mudada de local ou encurtada",
   "deed.retention_shortened": "A tarefa guarda as cópias menos tempo",
+  "deed.job_narrowed": "A tarefa copia menos do que antes",
   "deed.job_off": "Tarefa desativada",
   "deed.device_paused": "Cópias de um computador em pausa",
   "deed.quota_set": "Limite de espaço alterado",
@@ -1338,4 +1342,8 @@ export const pt: Messages = {
   "notices.event.member_added": "Um utilizador foi adicionado ou convidado de novo",
   "notices.event.backups_deleted": "Foram eliminadas cópias",
   "notices.event.copy_weakened": "A segunda cópia protege menos do que antes",
+  "notices.event.backups_weakened":
+    "Uma tarefa copia ou guarda menos, ou um computador foi desligado do servidor",
+  "notices.event.member_access":
+    "Um utilizador foi desbloqueado ou a sua entrada em dois passos foi desativada",
 };

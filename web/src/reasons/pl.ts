@@ -82,6 +82,9 @@ export const pl: Sentences = {
   folder_of_another: "Ten folder należy do innego użytkownika. Sprawdź, czy tak ma być.",
   trial_too_large: "Plików jest za dużo lub są za duże na próbę.",
   trial_not_possible: "Próba nie była możliwa. To nic nie mówi o kopii.",
+  trial_unproven:
+    "Żaden z wybranych plików nie jest już na komputerze taki jak w kopii, więc nie było czego porównać. Jeśli to się powtarza, choć prawie nic nie zmieniasz, obejrzyj pliki na komputerze: zmienia je też oprogramowanie wymuszające okup.",
+  trial_unanswered: "Komputer nie odpowiedział na próbę. Zostaw go włączonego przez jakiś czas.",
   no_space_for_trial: "Za mało wolnego miejsca na próbę. Zwolnij trochę miejsca na komputerze.",
   came_back_different:
     "Plik wrócił inny, niż jest w kopii. Zleć sprawdzenie zapisanych danych w ustawieniach.",
@@ -97,6 +100,10 @@ export const pl: Sentences = {
     "Komputer był wstrzymany zbyt długo, kopia nie mogła tyle czekać. Po pauzie zostanie utworzona sama.",
   quota:
     "Limit miejsca tego komputera został osiągnięty, dlatego nie zaczyna się nowa kopia. Zwiększ go na stronie komputera albo usuń stare kopie.",
+  quota_reached:
+    "Kopia przekroczyła limit miejsca tego komputera i dlatego została przerwana. Zwiększ go na stronie komputera albo usuń stare kopie.",
+  stalled:
+    "Komputer był osiągalny, ale przez wiele godzin nie wysłał danych, dlatego kopia została przerwana. Jeśli kolejna próba nie pomoże, uruchom komputer ponownie.",
   update_unsigned:
     "Nie ma dowodu, że nowa wersja pochodzi od producenta, dlatego jej nie zainstalowano. Umieść na serwerze oryginalne pliki wydania.",
   update_failed:

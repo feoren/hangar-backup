@@ -798,7 +798,7 @@ export const es: Messages = {
   trial: "Prueba de recuperación",
   trials: "Pruebas de recuperación",
   "trial.what":
-    "Como prueba, el equipo recupera unos archivos de la copia más reciente, los compara y los vuelve a borrar. Tus archivos no se tocan.",
+    "Como prueba, el equipo recupera unos archivos de la copia más reciente, los compara y los vuelve a borrar. Para ello, tus archivos solo se leen.",
   "trial.after_first": "Tras la primera copia podrás comprobar aquí si los archivos se recuperan.",
   "trial.never": "Aún no se ha comprobado si los archivos se pueden recuperar.",
   "trial.running": "Recuperando y comparando unos archivos de prueba …",
@@ -1051,6 +1051,9 @@ export const es: Messages = {
   "members.factor.text": "Ayuda si se ha perdido el móvil. Después basta con la contraseña.",
   "members.lock": "Bloquear",
   "members.unlock": "Desbloquear",
+  "members.unlock.title": "¿Desbloquear a {name}?",
+  "members.unlock.text":
+    "Después podrá volver a iniciar sesión. Los equipos compartidos son los mismos que antes.",
   "members.lock.title": "¿Bloquear a {name}?",
   "members.lock.text":
     "Se cierra la sesión en todos los navegadores de inmediato y no se podrá entrar hasta que desbloquees al usuario. Los equipos compartidos no cambian. Se anulan las restauraciones que aún no han empezado.",
@@ -1321,15 +1324,16 @@ export const es: Messages = {
     "Esta contraseña es demasiado fácil de adivinar. Elige otra, por ejemplo varias palabras que no tengan nada que ver entre sí.",
   identify: "¿Eres tú?",
   "identify.text":
-    "Este paso quita protección o da acceso a alguien. Por eso, escribe de nuevo tu contraseña.",
+    "Este paso cambia lo bien protegidas que están tus copias o quién tiene acceso. Por eso, escribe de nuevo tu contraseña.",
   "copy2.lowering":
     "Hasta el {when}, lo borrado permanece todavía {before} en la copia; después, {after}.",
   "deed.code_missing": "Contraseña correcta, pero sin código",
   "deed.code_missing.wrong":
     "Contraseña correcta, pero {count?one=# código incorrecto;many=# códigos incorrectos;other=# códigos incorrectos}",
-  "deed.copy_changed": "Segunda copia configurada o prolongada",
+  "deed.copy_changed": "Segunda copia configurada o modificada",
   "deed.copy_weakened": "Segunda copia desactivada, trasladada o acortada",
   "deed.retention_shortened": "La tarea conserva las copias menos tiempo",
+  "deed.job_narrowed": "La tarea copia menos que antes",
   "deed.job_off": "Tarea desactivada",
   "deed.device_paused": "Copias de un equipo en pausa",
   "deed.quota_set": "Límite de espacio cambiado",
@@ -1340,4 +1344,8 @@ export const es: Messages = {
   "notices.event.member_added": "Se ha añadido o vuelto a invitar a un usuario",
   "notices.event.backups_deleted": "Se han borrado copias",
   "notices.event.copy_weakened": "La segunda copia protege menos que antes",
+  "notices.event.backups_weakened":
+    "Una tarea copia o conserva menos, o se ha desconectado un equipo",
+  "notices.event.member_access":
+    "Se ha desbloqueado a un usuario o se ha desactivado su inicio de sesión en dos pasos",
 };
