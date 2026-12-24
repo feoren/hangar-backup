@@ -823,3 +823,68 @@ async fn a_job_that_only_waits_for_a_drive_is_never_overdue() {
     assert_eq!(late, told("backup_overdue", false));
     close(app).await;
 }
+
+/// Whoever has the session and the password of the admin for a moment cannot make a code in silence.
+#[tokio::test]
+async fn a_rescue_code_is_told_once_with_the_name_of_the_computer() {
+    let folders = Folders::new("notices-rescue");
+    let web = Web::start().await;
+    let app = app(&folders).await;
+    let hook = |path: &str| json!([{ "type": "webhook", "url": web.url(path) }]);
+    let only = |channels: Value| {
+        let mut settings = settings(channels);
+        settings.events = vec![NoticeEvent::RescueCode];
+        settings
+    };
+    app.notices.save(only(hook("/one"))).await.unwrap();
+    add_job(&app.store, 1).await;
+    let pool = app.store.pool();
+    // The state a code leaves behind; the routes have their own tests.
+    let made = async || {
+        sqlx::query("UPDATE devices SET rescue_told = 0, name = 'Laptop'")
+            .execute(&pool)
+            .await
+            .unwrap();
+    };
+    let now = now_ms();
+    assert!(round(&app, &web, PLENTY, now).await.is_empty());
+    made().await;
+    app.notices.look(PLENTY, now).await.unwrap();
+    app.notices.deliver(&app.outgoing, now).await.unwrap();
+    let got = web.take();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].body["event"], "rescue_code");
+    assert_eq!(got[0].body["over"], false);
+    assert!(
+        got[0].body.to_string().contains("Laptop"),
+        "{}",
+        got[0].body
+    );
+    assert!(round(&app, &web, PLENTY, now).await.is_empty(), "no end");
+    made().await;
+    let again = round(&app, &web, PLENTY, now).await;
+    assert_eq!(again, told("rescue_code", false), "right after the first");
+
+    // A channel that goes before anybody looked still hears of it.
+    made().await;
+    app.notices.save(only(hook("/two"))).await.unwrap();
+    app.notices.deliver(&app.outgoing, now_ms()).await.unwrap();
+    let got = web.take();
+    let events: Vec<_> = got
+        .iter()
+        .map(|got| (got.path.as_str(), got.body["event"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        events,
+        [("/one", "rescue_code"), ("/one", "notices_changed")]
+    );
+    assert!(
+        got[0].body.to_string().contains("Laptop"),
+        "{}",
+        got[0].body
+    );
+    let after = round(&app, &web, PLENTY, now_ms()).await;
+    assert_eq!(after, told("rescue_code", false));
+    drop(pool);
+    close(app).await;
+}

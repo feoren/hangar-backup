@@ -15,6 +15,7 @@ use crate::devices::DeviceError;
 use crate::jobs::JobsError;
 use crate::members::MemberError;
 use crate::notices::NoticeError;
+use crate::rescue::RescueError;
 use crate::restores::RestoreError;
 use crate::second_factor::FactorError;
 use crate::store::{ObjectError, StoreError};
@@ -306,6 +307,21 @@ impl From<RestoreError> for ApiError {
                 Self::new(StatusCode::NOT_FOUND, "not_found", error.to_string())
             }
         }
+    }
+}
+
+impl From<RescueError> for ApiError {
+    fn from(error: RescueError) -> Self {
+        let (status, code) = match error {
+            RescueError::Code => (StatusCode::FORBIDDEN, "rescue_code"),
+            RescueError::Token => (StatusCode::UNAUTHORIZED, "token"),
+            RescueError::Unknown => (StatusCode::NOT_FOUND, "not_found"),
+            RescueError::NoImages => (StatusCode::CONFLICT, "no_backup"),
+            RescueError::Disk => (StatusCode::UNPROCESSABLE_ENTITY, "target"),
+            RescueError::Jobs(error) => return error.into(),
+            RescueError::Random(_) | RescueError::Database(_) => return Self::internal(&error),
+        };
+        Self::new(status, code, error.to_string())
     }
 }
 

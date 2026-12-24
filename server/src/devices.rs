@@ -4,9 +4,10 @@ use std::sync::Arc;
 
 use hangar_backup_protocol::admin::Device;
 use hangar_backup_protocol::agent::{
-    DeviceLimits, DevicePause, DeviceToken, EnrollRequest, EnrollResponse, FEATURE_DRIVES,
-    FEATURE_FOLDERS, FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_KEEP_BOTH, FEATURE_LIMITS,
-    FEATURE_MOVED, FEATURE_NO_LINKS, FEATURE_PAUSE, FEATURE_TRIAL, FEATURE_UPDATE, FEATURE_WAKE,
+    DeviceLimits, DevicePause, DeviceToken, EnrollRequest, EnrollResponse, FEATURE_DISKS,
+    FEATURE_DRIVES, FEATURE_FOLDERS, FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_KEEP_BOTH,
+    FEATURE_LIMITS, FEATURE_MOVED, FEATURE_NO_LINKS, FEATURE_PAUSE, FEATURE_TRIAL, FEATURE_UPDATE,
+    FEATURE_WAKE,
 };
 use hangar_backup_protocol::ease::{
     Pause, PauseRequest, PausedBy, Quota, MAX_PAUSE_MINUTES, MIN_QUOTA,
@@ -448,6 +449,7 @@ impl Row {
             online: !self.detached && self.last_seen_ms.is_some_and(|ms| now_ms - ms < ONLINE_MS),
             can_keep_both: has_feature(&self.features, FEATURE_KEEP_BOTH),
             can_image: has_feature(&self.features, FEATURE_IMAGE),
+            can_disks: has_feature(&self.features, FEATURE_DISKS),
             can_hooks: has_feature(&self.features, FEATURE_HOOKS),
             can_limit: has_feature(&self.features, FEATURE_LIMITS),
             can_try: has_feature(&self.features, FEATURE_TRIAL),
@@ -470,9 +472,10 @@ impl Row {
 }
 
 /// What a poll may name; the rest is not kept.
-const KNOWN_FEATURES: [&str; 12] = [
+const KNOWN_FEATURES: [&str; 13] = [
     FEATURE_KEEP_BOTH,
     FEATURE_IMAGE,
+    FEATURE_DISKS,
     FEATURE_HOOKS,
     FEATURE_LIMITS,
     FEATURE_TRIAL,

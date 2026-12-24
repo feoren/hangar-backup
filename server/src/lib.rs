@@ -27,6 +27,7 @@ mod pace;
 pub mod person;
 mod preview;
 pub mod proxies;
+pub mod rescue;
 pub mod restores;
 pub mod second_factor;
 mod secret;

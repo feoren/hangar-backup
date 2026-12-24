@@ -278,10 +278,16 @@ pub async fn end_others(
     Ok(())
 }
 
-/// Ends every open invite, for devices and for members: whoever could sign in as the admin before may
-/// have made one. The member stays and needs a new one.
+/// Ends every open invite, for devices and for members, and every access of a boot stick: whoever could
+/// sign in as the admin before may have made one. The member stays and needs a new one.
 pub async fn end_invites(tx: &mut SqliteConnection) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM invites").execute(&mut *tx).await?;
+    for end in [
+        "DELETE FROM invites",
+        "DELETE FROM rescue_codes",
+        "DELETE FROM rescue_sessions",
+    ] {
+        sqlx::query(end).execute(&mut *tx).await?;
+    }
     sqlx::query(
         "UPDATE members SET invite_hash = NULL, invite_expires_ms = NULL
          WHERE invite_hash IS NOT NULL",

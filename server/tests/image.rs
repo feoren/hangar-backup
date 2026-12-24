@@ -457,6 +457,97 @@ async fn an_agent_without_disks_is_given_no_job_and_no_restore_of_a_whole_disk()
 }
 
 #[tokio::test]
+async fn a_whole_disk_is_one_disk_for_the_whole_life_of_its_job() {
+    let folders = Folders::new("image-whole-disk");
+    let app = open_app(&folders).await;
+    let device = add_image_job(&app, 1, "/dev/sdz", None).await.device;
+    let feature = async |features: &str| {
+        let seen = app.devices.seen(device, "0.3.0", features, "", 1);
+        seen.await.unwrap();
+    };
+    feature("image,disks").await;
+    let disk = |serial: &str| DiskId {
+        serial: serial.into(),
+        bytes: 1 << 30,
+    };
+    let whole = |source: &str, disk: Option<DiskId>| {
+        let mut settings = settings(source, None);
+        settings.image = Some(ImageSettings {
+            source: source.into(),
+            disk,
+        });
+        settings
+    };
+    for wrong in [
+        disk(" "),
+        DiskId {
+            bytes: 0,
+            ..disk("S1")
+        },
+    ] {
+        let refused = app.jobs.create(device, whole("/dev/sda", Some(wrong)));
+        assert!(matches!(refused.await, Err(JobsError::Settings(_))));
+    }
+    let made = app.jobs.create(device, whole("/dev/sda", Some(disk("S1"))));
+    let made = made.await.unwrap();
+
+    // After a reboot it can be somewhere else, but it is never another one, nor any at all.
+    app.jobs
+        .change(made.id, &whole("/dev/sdb", Some(disk("S1"))))
+        .await
+        .unwrap();
+    for other in [Some(disk("S2")), None] {
+        assert!(matches!(
+            app.jobs.change(made.id, &whole("/dev/sdb", other)).await,
+            Err(JobsError::Content)
+        ));
+    }
+
+    let given = async || -> Vec<i64> {
+        let news = app.jobs.news(&app.commands, device, -1, &[]).await;
+        let jobs = news.unwrap().unwrap().0.unwrap().jobs;
+        jobs.iter().map(|job| job.id).collect()
+    };
+    assert!(given().await.contains(&made.id));
+    feature("image").await;
+    assert!(!given().await.contains(&made.id), "an older agent");
+    assert_eq!(given().await.len(), 1);
+    feature("image,disks").await;
+
+    let job = NewRun {
+        device,
+        job: made.id,
+        kind: BackupKind::Full,
+        trigger: Trigger::Manual,
+    };
+    let snapshot = back_up_image(&app, job, &noise(BLOCK, 3)).await;
+    let order = |target: &str, serial: &str, overwrite| {
+        let request = ImageRestoreRequest {
+            device_id: None,
+            target: target.into(),
+            overwrite,
+            disk: Some(disk(serial)),
+        };
+        app.commands.order_image_restore(snapshot, request, 1)
+    };
+    // A disk is always overwritten, so it has to be said.
+    let refused = order("/dev/sdc", "S2", false).await;
+    assert!(matches!(refused, Err(JobsError::Target)));
+    let refused = order("/dev/sdc", "", true).await;
+    assert!(matches!(refused, Err(JobsError::Target)));
+    let ordered = order("/dev/sdc", "S2", true).await.unwrap();
+    let Opened::Image(opened) = app.commands.opened(device, ordered.id).await.unwrap() else {
+        panic!("not an image order");
+    };
+    assert_eq!(opened.disk, Some(disk("S2")));
+    // The disk that is being read is the same one under any name.
+    start(&app.store, job).await;
+    let refused = order("/dev/sdq", "S1", true).await;
+    assert!(matches!(refused, Err(JobsError::InUse)));
+    assert!(order("/dev/sdq", "S3", true).await.is_ok());
+}
+
+#[tokio::test]
 async fn an_image_goes_only_where_the_admin_said_and_never_over_a_source_that_is_read() {
     let folders = Folders::new("image-order");
     let app = open_app(&folders).await;

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use hangar_backup_protocol::admin::{CommandStatus, Device, Run, SweepBlocked};
 use hangar_backup_protocol::agent::{BrowseEntry, CommandResult, RUN_TIMEOUT_SECONDS};
+use hangar_backup_protocol::disk::DiskList;
 use hangar_backup_protocol::ease::{AgentUpdate, Suggestions, UpdateOrder};
 use hangar_backup_protocol::{Fingerprint, RunState, Target, MAX_PATH_BYTES};
 use tokio::sync::{watch, Notify, Semaphore};
@@ -27,6 +28,7 @@ use crate::notices::{CopyFigure, Disk, Notices};
 use crate::outgoing::Outgoing;
 use crate::person::Person;
 use crate::proxies::TrustedProxies;
+use crate::rescue::Rescue;
 use crate::restores::{RestoreError, Restores};
 use crate::store::{RunOf, Store, StoreError, Sweep};
 use crate::tls::Identity;
@@ -51,6 +53,7 @@ pub struct App {
     pub jobs: Jobs,
     pub commands: Commands,
     pub restores: Restores,
+    pub rescue: Rescue,
     pub attempts: Attempts,
     pub tls: bool,
     pub public_url: Option<String>,
@@ -190,6 +193,13 @@ pub enum Browsed {
     Silent,
 }
 
+/// What a device says about its disks.
+pub enum Disks {
+    Listed(DiskList),
+    Refused,
+    Silent,
+}
+
 impl Sweeps {
     /// Something came before the sweep was through. Neither a device nor the copy may keep it from
     /// ever ending without the admin knowing.
@@ -263,6 +273,7 @@ impl App {
             jobs: Jobs::new(store.pool(), store.lock_clock()),
             commands: Commands::new(store.pool(), store.seal("command")),
             restores: Restores::default(),
+            rescue: Rescue::new(store.pool()),
             notices: Notices::of(&store),
             check: Check::new(store.pool()),
             copy: SecondCopy::new(&store, None),
@@ -329,11 +340,14 @@ impl App {
         locked(&self.bodies.devices).remove(&device);
         locked(&self.measured).remove(&device);
         self.restores.forget(device);
+        self.rescue.forget(device);
     }
 
     /// Takes the access of a device away for good. Its token counts no more once this is written; what
     /// it was asked for and what it asks for right now ends then.
     pub async fn detach(&self, device: i64, now_ms: i64) -> Result<(), RestoreError> {
+        // First: when this fails, the admin still sees that the device has its access.
+        self.rescue.end(&self.commands, device, now_ms).await?;
         self.store.detach(device).await?;
         self.forget_device(device);
         self.commands.end_all(device, now_ms).await?;
@@ -653,6 +667,9 @@ impl App {
         if let Err(error) = self.commands.tidy(now_ms).await {
             eprintln!("error: withdrawing old commands: {error}");
         }
+        if let Err(error) = self.rescue.tidy(&self.commands, now_ms).await {
+            eprintln!("error: ending the access of boot sticks: {error}");
+        }
         if let Err(error) = self.activity.tidy(now_ms).await {
             eprintln!("error: forgetting what happened long ago: {error}");
         }
@@ -728,6 +745,16 @@ impl App {
     pub async fn hooks(&self, device: i64) -> Result<Browsed, JobsError> {
         let browsing = self.commands.order_hooks(device, now_ms()).await?;
         Ok(self.answered(browsing).await)
+    }
+
+    /// Asks a device for its disks.
+    pub async fn disks(&self, device: i64) -> Result<Disks, JobsError> {
+        let asking = self.commands.order_disks(device, now_ms()).await?;
+        Ok(match self.answer_to(asking).await {
+            Some(CommandResult::Disks { disks }) => Disks::Listed(DiskList { disks }),
+            Some(_) => Disks::Refused,
+            None => Disks::Silent,
+        })
     }
 
     /// Asks a device for the folders and drives worth a backup, and keeps what it says. `None` when

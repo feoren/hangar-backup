@@ -57,6 +57,7 @@ One English term per German domain term. Code, comments and documentation use th
 | Festplattenkennung | disk identity | serial number and size; what a whole disk is found by |
 | Boot-Stick | boot stick | the live system that writes the image of a disk back without the installed system |
 | Rettungscode | rescue code | 32 characters that let a boot stick read one computer's images; works once, for an hour |
+| Rettungssitzung | rescue session | what a rescue code opens: 24 hours, reading only, the images of one computer |
 | Benachrichtigung | notice | mail, ntfy or webhook message of the server; never names a file |
 | Prüfung | check | the server reads everything the backups need and names damage |
 | Zweite Kopie | second copy | the encrypted store once more, in a folder or an S3 bucket |

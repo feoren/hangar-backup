@@ -31,6 +31,8 @@ pub struct Texts {
     lowering: Words,
     jumped: Words,
     raised: Words,
+    /// A rescue code was made.
+    code: Words,
     silenced: Words,
     /// Instead of the hint when a job is overdue because its device is paused.
     pub paused: &'static str,
@@ -82,6 +84,7 @@ impl Texts {
             NoticeEvent::LockLowering => &self.lowering,
             NoticeEvent::ClockJumped => &self.jumped,
             NoticeEvent::LockRaised => &self.raised,
+            NoticeEvent::RescueCode => &self.code,
             NoticeEvent::NoticesChanged => &self.silenced,
             NoticeEvent::TrialFailed if milder => &self.untried,
             NoticeEvent::TrialFailed => &self.tried,
@@ -179,10 +182,15 @@ const EN: Texts = Texts {
         over: "The longer lock period is in force",
         hint: "If that was not you, change your password. The longer period holds at once: until it is over, nobody can delete a backup earlier, not even you.",
     },
+    code: Words {
+        wrong: "Somebody made a rescue code for a computer",
+        over: "The rescue code for the computer is no longer valid",
+        hint: "With this code a boot stick can read every image of the computer. If that was not you, change your password: that ends the access at once.",
+    },
     silenced: Words {
         wrong: "The settings of the notices were changed",
         over: "The settings of the notices stay as they are",
-        hint: "This channel may get no more notices, or none about the lock period. If that was not you, check the notices and the lock period in the settings of the web interface and change your password.",
+        hint: "This channel may get no more notices, or none about the lock period and rescue codes. If that was not you, check the notices and the lock period in the settings of the web interface and change your password.",
     },
     paused: "The backups of this computer are paused. Until you go on with them in the web interface or at the computer, there will be no new one.",
     report: ReportWords {
@@ -279,10 +287,15 @@ const DE: Texts = Texts {
         over: "Die längere Schutzfrist gilt",
         hint: "Warst du das nicht, ändere dein Passwort. Die längere Frist gilt sofort: Bis sie um ist, kann niemand ein Backup früher löschen, auch du nicht.",
     },
+    code: Words {
+        wrong: "Jemand hat einen Rettungscode für einen Computer erstellt",
+        over: "Der Rettungscode für den Computer gilt nicht mehr",
+        hint: "Mit diesem Code kann ein Boot-Stick alle Images des Computers lesen. Warst du das nicht, ändere dein Passwort: Das beendet den Zugang sofort.",
+    },
     silenced: Words {
         wrong: "Die Einstellungen der Benachrichtigungen wurden geändert",
         over: "Die Einstellungen der Benachrichtigungen bleiben, wie sie sind",
-        hint: "Hier kommen vielleicht keine Benachrichtigungen mehr an, oder keine zur Schutzfrist. Warst du das nicht, prüfe Benachrichtigungen und Schutzfrist in den Einstellungen der Weboberfläche und ändere dein Passwort.",
+        hint: "Hier kommen vielleicht keine Benachrichtigungen mehr an, oder keine zur Schutzfrist und zu Rettungscodes. Warst du das nicht, prüfe Benachrichtigungen und Schutzfrist in den Einstellungen der Weboberfläche und ändere dein Passwort.",
     },
     paused: "Die Backups dieses Computers sind pausiert. Bis du sie in der Weboberfläche oder am Computer fortsetzt, kommt kein neues dazu.",
     report: ReportWords {
@@ -379,10 +392,15 @@ const EL: Texts = Texts {
         over: "Η μεγαλύτερη περίοδος προστασίας ισχύει",
         hint: "Αν δεν ήσουν εσύ, άλλαξε τον κωδικό σου. Η μεγαλύτερη περίοδος ισχύει αμέσως: μέχρι να λήξει, κανείς δεν μπορεί να διαγράψει αντίγραφο νωρίτερα, ούτε εσύ.",
     },
+    code: Words {
+        wrong: "Κάποιος δημιούργησε κωδικό διάσωσης για έναν υπολογιστή",
+        over: "Ο κωδικός διάσωσης για τον υπολογιστή δεν ισχύει πια",
+        hint: "Με αυτόν τον κωδικό ένα στικ εκκίνησης μπορεί να διαβάσει όλα τα είδωλα δίσκου του υπολογιστή. Αν δεν ήσουν εσύ, άλλαξε τον κωδικό πρόσβασής σου: αυτό τερματίζει την πρόσβαση αμέσως.",
+    },
     silenced: Words {
         wrong: "Οι ρυθμίσεις των ειδοποιήσεων άλλαξαν",
         over: "Οι ρυθμίσεις των ειδοποιήσεων μένουν όπως είναι",
-        hint: "Ίσως εδώ δεν φτάνουν πια ειδοποιήσεις, ή καμία για την περίοδο προστασίας. Αν δεν ήσουν εσύ, έλεγξε τις ειδοποιήσεις και την περίοδο προστασίας στις ρυθμίσεις της διεπαφής ιστού και άλλαξε τον κωδικό σου.",
+        hint: "Ίσως εδώ δεν φτάνουν πια ειδοποιήσεις, ή καμία για την περίοδο προστασίας και τους κωδικούς διάσωσης. Αν δεν ήσουν εσύ, έλεγξε τις ειδοποιήσεις και την περίοδο προστασίας στις ρυθμίσεις της διεπαφής ιστού και άλλαξε τον κωδικό σου.",
     },
     paused: "Τα αντίγραφα αυτού του υπολογιστή είναι σε παύση. Μέχρι να τα συνεχίσεις στο περιβάλλον ιστού ή στον υπολογιστή, δεν θα υπάρξει νέο.",
     report: ReportWords {
@@ -479,10 +497,15 @@ const ES: Texts = Texts {
         over: "El periodo de protección más largo ya se aplica",
         hint: "Si no has sido tú, cambia tu contraseña. El periodo más largo se aplica de inmediato: hasta que termine, nadie puede eliminar una copia antes, tampoco tú.",
     },
+    code: Words {
+        wrong: "Alguien ha creado un código de rescate para un equipo",
+        over: "El código de rescate del equipo ya no es válido",
+        hint: "Con este código, una memoria de arranque puede leer todas las imágenes del equipo. Si no has sido tú, cambia tu contraseña: eso termina el acceso de inmediato.",
+    },
     silenced: Words {
         wrong: "Se han cambiado los ajustes de los avisos",
         over: "Los ajustes de los avisos siguen igual",
-        hint: "Puede que aquí ya no lleguen avisos, o ninguno sobre el periodo de protección. Si no has sido tú, comprueba los avisos y el periodo de protección en los ajustes de la interfaz web y cambia tu contraseña.",
+        hint: "Puede que aquí ya no lleguen avisos, o ninguno sobre el periodo de protección y los códigos de rescate. Si no has sido tú, comprueba los avisos y el periodo de protección en los ajustes de la interfaz web y cambia tu contraseña.",
     },
     paused: "Las copias de este equipo están en pausa. Hasta que las reanudes en la interfaz web o en el equipo, no habrá ninguna nueva.",
     report: ReportWords {
@@ -579,10 +602,15 @@ const FR: Texts = Texts {
         over: "La période de protection plus longue est en vigueur",
         hint: "Si ce n'était pas toi, change ton mot de passe. La période plus longue s'applique tout de suite : tant qu'elle n'est pas écoulée, personne ne peut supprimer une sauvegarde plus tôt, pas même toi.",
     },
+    code: Words {
+        wrong: "Quelqu'un a créé un code de secours pour un ordinateur",
+        over: "Le code de secours de l'ordinateur n'est plus valable",
+        hint: "Avec ce code, une clé de démarrage peut lire toutes les images de l'ordinateur. Si ce n'était pas toi, change ton mot de passe : cela met fin à l'accès tout de suite.",
+    },
     silenced: Words {
         wrong: "Les réglages des notifications ont été modifiés",
         over: "Les réglages des notifications restent tels quels",
-        hint: "Il se peut qu'aucune notification n'arrive plus ici, ou aucune sur la période de protection. Si ce n'était pas toi, vérifie les notifications et la période de protection dans les réglages de l'interface web et change ton mot de passe.",
+        hint: "Il se peut qu'aucune notification n'arrive plus ici, ou aucune sur la période de protection et les codes de secours. Si ce n'était pas toi, vérifie les notifications et la période de protection dans les réglages de l'interface web et change ton mot de passe.",
     },
     paused: "Les sauvegardes de cet ordinateur sont en pause. Tant que tu ne les reprends pas dans l'interface web ou sur l'ordinateur, il n'y en aura pas de nouvelle.",
     report: ReportWords {
@@ -679,10 +707,15 @@ const IT: Texts = Texts {
         over: "Il periodo di protezione più lungo è in vigore",
         hint: "Se non sei stato tu, cambia la password. Il periodo più lungo vale subito: finché non è trascorso, nessuno può eliminare un backup prima, nemmeno tu.",
     },
+    code: Words {
+        wrong: "Qualcuno ha creato un codice di emergenza per un computer",
+        over: "Il codice di emergenza del computer non è più valido",
+        hint: "Con questo codice una chiavetta di avvio può leggere tutte le immagini del computer. Se non sei stato tu, cambia la password: l'accesso termina subito.",
+    },
     silenced: Words {
         wrong: "Le impostazioni delle notifiche sono state modificate",
         over: "Le impostazioni delle notifiche restano come sono",
-        hint: "Forse qui non arriveranno più notifiche, o nessuna sul periodo di protezione. Se non sei stato tu, controlla le notifiche e il periodo di protezione nelle impostazioni dell'interfaccia web e cambia la password.",
+        hint: "Forse qui non arriveranno più notifiche, o nessuna sul periodo di protezione e sui codici di emergenza. Se non sei stato tu, controlla le notifiche e il periodo di protezione nelle impostazioni dell'interfaccia web e cambia la password.",
     },
     paused: "I backup di questo computer sono in pausa. Finché non li riprendi nell'interfaccia web o sul computer, non ce ne saranno di nuovi.",
     report: ReportWords {
@@ -779,10 +812,15 @@ const JA: Texts = Texts {
         over: "延長された保護期間が有効です",
         hint: "心当たりがない場合は、パスワードを変更してください。延長された期間はすぐに有効になります。その期間が過ぎるまで、あなたも含めて誰もバックアップを早く削除できません。",
     },
+    code: Words {
+        wrong: "コンピューターのレスキューコードが作成されました",
+        over: "コンピューターのレスキューコードは無効になりました",
+        hint: "このコードがあれば、起動用 USB メモリーでそのコンピューターのすべてのイメージを読み取れます。心当たりがない場合は、パスワードを変更してください。アクセスはすぐに終了します。",
+    },
     silenced: Words {
         wrong: "通知の設定が変更されました",
         over: "通知の設定はそのままです",
-        hint: "ここには今後通知が届かないか、保護期間についての通知が届かない可能性があります。心当たりがない場合は、Web 画面の設定で通知と保護期間を確認し、パスワードを変更してください。",
+        hint: "ここには今後通知が届かないか、保護期間やレスキューコードについての通知が届かない可能性があります。心当たりがない場合は、Web 画面の設定で通知と保護期間を確認し、パスワードを変更してください。",
     },
     paused: "このコンピューターのバックアップは一時停止中です。Web 画面またはコンピューターで再開するまで、新しいバックアップは作成されません。",
     report: ReportWords {
@@ -879,10 +917,15 @@ const PL: Texts = Texts {
         over: "Dłuższy okres ochrony obowiązuje",
         hint: "Jeśli to nie ty, zmień hasło. Dłuższy okres obowiązuje od razu: dopóki nie minie, nikt nie może usunąć kopii wcześniej, nawet ty.",
     },
+    code: Words {
+        wrong: "Ktoś utworzył kod ratunkowy dla komputera",
+        over: "Kod ratunkowy dla komputera nie jest już ważny",
+        hint: "Z tym kodem pendrive startowy może odczytać wszystkie obrazy komputera. Jeśli to nie ty, zmień hasło: to od razu kończy dostęp.",
+    },
     silenced: Words {
         wrong: "Zmieniono ustawienia powiadomień",
         over: "Ustawienia powiadomień pozostają bez zmian",
-        hint: "Możliwe, że nie będą tu już przychodzić powiadomienia albo żadne o okresie ochrony. Jeśli to nie ty, sprawdź powiadomienia i okres ochrony w ustawieniach interfejsu WWW i zmień hasło.",
+        hint: "Możliwe, że nie będą tu już przychodzić powiadomienia albo żadne o okresie ochrony i kodach ratunkowych. Jeśli to nie ty, sprawdź powiadomienia i okres ochrony w ustawieniach interfejsu WWW i zmień hasło.",
     },
     paused: "Kopie tego komputera są wstrzymane. Dopóki nie wznowisz ich w interfejsie albo na komputerze, nie będzie nowej.",
     report: ReportWords {
@@ -979,10 +1022,15 @@ const PT: Texts = Texts {
         over: "O período de proteção mais longo está em vigor",
         hint: "Se não foste tu, muda a tua palavra-passe. O período mais longo aplica-se de imediato: até terminar, ninguém pode eliminar uma cópia mais cedo, nem tu.",
     },
+    code: Words {
+        wrong: "Alguém criou um código de recuperação para um computador",
+        over: "O código de recuperação do computador já não é válido",
+        hint: "Com este código, uma pen de arranque pode ler todas as imagens do computador. Se não foste tu, muda a tua palavra-passe: isso termina o acesso de imediato.",
+    },
     silenced: Words {
         wrong: "As definições das notificações foram alteradas",
         over: "As definições das notificações ficam como estão",
-        hint: "Talvez deixem de chegar aqui notificações, ou as do período de proteção. Se não foste tu, verifica as notificações e o período de proteção nas definições da interface web e muda a tua palavra-passe.",
+        hint: "Talvez deixem de chegar aqui notificações, ou as do período de proteção e dos códigos de recuperação. Se não foste tu, verifica as notificações e o período de proteção nas definições da interface web e muda a tua palavra-passe.",
     },
     paused: "As cópias deste computador estão em pausa. Até as retomares na interface web ou no computador, não haverá nenhuma nova.",
     report: ReportWords {
@@ -1079,10 +1127,15 @@ const RU: Texts = Texts {
         over: "Более длинный срок защиты действует",
         hint: "Если это был не ты, смени пароль. Более длинный срок действует сразу: пока он не истечёт, никто не может удалить копию раньше, даже ты.",
     },
+    code: Words {
+        wrong: "Кто-то создал код восстановления для компьютера",
+        over: "Код восстановления для компьютера больше не действует",
+        hint: "С этим кодом загрузочная флешка может прочитать все образы компьютера. Если это был не ты, смени пароль: доступ сразу прекратится.",
+    },
     silenced: Words {
         wrong: "Настройки уведомлений изменены",
         over: "Настройки уведомлений остаются прежними",
-        hint: "Возможно, сюда больше не будут приходить уведомления или уведомления о сроке защиты. Если это был не ты, проверь уведомления и срок защиты в настройках веб-интерфейса и смени пароль.",
+        hint: "Возможно, сюда больше не будут приходить уведомления или уведомления о сроке защиты и кодах восстановления. Если это был не ты, проверь уведомления и срок защиты в настройках веб-интерфейса и смени пароль.",
     },
     paused: "Копирование этого компьютера приостановлено. Пока ты не продолжишь его в веб-интерфейсе или на компьютере, новых копий не будет.",
     report: ReportWords {
@@ -1179,10 +1232,15 @@ const TR: Texts = Texts {
         over: "Daha uzun koruma süresi yürürlükte",
         hint: "Bunu sen yapmadıysan parolanı değiştir. Daha uzun süre hemen geçerli olur: dolana kadar hiç kimse, sen bile, bir yedeği daha erken silemez.",
     },
+    code: Words {
+        wrong: "Biri bir bilgisayar için kurtarma kodu oluşturdu",
+        over: "Bilgisayarın kurtarma kodu artık geçerli değil",
+        hint: "Bu kodla bir önyükleme belleği bilgisayarın tüm disk imajlarını okuyabilir. Bunu sen yapmadıysan parolanı değiştir: erişim hemen sona erer.",
+    },
     silenced: Words {
         wrong: "Bildirim ayarları değiştirildi",
         over: "Bildirim ayarları olduğu gibi kalıyor",
-        hint: "Buraya artık bildirim gelmeyebilir ya da koruma süresiyle ilgili olanlar gelmeyebilir. Bunu sen yapmadıysan web arayüzündeki ayarlardan bildirimleri ve koruma süresini kontrol et ve parolanı değiştir.",
+        hint: "Buraya artık bildirim gelmeyebilir ya da koruma süresi ve kurtarma kodlarıyla ilgili olanlar gelmeyebilir. Bunu sen yapmadıysan web arayüzündeki ayarlardan bildirimleri ve koruma süresini kontrol et ve parolanı değiştir.",
     },
     paused: "Bu bilgisayarın yedeklemeleri duraklatıldı. Web arayüzünde ya da bilgisayarda devam ettirene kadar yeni yedek olmayacak.",
     report: ReportWords {
@@ -1279,10 +1337,15 @@ const ZH: Texts = Texts {
         over: "较长的保护期已生效",
         hint: "如果不是你本人操作，请更改密码。较长的保护期立即生效：在它结束之前，任何人都不能提前删除备份，包括你自己。",
     },
+    code: Words {
+        wrong: "有人为一台电脑创建了救援码",
+        over: "该电脑的救援码已失效",
+        hint: "使用此救援码，启动 U 盘可以读取该电脑的所有镜像。如果不是你本人操作，请更改密码：访问会立即终止。",
+    },
     silenced: Words {
         wrong: "通知设置已更改",
         over: "通知设置保持不变",
-        hint: "此渠道今后可能不再收到通知，或不再收到有关保护期的通知。如果不是你本人操作，请在网页界面的设置中检查通知和保护期，并更改密码。",
+        hint: "此渠道今后可能不再收到通知，或不再收到有关保护期和救援码的通知。如果不是你本人操作，请在网页界面的设置中检查通知和保护期，并更改密码。",
     },
     paused: "这台电脑的备份已暂停。在网页界面或电脑上继续之前，不会有新的备份。",
     report: ReportWords {
@@ -1327,6 +1390,7 @@ mod tests {
                 &texts.lowering,
                 &texts.jumped,
                 &texts.raised,
+                &texts.code,
                 &texts.silenced,
             ];
             for (index, words) in kinds.iter().enumerate() {

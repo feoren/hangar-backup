@@ -5,6 +5,7 @@ mod devices;
 mod jobs;
 mod members;
 mod overview;
+mod rescue;
 mod sign_in;
 mod snapshots;
 mod watch;
@@ -37,6 +38,7 @@ use members::{
     remove_member_factor,
 };
 use overview::{overview, resume_retention, statistics, storage};
+use rescue::{disks, end_rescue, make_rescue_code};
 use sign_in::{
     begin_second_factor, change_password, confirm_second_factor, disable_second_factor, log_in,
     log_out, recovery_key, recovery_key_saved, second_factor, session, set_up,
@@ -125,6 +127,11 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/devices/{id}/quota", put(set_quota))
         .route("/devices/{id}/update", post(update))
         .route("/devices/{id}/hooks", post(hooks))
+        .route("/devices/{id}/disks", post(disks))
+        .route(
+            "/devices/{id}/rescue",
+            post(make_rescue_code).delete(end_rescue),
+        )
         .route(
             "/devices/{id}/suggestions",
             get(suggestions).post(ask_folders),

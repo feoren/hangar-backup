@@ -40,8 +40,12 @@ enum State {
     Unknown,
 }
 
-/// The job, the device for [`NoticeEvent::QuotaNear`], or 0 for the server itself.
+/// The job, the device for an event [`is_about_device`], or 0 for the server itself.
 type Subject = i64;
+
+fn is_about_device(event: NoticeEvent) -> bool {
+    matches!(event, NoticeEvent::QuotaNear | NoticeEvent::RescueCode)
+}
 
 #[derive(sqlx::FromRow)]
 struct JobRow {
@@ -127,7 +131,7 @@ impl Notices {
             })
             .collect::<Result<_, sqlx::Error>>()?;
         if settings.channels.is_empty() && known.is_empty() {
-            raise_is_told(&mut tx).await?;
+            once_is_told(&mut tx).await?;
             tx.commit().await?;
             return Ok(());
         }
@@ -200,6 +204,17 @@ impl Notices {
                 paused: false,
             };
             names.insert((true, row.id), named);
+        }
+        for (id, name) in untold_codes(&mut tx).await? {
+            // As with a longer lock period: told in one round, and nothing ends it.
+            found.push(((NoticeEvent::RescueCode, id), State::Again));
+            let named = Named {
+                device: name,
+                job: None,
+                days: None,
+                paused: false,
+            };
+            names.insert((true, id), named);
         }
         let (damaged, copy_error_ms): (bool, Option<i64>) = sqlx::query_as(
             "SELECT EXISTS (SELECT 1 FROM damaged_objects), error_since_ms FROM copy_state",
@@ -297,7 +312,7 @@ impl Notices {
                 }
             }
             for channel in &settings.channels {
-                let named = names.get(&(event == NoticeEvent::QuotaNear, subject));
+                let named = names.get(&(is_about_device(event), subject));
                 let overdue = event == NoticeEvent::BackupOverdue && !over;
                 let days = named.and_then(|named| named.days).filter(|_| overdue);
                 let paused = named.is_some_and(|named| named.paused) && overdue;
@@ -320,11 +335,11 @@ impl Notices {
                 .await?;
             }
         }
-        // Its job or device is gone, or the limit of the device.
+        // Its job or device is gone, or the limit of the device, or it was told and has no end.
         for (event, subject) in known.into_keys() {
             forget(&mut tx, event, subject).await?;
         }
-        raise_is_told(&mut tx).await?;
+        once_is_told(&mut tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -370,11 +385,23 @@ async fn told_lately(
 }
 
 /// Also when nobody wanted to hear of it: a channel that is set up later has nothing to do with it.
-async fn raise_is_told(tx: &mut sqlx::SqliteConnection) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE lock_state SET raise_told = 1 WHERE raise_told = 0")
-        .execute(tx)
-        .await?;
+async fn once_is_told(tx: &mut sqlx::SqliteConnection) -> Result<(), sqlx::Error> {
+    for told in [
+        "UPDATE lock_state SET raise_told = 1 WHERE raise_told = 0",
+        "UPDATE devices SET rescue_told = 1 WHERE rescue_told = 0",
+    ] {
+        sqlx::query(told).execute(&mut *tx).await?;
+    }
     Ok(())
+}
+
+/// The devices, with their names, for which a rescue code was made that nobody was told of.
+pub(super) async fn untold_codes(
+    tx: &mut sqlx::SqliteConnection,
+) -> Result<Vec<(i64, String)>, sqlx::Error> {
+    sqlx::query_as("SELECT id, name FROM devices WHERE rescue_told = 0 ORDER BY id")
+        .fetch_all(tx)
+        .await
 }
 
 async fn forget_time(
