@@ -21,7 +21,7 @@ mkdir -p "$out/restore/programs"
   && docker build -f server/Dockerfile -t "$name-server" . \
   && docker build -f server/Dockerfile --target linux-agent --output "type=local,dest=$out/restore/programs" .)
 server=$(docker create "$name-server")
-(cd "$out/restore/programs" && docker cp -q "$server:/hangar-backup-server" .)
+(cd "$out/restore/programs" && docker cp -q "$server:/usr/local/bin/hangar-backup-server" .)
 docker rm "$server" > /dev/null
 
 (cd "$here/.." && docker buildx build --platform linux/amd64 --target test --load -t "$name-qemu" .)
@@ -34,14 +34,13 @@ DOCKERFILE
 container=$(docker create --name "$name-run" --network none --device /dev/kvm \
   --entrypoint python3 "$name" -B /work/test/restore.py /work/image.iso /work/programs /work/results)
 trap 'docker rm -f "$container" > /dev/null' EXIT
+rm -rf "${out:?}/restore/results"
 mkdir -p "$out/restore/results"
-(cd "$here/.." && docker cp -q test "$container:/work") 2> /dev/null || {
-  # `docker cp` does not make the folder above.
-  staging=$(mktemp -d "$out/restore/.staging.XXXXXX")
-  cp -r "$here" "$staging/test"
-  (cd "$staging" && docker cp -q . "$container:/work")
-  rm -r "${staging:?}"
-}
+# Copied to a path that does not exist, `docker cp` makes the folder itself, with this content.
+staging=$(mktemp -d "$out/restore/.staging.XXXXXX")
+cp -r "$here" "$staging/test"
+(cd "$staging" && docker cp -q . "$container:/work")
+rm -r "${staging:?}"
 (cd "$out" \
   && docker cp -q hangar-backup-rescue-amd64.iso "$container:/work/image.iso" \
   && docker cp -q restore/programs "$container:/work/programs" \

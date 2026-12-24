@@ -3,6 +3,7 @@
     restore.py <stick image> <folder with the server and the agent> <folder for results>
 """
 
+import collections
 import hashlib
 import http.cookiejar
 import json
@@ -167,8 +168,31 @@ def back_up(server, source):
                  {"page": 0, "parts": [{"len": len(data), "sector": 512}], "first": 0, "blocks": blocks})
     server.agent("POST", f"/runs/{run_id}/finish",
                  {"state": "succeeded", "pages": 1, "warnings": [], "message": None,
-                  "stats": {"files": 1, "bytes": len(data)}})
+                  "stats": {"files": 1, "folders": 0, "bytes": len(data), "files_read": 1,
+                            "bytes_read": len(data), "bytes_uploaded": len(data), "files_skipped": 0}})
     return device
+
+
+def black_on_white(ppm):
+    """The console's picture for text recognition, which reads neither colored bars nor small
+    letters: in every cell of the 8x16 font the most frequent color is the background."""
+    size = re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\s", ppm)
+    width, height = int(size[1]), int(size[2])
+    pixels = memoryview(ppm)[size.end():]
+    at = [[pixels[(y * width + x) * 3:(y * width + x) * 3 + 3].tobytes() for x in range(width)]
+          for y in range(height)]
+    rows = [bytearray(b"\xff" * width) for _ in range(height)]
+    for top in range(0, height, 16):
+        for left in range(0, width, 8):
+            cell = [(x, y) for y in range(top, min(top + 16, height)) for x in range(left, min(left + 8, width))]
+            colors = collections.Counter(at[y][x] for x, y in cell)
+            if len(colors) > 1:
+                ground = colors.most_common(1)[0][0]
+                for x, y in cell:
+                    if at[y][x] != ground:
+                        rows[y][x] = 0
+    larger = b"".join(b"".join(bytes([value]) * 3 for value in row) * 3 for row in rows)
+    return b"P5 %d %d 255\n" % (width * 3, height * 3) + larger
 
 
 class Stick(Machine):
@@ -204,8 +228,9 @@ class Stick(Machine):
 
     def text(self):
         """What is on the screen, as far as it can be read back from a picture."""
-        picture = self.folder / "screen.png"
-        self.ask("screendump", filename=str(picture), format="png")
+        picture = self.folder / "screen.ppm"
+        self.ask("screendump", filename=str(picture), format="ppm")
+        picture.write_bytes(black_on_white(picture.read_bytes()))
         read = subprocess.run(["tesseract", str(picture), "-", "--psm", "6"], capture_output=True)
         return " ".join(read.stdout.decode("utf-8", "replace").split())
 
