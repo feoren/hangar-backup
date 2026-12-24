@@ -67,6 +67,8 @@ jobs:
           persist-credentials: false
       # As in release.yml: not every Windows on ARM image brings rustup and clang-cl on the path.
       - name: Toolchain
+        env:
+          TARGET: ${{ matrix.os }}-${{ matrix.arch }}
         run: |
           set -euo pipefail
           if ! command -v rustup >/dev/null; then
@@ -77,29 +79,37 @@ jobs:
             export PATH="$HOME/.cargo/bin:$PATH"
           fi
           rustup toolchain install --no-self-update
-          if [ "${{ matrix.arch }}" = aarch64 ] && [ "${{ matrix.os }}" = windows ] && ! command -v clang-cl >/dev/null; then
+          if [ "$TARGET" = windows-aarch64 ] && ! command -v clang-cl >/dev/null; then
             printf '%s\n' 'CC_aarch64_pc_windows_msvc=C:\Program Files\LLVM\bin\clang-cl.exe' >> "$GITHUB_ENV"
           fi
       - name: Build and name the programs
+        env:
+          SYSTEM: ${{ matrix.os }}
+          ARCH: ${{ matrix.arch }}
+          EXT: ${{ matrix.ext }}
         run: |
           set -euo pipefail
           cargo build --release --locked --package hangar-backup-agent --package hangar-backup-tray
           mkdir programs
           for program in agent tray; do
-            cp "target/release/hangar-backup-$program${{ matrix.ext }}" \
-              "programs/hangar-backup-$program-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}"
+            cp "target/release/hangar-backup-$program$EXT" \
+              "programs/hangar-backup-$program-$SYSTEM-$ARCH$EXT"
           done
       - name: Windows
         if: runner.os == 'Windows'
         shell: pwsh
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
-          python tools/packages/build.py msi --programs programs --out packages --arch ${{ matrix.arch }}
+          python tools/packages/build.py msi --programs programs --out packages --arch $env:ARCH
           $msi = (Get-Item packages/*.msi).FullName
           tools/packages/windows/check_msi.ps1 $msi
           tools/packages/windows/test_install.ps1 $msi
       - name: macOS
         if: runner.os == 'macOS'
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          python3 tools/packages/build.py pkg --programs programs --out packages --arch ${{ matrix.arch }}
+          python3 tools/packages/build.py pkg --programs programs --out packages --arch "$ARCH"
           sudo CI=true bash tools/packages/macos/test_install.sh packages/*.pkg

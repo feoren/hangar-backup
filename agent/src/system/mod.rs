@@ -199,6 +199,10 @@ pub async fn install(
     let own = std::env::current_exe().map_err(failed("this program"))?;
     let programs = programs(&layout, &own, icon == IconSource::BesideOrServer)?;
     set_up(&layout, programs, true).await?;
+    // The backups need no icon.
+    if let Err(error) = os::show_icon(&layout) {
+        log(format!("the icon beside the clock: {error}"));
+    }
     Ok(layout)
 }
 
@@ -215,6 +219,10 @@ pub struct Packaged {
 /// The installation a package of the system makes: the same places and service as [`install`], but
 /// without an invite. A connection that is there stays. An installed program that is newer than this
 /// one, because it updated itself, is not replaced: it sets the service up itself.
+///
+/// The icon is not started here: a package runs as the system, which must not start a program with a
+/// window in somebody's session. It comes with the next sign-in. A first installation that fails is
+/// taken away again; one that was there before, with or without a package, stays.
 pub async fn install_package() -> Result<Packaged, SystemError> {
     os::check_admin()?;
     let layout = Layout::system()?;
@@ -235,16 +243,33 @@ pub async fn install_package() -> Result<Packaged, SystemError> {
         if connected {
             keep_access(&layout.data)?;
         }
+        // Before anything is written: nothing of an installation is there yet.
+        let first = !layout.agent.exists();
         os::make_folders(&layout)?;
         update::forget(&layout.data);
         let programs = programs(&layout, &own, true)?;
-        set_up(&layout, programs, connected).await?;
+        let done = set_up(&layout, programs, connected).await;
+        if done.is_err() && first {
+            take_away(&layout);
+        }
+        done?;
     }
     Ok(Packaged {
         layout,
         connected,
         kept_newer,
     })
+}
+
+/// What a failed first installation left behind, as far as it can be removed. The connection and
+/// the log stay.
+fn take_away(layout: &Layout) {
+    let removed = os::stop()
+        .and_then(|()| os::unregister())
+        .and_then(|registered| remove(layout, false, registered));
+    if let Err(error) = removed {
+        log(format!("the failed installation was not removed: {error}"));
+    }
 }
 
 /// `X.Y.Z-Build` as numbers to compare.
@@ -282,12 +307,7 @@ async fn set_up(
             true => os::start(layout),
             false => Ok(()),
         },
-    )?;
-    // The backups need no icon.
-    if let Err(error) = os::show_icon(layout) {
-        log(format!("the icon beside the clock: {error}"));
-    }
-    Ok(())
+    )
 }
 
 /// Whether the access file of an earlier installation can be kept. One that belongs to the single

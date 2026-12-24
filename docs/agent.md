@@ -322,6 +322,9 @@ name is not signed; the release text says what a release is signed with.
   (`/usr/lib/hangar-backup-agent`, `...\Hangar Backup\package`). The installed program is not a file of
   the package, so [updating itself](#updating-itself) keeps working, and the version your package
   manager shows may then be older than the one that runs.
+- The package does not start the icon beside the clock itself; it appears at the next sign-in.
+- A first installation that fails is taken away again. `apt purge` keeps the data when another
+  installation of the agent is still there.
 - A package never puts an older program over a newer one, so reinstalling an old package keeps what
   updated itself.
 - On Linux without a running systemd (a container, an image being built) the package only places its
