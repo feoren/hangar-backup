@@ -72,7 +72,8 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v rustup >/dev/null; then
-            curl --proto '=https' --tlsv1.2 -sSf -o rustup-init.exe https://static.rust-lang.org/rustup/dist/aarch64-pc-windows-msvc/rustup-init.exe
+            curl --proto '=https' --tlsv1.2 -sSf -o rustup-init.exe https://static.rust-lang.org/rustup/archive/1.29.4/aarch64-pc-windows-msvc/rustup-init.exe
+            echo "0d1c9c7694cc96d5d578fbc014b0dad3ee9672759a8647e2db36198ba9fa8297 *rustup-init.exe" | sha256sum -c -
             ./rustup-init.exe -y --no-modify-path --profile minimal --default-toolchain none
             rm rustup-init.exe
             cygpath -w "$HOME/.cargo/bin" >> "$GITHUB_PATH"

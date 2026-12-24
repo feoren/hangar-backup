@@ -96,6 +96,40 @@ jobs:
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked --no-fail-fast
 
+  # Known holes and licenses of what is built in (deny.toml). Also weekly and before a release, so a
+  # new advisory shows without a change.
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CARGO_DENY: cargo-deny-0.20.2-x86_64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: cargo-deny
+        run: |
+          set -euo pipefail
+          curl --proto '=https' --tlsv1.2 -sSfL -o "$RUNNER_TEMP/$CARGO_DENY.tar.gz" \
+            "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/$CARGO_DENY.tar.gz"
+          echo "9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f  $RUNNER_TEMP/$CARGO_DENY.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$CARGO_DENY.tar.gz" -C "$RUNNER_TEMP"
+          rustup toolchain install --no-self-update
+          "$RUNNER_TEMP/$CARGO_DENY/cargo-deny" --locked check
+      # What the web interface ships to browsers stops the check; the build tools only warn.
+      - name: pnpm audit
+        working-directory: web
+        run: |
+          set -euo pipefail
+          pnpm audit --prod
+          pnpm audit || echo "::warning::pnpm audit reports the development dependencies"
+
   # Whole disks on Linux: the tests that write real disks, on those of a virtual machine. The
   # hosted Linux runners offer /dev/kvm once the user may open it
   # (https://blog.github.com/changelog/2024-04-02-github-actions-hardware-accelerated-android-virtualization-now-available/).
@@ -118,7 +152,7 @@ jobs:
           # The server is built along and embeds web/dist; no test here looks at it.
           mkdir -p web/dist
           echo '<div id="root"></div>' > web/dist/index.html
-          docker run --rm --device /dev/kvm -v "$PWD:/src:ro" rust:1.100.0-trixie sh /src/tools/disk-vm/run.sh
+          docker run --rm --device /dev/kvm -v "$PWD:/src:ro" rust:1.100.0-trixie@sha256:e84068000361bf3d4a5ba2b7647f62893528b1eb9f847d7a23b493f5ce8ea254 sh /src/tools/disk-vm/run.sh
 
   server-image:
     runs-on: ubuntu-latest

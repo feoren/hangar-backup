@@ -9,7 +9,8 @@ Please **do not open a public issue.** Use GitHub's
 [private vulnerability reporting](../../security/advisories/new) with the version, the operating
 system, steps to reproduce and the impact you expect. You will get a first answer within a week.
 
-Only the latest release receives security fixes.
+Only the latest release receives security fixes. To hear of them, watch the repository (**Watch →
+Custom → Releases** and **Security alerts**).
 
 ## What the design promises
 
@@ -56,7 +57,8 @@ Only the latest release receives security fixes.
   not go by the clock of the system. The limit: whoever has access to the disk, the database, the
   key or the container can delete everything, and so can whoever can restart the server again and
   again with a clock set forward, which gains up to a day each time. Against them only a second copy
-  that this server cannot delete helps.
+  that this server cannot delete helps
+  ([how](docs/self-hosting.md#a-copy-that-survives-the-server)).
 
 Reports that break one of these promises beyond the limits they name are in scope, as are ways around
 the sign-in and paths that leave the chosen restore folder.

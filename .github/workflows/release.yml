@@ -4,10 +4,12 @@
 # together with the installation packages (.deb, .rpm, .msi, .pkg; tools/packages).
 #
 # Signing is switched on by repository variables (CONTRIBUTING.md, "Signing a release"); without one
-# the release goes on and the file names and the release text say "unsigned". Order: the signatures
-# of Windows and macOS change the programs, so they come before the Ed25519 signature the agents
-# check updates with. A job that holds a secret runs in the environment `release-signing`; without
-# its switch the same job runs in `release-unsigned`, which holds nothing.
+# the release goes on and the file names and the release text say "unsigned". Only the update key is
+# not left out by accident: without it a release stops, unless a variable allows it. Order: the
+# signatures of Windows and macOS change the programs, so they come before the Ed25519 signature the
+# agents check updates with. Each signing key has an environment of its own (`release-signing` for
+# updates, `release-signing-gpg`, `-apple`, `-signpath`); without its switch the job runs in
+# `release-unsigned`, which holds nothing. Publishing runs in `release-publish`.
 #
 #   git tag v0.1.0 && git push github v0.1.0
 #
@@ -25,10 +27,13 @@ permissions:
 
 jobs:
   # First and alone, so a mistyped tag costs seconds, not the builds: the tag must name the
-  # version that the programs report.
+  # version that the programs report, and nothing of it may be published yet.
   version:
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
     outputs:
       version: ${{ steps.version.outputs.version }}
       build: ${{ steps.version.outputs.build }}
@@ -45,6 +50,7 @@ jobs:
         id: version
         env:
           UPDATE_KEY: ${{ vars.HANGAR_BACKUP_UPDATE_KEY }}
+          ALLOW_NO_UPDATES: ${{ vars.HANGAR_BACKUP_ALLOW_NO_UPDATES }}
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME#v}"
@@ -59,11 +65,23 @@ jobs:
           esac
           # A signature names X.Y.Z only. Signed as well, v0.3.0-rc1 would pass for v0.3.0 on every
           # agent, so a pre-release has no key: its agents do not update themselves.
-          if [ "$tag" != "$cargo_version" ]; then UPDATE_KEY=""; fi
+          if [ "$tag" != "$cargo_version" ]; then
+            UPDATE_KEY=""
+          elif [ -z "$UPDATE_KEY" ] && [ "$ALLOW_NO_UPDATES" != true ]; then
+            echo "::error::HANGAR_BACKUP_UPDATE_KEY is not set: the agents of this release would never update themselves. Set it up (CONTRIBUTING.md, \"Signing a release\"), or set the variable HANGAR_BACKUP_ALLOW_NO_UPDATES to true."
+            exit 1
+          fi
           echo "update_key=$UPDATE_KEY" >> "$GITHUB_OUTPUT"
           echo "version=$tag" >> "$GITHUB_OUTPUT"
           echo "build=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/hangar-backup-server" >> "$GITHUB_OUTPUT"
+      - name: On main, not yet published, the stick's Debian recent
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ steps.version.outputs.version }}
+          IMAGE: ${{ steps.version.outputs.image }}
+        run: bash tools/packages/check_release.sh
 
   # Nothing is published unless the tagged commit passes the check suite, even if the tag was
   # pushed while CI was red.
@@ -112,7 +130,9 @@ jobs:
             if [ "$TARGET" != aarch64-pc-windows-msvc ]; then
               echo "rustup is missing on $RUNNER_NAME_WANTED"; exit 1
             fi
-            curl --proto '=https' --tlsv1.2 -sSf -o rustup-init.exe https://static.rust-lang.org/rustup/dist/aarch64-pc-windows-msvc/rustup-init.exe
+            # One version with its checksum; a newer one is taken by hand (packages.yml too).
+            curl --proto '=https' --tlsv1.2 -sSf -o rustup-init.exe https://static.rust-lang.org/rustup/archive/1.29.4/aarch64-pc-windows-msvc/rustup-init.exe
+            echo "0d1c9c7694cc96d5d578fbc014b0dad3ee9672759a8647e2db36198ba9fa8297 *rustup-init.exe" | sha256sum -c -
             ./rustup-init.exe -y --no-modify-path --profile minimal --default-toolchain none
             rm rustup-init.exe
             # GITHUB_PATH takes a Windows path.
@@ -207,7 +227,7 @@ jobs:
   # SignPath Foundation signs free of charge for open source; each request waits for an approval there.
   windows-packages:
     needs: [version, agents]
-    environment: ${{ vars.HANGAR_BACKUP_SIGNPATH_ORGANIZATION_ID != '' && 'release-signing' || 'release-unsigned' }}
+    environment: ${{ vars.HANGAR_BACKUP_SIGNPATH_ORGANIZATION_ID != '' && 'release-signing-signpath' || 'release-unsigned' }}
     runs-on: windows-latest
     timeout-minutes: 150
     permissions:
@@ -319,7 +339,7 @@ jobs:
   # Signs the macOS programs and packages with the Developer ID and has Apple notarize them.
   macos-packages:
     needs: [version, agents]
-    environment: ${{ vars.HANGAR_BACKUP_APPLE_SIGN == 'true' && 'release-signing' || 'release-unsigned' }}
+    environment: ${{ vars.HANGAR_BACKUP_APPLE_SIGN == 'true' && 'release-signing-apple' || 'release-unsigned' }}
     runs-on: macos-latest
     timeout-minutes: 60
     env:
@@ -423,8 +443,9 @@ jobs:
 
   # Writes `<program>.sig` for every program. The private key is the secret HANGAR_BACKUP_SIGNING_KEY
   # of the environment `release-signing`, which only tags may use and the owner approves
-  # (CONTRIBUTING.md); it is only in the environment of the one step that signs. A version that was
-  # signed is never built again: after a failure behind this job the next one gets a new number.
+  # (CONTRIBUTING.md); it is only in the environment of the one step that signs. That step runs a
+  # script of the repository and the runner's OpenSSL, nothing that was built or fetched here. A
+  # version that was signed is never built again: after a failure behind this job the next one gets a new number.
   sign:
     needs: [version, agents, linux-agents, windows-packages, macos-packages]
     if: needs.version.outputs.update_key != ''
@@ -446,11 +467,6 @@ jobs:
           pattern: signed-agents-*
           path: release-agents
           merge-multiple: true
-      - name: Build the signing tool
-        run: |
-          set -euo pipefail
-          rustup toolchain install --no-self-update
-          cargo build --locked --release --package hangar-backup-protocol --example sign-release
       - name: Sign
         env:
           HANGAR_BACKUP_SIGNING_KEY: ${{ secrets.HANGAR_BACKUP_SIGNING_KEY }}
@@ -466,7 +482,7 @@ jobs:
             if [ "$os" != linux ]; then echo "hangar-backup-tray-$os-$arch$ext"; fi
           done; done | LC_ALL=C sort)
           [ "$(ls release-agents | LC_ALL=C sort)" = "$names" ]
-          target/release/examples/sign-release "$version" release-agents/hangar-backup-*
+          bash tools/packages/sign_release.sh "$version" release-agents/hangar-backup-*
           mkdir signatures
           cp release-agents/*.sig signatures/
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -476,13 +492,14 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The files of the release: programs and packages, their checksums and provenance. With the switch
-  # HANGAR_BACKUP_GPG_SIGN the Linux packages and SHA256SUMS are signed with GPG.
+  # The files of the release: programs and packages, and the checksums of them and of the rescue
+  # stick. With the switch HANGAR_BACKUP_GPG_SIGN the Linux packages and SHA256SUMS are signed
+  # with GPG.
   dist:
-    needs: [version, sign, windows-packages, macos-packages]
+    needs: [version, sign, windows-packages, macos-packages, rescue-stick]
     # Without a key `sign` is skipped, which alone would skip this one too.
     if: ${{ !failure() && !cancelled() }}
-    environment: ${{ vars.HANGAR_BACKUP_GPG_SIGN == 'true' && 'release-signing' || 'release-unsigned' }}
+    environment: ${{ vars.HANGAR_BACKUP_GPG_SIGN == 'true' && 'release-signing-gpg' || 'release-unsigned' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -538,8 +555,17 @@ jobs:
           rm -rf "$GNUPGHOME"
           bash tools/packages/linux/check_signatures.sh dist dist/hangar-backup-release.asc
 
+      # Beside dist, not in it: the artifact `dist` stays without the large files of the stick.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rescue-stick
+          path: rescue
       - name: Checksums
-        run: cd dist && sha256sum hangar-backup-* > SHA256SUMS && cat SHA256SUMS
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum hangar-backup-*) > dist/SHA256SUMS
+          (cd rescue && sha256sum hangar-backup-rescue-*) >> dist/SHA256SUMS
+          cat dist/SHA256SUMS
 
       - name: Sign the checksums
         if: env.SIGN == 'true'
@@ -682,10 +708,12 @@ jobs:
   image:
     needs: [version, agents, linux-agents, windows-packages, macos-packages, sign, package-test, rescue-stick]
     if: ${{ !failure() && !cancelled() && needs.package-test.result == 'success' && needs.rescue-stick.result == 'success' }}
+    environment: release-publish
     runs-on: ubuntu-latest
     timeout-minutes: 150
-    # No contents: write here: QEMU, Buildx and the build cache run in this job; only the small
-    # release job below may create the release.
+    # No contents: write here: QEMU and Buildx run in this job; only the small release job below
+    # may create the release. No shared build cache either: what another run wrote there would end
+    # up in the published image.
     permissions:
       contents: read
       packages: write
@@ -743,8 +771,6 @@ jobs:
             HANGAR_BACKUP_UPDATE_KEY=${{ needs.version.outputs.update_key }}
           load: true
           tags: hangar-backup-server:release
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
 
       # The image offers every system: Linux of its own architecture and the programs above.
       - name: Start test
@@ -757,7 +783,7 @@ jobs:
           done
           docker stop backup
 
-      # Both architectures; the amd64 half comes from the cache of the test build.
+      # Both architectures; the amd64 half comes from this builder's own cache of the test build.
       - name: Image
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -774,8 +800,8 @@ jobs:
           labels: |
             org.opencontainers.image.version=${{ needs.version.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # The list of the base image's packages, beside the image. Rust crates are not in it.
+          sbom: generator=docker/buildkit-syft-scanner@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
 
       # Verify with: gh attestation verify oci://ghcr.io/<owner>/hangar-backup-server:<version> -R <owner>/hangar-backup
       - name: Image provenance
@@ -794,11 +820,15 @@ jobs:
       - name: File provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: dist/hangar-backup-*
+          # The stick's files have theirs from the job that built them.
+          subject-path: |
+            dist/hangar-backup-*
+            dist/SHA256SUMS*
 
   release:
-    needs: image
+    needs: [version, image]
     if: ${{ !failure() && !cancelled() && needs.image.result == 'success' }}
+    environment: release-publish
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -809,16 +839,18 @@ jobs:
           name: dist
           path: dist
 
-      # Checked again, so that the release carries exactly the files the provenance covers.
-      - name: Checksums
-        run: cd dist && sha256sum -c SHA256SUMS
-      # The stick and Debian's source code have checksum files of their own.
+      # The stick and Debian's source code, with checksum files of their own.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: rescue-stick
           path: dist
-      - name: Checksums of the rescue stick
-        run: cd dist && sha256sum -c hangar-backup-rescue-amd64.sha256 hangar-backup-rescue-amd64.sources.sha256
+      # Checked again, so that the release carries exactly the files that were summed and attested.
+      - name: Checksums
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum -c SHA256SUMS
+          sha256sum -c hangar-backup-rescue-amd64.sha256 hangar-backup-rescue-amd64.sources.sha256
 
       - name: Release
         env:
@@ -827,15 +859,25 @@ jobs:
           WINDOWS: ${{ vars.HANGAR_BACKUP_SIGNPATH_ORGANIZATION_ID != '' }}
           MACOS: ${{ vars.HANGAR_BACKUP_APPLE_SIGN == 'true' }}
           LINUX: ${{ vars.HANGAR_BACKUP_GPG_SIGN == 'true' }}
+          IMAGE: ${{ needs.version.outputs.image }}
+          VERSION: ${{ needs.version.outputs.version }}
+          UPDATE_KEY: ${{ needs.version.outputs.update_key }}
         run: |
           set -euo pipefail
           say() { if [ "$1" = true ]; then echo "$2"; else echo "unsigned"; fi; }
+          updates="The agents of this release update themselves to later ones."
+          if [ -z "$UPDATE_KEY" ]; then
+            updates="The agents of this release do not update themselves: it was built without an update key. Install later versions on the devices by hand."
+          fi
           notes="Hangar Backup is in beta: do not rely on it for your only copy yet.
+
+          $updates
 
           - Windows (.exe, .msi): $(say "$WINDOWS" "signed with Authenticode by SignPath Foundation")
           - macOS (.pkg, programs): $(say "$MACOS" "signed with a Developer ID and notarized by Apple")
           - Linux (.deb, .rpm) and SHA256SUMS: $(say "$LINUX" "signed with GPG, key hangar-backup-release.asc")
 
-          Every file has a provenance: gh attestation verify <file> -R $GH_REPO"
+          Every file has a provenance: gh attestation verify <file> -R $GH_REPO
+          So does the server image: gh attestation verify oci://$IMAGE:$VERSION -R $GH_REPO"
           gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes --verify-tag \
             --notes "$notes"

@@ -8,24 +8,28 @@ reaches your Hangar Backup server.
 
 You need a USB stick of 1 GB or more. **Everything on it is lost.** Any computer will do.
 
-1. Download `hangar-backup-rescue-amd64.iso` and `hangar-backup-rescue-amd64.sha256` from the
+1. Download `hangar-backup-rescue-amd64.iso` and `SHA256SUMS` from the
    [release](https://github.com/feoren/hangar-backup/releases) of your server's version.
-2. Compare the checksum with the one in the `.sha256` file:
+2. Compare the checksum of the image with its line in `SHA256SUMS`:
 
    ```powershell
    # Windows, PowerShell
    Get-FileHash hangar-backup-rescue-amd64.iso
+   Select-String hangar-backup-rescue-amd64.iso SHA256SUMS
    ```
 
    ```sh
    # Linux
-   sha256sum -c hangar-backup-rescue-amd64.sha256
+   sha256sum -c --ignore-missing SHA256SUMS
    # macOS
-   shasum -a 256 -c hangar-backup-rescue-amd64.sha256
+   shasum -a 256 -c --ignore-missing SHA256SUMS
    ```
 
-   Where the file was built can be checked too, with the [GitHub CLI](https://cli.github.com):
-   `gh attestation verify hangar-backup-rescue-amd64.iso -R feoren/hangar-backup`
+   This finds a broken download. Against a release that somebody exchanged, check where the image
+   was built, with the [GitHub CLI](https://cli.github.com):
+   `gh attestation verify hangar-backup-rescue-amd64.iso -R feoren/hangar-backup`. When the release
+   text says that `SHA256SUMS` is signed, `gpg --verify SHA256SUMS.asc SHA256SUMS` checks that too,
+   with the release's key, whose fingerprint the project publishes on its website.
 3. Write it to the stick **as an image**, not by copying the file:
    - **[balenaEtcher](https://etcher.balena.io)** (Windows, macOS, Linux): choose the file, choose
      the stick, *Flash*.
