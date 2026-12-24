@@ -38,7 +38,10 @@ fn guesser(app: &App, claim: &Claim, headers: &HeaderMap, client: Client) -> Gue
         values.extend(cookie_values(headers, browsers::COOKIE));
     }
     let known = app.admin.known_browser(claim, &values);
-    known.map_or(Guesser::Address(client.0), Guesser::Browser)
+    match (claim.who(), known) {
+        (Some(who), Some(browser)) => Guesser::Browser(who, browser),
+        _ => Guesser::Address(client.0),
+    }
 }
 
 pub(super) async fn session(
@@ -88,7 +91,7 @@ pub(super) async fn guarded<T>(
     let result = check.await;
     match &result {
         Ok(done) => match (guesser, whose(done)) {
-            (Guesser::Browser(_), _) | (_, Person::Admin) => app.attempts.succeeded(guesser),
+            (Guesser::Browser(..), _) | (_, Person::Admin) => app.attempts.succeeded(guesser),
             (Guesser::Address(_), Person::Member(_)) => app.attempts.undo(guesser),
         },
         // A right password without its code does not take back what was counted: whoever knows it

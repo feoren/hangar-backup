@@ -4,7 +4,8 @@
 //! A name nobody has, a member who is locked or has no password yet, and a wrong password cannot be
 //! told apart: every one of them costs one look into the database and one Argon2id.
 
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 
 use argon2::password_hash::phc::PasswordHash;
 use argon2::password_hash::{Error as HashError, PasswordHasher as _, PasswordVerifier as _};
@@ -89,7 +90,12 @@ pub struct AdminSession(());
 pub struct Claim {
     who: Option<Person>,
     password_hash: Option<Vec<u8>>,
+    line: LineKey,
 }
+
+/// The hash of what somebody calls themselves, so that a long name takes no memory. Of the name and
+/// not of the person: how long an answer takes must not tell whether somebody has the name.
+type LineKey = [u8; 32];
 
 impl Claim {
     /// `None` when nobody has the name.
@@ -104,6 +110,9 @@ pub struct Admin {
     setup_code: Mutex<Option<Zeroizing<String>>>,
     /// Argon2 takes 19 MiB and a whole processor; one at a time is enough for one admin.
     hashing: Arc<Semaphore>,
+    /// Whoever waits for a check of the same name's password does it here first. With a single line
+    /// for all, one member with many sign-ins at once would hold up everybody else.
+    lines: Mutex<HashMap<LineKey, Weak<Semaphore>>>,
     browsers: KnownBrowsers,
     factors: SecondFactors,
 }
@@ -114,6 +123,7 @@ impl Admin {
             pool: store.pool(),
             setup_code: Mutex::default(),
             hashing: Arc::new(Semaphore::new(1)),
+            lines: Mutex::default(),
             browsers: KnownBrowsers::of(store),
             factors: SecondFactors::of(store),
         };
@@ -140,6 +150,7 @@ impl Admin {
         if key.is_empty() || key == ADMIN_NAME {
             return self.claim_of(Person::Admin).await;
         }
+        let line = secret::hash(&key);
         let row: Option<(i64, Option<Vec<u8>>)> = sqlx::query_as(
             "SELECT id, IIF(locked = 0, password, NULL) FROM members WHERE name_key = ?",
         )
@@ -150,6 +161,7 @@ impl Admin {
         Ok(Claim {
             who: id.map(Person::Member),
             password_hash: password_hash.flatten(),
+            line,
         })
     }
 
@@ -170,6 +182,7 @@ impl Admin {
                 .bind(who.member_id())
                 .fetch_optional(&self.pool)
                 .await?,
+            line: secret::hash(&format!("{who:?}")),
         })
     }
 
@@ -444,7 +457,7 @@ impl Admin {
     }
 
     /// For whoever lost the password but has access to the server itself: back to the setup.
-    /// The second factor goes as well. Members, devices and backups stay.
+    /// The second factor and the open invites go as well. Members, devices and backups stay.
     pub async fn forget_password(&self) -> Result<(), AdminError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("DELETE FROM meta WHERE key = 'admin_password'")
@@ -454,7 +467,7 @@ impl Admin {
             .execute(&mut *tx)
             .await?;
         second_factor::remove(&mut tx, Person::Admin).await?;
-        sqlx::query("DELETE FROM invites").execute(&mut *tx).await?;
+        second_factor::end_invites(&mut tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -503,7 +516,11 @@ impl Admin {
         claim: Claim,
         password: Zeroizing<String>,
     ) -> Result<(Person, Vec<u8>), AdminError> {
-        let Claim { who, password_hash } = claim;
+        let Claim {
+            who,
+            password_hash,
+            line,
+        } = claim;
         if who == Some(Person::Admin) && password_hash.is_none() {
             return Err(AdminError::NotSetUp);
         }
@@ -512,6 +529,8 @@ impl Admin {
         }
         let real = who.filter(|_| password_hash.is_some());
         let stored = password_hash.unwrap_or_else(|| NOBODYS_HASH.to_vec());
+        let line = self.line(line);
+        let _next = line.acquire().await.map_err(|_| AdminError::Stopping)?;
         let fits = self.hashing_work(move || {
             let text =
                 str::from_utf8(&stored).map_err(|_| AdminError::Hash(HashError::Internal))?;
@@ -524,6 +543,17 @@ impl Admin {
         });
         let stored = fits.await?;
         Ok((real.ok_or(AdminError::WrongPassword)?, stored))
+    }
+
+    fn line(&self, key: LineKey) -> Arc<Semaphore> {
+        let mut lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        lines.retain(|_, line| line.strong_count() > 0);
+        if let Some(line) = lines.get(&key).and_then(Weak::upgrade) {
+            return line;
+        }
+        let line = Arc::new(Semaphore::new(1));
+        lines.insert(key, Arc::downgrade(&line));
+        line
     }
 
     async fn hash(&self, password: Zeroizing<String>) -> Result<Vec<u8>, AdminError> {

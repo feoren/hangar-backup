@@ -134,7 +134,7 @@ pub struct Activity {
     pub deed: Deed,
     /// The device, job or member it was done to, as it was called then.
     pub about: Option<String>,
-    /// How many, for deleted backups.
+    /// How many, for deleted backups; how often within an hour, for what a member did more than once.
     pub count: Option<u64>,
 }
 

@@ -1,7 +1,7 @@
-//! Browsers the admin signed in with before. After every right password the browser gets a cookie
+//! Browsers somebody signed in with before. After every right password the browser gets a cookie
 //! the server signs: a random id and an HMAC over it and the hash of the password. With it, its
 //! attempts count on their own ([`crate::attempts`]), so whoever guesses from the same address
-//! cannot keep the admin out. A new password makes every earlier cookie worthless; the database
+//! cannot keep them out. A new password makes every earlier cookie worthless; the database
 //! keeps nothing of them.
 
 use std::fmt::Write as _;

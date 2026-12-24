@@ -46,6 +46,10 @@ const ANSWER_LIFE_MS: i64 = 7 * COMMAND_LIFE_MS;
 /// Open orders to restore per device, those of the admin and those of each member.
 const MAX_RESTORES: usize = 50;
 const MAX_RESTORES_OF_MEMBER: usize = 10;
+/// Orders to restore of one member in [`HOUR_MS`], for all devices and also those withdrawn since: an
+/// order may be large, and each is kept for [`ANSWER_LIFE_MS`].
+const MAX_RESTORES_PER_HOUR: i64 = 30;
+const HOUR_MS: i64 = 60 * 60 * 1000;
 /// Handed out with one poll.
 const MAX_HANDED_OUT: usize = 100;
 /// Of a sealed action or result. Larger ones never get in.
@@ -272,8 +276,8 @@ impl Commands {
             .await
     }
 
-    /// Orders a restore, to the device the snapshot is from or to another one. A member may only
-    /// restore between devices given to them and only to certain places, see [`is_open_to_members`].
+    /// Orders a restore, to the device the snapshot is from or to another one. A member restores only
+    /// to the first and only to certain places there, see [`is_open_to_members`].
     pub async fn order_restore_as(
         &self,
         who: Person,
@@ -657,6 +661,9 @@ impl Commands {
         };
         if restores && open.filter(is_restore).count() >= most {
             return Err(JobsError::TooMany);
+        }
+        if let (true, Person::Member(member)) = (restores, by) {
+            keeps_to_the_hour(tx, member, now_ms).await?;
         }
         // The id is part of the encryption, so the row comes first.
         let id = sqlx::query(
@@ -1076,6 +1083,8 @@ impl Commands {
         self.close_by(id, result, None, now_ms).await
     }
 
+    /// The order itself goes with it: it may hold a thousand paths, and nobody reads it any more.
+    ///
     /// `answered`: what the device was asked, when the result is its answer. Only that says anything
     /// about a trial.
     async fn close_by(
@@ -1087,7 +1096,7 @@ impl Commands {
     ) -> Result<bool, JobsError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let closed = sqlx::query(
-            "UPDATE commands SET result = ?, answered_ms = ?
+            "UPDATE commands SET result = ?, answered_ms = ?, action = x''
              WHERE id = ? AND result IS NULL AND NOT (? AND handed_ms IS NOT NULL)",
         )
         .bind(self.lock(Part::Result, id, result)?)
@@ -1113,17 +1122,51 @@ impl Commands {
     }
 }
 
-/// Whether members may restore to this place at all: the original one on the device the backup is
-/// from, or a folder in or below a path that a job backs up from that device, and there nothing is
-/// overwritten. Everything else on it, such as what starts with the system, stays the admin's.
+/// Whether the member may give one more order to restore in this hour.
+async fn keeps_to_the_hour(
+    connection: &mut SqliteConnection,
+    member: i64,
+    now_ms: i64,
+) -> Result<(), JobsError> {
+    // Only restores: a member gives no other orders. Once this one is an hour old, there is room.
+    let blocking: Option<i64> = sqlx::query_scalar(
+        "SELECT created_ms FROM commands
+         WHERE ordered_by = ? AND created_ms > ? AND created_ms <= ?
+         ORDER BY created_ms DESC LIMIT 1 OFFSET ?",
+    )
+    .bind(member)
+    .bind(now_ms - HOUR_MS)
+    .bind(now_ms)
+    .bind(MAX_RESTORES_PER_HOUR - 1)
+    .fetch_optional(connection)
+    .await?;
+    match blocking {
+        Some(since) => Err(JobsError::TooOften {
+            seconds: u64::try_from((since + HOUR_MS - now_ms) / 1000).unwrap_or(0) + 1,
+        }),
+        None => Ok(()),
+    }
+}
+
+/// Whether members may restore to this place at all: on the device the backup is from, to the
+/// original place, or to a folder in or below a path that one of its jobs backs up, and there nothing
+/// is overwritten.
+///
+/// Never on another device: below a folder the path from the backup is kept, and the agent becomes
+/// the owner. Whoever may do everything on one device could so put a file of their choice where the
+/// system of the other one runs it, such as `/cron.d/x` below `/etc`. On the same device they gain
+/// nothing by that: the owner stays, and the special bits of a mode are left out.
 async fn is_open_to_members(
     connection: &mut SqliteConnection,
     device: i64,
     platform: Platform,
     order: &RestoreOrder,
 ) -> Result<bool, JobsError> {
+    if !order.same_device {
+        return Ok(false);
+    }
     let path = match &order.target {
-        RestoreTarget::Original => return Ok(order.same_device),
+        RestoreTarget::Original => return Ok(true),
         RestoreTarget::Folder { .. } if order.existing == Existing::Overwrite => return Ok(false),
         RestoreTarget::Folder { path } => path,
         RestoreTarget::Moved { .. } => return Ok(false),

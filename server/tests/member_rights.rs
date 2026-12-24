@@ -610,7 +610,8 @@ async fn a_member_restores_only_to_certain_places() {
         assert_eq!(setup.get(&format!("/commands/{order}")).await.status, 200);
     }
 
-    // Another device is no target before it is given to her, and then not in the original place.
+    // Another device never is one, whatever folder of it: below the folder the path from the backup
+    // is kept, so its user could put a file of their own choice in any place of the other one.
     let to_other = |target| restore(Some(setup.other.id), target, "keep");
     for id in [setup.other.id, 9999] {
         let request = restore(Some(id), into("/srv"), "keep");
@@ -618,36 +619,134 @@ async fn a_member_restores_only_to_certain_places() {
         assert_eq!((answer.status, answer.code()), (404, "not_found"), "{id}");
     }
     setup.give(&[setup.own.id, setup.other.id]).await;
-    let answer = setup
-        .order(&setup.anna, snapshot, to_other(original()))
-        .await;
-    assert_eq!((answer.status, answer.code()), (422, "target"));
-    let answer = setup
-        .order(&setup.anna, snapshot, to_other(into("/home/me")))
-        .await;
-    assert_eq!(
-        (answer.status, answer.code()),
-        (422, "target"),
-        "of the other device's jobs"
-    );
-    let answer = setup
-        .order(&setup.anna, snapshot, to_other(into("/srv/new")))
-        .await;
-    assert_eq!(answer.status, 200, "{}", answer.text);
+    for target in [
+        original(),
+        into("/home/me"),
+        into("/srv"),
+        into("/srv/new"),
+        into("/"),
+    ] {
+        let answer = setup
+            .order(&setup.anna, snapshot, to_other(target.clone()))
+            .await;
+        assert_eq!((answer.status, answer.code()), (422, "target"), "{target}");
+    }
 
     // An image of the disk opens no folder.
+    let settings = json!({
+        "name": "Data", "enabled": true, "paths": ["/data"], "excludes": [], "schedules": [],
+        "retention": { "keep_last": null, "keep_days": null }
+    });
+    let path = format!("/devices/{}/jobs", setup.own.id);
+    let job = setup.server.post(&path, &setup.admin, settings).await.body["id"].as_i64();
+    let to_data = |name: &str| restore(None, into(&format!("/data/{name}")), "keep");
+    let answer = setup.order(&setup.anna, snapshot, to_data("one")).await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
     let pool = setup.server.app.store.pool();
     sqlx::query(
         "UPDATE jobs SET settings = json_set(settings, '$.image', json('{}')) WHERE id = ?",
     )
-    .bind(setup.other.job.job)
+    .bind(job.unwrap())
     .execute(&pool)
     .await
     .unwrap();
-    let answer = setup
-        .order(&setup.anna, snapshot, to_other(into("/srv/two")))
-        .await;
+    let answer = setup.order(&setup.anna, snapshot, to_data("two")).await;
     assert_eq!((answer.status, answer.code()), (422, "target"));
+    setup.server.stop().await;
+}
+
+/// Whatever let it in: what the device is handed is looked at again.
+#[tokio::test]
+async fn an_order_of_a_member_for_another_device_is_not_handed_out() {
+    let setup = Setup::new("other-device").await;
+    setup.give(&[setup.own.id, setup.other.id]).await;
+    let request = restore(Some(setup.other.id), into("/srv/new"), "keep");
+    let order = setup
+        .order(&setup.admin, setup.own_backups[0], request)
+        .await;
+    let order = order.body["id"].clone();
+    sqlx::query("UPDATE commands SET ordered_by = ? WHERE id = ?")
+        .bind(setup.anna_id)
+        .bind(order.as_i64())
+        .execute(&setup.server.app.store.pool())
+        .await
+        .unwrap();
+    assert_eq!(setup.poll(&setup.other).await.len(), 0);
+    assert_eq!(setup.state(&order).await, "cancelled");
+    setup.server.stop().await;
+}
+
+/// Ordering and withdrawing in a loop fills neither the database nor the list of what happened.
+#[tokio::test]
+async fn a_member_orders_only_so_often_and_closed_orders_leave_nothing() {
+    let setup = Setup::new("orders-per-hour").await;
+    let pool = setup.server.app.store.pool();
+    let snapshot = setup.own_backups[0];
+    let paths: Vec<String> = (0..1000)
+        .map(|number| format!("/home/me/{number:0100}.txt"))
+        .collect();
+    let order = async |cookie: &str, number: u32| {
+        let target = into(&format!("/home/me/{number}"));
+        let mut request = restore(None, target, "keep");
+        request["paths"] = json!(paths);
+        setup.order(cookie, snapshot, request).await
+    };
+    let withdraw = async |order: &Answer| {
+        let path = format!("/commands/{}/cancel", order.body["id"]);
+        let answer = setup.server.post(&path, &setup.anna, Value::Null).await;
+        assert_eq!(answer.status, 204);
+    };
+    for number in 0..30 {
+        let answer = order(&setup.anna, number).await;
+        assert_eq!(answer.status, 200, "{number}: {}", answer.text);
+        // The same order is still that one.
+        let again = order(&setup.anna, number).await;
+        assert_eq!(again.body["id"], answer.body["id"]);
+        withdraw(&answer).await;
+    }
+    let refused = order(&setup.anna, 30).await;
+    assert_eq!((refused.status, refused.code()), (429, "too_many_restores"));
+    let seconds = refused.head.lines().find_map(|line| {
+        let (name, value) = line.split_once(": ")?;
+        name.eq_ignore_ascii_case("retry-after").then_some(value)
+    });
+    let seconds: u32 = seconds.unwrap().trim().parse().unwrap();
+    assert!((3500..=3601).contains(&seconds), "{seconds}");
+    assert_eq!(order(&setup.admin, 30).await.status, 200, "only hers");
+
+    let left: i64 = sqlx::query_scalar(
+        "SELECT SUM(length(action) + length(result)) FROM commands WHERE ordered_by = ?",
+    )
+    .bind(setup.anna_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(left < 30 * 200, "{left} bytes");
+    // The page about one still says what became of it.
+    let listed = setup.get("/restores").await.body;
+    assert_eq!(listed.as_array().unwrap().len(), 20);
+    assert_eq!(listed[0]["state"], "cancelled");
+    assert_eq!(listed[0]["device_name"], "Annas");
+
+    let noted: Vec<Option<i64>> =
+        sqlx::query_scalar("SELECT count FROM activity WHERE deed = 'restored' AND member_id = ?")
+            .bind(setup.anna_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(noted, [Some(30)], "one entry an hour, with how many");
+
+    // The first of them was more than an hour ago.
+    sqlx::query(
+        "UPDATE commands SET created_ms = created_ms - 3600000
+         WHERE id = (SELECT MIN(id) FROM commands WHERE ordered_by = ?)",
+    )
+    .bind(setup.anna_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(order(&setup.anna, 31).await.status, 200);
+    assert_eq!(order(&setup.anna, 32).await.status, 429);
     setup.server.stop().await;
 }
 

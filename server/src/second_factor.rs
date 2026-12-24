@@ -261,8 +261,7 @@ fn context(who: Person) -> Vec<u8> {
     context
 }
 
-/// Ends every session of a person but `keep`, and with the admin's every open invite: whoever could
-/// sign in before may have made one.
+/// Ends every session of a person but `keep`, and with the admin's every open invite.
 pub async fn end_others(
     tx: &mut SqliteConnection,
     who: Person,
@@ -274,8 +273,21 @@ pub async fn end_others(
         .execute(&mut *tx)
         .await?;
     if who == Person::Admin {
-        sqlx::query("DELETE FROM invites").execute(tx).await?;
+        end_invites(tx).await?;
     }
+    Ok(())
+}
+
+/// Ends every open invite, for devices and for members: whoever could sign in as the admin before may
+/// have made one. The member stays and needs a new one.
+pub async fn end_invites(tx: &mut SqliteConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM invites").execute(&mut *tx).await?;
+    sqlx::query(
+        "UPDATE members SET invite_hash = NULL, invite_expires_ms = NULL
+         WHERE invite_hash IS NOT NULL",
+    )
+    .execute(tx)
+    .await?;
     Ok(())
 }
 
