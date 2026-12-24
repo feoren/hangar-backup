@@ -1084,6 +1084,8 @@ export const de: Messages = {
   "error.admin_only": "Das kann nur der Admin.",
   "error.member": "Dieser Name geht nicht. Nimm 1 bis 40 Zeichen und nicht „admin“.",
   "error.lock": "Wähle 1 bis 365 Tage.",
+  "error.notices_waiting":
+    "Einige frühere Empfänger warten noch auf ihre letzte Meldung. Versuch es später noch einmal.",
   "error.detached": "Dieser Computer ist getrennt. Das geht mit ihm nicht mehr.",
   "error.locked": "Die Schutzfrist läuft noch. Löschen geht noch nicht.",
   "error.locked.until": "Die Schutzfrist läuft noch. Löschen geht ab {when}.",

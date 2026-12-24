@@ -1053,6 +1053,8 @@ export const en = {
   "error.admin_only": "Only the admin can do this.",
   "error.member": "The name does not work. Take 1 to 40 characters and not “admin”.",
   "error.lock": "Choose 1 to 365 days.",
+  "error.notices_waiting":
+    "Some earlier recipients still wait for their last message. Try again later.",
   "error.detached": "This computer is detached. That no longer works with it.",
   "error.locked": "The lock period is still running. This cannot be deleted yet.",
   "error.locked.until": "The lock period is still running. Deleting works from {when} on.",

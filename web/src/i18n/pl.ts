@@ -1062,6 +1062,8 @@ export const pl: Messages = {
   "error.admin_only": "Może to zrobić tylko administrator.",
   "error.member": "Ta nazwa się nie nadaje. Użyj od 1 do 40 znaków, ale nie „admin”.",
   "error.lock": "Wybierz od 1 do 365 dni.",
+  "error.notices_waiting":
+    "Niektórzy wcześniejsi odbiorcy czekają jeszcze na ostatnie powiadomienie. Spróbuj później.",
   "error.detached": "Ten komputer jest odłączony. Z nim nie jest to już możliwe.",
   "error.locked": "Okres ochronny jeszcze trwa. Nie można jeszcze usunąć.",
   "error.locked.until": "Okres ochronny jeszcze trwa. Usunąć można od {when}.",

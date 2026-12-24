@@ -1097,6 +1097,8 @@ export const fr: Messages = {
   "error.admin_only": "Seul l'admin peut le faire.",
   "error.member": "Ce nom ne convient pas. Prends de 1 à 40 caractères, sauf « admin ».",
   "error.lock": "Choisis de 1 à 365 jours.",
+  "error.notices_waiting":
+    "Certains anciens destinataires attendent encore leur dernier message. Réessaie plus tard.",
   "error.detached": "Cet ordinateur est détaché. Ce n'est plus possible avec lui.",
   "error.locked": "Le délai de protection court encore. La suppression n'est pas encore possible.",
   "error.locked.until":

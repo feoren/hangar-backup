@@ -1077,6 +1077,8 @@ export const ja: Messages = {
   "error.admin_only": "これは管理者だけができます。",
   "error.member": "この名前は使えません。1～40 文字で、「admin」以外にしてください。",
   "error.lock": "1～365 日の間で選んでください。",
+  "error.notices_waiting":
+    "以前の通知先の一部が、最後の通知をまだ待っています。しばらくしてからもう一度お試しください。",
   "error.detached": "このコンピューターは切り離されています。この操作はもうできません。",
   "error.locked": "削除禁止期間中です。まだ削除できません。",
   "error.locked.until": "削除禁止期間中です。{when} から削除できます。",

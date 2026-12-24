@@ -1064,6 +1064,8 @@ export const es: Messages = {
   "error.admin_only": "Solo el administrador puede hacerlo.",
   "error.member": "Este nombre no sirve. Usa de 1 a 40 caracteres y no «admin».",
   "error.lock": "Elige de 1 a 365 días.",
+  "error.notices_waiting":
+    "Algunos destinatarios anteriores aún esperan su último aviso. Inténtalo más tarde.",
   "error.detached": "Este equipo está desvinculado. Esto ya no es posible con él.",
   "error.locked": "El periodo de bloqueo sigue vigente. Aún no se puede eliminar.",
   "error.locked.until":
