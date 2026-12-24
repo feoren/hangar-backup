@@ -60,9 +60,9 @@ export async function startServer(repo, version, state = {}) {
     if (address.pathname.startsWith("/api/")) {
       const known = backend.answer(request.method, address, await readJson(request));
       if (!known) unknown.push(`${request.method} ${address.pathname}`);
-      const { status, body } = known ?? NOT_FOUND;
-      response.writeHead(status, { "content-type": "application/json" });
-      response.end(JSON.stringify(body));
+      const { status, body, headers } = known ?? NOT_FOUND;
+      response.writeHead(status, { "content-type": "application/json", ...headers });
+      response.end(headers ? undefined : JSON.stringify(body));
       return;
     }
     // Every address without a file is a page of the web interface, as on the real server.

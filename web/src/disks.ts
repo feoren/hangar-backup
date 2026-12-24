@@ -159,7 +159,7 @@ export const fetchImagePartitions = (snapshot: number) =>
     ),
   );
 
-const UNREADABLE = ["compressed", "encrypted", "link", "damaged", "unsupported"] as const;
+export const UNREADABLE = ["compressed", "encrypted", "link", "damaged", "unsupported"] as const;
 
 export interface ImageEntry {
   name: string;

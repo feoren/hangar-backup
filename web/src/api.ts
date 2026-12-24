@@ -76,7 +76,11 @@ export const ERROR_CODES = [
   "lock",
   "detached",
   "notices_waiting",
+  "http_version",
   "image_limit",
+  "image_compressed",
+  "image_encrypted",
+  "image_link",
   "image_damaged",
   "image_unsupported",
 ] as const;
@@ -108,6 +112,9 @@ export function onSignedOut(then: () => void) {
   signedOut = then;
 }
 
+/** The answer to a HEAD has no body: the server says the code of an error here as well. */
+const CODE_HEADER = "x-error-code";
+
 /** Reads a good answer as JSON of the shape `check` expects. */
 const json =
   <T>(check: Check<T>) =>
@@ -132,7 +139,8 @@ export async function ask<T>(
   noteServerDate(response.headers.get("date"), sentMs, Date.now());
   try {
     if (response.ok) return { ok: true, value: await read(response) };
-    const body: unknown = await response.json();
+    const body: unknown =
+      init.method === "HEAD" ? { code: response.headers.get(CODE_HEADER) } : await response.json();
     const error = parseErrorCode(body);
     if (error === "signed_out") signedOut();
     const seconds = Number(response.headers.get("retry-after") ?? "");
@@ -146,6 +154,13 @@ export async function ask<T>(
 export const nothing: Check<null> = () => null;
 
 export const get = <T>(path: string, check: Check<T>) => ask(path, {}, json(check));
+
+/** Whether the server would send this download (`fileAddress` and its like). Takes nothing.
+ * `signal` ends the question, and with it what the server reads for it. */
+export const tryDownload = (address: string, signal?: AbortSignal) =>
+  ask(address.replace("/api/v1", ""), { method: "HEAD", ...(signal && { signal }) }, () =>
+    Promise.resolve(null),
+  );
 
 type Verb = "POST" | "PUT" | "PATCH" | "DELETE";
 

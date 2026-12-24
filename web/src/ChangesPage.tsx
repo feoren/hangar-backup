@@ -14,6 +14,7 @@ import {
 import { serverNow } from "./calendar";
 import { moment } from "./days";
 import { CHANGE_KINDS, fetchChanges, type ChangeKind, type FileChange } from "./ease";
+import { useDownload } from "./download";
 import { FileIcon } from "./FileIcon";
 import { FileRow, PickBox, SaveLink } from "./FileRow";
 import { bytes, count, dateTime } from "./format";
@@ -417,6 +418,8 @@ function ChangeRow({ change, snapshot, platform, chosen, choose, open }: ChangeR
     grown && text("changes.before", { size: bytes(sizeBefore) }),
     dateTime(change.modifiedMs),
   ].filter((fact) => fact !== false);
+  const href = fileAddress(snapshot, path);
+  const download = useDownload(href);
   return (
     <FileRow
       type={type}
@@ -440,16 +443,20 @@ function ChangeRow({ change, snapshot, platform, chosen, choose, open }: ChangeR
         )
       }
       mark={
-        <span className="change-kind" data-what={what}>
-          {text(`changes.${what}`)}
-        </span>
+        <>
+          <span className="change-kind" data-what={what}>
+            {text(`changes.${what}`)}
+          </span>
+          {download.said}
+        </>
       }
       actions={
         type === "file" && (
           <SaveLink
-            href={fileAddress(snapshot, path)}
+            href={href}
             download={lastName(path)}
             label={text("browse.download", { name })}
+            start={download.start}
           />
         )
       }

@@ -15,6 +15,7 @@ import {
 } from "./api";
 import { serverNow } from "./calendar";
 import { moment } from "./days";
+import { useDownload } from "./download";
 import { FileIcon } from "./FileIcon";
 import { bytes, dateTime } from "./format";
 import { lastName, parentOf, shownPath } from "./paths";
@@ -79,44 +80,19 @@ export function VersionsPage({ id, path }: { id: number; path: string }) {
       ) : (
         <div className="lists">
           <ul className="card rows versions">
-            {versions.map((version, index) => {
-              const changed = moment(version.modifiedMs, nowMs);
-              return (
-                <li key={`${String(version.snapshotId)} ${String(index)}`} className="row">
-                  <span className="row-what">
-                    <strong>{text("versions.changed", { when: changed })}</strong>
-                    <small>
-                      {bytes(version.size)},{" "}
-                      <Link to={snapshotAddress(version.snapshotId, parentOf(path))}>
-                        {text("versions.from", { when: dateTime(version.backedUpAt * 1000) })}
-                      </Link>
-                      {jobs.length > 1 &&
-                        `, ${jobs.find((job) => job.id === version.jobId)?.name ?? ""}`}
-                    </small>
-                  </span>
-                  <span className="row-action">
-                    <a
-                      className="button quiet"
-                      href={fileAddress(version.snapshotId, path)}
-                      download={lastName(path)}
-                      aria-label={`${text("download")}, ${changed}`}
-                      title={text("download")}
-                    >
-                      <FileIcon name="download" />
-                    </a>
-                    <button
-                      type="button"
-                      className="quiet"
-                      disabled={sending}
-                      onClick={() => void take(version)}
-                    >
-                      <FileIcon name="restore" />
-                      {text("restore")}
-                    </button>
-                  </span>
-                </li>
-              );
-            })}
+            {versions.map((version, index) => (
+              <VersionRow
+                key={`${String(version.snapshotId)} ${String(index)}`}
+                version={version}
+                path={path}
+                job={
+                  jobs.length > 1 ? jobs.find(({ id }) => id === version.jobId)?.name : undefined
+                }
+                nowMs={nowMs}
+                busy={sending}
+                take={() => void take(version)}
+              />
+            ))}
           </ul>
         </div>
       )}
@@ -136,5 +112,52 @@ export function VersionsPage({ id, path }: { id: number; path: string }) {
         />
       )}
     </>
+  );
+}
+
+interface VersionRowProps {
+  version: FileVersion;
+  path: string;
+  /** Named only where there is more than one. */
+  job: string | undefined;
+  nowMs: number;
+  busy: boolean;
+  take: () => void;
+}
+
+function VersionRow({ version, path, job, nowMs, busy, take }: VersionRowProps) {
+  const href = fileAddress(version.snapshotId, path);
+  const download = useDownload(href);
+  const changed = moment(version.modifiedMs, nowMs);
+  return (
+    <li className="row">
+      <span className="row-what">
+        <strong>{text("versions.changed", { when: changed })}</strong>
+        <small>
+          {bytes(version.size)},{" "}
+          <Link to={snapshotAddress(version.snapshotId, parentOf(path))}>
+            {text("versions.from", { when: dateTime(version.backedUpAt * 1000) })}
+          </Link>
+          {job !== undefined && `, ${job}`}
+        </small>
+        {download.said}
+      </span>
+      <span className="row-action">
+        <a
+          className="button quiet"
+          href={href}
+          download={lastName(path)}
+          aria-label={`${text("download")}, ${changed}`}
+          title={text("download")}
+          onClick={download.start}
+        >
+          <FileIcon name="download" />
+        </a>
+        <button type="button" className="quiet" disabled={busy} onClick={take}>
+          <FileIcon name="restore" />
+          {text("restore")}
+        </button>
+      </span>
+    </li>
   );
 }

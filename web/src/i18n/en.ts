@@ -257,6 +257,9 @@ export const en = {
   "error.too_many": "That is too many at once. Choose at most 1000 backups.",
   "error.check": "Choose 1 to 365 days between two checks.",
   "error.busy": "The server is busy right now. Please try again in a moment.",
+  "error.busy.after": "Too many downloads are running. Please try again {when}.",
+  "error.http_version":
+    "ZIP downloads need HTTP/1.1 all the way to the server. In nginx, set “proxy_http_version 1.1”.",
   "error.copy_place":
     "The place of the second copy cannot be reached or refuses access. Check that it is connected and the access data is right.",
   "error.name": "Give a name of 1 to 100 characters.",
@@ -1189,6 +1192,10 @@ export const en = {
   "disk.files.none":
     "No partitions can be found in this backup. The whole disk still goes back completely.",
   "disk.partition.closed": "No single files from here.",
+  "disk.partition.only": "Whole drive",
+  "disk.partition.encrypted": "Encrypted, no single files from here.",
+  "disk.partition.ntfs": "Single files only come out of NTFS.",
+  "disk.list.broken": "The list does not go on here. Load the folder again.",
   "disk.entry.closed": "What cannot be read here only comes back with the whole disk.",
   "disk.entry.compressed": "Compressed, cannot be read on its own",
   "disk.entry.encrypted": "Encrypted, cannot be read on its own",
@@ -1256,7 +1263,7 @@ export const en = {
   "rescue.code.text":
     "With the code the stick reads the backups of {device}. An earlier code and a stick that is still connected lose their access.",
   "rescue.code.expires":
-    "The code works once, until {when}. After that the stick stays connected for 24 hours.",
+    "The code works once, until {when}. After that the stick stays connected for 7 days at most. If it reads nothing for 24 hours, its access ends.",
   "rescue.code.letters":
     "Capital or small does not matter. A round one is always a zero, a stroke always a one.",
   "rescue.end": "End access",
@@ -1275,7 +1282,13 @@ export const en = {
     "The rescue stick is writing and then checks every block. The screen of the computer shows how far it is.",
   "restore.by_stick": "with the rescue stick",
   "restore.disk": "Target disk: {size}, serial number {serial}",
-  "error.image_limit": "This folder is too large to open here. It comes back with the whole disk.",
+  "error.image_compressed":
+    "Windows compressed this, so it cannot be read on its own. It comes back with the whole disk.",
+  "error.image_encrypted":
+    "Windows encrypted this, so it cannot be read on its own. It comes back with the whole disk.",
+  "error.image_link": "This is only a link. It comes back with the whole disk.",
+  "error.image_limit":
+    "This is too large or takes too long to open here. It comes back with the whole disk.",
   "error.image_damaged": "This part of the drive is damaged and cannot be read here.",
   "error.image_unsupported":
     "This cannot be read on its own here. It comes back with the whole disk.",

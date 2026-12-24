@@ -254,6 +254,9 @@ export const tr: Messages = {
   "error.too_many": "Tek seferde çok fazla. En fazla 1000 yedek seç.",
   "error.check": "İki denetim arası için 1 ile 365 gün seç.",
   "error.busy": "Sunucu şu anda meşgul. Lütfen birazdan tekrar dene.",
+  "error.busy.after": "Çok fazla indirme sürüyor. {when} yeniden dene.",
+  "error.http_version":
+    "ZIP indirmeleri sunucuya kadar HTTP/1.1 gerektirir. nginx'te “proxy_http_version 1.1” ayarını yap.",
   "error.copy_place":
     "İkinci kopyanın yerine ulaşılamıyor ya da erişim reddediliyor. Bağlı olduğunu ve erişim bilgilerinin doğru olduğunu kontrol et.",
   "error.name": "1 ile 100 karakter arasında bir ad gir.",
@@ -1181,6 +1184,10 @@ export const tr: Messages = {
     "Buradan tek tek dosya alınamıyor. Bütün disk yine de eksiksiz geri gelir.",
   "disk.files.none": "Bu yedekte hiçbir bölüm bulunamıyor. Bütün disk yine de eksiksiz geri gelir.",
   "disk.partition.closed": "Buradan tek dosya alınamaz.",
+  "disk.partition.only": "Sürücünün tamamı",
+  "disk.partition.encrypted": "Şifreli, buradan tek dosya alınamaz.",
+  "disk.partition.ntfs": "Tek dosyalar yalnızca NTFS'ten alınabilir.",
+  "disk.list.broken": "Liste burada devam etmiyor. Klasörü yeniden yükle.",
   "disk.entry.closed": "Burada okunamayanlar yalnızca bütün diskle geri gelir.",
   "disk.entry.compressed": "Sıkıştırılmış, tek başına okunamaz",
   "disk.entry.encrypted": "Şifreli, tek başına okunamaz",
@@ -1242,7 +1249,8 @@ export const tr: Messages = {
   "rescue.code.again": "Yeni kod oluştur",
   "rescue.code.text":
     "Bellek bu kodla {device} yedeklerini okur. Önceki kod ve hâlâ bağlı olan bellek erişimini kaybeder.",
-  "rescue.code.expires": "Kod bir kez geçerli, son: {when}. Sonra bellek 24 saat bağlı kalır.",
+  "rescue.code.expires":
+    "Kod bir kez geçerli, son: {when}. Sonra bellek en fazla 7 gün bağlı kalır. 24 saat boyunca hiçbir şey okumazsa erişimi sona erer.",
   "rescue.code.letters":
     "Büyük küçük harf fark etmez. Yuvarlak olan her zaman sıfır, çizgi her zaman birdir.",
   "rescue.end": "Erişimi bitir",
@@ -1261,7 +1269,12 @@ export const tr: Messages = {
     "Kurtarma belleği yazıyor, sonra her bloğu denetler. Ne kadar ilerlediğini bilgisayarın ekranı gösterir.",
   "restore.by_stick": "kurtarma belleğiyle",
   "restore.disk": "Hedef disk: {size}, seri numarası {serial}",
-  "error.image_limit": "Bu klasör burada açılamayacak kadar büyük. Bütün diskle geri gelir.",
+  "error.image_compressed":
+    "Bunu Windows sıkıştırmış, tek başına okunamaz. Bütün diskle geri gelir.",
+  "error.image_encrypted": "Bunu Windows şifrelemiş, tek başına okunamaz. Bütün diskle geri gelir.",
+  "error.image_link": "Bu yalnızca bir bağlantı. Bütün diskle geri gelir.",
+  "error.image_limit":
+    "Bu çok büyük ya da burada açılması çok uzun sürüyor. Bütün diskle geri gelir.",
   "error.image_damaged": "Sürücünün bu kısmı hasarlı ve burada okunamıyor.",
   "error.image_unsupported": "Bu, burada tek başına okunamaz. Bütün diskle geri gelir.",
   "deed.rescue_code": "Kurtarma belleği için kod oluşturuldu",

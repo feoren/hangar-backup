@@ -9,6 +9,7 @@ import {
   type ImageEntry,
   type ImagePlace,
 } from "./disks";
+import { DownloadLink, useDownload } from "./download";
 import { FileIcon } from "./FileIcon";
 import { FileRow, SaveLink } from "./FileRow";
 import { bytes, dateTime } from "./format";
@@ -30,7 +31,7 @@ export function ImageFiles({ run, place }: { run: Run; place: ImagePlace }) {
   const load = useCallback(() => fetchImagePartitions(run.id), [run.id]);
   const { value: partitions } = useLoaded(load, null);
   const known = partitions?.find(({ number }) => number === partition);
-  const root = known ? partitionName(known) : text("disk.partition", { number: partition });
+  const root = partitionName(known ?? { label: null, number: partition });
   const steps = path === null ? [] : waysTo(path);
   return (
     <section className="card browse" aria-label={text("browse.files")}>
@@ -72,7 +73,8 @@ function ImageFolderList({ snapshot, partition, path, name }: ImageFolderListPro
   const [moreError, setMoreError] = useState<ErrorCode | null>(null);
   const [loading, setLoading] = useState(false);
   if (!value) {
-    return error === "not_found" ? (
+    // A path no folder can have is refused as such.
+    return error === "not_found" || error === "query" ? (
       <div role="alert" className="empty browse-empty">
         <p>{text("browse.missing")}</p>
         <Link to={snapshotAddress(snapshot, null)}>{text("browse.start")}</Link>
@@ -95,6 +97,14 @@ function ImageFolderList({ snapshot, partition, path, name }: ImageFolderListPro
       next: answer.value.next,
     }));
   };
+  /** From the beginning of the folder. */
+  const again = async () => {
+    setLoading(true);
+    await reload();
+    setLoading(false);
+    setLater(undefined);
+    setMoreError(null);
+  };
   return (
     <div ref={part} tabIndex={-1} role="group" aria-label={plain(name)} className="folder">
       {entries.length === 0 ? (
@@ -102,14 +112,13 @@ function ImageFolderList({ snapshot, partition, path, name }: ImageFolderListPro
       ) : (
         <>
           <div className="folder-tools">
-            <a
-              className="button quiet"
+            <DownloadLink
               href={imageZipAddress(snapshot, { partition, path })}
               download={`${name}.zip`}
             >
               <FileIcon name="zip" />
               {text(path === null ? "zip.all" : "zip.this")}
-            </a>
+            </DownloadLink>
           </div>
           {entries.some(({ unreadable }) => unreadable !== null) && (
             <p className="muted">{text("disk.entry.closed")}</p>
@@ -126,15 +135,21 @@ function ImageFolderList({ snapshot, partition, path, name }: ImageFolderListPro
           </ul>
         </>
       )}
-      <ErrorText error={moreError} />
+      <div role="alert">
+        {moreError === "query" ? (
+          <p className="error">{text("disk.list.broken")}</p>
+        ) : (
+          <ErrorText error={moreError} />
+        )}
+      </div>
       {next !== null && (
         <button
           type="button"
           className="quiet more"
           disabled={loading}
-          onClick={() => void loadMore()}
+          onClick={() => void (moreError === "query" ? again() : loadMore())}
         >
-          {text("more")}
+          {text(moreError === "query" ? "retry" : "more")}
         </button>
       )}
     </div>
@@ -156,6 +171,9 @@ interface EntryProps {
 
 function Entry({ entry, snapshot, place }: EntryProps) {
   const { kind, unreadable } = entry;
+  const href =
+    kind === "folder" ? imageZipAddress(snapshot, place) : imageFileAddress(snapshot, place);
+  const download = useDownload(href);
   const name = plain(entry.name);
   const isOpen = unreadable === null && kind === "folder";
   const facts = [
@@ -168,25 +186,29 @@ function Entry({ entry, snapshot, place }: EntryProps) {
       name={name}
       to={isOpen ? imageAddress(snapshot, place.partition, place.path) : undefined}
       mark={
-        unreadable !== null && (
+        unreadable !== null ? (
           <small className="entry-closed">{text(`disk.entry.${unreadable}`)}</small>
+        ) : (
+          download.said
         )
       }
       actions={
         unreadable === null &&
         (kind === "file" ? (
           <SaveLink
-            href={imageFileAddress(snapshot, place)}
+            href={href}
             download={entry.name}
             label={text("browse.download", { name })}
+            start={download.start}
           />
         ) : (
           kind === "folder" && (
             <SaveLink
-              href={imageZipAddress(snapshot, place)}
+              href={href}
               download={`${entry.name}.zip`}
               label={text("zip.of", { name })}
               zip
+              start={download.start}
             />
           )
         ))

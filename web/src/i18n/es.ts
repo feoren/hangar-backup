@@ -261,6 +261,9 @@ export const es: Messages = {
   "error.too_many": "Son demasiadas a la vez. Elige como máximo 1000 copias.",
   "error.check": "Elige de 1 a 365 días entre dos comprobaciones.",
   "error.busy": "El servidor está ocupado. Inténtalo de nuevo en un momento.",
+  "error.busy.after": "Hay demasiadas descargas en curso. Inténtalo de nuevo {when}.",
+  "error.http_version":
+    "Las descargas ZIP necesitan HTTP/1.1 hasta el servidor. Configura «proxy_http_version 1.1» en nginx.",
   "error.copy_place":
     "No se puede acceder al lugar de la segunda copia o rechaza el acceso. Comprueba que esté conectado y que los datos de acceso sean correctos.",
   "error.name": "Escribe un nombre de 1 a 100 caracteres.",
@@ -1200,6 +1203,10 @@ export const es: Messages = {
   "disk.files.none":
     "En esta copia no se reconoce ninguna partición. El disco entero se recupera igualmente completo.",
   "disk.partition.closed": "Aquí no hay archivos sueltos.",
+  "disk.partition.only": "Unidad completa",
+  "disk.partition.encrypted": "Cifrada, aquí no hay archivos sueltos.",
+  "disk.partition.ntfs": "Solo hay archivos sueltos con NTFS.",
+  "disk.list.broken": "La lista no continúa aquí. Vuelve a cargar la carpeta.",
   "disk.entry.closed": "Lo que no se puede leer aquí solo vuelve con el disco entero.",
   "disk.entry.compressed": "Comprimido, no se puede leer por separado",
   "disk.entry.encrypted": "Cifrado, no se puede leer por separado",
@@ -1268,7 +1275,7 @@ export const es: Messages = {
   "rescue.code.text":
     "Con el código, la memoria lee las copias de {device}. Un código anterior y una memoria que siga conectada pierden el acceso.",
   "rescue.code.expires":
-    "El código sirve una vez, hasta {when}. Después la memoria sigue conectada 24 horas.",
+    "El código sirve una vez, hasta {when}. Después la memoria sigue conectada 7 días como máximo. Si no lee nada en 24 horas, su acceso termina.",
   "rescue.code.letters":
     "Da igual mayúsculas o minúsculas. Lo redondo es siempre un cero y un palo es siempre un uno.",
   "rescue.end": "Terminar el acceso",
@@ -1287,8 +1294,13 @@ export const es: Messages = {
     "El USB de arranque está escribiendo y después comprueba cada bloque. La pantalla del equipo muestra cuánto falta.",
   "restore.by_stick": "con el USB de arranque",
   "restore.disk": "Disco de destino: {size}, número de serie {serial}",
+  "error.image_compressed":
+    "Windows lo ha comprimido y no se puede leer por separado. Se recupera con el disco entero.",
+  "error.image_encrypted":
+    "Windows lo ha cifrado y no se puede leer por separado. Se recupera con el disco entero.",
+  "error.image_link": "Esto es solo un enlace. Se recupera con el disco entero.",
   "error.image_limit":
-    "Esta carpeta es demasiado grande para abrirla aquí. Se recupera con el disco entero.",
+    "Es demasiado grande o tarda demasiado en abrirse aquí. Se recupera con el disco entero.",
   "error.image_damaged": "Esta parte de la unidad está dañada y no se puede leer aquí.",
   "error.image_unsupported":
     "Esto no se puede leer aquí por separado. Se recupera con el disco entero.",

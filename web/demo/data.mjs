@@ -448,11 +448,26 @@ const IMAGE_FOLDERS = {
 };
 const IMAGE_PAGE = 100;
 
-/** A part of a folder in the image; `undefined` for one that is not there. */
-export function imageFolder(run, partition, path, cursor) {
-  const names = partition === 3 ? IMAGE_FOLDERS[path] : path === "" ? [] : undefined;
-  if (!names) return undefined;
+/** What lies at a path of the image, or the code the server refuses it with. */
+export function inImage(partition, asked) {
+  const path = asked.split("/").filter(Boolean).join("/");
+  const part = IMAGE_PARTITIONS.find(({ number }) => number === partition);
+  if (!part) return { code: "not_found" };
+  if (!part.readable) return { code: "image_unsupported" };
+  const folders = partition === 3 ? IMAGE_FOLDERS : { "": [] };
+  if (path === "") return { folder: folders[""] };
+  const at = path.lastIndexOf("/");
+  const name = path.slice(at + 1);
+  const entry = folders[path.slice(0, Math.max(at, 0))]?.find((one) => one.name === name);
+  if (!entry) return { code: "not_found" };
+  if (entry.unreadable) return { code: `image_${entry.unreadable}` };
+  return entry.type === "directory" ? { folder: folders[path] ?? [] } : { file: entry };
+}
+
+/** A part of a folder in the image; `undefined` for a place that is none. */
+export function imageFolder(run, names, cursor) {
   const from = Number(cursor ?? 0);
+  if (!Number.isInteger(from) || from < 0 || from > names.length) return undefined;
   const midnight = Math.floor(run.started_at / DAY) * DAY;
   return {
     entries: names.slice(from, from + IMAGE_PAGE).map((one) => ({
@@ -460,7 +475,7 @@ export function imageFolder(run, partition, path, cursor) {
       kind: one.kind ?? (one.type === "directory" ? "folder" : "file"),
       size: one.size,
       modified_ms: (midnight - one.daysBefore * DAY + minutesOf(one.time) * MINUTE) * 1000,
-      unreadable: one.unreadable ?? null,
+      ...(one.unreadable && { unreadable: one.unreadable }),
     })),
     next: from + IMAGE_PAGE < names.length ? String(from + IMAGE_PAGE) : null,
   };
@@ -858,6 +873,8 @@ const filesOf = (run) =>
   Object.keys(FOLDERS[run.job_id] ?? {})
     .flatMap((path) => entriesOf(run, path))
     .filter(({ type }) => type === "file");
+
+export const isFileOf = (run, path) => filesOf(run).some((one) => one.path === path);
 
 /** What a computer turned upside down looks like: far more than anybody changes in a day. */
 function flood({ changed, removed }) {

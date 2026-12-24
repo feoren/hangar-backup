@@ -18,6 +18,7 @@ import { BackupMenu, KeptMark, LockedMark } from "./BackupActions";
 import { serverNow } from "./calendar";
 import { moment } from "./days";
 import { zipAddress } from "./ease";
+import { DownloadLink, useDownload } from "./download";
 import { FileIcon } from "./FileIcon";
 import { FileRow, PickBox, SaveLink } from "./FileRow";
 import { bytes, count, dateTime } from "./format";
@@ -683,14 +684,13 @@ function Folder(props: FolderProps) {
           />
           {text("browse.all")}
         </label>
-        <a
-          className="button quiet"
+        <DownloadLink
           href={zipAddress(snapshot, path)}
           download={`${path === null ? rootName : lastName(path)}.zip`}
         >
           <FileIcon name="zip" />
           {text(path === null ? "zip.all" : "zip.this")}
-        </a>
+        </DownloadLink>
       </div>
       <ul className="entries">
         {entries.map((entry) => (
@@ -739,6 +739,8 @@ interface EntryProps {
 
 function Entry({ entry, snapshot, source, place, chosen, choose, open }: EntryProps) {
   const { path, type } = entry;
+  const href = type === "directory" ? zipAddress(snapshot, path) : fileAddress(snapshot, path);
+  const download = useDownload(href);
   const name = shownPath(place ? lastName(path) : entry.name, source.platform);
   const found = place !== null && place.shown !== path;
   const covered = isCovered(chosen, path);
@@ -763,6 +765,7 @@ function Entry({ entry, snapshot, source, place, chosen, choose, open }: EntryPr
           }}
         />
       }
+      mark={download.said}
       actions={
         type === "file" ? (
           <>
@@ -775,18 +778,20 @@ function Entry({ entry, snapshot, source, place, chosen, choose, open }: EntryPr
               <Icon name="versions" />
             </Link>
             <SaveLink
-              href={fileAddress(snapshot, path)}
+              href={href}
               download={entry.name}
               label={text("browse.download", { name })}
+              start={download.start}
             />
           </>
         ) : (
           type === "directory" && (
             <SaveLink
-              href={zipAddress(snapshot, path)}
+              href={href}
               download={`${lastName(path)}.zip`}
               label={text("zip.of", { name })}
               zip
+              start={download.start}
             />
           )
         )
