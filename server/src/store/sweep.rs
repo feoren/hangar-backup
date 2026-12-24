@@ -34,6 +34,7 @@ impl Store {
         if self.db.any_running().await? {
             return Ok(Sweep::BackupRunning);
         }
+        self.release_ballast();
         // The database may be an older copy that does not know every snapshot. So what only a
         // manifest tells is taken in first, and nothing is deleted as long as one does not fit.
         let gone = self.unswept().await?;

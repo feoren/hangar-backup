@@ -236,12 +236,12 @@ pub const FEATURE_PAUSE: &str = "pause";
 pub const FEATURE_WAKE: &str = "wake";
 /// The agent holds the public key of the releases and can replace itself.
 pub const FEATURE_UPDATE: &str = "update";
-/// Lists its disks, backs a whole one up and writes one back ([`crate::disk`]). Not yet in
-/// [`AGENT_FEATURES`]: the agent cannot do it yet.
+/// Lists its disks, backs a whole one up and writes one back ([`crate::disk`]). On macOS the list
+/// is empty.
 pub const FEATURE_DISKS: &str = "disks";
 /// Everything this version of the agent knows everywhere, as the poll names it.
 pub const AGENT_FEATURES: &str =
-    "keep_both,image,hooks,limits,trial,moved,no_links,folders,drives,pause";
+    "keep_both,image,hooks,limits,trial,moved,no_links,folders,drives,pause,disks";
 
 pub const MAX_RESTORE_PATHS: usize = 1000;
 
@@ -584,6 +584,7 @@ mod tests {
             FEATURE_FOLDERS,
             FEATURE_DRIVES,
             FEATURE_PAUSE,
+            FEATURE_DISKS,
         ];
         assert_eq!(named, all);
     }

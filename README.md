@@ -41,8 +41,8 @@ hardware and is open source under the MIT license.
 > [!NOTE]
 > **Hangar Backup is in beta.** Backing up and restoring work and are tested, but features and settings
 > may still change between versions. Do not rely on it for your only copy yet. Installing the agent as a service is untested on Linux, and on
-> macOS the agent is built but untested. The programs are not signed, so Windows warns before it
-> starts the agent.
+> macOS the agent is built but untested. A release says in its text what is signed; a
+> package with `-unsigned` in its name is not, and Windows then warns before it starts the agent.
 
 ## Get started
 
@@ -75,7 +75,7 @@ needed: the image comes from `ghcr.io/feoren/hangar-backup-server`.
 
 ### 3. Back up a computer
 
-1. Choose **Add computer**. Windows gets an installer to download, Linux and macOS one line for the
+1. Choose **Add computer** (or install a [package](docs/agent.md#install-with-a-package) and connect afterwards). Windows gets an installer to download, Linux and macOS one line for the
    terminal. Open the web interface with the server's network address for this: an invite made on
    `localhost` works on no other computer. The server brings the Linux agent only for its own kind of
    processor.
@@ -271,9 +271,10 @@ Hangar Drive keeps folders the same on all your computers, end-to-end encrypted.
 keeps earlier states of a computer, so that you can go back to them, and its server can read them.
 
 **Why does Windows warn about the installer?**
-It is not code-signed yet, so Windows does not know it. The programs of each release are also on the
+The installer from the web interface carries your invite behind the program, which no code signature
+covers, so Windows does not know it. The programs and packages of each release are on the
 [release page](https://github.com/feoren/hangar-backup/releases/latest) with their checksums in
-`SHA256SUMS`. The installer from the web interface carries your invite, so its own checksum differs.
+`SHA256SUMS`; the release text says what is signed ([code signing and privacy](docs/code-signing.md)).
 
 **I lost the admin password. What now?**
 Access to the server itself helps:

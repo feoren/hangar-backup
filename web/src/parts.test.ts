@@ -51,8 +51,18 @@ describe("addresses", () => {
 
   it("keep every character of a path", () => {
     const path = "C:/a & b/100% #1?/ü+";
-    expect(parseRoute(snapshotAddress(4, path))).toEqual({ page: "snapshot", id: 4, path });
-    expect(parseRoute(snapshotAddress(4, null))).toEqual({ page: "snapshot", id: 4, path: null });
+    expect(parseRoute(snapshotAddress(4, path))).toEqual({
+      page: "snapshot",
+      id: 4,
+      path,
+      partition: null,
+    });
+    expect(parseRoute(snapshotAddress(4, null))).toEqual({
+      page: "snapshot",
+      id: 4,
+      path: null,
+      partition: null,
+    });
   });
 });
 

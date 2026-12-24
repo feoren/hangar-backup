@@ -469,13 +469,11 @@ export const tr: Messages = {
   "image.of": "{source} kalıbı",
   "image.hint":
     "Her yedekleme dosyanın tamamını yeniden okur ve yalnızca sunucuda henüz olmayan blokları saklar. Bir kalıp bütün olarak geri yüklenir.",
-  "image.backup":
-    "Bu yedek {size} boyutunda bir kalıp. İçinden tek tek dosyalar henüz alınamıyor. Bütün olarak bir dosyaya geri yazılır.",
+  "image.backup": "Bu yedek {size} boyutunda bir kalıp. Bütün olarak bir dosyaya geri yazılır.",
   "image.restore": "Geri yaz",
   "image.target": "Hedef dosya",
-  "image.target.hint":
-    "{device} üzerindeki bir dosyanın tam yolu, örneğin {example}. Bir sürücü henüz hedef olamaz.",
-  "image.target.drive": "Bir sürücüye geri yazmak henüz mümkün değil. Bir dosyanın yolunu yaz.",
+  "image.target.hint": "{device} üzerindeki bir dosyanın tam yolu, örneğin {example}.",
+  "image.target.drive": "Bu bir sürücü. Buraya bir dosyanın yolunu yaz.",
   "image.path.wrong": "Bu, bu bilgisayarda tam bir yol değil.",
   "image.overwrite": "Dosya varsa üzerine yaz",
   "image.overwrite.hint":
@@ -502,7 +500,7 @@ export const tr: Messages = {
   "job.source": "Dosya",
   "job.source.hint":
     "Tam yol, örneğin {file}. Yedekleme sırasında dosyaya hiçbir şey yazılmamalı, bu yüzden önce sanal makineyi kapat. Yoksa kalıp kullanılamaz olabilir.",
-  "job.source.drive": "Bütün bir sürücü henüz yedeklenemiyor. Bir dosyanın yolunu yaz.",
+  "job.source.drive": "Bu bir sürücü. Buraya bir dosyanın yolunu yaz.",
   "image.progress": "{size} yazıldı",
   "image.cancelled": "Geri yazma iptal edildi. Hedef dosya değişmedi.",
   "job.missing.source": "Önce yedeklenecek şeyin yolunu yaz.",
@@ -878,6 +876,8 @@ export const tr: Messages = {
   "state.held": "Bekliyor",
   "state.postponed": "Ertelendi",
   "health.paused": "Duraklatıldı: {names}",
+  "health.disk_full":
+    "Sunucunun diski dolu, yeni yedekler kaydedilmiyor. Eski yedekleri sil ya da başka bir yoldan yer aç.",
   "health.why.paused":
     "Bilgisayar duraklatıldı ve planlanan bir yedekleme bir günden uzun süredir eksik.",
   "health.why.quota": "Bilgisayarın depolama sınırına ulaşıldı.",
@@ -974,6 +974,7 @@ export const tr: Messages = {
   "move.summary.image": "Disk görüntüsü, dosyasız: {jobs}.",
   "move.summary.empty": "Henüz yedek yok, bu yüzden dosyasız: {jobs}.",
   "move.summary.now": "Bundan sonra zamanlamaya göre çalışır: {jobs}.",
+  "move.summary.disk": "Kapalı olarak gelir, dosyasız: {jobs}.",
   "move.summary.off": "Duraklatılmış kalır: {jobs}.",
   "move.missing.looking": "Kullanıcı klasörü hâlâ aranıyor.",
   "move.missing.choice": "Kullanıcı klasörünün oradaki adını belirt.",
@@ -1128,4 +1129,142 @@ export const tr: Messages = {
   "deed.lock_raised": "Koruma süresi uzatıldı",
   "deed.lock_lowering": "Koruma süresinin kısaltılması istendi",
   "deed.lock_lowering_withdrawn": "Koruma süresini kısaltma isteği geri çekildi",
+
+  // Whole disks and the rescue stick
+  disk: "Bütün disk",
+  "job.content.disk.hint":
+    "Üzerindeki her şey, sistem ve programlar dahil. Diskin bozulacağı gün için.",
+  "disk.needs_update":
+    "Önce bu bilgisayardaki programı güncelle. Sonra bütün diskleri yedekleyip yazabilir.",
+  "job.missing.disk": "Önce bir disk seç.",
+  "disk.looking": "{device} disklerini gösteriyor …",
+  "disk.none": "Bu bilgisayar hiç disk bildirmiyor.",
+  "disk.none.open": "Şu anda hiçbir disk seçilemiyor.",
+  "disk.which": "Hangi disk",
+  "disk.target": "Hangi diske",
+  "disk.refused": "Seçilemez",
+  "disk.system": "Sistem",
+  "disk.removable": "Çıkarılabilir",
+  "disk.origin": "Yedek buradan",
+  "disk.unnamed": "Adsız disk",
+  "disk.serial": "Seri numarası {serial}",
+  "disk.partition": "Bölüm {number}",
+  "disk.of": "Bütün disk, {size}",
+  "disk.seen": "son görülen yolu {path}",
+  "disk.other": "Başka disk seç",
+  "disk.linux":
+    "Linux'ta yalnızca kullanılmayan diskler seçilebilir. Sistemin çalıştığı disk seçilemez.",
+  "disk.note.slow":
+    "Her yedek bütün diski yeniden okur, bu saatler sürebilir. Yalnızca yeni olan kaydedilir.",
+  "disk.note.bitlocker":
+    "BitLocker kullanan sürücüler yedekte şifresi çözülmüş olarak durur. Sunucu onları kendisi şifreler. Geri yazdıktan sonra BitLocker'ı yeniden açman gerekir.",
+  "disk.no.no_identity": "Benzersiz bir seri numarası yok, başka bir diskle karıştırılabilir.",
+  "disk.no.in_use": "Şu anda kullanılıyor. Ayır ve onu kullanan programları kapat.",
+  "disk.no.system.backup": "Sistem bu diskten çalışıyor.",
+  "disk.no.system.restore":
+    "Sistem bu diskten çalışıyor. Yalnızca kurtarma belleğiyle yazılabilir.",
+  "disk.no.read_only": "Yazmaya karşı korumalı.",
+  "disk.no.unsupported": "Bu tür diskler desteklenmiyor.",
+  "disk.no.encrypted_locked": "Üzerindeki bir sürücü şifreli ve kilitli. Önce kilidini aç.",
+  "disk.no.no_rights": "Bilgisayardaki programın ona erişim izni yok.",
+  "disk.no.partition_table": "Bölüm tablosu okunamıyor.",
+  "disk.no.small": "Çok küçük. Yedek için {size} gerekiyor.",
+  "disk.move":
+    "Bütün disk: Görev kapalı olarak gelir, çünkü eski bilgisayardaki diske ait. O diski taşırsan görevi orada aç. Yoksa yeni bir görev oluştur.",
+  "disk.ways": "Burada {size} boyutunda bütün bir disk var. Neye ihtiyacın var?",
+  "disk.files": "Tek tek dosyaları al",
+  "disk.files.text": "Bir sürücüyü aç, dosyaları veya klasörleri indir.",
+  "disk.files.unreadable":
+    "Buradan tek tek dosya alınamıyor. Bütün disk yine de eksiksiz geri gelir.",
+  "disk.files.none": "Bu yedekte hiçbir bölüm bulunamıyor. Bütün disk yine de eksiksiz geri gelir.",
+  "disk.partition.closed": "Buradan tek dosya alınamaz.",
+  "disk.entry.closed": "Burada okunamayanlar yalnızca bütün diskle geri gelir.",
+  "disk.entry.compressed": "Sıkıştırılmış, tek başına okunamaz",
+  "disk.entry.encrypted": "Şifreli, tek başına okunamaz",
+  "disk.entry.link": "Bağlantı, tek başına okunamaz",
+  "disk.entry.damaged": "Hasarlı",
+  "disk.entry.unsupported": "Tek başına okunamaz",
+  "disk.write": "Başka bir diske yaz",
+  "disk.write.text":
+    "Bilgisayarlarından birine bağlı yeni ya da ikinci bir disk için. Üzerindekiler kaybolur.",
+  "disk.write.start": "Disk seç",
+  "disk.write.nowhere":
+    "Şu anda hiçbir bilgisayarın diske yazamıyor. Windows veya Linux olan birinde programı güncelle ya da kurtarma belleğini kullan.",
+  "disk.write.device": "Hangi bilgisayarda",
+  "disk.write.submit": "Sil ve yaz",
+  "disk.write.lost": "{device} üzerindeki {disk} ({size}) diskinde ne varsa kaybolacak.",
+  "disk.write.lost.text": "Üzerindeki bütün bölümler ve dosyalar değiştirilir. Bu geri alınamaz.",
+  "disk.write.larger":
+    "Disk eskisinden büyük. Kalan yer boş kalır, onu sonra disk yönetiminde kullanabilirsin.",
+  "disk.write.bitlocker":
+    "Bir sürücü BitLocker ile şifreliyse sonrasında şifresiz olur. BitLocker'ı orada yeniden aç.",
+  "disk.confirm": "Onaylamak için",
+  "disk.confirm.serial": "{serial} yaz, seri numarasının sonu.",
+  "disk.confirm.both": "{model} veya {serial} yaz, seri numarasının sonu.",
+  "disk.partial":
+    "Disk yalnızca kısmen yazılmış olabilir. Kullanmadan önce yedeğin tamamını yeniden yaz.",
+  "disk.restored": "Bir sürücü BitLocker ile şifreliyse şimdi yeniden aç.",
+  "disk.error.target": "Bu disk artık yok ya da uygun değil. Pencereyi kapatıp yeniden seç.",
+  "disk.error.in_use": "Bu disk şu anda kullanılıyor. Bitmesini bekle ya da başka birini seç.",
+  rescue: "Kurtarma belleği",
+  "rescue.why": "Bilgisayar artık açılmıyor mu?",
+  "rescue.why.text": "Kurtarma belleğiyle USB'den başlar ve diskini sunucudan geri alır.",
+  "rescue.open": "Kurtarma belleğine git",
+  "rescue.no_job":
+    "Kurtarma belleği bütün bir diskin yedeğini geri yazar. Bu bilgisayarın henüz böyle bir yedeği yok. Bunun için “Bütün disk” seçeneğiyle bir görev oluştur.",
+  "rescue.intro":
+    "Yeniden açılan bir bilgisayara dört adım. İlk ikisini başka bir bilgisayarda yaparsın, en iyisi bir şey olmadan önce.",
+  "rescue.no_backup": "Henüz bitmiş bir bütün disk yedeği yok. Belleği şimdiden hazırlayabilirsin.",
+  "rescue.load": "Dosyayı indir",
+  "rescue.load.text": "{file} dosyasını indir. Sayfanın altında, “Assets” bölümünde.",
+  "rescue.load.open": "{version} sürümünün indirme sayfasını aç",
+  "rescue.make": "USB belleğe yaz",
+  "rescue.make.text":
+    "Bellek en az 1 GB olmalı. Dosyayı yalnızca kopyalamak yetmez, bu ücretsiz programlardan birini kullan:",
+  "rescue.make.etcher": "Windows, macOS ve Linux için {program}: dosyayı seç, belleği seç, yaz.",
+  "rescue.make.rufus": "Windows için {program}: sorduğunda {mode} modunu seç.",
+  "rescue.make.lost": "Bellekteki her şey kaybolur. Windows sonra biçimlendirmeyi önerirse reddet.",
+  "rescue.boot": "Bilgisayarı bellekten başlat",
+  "rescue.boot.cable": "Belleği ve bir ağ kablosunu tak. Wi-Fi çalışmaz.",
+  "rescue.boot.menu":
+    "Bilgisayarı aç ve hemen birkaç kez önyükleme menüsü tuşuna bas. Bilgisayara göre {keys} olabilir. Orada belleği seç.",
+  "rescue.boot.secure": "Secure Boot açık kalabilir.",
+  "rescue.type": "Adresi ve kodu yaz",
+  "rescue.type.text": "Bellek ikisini de sorar. Orada diski onaylamadan hiçbir şey yazılmaz.",
+  "rescue.address": "Sunucunun adresi",
+  "rescue.local":
+    "Bu adres yalnızca sunucunun çalıştığı bilgisayarda geçerlidir. Bu sayfayı sunucunun ağ adresiyle aç, o zaman burada doğrusu görünür.",
+  "rescue.code": "Kod",
+  "rescue.code.make": "Kod oluştur",
+  "rescue.code.again": "Yeni kod oluştur",
+  "rescue.code.text":
+    "Bellek bu kodla {device} yedeklerini okur. Önceki kod ve hâlâ bağlı olan bellek erişimini kaybeder.",
+  "rescue.code.expires": "Kod bir kez geçerli, son: {when}. Sonra bellek 24 saat bağlı kalır.",
+  "rescue.code.letters":
+    "Büyük küçük harf fark etmez. Yuvarlak olan her zaman sıfır, çizgi her zaman birdir.",
+  "rescue.end": "Erişimi bitir",
+  "rescue.end.title": "Belleğin erişimi bitirilsin mi?",
+  "rescue.end.text":
+    "Açık kod artık geçmez ve bağlı bellek erişimini kaybeder. O sırada yazıyorsa durur ve disk eksik kalır.",
+  "rescue.end.why":
+    "Bitti mi ya da kodu biri mi gördü? Erişimi bitir. Açık bir erişim olmasa da bunu her zaman yapabilirsin.",
+  "rescue.ended": "Artık açık bir erişim yok.",
+  "rescue.guide": "GitHub'daki ayrıntılı kılavuz (İngilizce)",
+
+  // What the server says about them
+  "disk.fixed": "Bir görev kendi diskinde kalır. Başka bir disk için yeni görev oluştur.",
+  "disk.not_listed": "Bilgisayar disklerini listeleyemedi. Yeniden dene.",
+  "rescue.running":
+    "Kurtarma belleği yazıyor, sonra her bloğu denetler. Ne kadar ilerlediğini bilgisayarın ekranı gösterir.",
+  "restore.by_stick": "kurtarma belleğiyle",
+  "error.image_limit": "Bu klasör burada açılamayacak kadar büyük. Bütün diskle geri gelir.",
+  "error.image_damaged": "Sürücünün bu kısmı hasarlı ve burada okunamıyor.",
+  "error.image_unsupported": "Bu, burada tek başına okunamaz. Bütün diskle geri gelir.",
+  "deed.rescue_code": "Kurtarma belleği için kod oluşturuldu",
+  "deed.rescue_session": "Kurtarma belleği bağlandı",
+  "deed.rescue_read": "Kurtarma belleği bir kalıp okuyor",
+  "deed.rescue_restored": "Disk kurtarma belleğiyle geri yazıldı",
+  "deed.rescue_failed": "Kurtarma belleğiyle geri yazma başarısız oldu",
+  "deed.rescue_ended": "Kurtarma belleğinin erişimi bitirildi",
+  "notices.event.rescue_code": "Kurtarma belleği için bir kod oluşturuldu",
 };

@@ -19,6 +19,8 @@ export interface BackendOptions {
   members?: boolean;
   /** The name of the one who is signed in; the admin without it. */
   as?: string;
+  /** Whether the first computer backs up a whole disk, too. */
+  disks?: boolean;
   /** The lock period at the start; it is off without one. */
   lockDays?: number;
 }

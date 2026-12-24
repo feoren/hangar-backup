@@ -1,0 +1,115 @@
+# Builds the installation packages (unsigned) and installs, upgrades and removes them on the runners,
+# before a release has to: a release signs before it tests, and a signed version is never built again.
+name: Packages
+
+on:
+  pull_request:
+    paths: ["tools/packages/**", "agent/**", ".github/workflows/packages.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Server, agent and a later build of it
+        run: |
+          set -euo pipefail
+          export DOCKER_BUILDKIT=1
+          docker build -f server/Dockerfile -t hangar-backup-server:packages .
+          docker build -f server/Dockerfile --target linux-agent --output type=local,dest=programs .
+          docker build -f server/Dockerfile --target linux-agent --build-arg HANGAR_BACKUP_BUILD=999999 \
+            --output type=local,dest=newer .
+      - name: Packages, and later ones of the same programs
+        run: |
+          set -euo pipefail
+          python3 tools/packages/build.py linux --programs programs --out packages --arch x86_64
+          python3 tools/packages/build.py linux --programs programs --out upgrades --arch x86_64 --version 999.0.0
+      - name: Install, connect, upgrade, remove
+        run: bash tools/packages/linux/test.sh packages upgrades hangar-backup-server:packages newer/hangar-backup-agent-linux-x86_64
+      - name: Signatures with a throwaway key
+        run: |
+          set -euo pipefail
+          GNUPGHOME=$(mktemp -d)
+          export GNUPGHOME
+          gpg --batch --quiet --passphrase throwaway --pinentry-mode loopback \
+            --quick-generate-key "throwaway test key" rsa3072 sign 1d
+          gpg --batch --pinentry-mode loopback --passphrase throwaway --armor --export-secret-keys > "$RUNNER_TEMP/key.asc"
+          gpg --armor --export > "$RUNNER_TEMP/public.asc"
+          NFPM_PASSPHRASE=throwaway python3 tools/packages/build.py linux --programs programs --out signed \
+            --arch x86_64 --gpg-key "$RUNNER_TEMP/key.asc"
+          bash tools/packages/linux/check_signatures.sh signed "$RUNNER_TEMP/public.asc"
+
+  other:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-latest, os: windows, arch: x86_64, ext: .exe }
+          - { runner: windows-11-arm, os: windows, arch: aarch64, ext: .exe }
+          - { runner: macos-latest, os: macos, arch: aarch64, ext: "" }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: 0
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # As in release.yml: not every Windows on ARM image brings rustup and clang-cl on the path.
+      - name: Toolchain
+        env:
+          TARGET: ${{ matrix.os }}-${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -sSf -o rustup-init.exe https://static.rust-lang.org/rustup/dist/aarch64-pc-windows-msvc/rustup-init.exe
+            ./rustup-init.exe -y --no-modify-path --profile minimal --default-toolchain none
+            rm rustup-init.exe
+            cygpath -w "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            export PATH="$HOME/.cargo/bin:$PATH"
+          fi
+          rustup toolchain install --no-self-update
+          if [ "$TARGET" = windows-aarch64 ] && ! command -v clang-cl >/dev/null; then
+            printf '%s\n' 'CC_aarch64_pc_windows_msvc=C:\Program Files\LLVM\bin\clang-cl.exe' >> "$GITHUB_ENV"
+          fi
+      - name: Build and name the programs
+        env:
+          SYSTEM: ${{ matrix.os }}
+          ARCH: ${{ matrix.arch }}
+          EXT: ${{ matrix.ext }}
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --package hangar-backup-agent --package hangar-backup-tray
+          mkdir programs
+          for program in agent tray; do
+            cp "target/release/hangar-backup-$program$EXT" \
+              "programs/hangar-backup-$program-$SYSTEM-$ARCH$EXT"
+          done
+      - name: Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          python tools/packages/build.py msi --programs programs --out packages --arch $env:ARCH
+          $msi = (Get-Item packages/*.msi).FullName
+          tools/packages/windows/check_msi.ps1 $msi
+          tools/packages/windows/test_install.ps1 $msi
+      - name: macOS
+        if: runner.os == 'macOS'
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          python3 tools/packages/build.py pkg --programs programs --out packages --arch "$ARCH"
+          sudo CI=true bash tools/packages/macos/test_install.sh packages/*.pkg

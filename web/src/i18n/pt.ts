@@ -478,14 +478,11 @@ export const pt: Messages = {
   "image.of": "Imagem de {source}",
   "image.hint":
     "Cada cópia volta a ler o ficheiro inteiro e guarda só os blocos que o servidor ainda não tem. Uma imagem é restaurada inteira.",
-  "image.backup":
-    "Esta cópia é uma imagem de {size}. Ainda não é possível tirar ficheiros soltos dela. É restaurada inteira, para um ficheiro.",
+  "image.backup": "Esta cópia é uma imagem de {size}. É restaurada inteira, para um ficheiro.",
   "image.restore": "Escrever de volta",
   "image.target": "Ficheiro de destino",
-  "image.target.hint":
-    "O caminho completo de um ficheiro em {device}, por exemplo {example}. Uma unidade ainda não pode ser o destino.",
-  "image.target.drive":
-    "Ainda não é possível escrever numa unidade. Escreve o caminho de um ficheiro.",
+  "image.target.hint": "O caminho completo de um ficheiro em {device}, por exemplo {example}.",
+  "image.target.drive": "Isto é uma unidade. Escreve aqui o caminho de um ficheiro.",
   "image.path.wrong": "Isto não é um caminho completo neste computador.",
   "image.overwrite": "Substituir o ficheiro se já existir",
   "image.overwrite.hint":
@@ -511,8 +508,7 @@ export const pt: Messages = {
   "job.source": "Ficheiro",
   "job.source.hint":
     "O caminho completo, por exemplo {file}. Nada pode escrever no ficheiro durante a cópia, por isso desliga primeiro uma máquina virtual. Caso contrário, a imagem pode ficar inutilizável.",
-  "job.source.drive":
-    "Ainda não é possível copiar uma unidade inteira. Escreve o caminho de um ficheiro.",
+  "job.source.drive": "Isto é uma unidade. Escreve aqui o caminho de um ficheiro.",
   "image.progress": "{size} escritos",
   "image.cancelled": "A escrita de volta foi cancelada. O ficheiro de destino não foi alterado.",
   "job.missing.source": "Escreve primeiro o caminho do que se copia.",
@@ -894,6 +890,8 @@ export const pt: Messages = {
   "state.held": "À espera",
   "state.postponed": "Adiada",
   "health.paused": "Em pausa: {names}",
+  "health.disk_full":
+    "O disco do servidor está cheio e as novas cópias não são guardadas. Elimina cópias antigas ou liberta espaço de outra forma.",
   "health.why.paused": "O computador está em pausa e falta uma cópia agendada há mais de um dia.",
   "health.why.quota": "O limite de espaço do computador foi atingido.",
   quota: "Espaço no servidor",
@@ -988,6 +986,7 @@ export const pt: Messages = {
   "move.summary.image": "Imagem, sem ficheiros: {jobs}.",
   "move.summary.empty": "Ainda sem cópia, por isso sem ficheiros: {jobs}.",
   "move.summary.now": "Seguem o horário a partir de agora: {jobs}.",
+  "move.summary.disk": "Chegam desligadas, sem ficheiros: {jobs}.",
   "move.summary.off": "Continuam em pausa: {jobs}.",
   "move.missing.looking": "Ainda se procura a pasta de utilizador.",
   "move.missing.choice": "Indica como se chama lá a pasta de utilizador.",
@@ -1146,4 +1145,152 @@ export const pt: Messages = {
   "deed.lock_raised": "Período de proteção prolongado",
   "deed.lock_lowering": "Redução do período de proteção pedida",
   "deed.lock_lowering_withdrawn": "Redução do período de proteção retirada",
+
+  // Whole disks and the rescue stick
+  disk: "Disco inteiro",
+  "job.content.disk.hint":
+    "Tudo o que lá está, também o sistema e os programas. Para o dia em que o disco falhar.",
+  "disk.needs_update":
+    "Atualiza primeiro o programa neste computador. Depois já pode copiar e escrever discos inteiros.",
+  "job.missing.disk": "Escolhe primeiro um disco.",
+  "disk.looking": "A pedir a {device} os seus discos …",
+  "disk.none": "Este computador não indica nenhum disco.",
+  "disk.none.open": "De momento não é possível escolher nenhum disco.",
+  "disk.which": "Que disco",
+  "disk.target": "Para que disco",
+  "disk.refused": "Não pode ser escolhido",
+  "disk.system": "Sistema",
+  "disk.removable": "Amovível",
+  "disk.origin": "A cópia é daqui",
+  "disk.unnamed": "Disco sem nome",
+  "disk.serial": "Número de série {serial}",
+  "disk.partition": "Partição {number}",
+  "disk.of": "Disco inteiro, {size}",
+  "disk.seen": "visto pela última vez como {path}",
+  "disk.other": "Escolher outro disco",
+  "disk.linux":
+    "No Linux só podem ser escolhidos discos que não estejam a ser usados. O disco de onde corre o sistema não pode.",
+  "disk.note.slow":
+    "Cada cópia volta a ler o disco inteiro e pode demorar horas. Só é guardado o que é novo.",
+  "disk.note.bitlocker":
+    "As unidades com BitLocker ficam decifradas na cópia. O servidor cifra-as por si. Depois de escritas de volta, tens de voltar a ativar o BitLocker.",
+  "disk.no.no_identity": "Não tem um número de série único e podia ser confundido com outro.",
+  "disk.no.in_use": "Está a ser usado. Desmonta-o e fecha os programas que o usam.",
+  "disk.no.system.backup": "O sistema corre a partir dele.",
+  "disk.no.system.restore":
+    "O sistema corre a partir dele. Só a pen de arranque pode escrever nele.",
+  "disk.no.read_only": "Está protegido contra escrita.",
+  "disk.no.unsupported": "Este tipo de disco não é suportado.",
+  "disk.no.encrypted_locked":
+    "Uma unidade do disco está cifrada e bloqueada. Desbloqueia-a primeiro.",
+  "disk.no.no_rights": "O programa no computador não tem permissão para aceder a ele.",
+  "disk.no.partition_table": "Não é possível ler a sua tabela de partições.",
+  "disk.no.small": "É demasiado pequeno. A cópia precisa de {size}.",
+  "disk.move":
+    "Disco inteiro: a tarefa chega desligada, porque pertence ao disco do computador antigo. Se mudares esse disco, liga-a lá. Caso contrário, cria uma nova.",
+  "disk.ways": "Aqui está um disco inteiro de {size}. De que precisas?",
+  "disk.files": "Ir buscar ficheiros soltos",
+  "disk.files.text": "Abre uma unidade e transfere ficheiros ou pastas.",
+  "disk.files.unreadable":
+    "Aqui não é possível tirar ficheiros soltos. O disco inteiro volta na mesma completo.",
+  "disk.files.none":
+    "Não se reconhecem partições nesta cópia. O disco inteiro volta na mesma completo.",
+  "disk.partition.closed": "Daqui não saem ficheiros soltos.",
+  "disk.entry.closed": "O que aqui não se consegue ler só volta com o disco inteiro.",
+  "disk.entry.compressed": "Comprimido, não se lê isoladamente",
+  "disk.entry.encrypted": "Cifrado, não se lê isoladamente",
+  "disk.entry.link": "Ligação, não se lê isoladamente",
+  "disk.entry.damaged": "Danificado",
+  "disk.entry.unsupported": "Não se lê isoladamente",
+  "disk.write": "Escrever noutro disco",
+  "disk.write.text":
+    "Para um disco novo ou um segundo disco ligado a um dos teus computadores. O que lá está perde-se.",
+  "disk.write.start": "Escolher disco",
+  "disk.write.nowhere":
+    "De momento nenhum dos teus computadores pode escrever num disco. Atualiza o programa num com Windows ou Linux, ou usa a pen de arranque.",
+  "disk.write.device": "Em que computador",
+  "disk.write.submit": "Apagar e escrever",
+  "disk.write.lost": "Tudo o que está em {disk} ({size}) em {device} vai perder-se.",
+  "disk.write.lost.text":
+    "Todas as partições e ficheiros que lá estão são substituídos. Não é possível anular.",
+  "disk.write.larger":
+    "O disco é maior do que o antigo. O resto fica livre e podes usá-lo mais tarde na gestão de discos.",
+  "disk.write.bitlocker":
+    "Se uma unidade estava cifrada com BitLocker, depois deixa de estar. Volta a ativar lá o BitLocker.",
+  "disk.confirm": "Para confirmar",
+  "disk.confirm.serial": "Escreve {serial}, o fim do número de série.",
+  "disk.confirm.both": "Escreve {model} ou {serial}, o fim do número de série.",
+  "disk.partial":
+    "O disco pode estar escrito só em parte. Volta a escrever a cópia inteira antes de o usares.",
+  "disk.restored": "Se uma unidade estava cifrada com BitLocker, volta a ativá-lo agora.",
+  "disk.error.target":
+    "Este disco já não está cá ou não serve. Fecha esta janela e escolhe de novo.",
+  "disk.error.in_use": "Este disco está a ser usado. Espera que termine ou escolhe outro.",
+  rescue: "Pen de arranque",
+  "rescue.why": "O computador já não arranca?",
+  "rescue.why.text":
+    "Com uma pen de arranque, ele inicia a partir da USB e vai buscar o seu disco ao servidor.",
+  "rescue.open": "Para a pen de arranque",
+  "rescue.no_job":
+    "A pen de arranque escreve de volta a cópia de um disco inteiro. Deste computador ainda não há nenhuma. Cria para isso uma tarefa com «Disco inteiro».",
+  "rescue.intro":
+    "Em quatro passos voltas a ter um computador que arranca. Os dois primeiros fazes noutro computador, de preferência antes de acontecer alguma coisa.",
+  "rescue.no_backup":
+    "Ainda não há nenhuma cópia terminada de um disco inteiro. Já podes preparar a pen.",
+  "rescue.load": "Transferir o ficheiro",
+  "rescue.load.text": "Transfere {file}. Está no fim da página, em «Assets».",
+  "rescue.load.open": "Abrir a transferência da versão {version}",
+  "rescue.make": "Escrevê-lo numa pen USB",
+  "rescue.make.text":
+    "A pen precisa de pelo menos 1 GB. Não basta copiar o ficheiro para lá, usa um destes programas gratuitos:",
+  "rescue.make.etcher":
+    "{program} para Windows, macOS e Linux: escolhe o ficheiro, escolhe a pen, escreve.",
+  "rescue.make.rufus": "{program} para Windows: quando perguntar, escolhe o modo {mode}.",
+  "rescue.make.lost":
+    "Tudo o que está na pen perde-se. Se depois o Windows propuser formatá-la, recusa.",
+  "rescue.boot": "Arrancar o computador pela pen",
+  "rescue.boot.cable": "Liga a pen e um cabo de rede. O Wi-Fi não funciona.",
+  "rescue.boot.menu":
+    "Liga o computador e carrega logo várias vezes na tecla do menu de arranque. Conforme o computador, é {keys}. Escolhe lá a pen.",
+  "rescue.boot.secure": "O Secure Boot pode ficar ligado.",
+  "rescue.type": "Escrever o endereço e o código",
+  "rescue.type.text": "A pen pede os dois. Nada é escrito até confirmares lá o disco.",
+  "rescue.address": "Endereço do servidor",
+  "rescue.local":
+    "Este endereço só funciona no computador onde o servidor está a correr. Abre esta página com o endereço de rede do servidor e aqui aparece o certo.",
+  "rescue.code": "Código",
+  "rescue.code.make": "Criar código",
+  "rescue.code.again": "Criar um novo código",
+  "rescue.code.text":
+    "Com o código, a pen lê as cópias de {device}. Um código anterior e uma pen que ainda esteja ligada perdem o acesso.",
+  "rescue.code.expires":
+    "O código funciona uma vez, até {when}. Depois a pen fica ligada durante 24 horas.",
+  "rescue.code.letters":
+    "Tanto faz maiúsculas ou minúsculas. Um redondo é sempre um zero, um traço é sempre um um.",
+  "rescue.end": "Terminar acesso",
+  "rescue.end.title": "Terminar o acesso da pen?",
+  "rescue.end.text":
+    "Um código aberto deixa de funcionar e uma pen ligada perde o acesso. Se estiver a escrever, para e o disco fica incompleto.",
+  "rescue.end.why":
+    "Terminaste, ou alguém viu o código? Termina o acesso. Podes fazê-lo sempre, mesmo que nenhum esteja aberto.",
+  "rescue.ended": "Já não há nenhum acesso aberto.",
+  "rescue.guide": "Guia detalhado no GitHub (em inglês)",
+
+  // What the server says about them
+  "disk.fixed": "Uma tarefa fica com o seu disco. Para outro, cria uma tarefa nova.",
+  "disk.not_listed": "O computador não conseguiu indicar os seus discos. Tenta de novo.",
+  "rescue.running":
+    "A pen de arranque está a escrever e depois verifica cada bloco. O ecrã do computador mostra até onde chegou.",
+  "restore.by_stick": "com a pen de arranque",
+  "error.image_limit": "Esta pasta é demasiado grande para abrir aqui. Volta com o disco inteiro.",
+  "error.image_damaged": "Esta parte da unidade está danificada e não se consegue ler aqui.",
+  "error.image_unsupported":
+    "Isto não se consegue ler aqui isoladamente. Volta com o disco inteiro.",
+  "deed.rescue_code": "Código para a pen de arranque criado",
+  "deed.rescue_session": "Pen de arranque ligada",
+  "deed.rescue_read": "A pen de arranque lê uma imagem",
+  "deed.rescue_restored": "Disco escrito de volta com a pen de arranque",
+  "deed.rescue_failed": "Falhou a escrita de volta com a pen de arranque",
+  "deed.rescue_ended": "Acesso da pen de arranque terminado",
+  "notices.event.rescue_code": "Foi criado um código para a pen de arranque",
 };

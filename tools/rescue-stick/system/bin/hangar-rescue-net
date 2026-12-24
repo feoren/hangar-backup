@@ -1,0 +1,93 @@
+#!/bin/bash
+# The wired network. All settings last until the computer restarts.
+#   hangar-rescue-net list                    one card per line, tab separated: name, address of the
+#                                             card, cable (1 or 0), driver, addresses, gateway
+#   hangar-rescue-net wait [seconds]          until a card has an address and a gateway; 1: not yet
+#   hangar-rescue-net dhcp <card>             address by DHCP, as at the start
+#   hangar-rescue-net static <card> <address>/<bits> <gateway or -> <name servers with commas or ->
+#   hangar-rescue-net time <server or ->      time server; -: the usual ones
+set -euo pipefail
+folder=/run/systemd/network
+
+fail() { echo "$1" >&2; exit 2; }
+cards() {
+  local path
+  for path in /sys/class/net/*; do
+    # A real card (type 1 is Ethernet), nothing the kernel made up.
+    if [ -e "$path/device" ] && [ "$(cat "$path/type")" = 1 ]; then echo "${path##*/}"; fi
+  done
+}
+card() { cards | grep -qxF -- "$1" || fail "no such network card: $1"; }
+address() {   # an address that `ip` understands; IPv4 needs four numbers
+  if [[ $1 =~ ^[0-9.]+$ ]]; then
+    [[ $1 =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ ]] || return 1
+  else
+    [[ $1 =~ ^[0-9A-Fa-f:.]+$ && $1 == *:* ]] || return 1
+  fi
+  ip route get "$1" > /dev/null 2>&1 || [[ $(ip route get "$1" 2>&1) == *RTNETLINK* ]]
+}
+apply() {
+  systemctl reset-failed systemd-networkd.service 2> /dev/null || true
+  systemctl restart systemd-networkd.service
+}
+gateways() { { ip -4 route show default; ip -6 route show default; } | sed -nE "s/.* via ([^ ]+) dev $1( .*|\$)/\1/p" | paste -sd,; }
+addresses() { ip -o address show dev "$1" scope global | awk '{ print $4 }' | paste -sd,; }
+
+case "${1-} $#" in
+  'list 1')
+    for name in $(cards); do
+      printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$(cat "/sys/class/net/$name/address")" \
+        "$(cat "/sys/class/net/$name/carrier" 2> /dev/null || echo 0)" \
+        "$(basename "$(readlink "/sys/class/net/$name/device/driver")")" \
+        "$(addresses "$name")" "$(gateways "$name")"
+    done
+    ;;
+  'wait 1' | 'wait 2')
+    [[ ${2-30} =~ ^[0-9]{1,4}$ ]] || fail "not a number of seconds: $2"
+    end=$((SECONDS + ${2-30}))
+    while :; do
+      for name in $(cards); do
+        if [ -n "$(addresses "$name")" ] && [ -n "$(gateways "$name")" ]; then exit 0; fi
+      done
+      [ $SECONDS -lt $end ] || exit 1
+      sleep 0.5
+    done
+    ;;
+  'dhcp 2')
+    card "$2"
+    rm -f "$folder/10-$2.network"
+    ip address flush dev "$2" scope global
+    apply
+    ;;
+  'static 5')
+    card "$2"
+    [[ $3 =~ ^([^/]+)/([0-9]{1,3})$ ]] || fail "not an address with its bits, such as 192.168.1.20/24: $3"
+    ip=${BASH_REMATCH[1]} bits=${BASH_REMATCH[2]}
+    address "$ip" || fail "not an address: $ip"
+    limit=32
+    [[ $ip != *:* ]] || limit=128
+    [ "$bits" -ge 1 ] && [ "$bits" -le $limit ] || fail "not between 1 and $limit bits: $bits"
+    [ "$4" = - ] || address "$4" || fail "not an address of a gateway: $4"
+    servers=()
+    [ "$5" = - ] || IFS=, read -r -a servers <<< "$5"
+    for server in "${servers[@]}"; do address "$server" || fail "not an address of a name server: $server"; done
+    mkdir -p $folder
+    {
+      printf '[Match]\nName=%s\n\n[Network]\nDHCP=no\nIPv6AcceptRA=no\nLLMNR=no\nMulticastDNS=no\nLLDP=no\nAddress=%s/%s\n' "$2" "$ip" "$bits"
+      [ "$4" = - ] || printf 'Gateway=%s\n' "$4"
+      for server in "${servers[@]}"; do printf 'DNS=%s\n' "$server"; done
+    } > "$folder/.new"
+    mv "$folder/.new" "$folder/10-$2.network"
+    ip address flush dev "$2" scope global
+    apply
+    ;;
+  'time 2')
+    [[ $2 =~ ^(-|[0-9A-Za-z][0-9A-Za-z.:-]*)$ ]] || fail "not a time server: $2"
+    file=/run/systemd/timesyncd.conf.d/50-rescue.conf
+    mkdir -p "${file%/*}"
+    if [ "$2" = - ]; then rm -f $file; else printf '[Time]\nNTP=%s\n' "$2" > $file; fi
+    rm -f /run/systemd/timesync/synchronized
+    systemctl restart systemd-timesyncd.service
+    ;;
+  *) sed -n '2,8s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac

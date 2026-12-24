@@ -69,10 +69,7 @@ pub enum PlaceError {
 impl PlaceError {
     /// Going on makes no sense: every further file would fail the same way.
     pub fn is_full(&self) -> bool {
-        matches!(self, Self::Io(error) if matches!(
-            error.kind(),
-            io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
-        ))
+        matches!(self, Self::Io(error) if full(error))
     }
 
     /// It is one of the agent's own folders or files.
@@ -80,6 +77,14 @@ impl PlaceError {
         matches!(self, Self::Io(error) if error.get_ref().and_then(|inner| inner.downcast_ref())
             == Some(&Unsafe::Own))
     }
+}
+
+/// Whether an error says that the disk, or the share of it this user may take, is full.
+pub fn full(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded
+    )
 }
 
 /// Why a folder cannot be used safely. Travels inside an [`io::Error`] to [`reason`].

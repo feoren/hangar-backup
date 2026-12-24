@@ -10,7 +10,7 @@
 mod windows;
 
 #[cfg(windows)]
-pub use windows::Shadow;
+pub use windows::{Shadow, Snapshot};
 
 #[cfg(not(windows))]
 pub use other::Shadow;

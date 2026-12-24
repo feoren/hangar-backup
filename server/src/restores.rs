@@ -299,7 +299,7 @@ impl Restores {
     }
 }
 
-fn chunks_of_image(page: &ImagePage) -> HashSet<ChunkId> {
+pub(crate) fn chunks_of_image(page: &ImagePage) -> HashSet<ChunkId> {
     page.chunk_refs()
         .into_iter()
         .map(|chunk| chunk.id)

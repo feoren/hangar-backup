@@ -1,0 +1,90 @@
+# Kernel modules on the stick: patterns below the kernel's module folder, "!" takes away again.
+# Whatever a kept module needs comes along; image/kernel.py stops when that is a forbidden one.
+#
+# No file system but squashfs and overlay, no device mapper, no software RAID: what the kernel does
+# not have, it cannot mount or assemble by mistake.
+
+# The stick itself
+kernel/fs/squashfs/*
+kernel/fs/overlayfs/*
+kernel/drivers/block/loop.ko
+
+# Disks
+kernel/drivers/ata/*
+kernel/drivers/nvme/host/nvme.ko
+kernel/drivers/nvme/host/nvme-core.ko
+kernel/drivers/pci/controller/*
+kernel/drivers/scsi/*
+kernel/drivers/message/fusion/*
+kernel/drivers/block/mtip32xx/*
+kernel/drivers/block/virtio_blk.ko
+kernel/drivers/block/xen-blkfront.ko
+kernel/drivers/mmc/*
+kernel/drivers/ufs/*
+kernel/drivers/misc/cardreader/*
+# Disks of a storage network: other computers may be using them.
+!kernel/drivers/scsi/be2iscsi/*
+!kernel/drivers/scsi/bfa/*
+!kernel/drivers/scsi/bnx2fc/*
+!kernel/drivers/scsi/bnx2i/*
+!kernel/drivers/scsi/csiostor/*
+!kernel/drivers/scsi/cxgbi/*
+!kernel/drivers/scsi/device_handler/*
+!kernel/drivers/scsi/fcoe/*
+!kernel/drivers/scsi/fnic/*
+!kernel/drivers/scsi/iscsi_tcp.ko
+!kernel/drivers/scsi/libfc/*
+!kernel/drivers/scsi/lpfc/*
+!kernel/drivers/scsi/qedf/*
+!kernel/drivers/scsi/qedi/*
+!kernel/drivers/scsi/qla2xxx/*
+!kernel/drivers/scsi/qla4xxx/*
+!kernel/drivers/scsi/snic/*
+!kernel/drivers/scsi/pcmcia/*
+!kernel/drivers/scsi/ch.ko
+!kernel/drivers/scsi/st.ko
+!kernel/drivers/scsi/scsi_debug.ko
+!kernel/drivers/ata/pata_legacy.ko
+!kernel/drivers/ata/pata_pcmcia.ko
+
+# USB, Thunderbolt and the keyboard
+kernel/drivers/usb/host/*
+kernel/drivers/usb/storage/*
+kernel/drivers/usb/dwc3/*
+kernel/drivers/usb/roles/*
+kernel/drivers/usb/typec/*
+kernel/drivers/thunderbolt/*
+kernel/drivers/hid/*
+kernel/drivers/input/evdev.ko
+kernel/drivers/input/keyboard/*
+kernel/drivers/input/serio/*
+kernel/drivers/platform/surface/*
+kernel/drivers/i2c/busses/i2c-designware-pci.ko
+kernel/drivers/mfd/intel-lpss*
+kernel/drivers/pinctrl/*
+!kernel/drivers/usb/host/sl811*
+!kernel/drivers/hid/hid-picolcd.ko
+!kernel/drivers/hid/amd-sfh-hid/*
+!kernel/drivers/hid/intel-ish-hid/*
+
+# Wired network
+kernel/drivers/net/ethernet/*
+kernel/drivers/net/phy/*
+kernel/drivers/net/mdio/*
+kernel/drivers/net/pcs/*
+kernel/drivers/net/usb/*
+kernel/drivers/net/virtio_net.ko
+kernel/drivers/net/xen-netfront.ko
+kernel/drivers/net/vmxnet3/*
+kernel/drivers/net/hyperv/*
+!kernel/drivers/net/ethernet/*_cs.ko
+!kernel/drivers/net/usb/cdc-phonet.ko
+!kernel/drivers/net/usb/hso.ko
+
+# Virtual machines
+kernel/drivers/hv/hv_vmbus.ko
+kernel/drivers/virtio/virtio_mmio.ko
+
+# Checksums the drivers ask for by name
+kernel/arch/x86/crypto/crc*
+kernel/crypto/crc*

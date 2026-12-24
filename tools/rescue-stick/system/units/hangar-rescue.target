@@ -1,0 +1,6 @@
+[Unit]
+Description=Hangar Backup Rescue
+Requires=basic.target
+After=basic.target
+Wants=hangar-rescue.service systemd-networkd.service systemd-resolved.service systemd-timesyncd.service
+AllowIsolate=yes

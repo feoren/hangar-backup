@@ -11,19 +11,98 @@ use std::path::Path;
 
 /// What the agent has learned about the file systems below one path of a job, by device: one
 /// question per device and not one per file.
-#[derive(Default)]
-pub struct Known(std::cell::RefCell<std::collections::HashMap<u64, Numbers>>);
+pub struct Known<T = Numbers>(std::cell::RefCell<std::collections::HashMap<u64, T>>);
 
-impl Known {
-    /// The answer for `device`; `ask` only when it has not been given yet.
-    pub fn of(&self, device: u64, ask: impl FnOnce() -> Numbers) -> Numbers {
-        if let Some(numbers) = self.0.borrow().get(&device) {
-            return *numbers;
-        }
-        let numbers = ask();
-        self.0.borrow_mut().insert(device, numbers);
-        numbers
+impl<T> Default for Known<T> {
+    fn default() -> Self {
+        Self(Default::default())
     }
+}
+
+impl<T: Copy> Known<T> {
+    /// The answer for `device`; `ask` only when it has not been given yet.
+    pub fn of(&self, device: u64, ask: impl FnOnce() -> T) -> T {
+        if let Some(answer) = self.0.borrow().get(&device) {
+            return *answer;
+        }
+        let answer = ask();
+        self.0.borrow_mut().insert(device, answer);
+        answer
+    }
+}
+
+/// Whether a file system keeps a time of its own for the last change of a file, one that no
+/// program can put back. Only then may a file with the size and times of last time go unread.
+/// FAT and exFAT have none, what comes through FUSE or SMB says what the other end likes, and 9p
+/// (WSL) is not documented. So it is only trusted where it is known to be there; NFS is one of
+/// those, because its protocol lets no client set that time (RFC 1813, `sattr3`).
+///
+/// Windows answers this for each open file, see [`crate::changed`].
+#[cfg(any(unix, test))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeTime {
+    Own,
+    /// None, or one that cannot be relied on: the file has to be read.
+    Borrowed,
+}
+
+#[cfg(unix)]
+impl ChangeTime {
+    pub fn of_fd(fd: impl AsFd) -> Self {
+        rustix::fs::fstatfs(fd).map_or(Self::Borrowed, |fs| change_time_of(&fs))
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    pub fn of_path(path: &Path) -> Self {
+        rustix::fs::statfs(path).map_or(Self::Borrowed, |fs| change_time_of(&fs))
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[allow(clippy::unnecessary_cast)] // The type of the field differs between the architectures.
+fn change_time_of(fs: &rustix::fs::StatFs) -> ChangeTime {
+    change_time_by_type((fs.f_type as u64) & 0xffff_ffff)
+}
+
+/// By the type number of Linux (`linux/magic.h`).
+#[cfg(any(target_os = "linux", test))]
+fn change_time_by_type(kind: u64) -> ChangeTime {
+    const EXT: u64 = 0xef53; // ext2, ext3, ext4
+    const XFS: u64 = 0x5846_5342;
+    const BTRFS: u64 = 0x9123_683e;
+    const ZFS: u64 = 0x2fc1_2fc1;
+    const F2FS: u64 = 0xf2f5_2010;
+    const BCACHEFS: u64 = 0xca45_1a4e;
+    const HFS_PLUS: u64 = 0x482b;
+    const NTFS3: u64 = 0x7366_746e;
+    const TMPFS: u64 = 0x0102_1994;
+    const OVERLAY: u64 = 0x794c_7630;
+    const NFS: u64 = 0x6969;
+    match kind {
+        EXT | XFS | BTRFS | ZFS | F2FS | BCACHEFS | HFS_PLUS | NTFS3 | TMPFS | OVERLAY | NFS => {
+            ChangeTime::Own
+        }
+        _ => ChangeTime::Borrowed,
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn change_time_of(fs: &rustix::fs::StatFs) -> ChangeTime {
+    let name: Vec<u8> = fs
+        .f_fstypename
+        .iter()
+        .take_while(|byte| **byte != 0)
+        .map(|byte| *byte as u8)
+        .collect();
+    match name.as_slice() {
+        b"apfs" | b"hfs" | b"zfs" | b"tmpfs" | b"nfs" => ChangeTime::Own,
+        _ => ChangeTime::Borrowed,
+    }
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+fn change_time_of(_fs: &rustix::fs::StatFs) -> ChangeTime {
+    ChangeTime::Borrowed
 }
 
 /// What the file systems of the entry say, keyed by the device of its metadata.
@@ -178,6 +257,34 @@ mod tests {
         assert_eq!(by_name(b"msdos"), Numbers::Unreliable);
         assert_eq!(by_name(b"exfat"), Numbers::Unreliable);
         assert_eq!(by_name(b"apfs"), Numbers::Lasting);
+    }
+
+    #[test]
+    fn only_a_change_time_of_the_file_systems_own_is_trusted() {
+        // ext4, xfs, btrfs, tmpfs, nfs, overlayfs.
+        for kind in [
+            0xef53,
+            0x5846_5342,
+            0x9123_683e,
+            0x0102_1994,
+            0x6969,
+            0x794c_7630,
+        ] {
+            assert_eq!(change_time_by_type(kind), ChangeTime::Own, "{kind:#x}");
+        }
+        // FAT, exFAT, FUSE, SMB, CIFS, SMB2, 9p, and one nobody has heard of.
+        for kind in [
+            0x4d44,
+            0x2011_bab0,
+            0x6573_5546,
+            0x517b,
+            0xff53_4d42,
+            0xfe53_4d42,
+            0x0102_1997,
+            0x1234_5678,
+        ] {
+            assert_eq!(change_time_by_type(kind), ChangeTime::Borrowed, "{kind:#x}");
+        }
     }
 
     #[cfg(unix)]

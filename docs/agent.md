@@ -9,6 +9,13 @@ shows. To add a computer the easy way, choose **Add computer** in the web interf
 - A full backup reads every file. Incremental and differential ones go by size and times, which a
   few programs on Windows do not change when they write, so make a full one from time to time. Each
   job makes either incremental or differential ones between the full ones, as chosen when it is made.
+- That needs a time of its own for the last change, which no program can put back. Where there is
+  none to rely on, **every file is read by every backup**, so such drives take much longer; only
+  what is new is uploaded. That is so for FAT and exFAT (most USB sticks and memory cards), for
+  network shares (SMB), for FUSE mounts (sshfs, rclone, ntfs-3g) and for the Windows drives inside
+  WSL. It goes by the list of those that have one: NTFS and ReFS on local drives under Windows;
+  ext2 to ext4, XFS, Btrfs, ZFS, F2FS, bcachefs, HFS+, the kernel's NTFS driver, tmpfs, overlayfs
+  and NFS under Linux; APFS, HFS+, ZFS and NFS under macOS.
 - Installed as a service, the agent backs up the files of every user, also when nobody is signed in.
   Run by hand, it backs up what your user may read.
 - Pipes, sockets and devices are left out, on Linux also `/proc`, `/sys`, `/dev` and `/run`.
@@ -134,6 +141,35 @@ Now and then the server has the agent try a backup: it restores up to 5 files (2
 file) into the folder `trial` of its own data, which only the system, the administrators and the
 agent's user may open, compares content, size and time with the backup and removes them again. The
 original files are not read. What a cut-off trial left is removed when the agent starts.
+
+## Whole disks
+
+The agent backs up a whole disk as an image and writes it back, on Windows and Linux. macOS has no
+list of disks. Disks need the service (administrator or root rights). A disk is recognized by its
+serial number and size, not by its path; a disk without a serial number, or two that cannot be told
+apart, cannot be chosen.
+
+**Backing up.** Every byte of the disk goes into the image.
+
+- Windows: the NTFS volumes of the disk, also the running system, are read from one set of shadow
+  copies, and only their used clusters; free space is stored as zeros. Everything else (partition
+  table, EFI partition, gaps, other file systems) is read from the disk. A volume of another file
+  system with a drive letter is locked for the run; when it is in use it is read all the same and
+  the run ends with a warning that names it. A BitLocker volume has to be unlocked; the image then
+  holds it in the clear, so BitLocker has to be turned on again after a restore. A locked volume
+  fails the run. Dynamic disks, Storage Spaces and volumes that span disks are not supported.
+- Linux: only a disk of which nothing is mounted, swapped on or held by LVM, RAID or dm-crypt. It
+  is held exclusively while it is read, so nothing can be mounted from it, and the run fails when
+  something is written to it meanwhile. The system a computer runs from is therefore never
+  backed up this way.
+
+**Writing back.** The target is chosen by its identity and has to be at least as large as the disk
+of the image and have the same sector size; both are checked before anything is written. The disk of
+the running system, the disk the agent runs from and a disk in use are refused. The partition tables
+of the target are wiped first and written last, so a restore that breaks off leaves nothing that
+could be started; order it again. Every block is read back past the cache of the system and
+compared. On a larger GPT disk the second table is moved to the end; the added space stays
+unallocated.
 
 ## Programs before and after a backup
 
@@ -294,6 +330,42 @@ release key signed it for this system and it is newer. It first runs the new pro
 A new agent that does not reach the server within 10 minutes, or fails to start 3 times, gives way
 to the old one. It waits for backups, restores and programs that are still owed. The icon is updated
 along with it. An agent built without the release key, and one run by hand, does not do this.
+
+## Install with a package
+
+Each release from 0.2.0 on carries packages besides the programs: `.deb` and `.rpm` (amd64 and
+arm64), `.msi` (x86_64 and aarch64) and `.pkg` (macOS, both processors). A package installs the
+agent in the same places, with the same service and rights as **Add computer** does, and needs no
+invite: the service waits, and you connect the computer afterwards. A file with `-unsigned` in its
+name is not signed; the release text says what a release is signed with.
+
+| System | Install | Then connect (invite from **Add computer**) | Remove, connection stays | Remove with the connection |
+| --- | --- | --- | --- | --- |
+| Debian, Ubuntu | `sudo apt install ./hangar-backup-agent_<version>_amd64.deb` | `sudo /usr/local/bin/hangar-backup-agent install "<invite>"` | `sudo apt remove hangar-backup-agent` | `sudo apt purge hangar-backup-agent` |
+| Fedora and other RPM | `sudo dnf install ./hangar-backup-agent-<version>-1.x86_64.rpm` | the same | `sudo dnf remove hangar-backup-agent` | first `sudo hangar-backup-agent uninstall --delete-data`, then remove |
+| Windows | double click the `.msi`, or `msiexec /i <msi> /qn` | double click the installer from **Add computer**, or as administrator `"C:\Program Files\Hangar Backup\service\hangar-backup-agent.exe" install "<invite>"` | **Installed apps**, or `msiexec /x <msi>` | `msiexec /x <msi> DELETEDATA=1` |
+| macOS | `sudo installer -pkg <pkg> -target /` | `sudo "/Library/Application Support/Hangar Backup/hangar-backup-agent" install "<invite>"` | `sudo ".../hangar-backup-agent" uninstall`, then `sudo pkgutil --forget com.feoren.hangar-backup.agent` and delete the `package` folder | `uninstall --delete-data` |
+
+- A package over an installed agent, however it was installed, keeps its connection and settings.
+- The package only owns a copy of the programs in a folder of its own
+  (`/usr/lib/hangar-backup-agent`, `...\Hangar Backup\package`). The installed program is not a file of
+  the package, so [updating itself](#updating-itself) keeps working, and the version your package
+  manager shows may then be older than the one that runs.
+- The package does not start the icon beside the clock itself; it appears at the next sign-in.
+- A first installation that fails is taken away again. `apt purge` keeps the data when another
+  installation of the agent is still there.
+- A package never puts an older program over a newer one, so reinstalling an old package keeps what
+  updated itself.
+- On Linux without a running systemd (a container, an image being built) the package only places its
+  copy and says which command finishes the installation.
+
+### Check what you downloaded
+
+With a signed release: `gpg --import hangar-backup-release.asc`, then
+`gpg --verify SHA256SUMS.asc SHA256SUMS` and `sha256sum -c --ignore-missing SHA256SUMS`; for RPM also
+`rpm --import hangar-backup-release.asc && rpm -K <rpm>`. Compare the key's fingerprint with the one
+published by the project. Every release also has a provenance:
+`gh attestation verify <file> -R feoren/hangar-backup`.
 
 ## Build it yourself
 

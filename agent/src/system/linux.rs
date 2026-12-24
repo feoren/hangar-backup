@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::unix::{call, make_folder, must, remove, write_public};
-use crate::{ApiError, ServiceError};
+use crate::{AccessError, ApiError, ServiceError};
 
 use super::{Layout, SystemError};
 
@@ -122,9 +122,12 @@ pub fn unregister() -> Result<bool, SystemError> {
     let systemctl = systemctl()?;
     let installed = Path::new(UNIT_FILE).exists();
     if installed {
-        must(&[systemctl, "disable", "--quiet", UNIT])?;
+        // The unit goes even when disabling fails, as after an installation that could not enable
+        // it; the failure is still told.
+        let disabled = must(&[systemctl, "disable", "--quiet", UNIT]);
         remove(UNIT_FILE.as_ref())?;
         must(&[systemctl, "daemon-reload"])?;
+        disabled?;
     }
     Ok(installed)
 }
@@ -135,6 +138,11 @@ pub fn serve(layout: &Layout) -> Result<(), SystemError> {
         // Nothing gets better by starting again.
         Err(ServiceError::Api(ApiError::Removed)) => {
             crate::log(ApiError::Removed.to_string());
+            Ok(())
+        }
+        // Installed by a package and not yet connected: `install <invite>` starts it.
+        Err(ServiceError::Access(AccessError::Missing)) => {
+            crate::log(AccessError::Missing.to_string());
             Ok(())
         }
         ended => ended.map_err(|error| SystemError::System(error.to_string())),

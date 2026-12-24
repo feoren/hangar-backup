@@ -745,3 +745,27 @@ async fn a_job_waits_for_its_drive_only_where_the_agent_can() {
     assert_eq!(there[1]["on_connect"], waits);
     setup.server.stop().await;
 }
+
+/// The disk it names stays with the old computer: the copy waits until the admin turns it on.
+#[tokio::test]
+async fn the_copy_of_a_job_of_a_whole_disk_begins_turned_off() {
+    let setup = Setup::new("move-disk").await;
+    sqlx::query("UPDATE devices SET features = 'image,disks,moved'")
+        .execute(&setup.server.app.store.pool())
+        .await
+        .unwrap();
+    let settings = json!({
+        "name": "Disk", "enabled": true, "paths": [], "excludes": [], "schedules": [],
+        "retention": { "keep_last": null, "keep_days": null },
+        "image": { "source": "/dev/sda", "disk": { "serial": "S1", "bytes": 1 << 30 } }
+    });
+    let path = format!("/devices/{}/jobs", setup.old.id);
+    let made = setup.web("POST", &path, settings).await;
+    let job = made.body["id"].as_i64().expect(&made.text);
+    let moved = setup.moves(&[job], Value::Null, false).await;
+    assert_eq!(moved.status, 200, "{}", moved.text);
+    let there = setup.there().await;
+    assert_eq!(there[0]["enabled"], false);
+    assert_eq!(there[0]["image"]["disk"]["serial"], "S1");
+    setup.server.stop().await;
+}

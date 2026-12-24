@@ -1,0 +1,14 @@
+# Packages the firmware of the kept drivers is taken from. Only files a kept driver names are used.
+# All of them may be passed on unchanged (section non-free-firmware or main of Debian); their
+# licenses are on the stick under licenses/.
+firmware-bnx2
+firmware-bnx2x
+firmware-cavium
+firmware-intel-misc
+firmware-linux-free
+firmware-misc-nonfree
+firmware-myricom
+firmware-netronome
+firmware-netxen
+firmware-qlogic
+firmware-realtek

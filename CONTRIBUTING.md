@@ -75,6 +75,82 @@ before, and its agents do not update themselves; the same goes for a pre-release
 - **One build per version:** a version that was signed is never built again. When a release fails
   after signing, the next try gets a new number.
 
+## Signing the programs and packages
+
+What users are told is in [docs/code-signing.md](docs/code-signing.md); mark it active when signing
+starts.
+
+Independent of the update key above. Each of the three is switched on by a repository **variable**;
+its **secrets** belong in the environment `release-signing` (tags `v*` only, your approval required),
+never in the repository. Without the variable the release goes on and file names and release text say
+"unsigned". With the variable and a missing secret the release fails instead of shipping unsigned.
+Each switched-on job asks for one approval. The jobs that are not switched on run in the environment
+`release-unsigned`, which GitHub creates on first use and which holds nothing.
+
+Sources read 2026-12-24; prices and conditions change, look again before you pay.
+
+### Linux: GPG (free)
+
+```sh
+gpg --quick-generate-key "Hangar Backup releases" ed25519 sign 3y
+gpg --armor --export-secret-keys "Hangar Backup releases"   # -> secret, keep a copy offline
+gpg --fingerprint "Hangar Backup releases"                  # -> publish it on the website
+```
+
+Variable `HANGAR_BACKUP_GPG_SIGN` = `true`; secrets `HANGAR_BACKUP_GPG_KEY` (the armored private key)
+and `HANGAR_BACKUP_GPG_PASSPHRASE`. Signed: the `.rpm` (own signature), the `.deb` (`_gpgorigin`,
+which `apt` does not check by itself) and `SHA256SUMS` (`SHA256SUMS.asc`). Ed25519 and RSA keys
+were checked on Fedora 43 and Debian 13; an old system may only know RSA (`rsa4096`).
+
+### Windows: SignPath Foundation (free for open source)
+
+Chosen over Azure Artifact Signing (formerly Trusted Signing): Artifact Signing issues public
+certificates to individuals only in the USA and Canada (organizations also in the EU, UK and some
+others), needs a paid Azure subscription and a monthly fee
+([quickstart](https://learn.microsoft.com/en-us/azure/artifact-signing/quickstart),
+[FAQ](https://learn.microsoft.com/en-us/azure/artifact-signing/faq)).
+SignPath Foundation costs nothing ([conditions](https://signpath.org/terms.html)): OSI license, the
+project already released, every signing request approved by hand, a code signing policy and privacy
+statement on the project page, product name and version set in the programs. The certificate names
+**SignPath Foundation** as publisher, not you. Apply at [signpath.org](https://signpath.org).
+
+In SignPath: a project with two artifact configurations, `programs` (a zip of the four `.exe`) and
+`packages` (a zip of the two `.msi`), each signing every file with Authenticode; connect the GitHub
+repository as a trusted build system. Variables `HANGAR_BACKUP_SIGNPATH_ORGANIZATION_ID` (switches it
+on), `HANGAR_BACKUP_SIGNPATH_PROJECT`, `HANGAR_BACKUP_SIGNPATH_POLICY`; secret
+`HANGAR_BACKUP_SIGNPATH_TOKEN`. Two approvals per release: the programs, then the packages.
+
+The installer that the server makes by appending an invite to the agent (ADR 0004) is no longer
+signed as a file, because the appended bytes are not covered: Windows treats it as it does today.
+The agent it installs has the invite stripped off and keeps its signature.
+
+### macOS: Apple Developer ID and notarization (99 USD a year)
+
+Join the [Apple Developer Program](https://developer.apple.com/programs/whats-included/), make the
+certificates **Developer ID Application** and **Developer ID Installer**, export each as `.p12`, and
+create an App Store Connect API key (`.p8`) for `notarytool`. Variable `HANGAR_BACKUP_APPLE_SIGN` =
+`true`; secrets `HANGAR_BACKUP_APPLE_APPLICATION_P12` and `HANGAR_BACKUP_APPLE_INSTALLER_P12` (both
+base64), `HANGAR_BACKUP_APPLE_P12_PASSWORD` (the same for both), `HANGAR_BACKUP_APPLE_API_KEY` (the
+text of the `.p8`), `HANGAR_BACKUP_APPLE_API_KEY_ID`, `HANGAR_BACKUP_APPLE_API_ISSUER`.
+
+### Order
+
+Signing changes a program. So the release signs Windows and macOS programs first, packs them, and
+only then makes the Ed25519 signature for updates: what an agent downloads is exactly what was signed.
+
+### Building the packages here
+
+```sh
+python tools/packages/build.py linux --programs <folder> --out <folder> [--gpg-key <private key>]
+python tools/packages/build.py msi --programs <folder> --out <folder> --arch x86_64
+tools/packages/linux/test.sh <packages> <later packages> <server image> [<newer agent>]
+```
+
+`<folder>` holds the programs named as the server names them (`hangar-backup-agent-linux-x86_64`).
+The tools are fetched pinned by version and SHA-256: nfpm 2.49.2 (MIT) and WiX 5.0.2 with its Util extension (MS-RL, needs a
+.NET runtime; from version 6 on WiX asks a maintenance fee of those who earn money with it, so it is
+not updated by itself). `.pkg` uses `pkgbuild` of macOS.
+
 ## Guidelines
 
 - **Commits:** [Conventional Commits](https://www.conventionalcommits.org), one logical change each.

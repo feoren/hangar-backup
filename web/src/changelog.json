@@ -436,6 +436,48 @@
         "ru": "Исправлено: «?» в списке исключений теперь означает любой символ, в том числе кириллицу. В Windows регистр больше не учитывается и для кириллицы.",
         "tr": "Düzeltildi: Dışarıda bırakılanlardaki “?” artık Türkçe harfler dahil her karakterin yerine geçiyor. Windows'ta büyük ve küçük harf ayrımı artık aksanlı harflerde de yapılmaz.",
         "zh": "已修复：排除规则中的“?”现在可以代表任意一个字符，包括中文。在 Windows 上，带重音的字母也不再区分大小写。"
+      },
+      {
+        "de": "USB-Sticks und Speicherkarten mit FAT oder exFAT, Netzlaufwerke und sshfs-Ordner: Dort wird bei jedem Backup jede Datei gelesen, weil sich nicht sicher sagen lässt, ob sie sich geändert hat. Solche Backups dauern länger, hochgeladen wird weiter nur Neues.",
+        "en": "USB sticks and memory cards with FAT or exFAT, network drives and sshfs folders: every file there is read at each backup, because there is no sure sign that it is unchanged. Such backups take longer; only what is new is uploaded.",
+        "el": "Στικάκια USB και κάρτες μνήμης με FAT ή exFAT, μονάδες δικτύου και φάκελοι sshfs: εκεί κάθε αρχείο διαβάζεται σε κάθε αντίγραφο, γιατί δεν υπάρχει ασφαλής ένδειξη ότι δεν άλλαξε. Τέτοια αντίγραφα διαρκούν περισσότερο, αλλά ανεβαίνουν μόνο τα νέα.",
+        "es": "Memorias USB y tarjetas con FAT o exFAT, unidades de red y carpetas sshfs: allí se lee cada archivo en cada copia, porque no hay una señal segura de que no haya cambiado. Estas copias tardan más, pero solo se sube lo nuevo.",
+        "fr": "Clés USB et cartes mémoire en FAT ou exFAT, lecteurs réseau et dossiers sshfs : chaque fichier y est lu à chaque sauvegarde, faute d'un signe sûr qu'il n'a pas changé. Ces sauvegardes durent plus longtemps, mais seul ce qui est nouveau est envoyé.",
+        "it": "Chiavette USB e schede di memoria con FAT o exFAT, unità di rete e cartelle sshfs: lì ogni file viene letto a ogni backup, perché non c'è un segno sicuro che sia invariato. Questi backup durano di più, ma viene caricato solo ciò che è nuovo.",
+        "ja": "FAT や exFAT の USB メモリーとメモリーカード、ネットワークドライブ、sshfs フォルダーでは、ファイルが変わっていないことを確実に判断できないため、バックアップのたびにすべてのファイルを読み込みます。時間は長くかかりますが、アップロードされるのは新しい内容だけです。",
+        "pl": "Pendrive'y i karty pamięci z FAT lub exFAT, dyski sieciowe i foldery sshfs: tam przy każdej kopii czytany jest każdy plik, bo nie ma pewnego znaku, że się nie zmienił. Takie kopie trwają dłużej, ale przesyłane jest nadal tylko to, co nowe.",
+        "pt": "Pens USB e cartões de memória com FAT ou exFAT, unidades de rede e pastas sshfs: aí cada ficheiro é lido em cada cópia, porque não há um sinal seguro de que não mudou. Estas cópias demoram mais, mas só o que é novo é enviado.",
+        "ru": "USB-накопители и карты памяти с FAT или exFAT, сетевые диски и папки sshfs: там при каждом копировании читается каждый файл, потому что нет надёжного признака, что он не изменился. Такие копии занимают больше времени, но загружается по-прежнему только новое.",
+        "tr": "FAT ya da exFAT biçimli USB bellekler ve hafıza kartları, ağ sürücüleri ve sshfs klasörleri: oradaki her dosya her yedeklemede okunur, çünkü değişmediğini gösteren güvenilir bir işaret yoktur. Bu yedeklemeler daha uzun sürer, yine yalnızca yeni olanlar yüklenir.",
+        "zh": "FAT 或 exFAT 格式的 U 盘和存储卡、网络驱动器以及 sshfs 文件夹：由于无法可靠判断文件是否未改动，每次备份都会读取其中的每个文件。这类备份耗时更长，但仍只上传新内容。"
+      },
+      {
+        "de": "Unter Windows und Linux lassen sich ganze Festplatten sichern, unter Windows auch die mit dem laufenden System. Aus dem Backup holst du einzelne Dateien oder schreibst alles auf eine andere Festplatte.",
+        "en": "Whole disks can be backed up on Windows and Linux, on Windows also the one with the running system. From the backup you get single files or write everything to another disk.",
+        "el": "Σε Windows και Linux δημιουργείτε αντίγραφα ολόκληρων δίσκων, στα Windows και του δίσκου με το σύστημα που τρέχει. Από το αντίγραφο παίρνετε μεμονωμένα αρχεία ή γράφετε τα πάντα σε άλλον δίσκο.",
+        "es": "En Windows y Linux se pueden copiar discos enteros, en Windows también el del sistema en marcha. De la copia sacas archivos sueltos o escribes todo en otro disco.",
+        "fr": "Sous Windows et Linux, des disques entiers peuvent être sauvegardés, sous Windows aussi celui du système en marche. De la sauvegarde, tu récupères des fichiers isolés ou tu réécris tout sur un autre disque.",
+        "it": "Su Windows e Linux si può fare il backup di dischi interi, su Windows anche di quello con il sistema in uso. Dal backup recuperi singoli file o riscrivi tutto su un altro disco.",
+        "ja": "Windows と Linux でディスク全体をバックアップできます。Windows では動作中のシステムのディスクも対象です。バックアップからは個々のファイルを取り出すことも、全体を別のディスクに書き込むこともできます。",
+        "pl": "W systemach Windows i Linux można kopiować całe dyski, w Windows także ten z działającym systemem. Z kopii pobierzesz pojedyncze pliki albo zapiszesz wszystko na inny dysk.",
+        "pt": "No Windows e no Linux podem copiar-se discos inteiros, no Windows também o do sistema em uso. Da cópia tiras ficheiros soltos ou escreves tudo noutro disco.",
+        "ru": "В Windows и Linux можно копировать целые диски, в Windows и диск с работающей системой. Из копии можно достать отдельные файлы или записать всё на другой диск.",
+        "tr": "Windows ve Linux'ta bütün diskler yedeklenebilir, Windows'ta çalışan sistemin diski de. Yedekten tek tek dosya alabilir ya da her şeyi başka bir diske yazabilirsin.",
+        "zh": "在 Windows 和 Linux 上可以备份整个硬盘，在 Windows 上也包括正在运行的系统所在的硬盘。你可以从备份中取出单个文件，也可以把全部内容写入其他硬盘。"
+      },
+      {
+        "de": "Startet ein Computer nicht mehr, holt ein Boot-Stick seine Festplatte vom Server zurück. Die Seite des Computers führt dich Schritt für Schritt.",
+        "en": "When a computer no longer starts, a rescue stick gets its disk back from the server. The page of the computer guides you step by step.",
+        "el": "Αν ένας υπολογιστής δεν ξεκινά πια, ένα USB διάσωσης φέρνει πίσω τον δίσκο του από τον διακομιστή. Η σελίδα του υπολογιστή σας οδηγεί βήμα βήμα.",
+        "es": "Si un equipo ya no arranca, un USB de arranque recupera su disco del servidor. La página del equipo te guía paso a paso.",
+        "fr": "Si un ordinateur ne démarre plus, une clé de secours récupère son disque sur le serveur. La page de l'ordinateur te guide pas à pas.",
+        "it": "Se un computer non si avvia più, una chiavetta di avvio recupera il suo disco dal server. La pagina del computer ti guida passo dopo passo.",
+        "ja": "コンピューターが起動しなくなっても、起動用 USB がサーバーからディスクを取り戻します。コンピューターのページが手順を順に案内します。",
+        "pl": "Gdy komputer już się nie uruchamia, pendrive ratunkowy przywraca jego dysk z serwera. Strona komputera prowadzi krok po kroku.",
+        "pt": "Se um computador já não arrancar, uma pen de arranque recupera o seu disco do servidor. A página do computador guia-te passo a passo.",
+        "ru": "Если компьютер больше не запускается, загрузочная флешка вернёт его диск с сервера. Страница компьютера проведёт по шагам.",
+        "tr": "Bir bilgisayar artık açılmıyorsa kurtarma belleği diskini sunucudan geri getirir. Bilgisayarın sayfası seni adım adım yönlendirir.",
+        "zh": "电脑无法启动时，启动 U 盘可以从服务器取回它的硬盘。电脑页面会一步一步引导你。"
       }
     ]
   },

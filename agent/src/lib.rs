@@ -12,12 +12,10 @@ mod connect;
 mod connected;
 mod control;
 mod device;
-// Built and tested, not yet part of a run: slice 2b of ADR 0005 uses it, and then this goes.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "used by a run from slice 2b of ADR 0005 on")
-)]
+// Only Windows reads a disk from more than one source.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
 mod disk;
+mod disks;
 mod drives;
 mod earlier;
 mod fetch;

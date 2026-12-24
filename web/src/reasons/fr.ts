@@ -61,6 +61,8 @@ export const fr: Sentences = {
   ended_early:
     "La restauration s'est terminée avant que tout soit revenu. Relance-la pour le reste.",
   disk_full: "Le lecteur est plein. Fais de la place et réessaie.",
+  server_disk_full:
+    "Le disque du serveur est plein. Fais-y de la place, par exemple en supprimant d'anciennes sauvegardes, puis sauvegarde à nouveau.",
   backup_damaged:
     "Cette partie de la sauvegarde est endommagée sur le serveur. Prends-la dans une autre sauvegarde.",
   not_in_backup: "Ce n'est pas dans la sauvegarde. Regarde dans une sauvegarde plus ancienne.",
@@ -116,4 +118,25 @@ export const fr: Sentences = {
   "detail.file": "Fichier : {detail}",
   "detail.folder": "Dossier : {detail}",
   "detail.script": "Script : {detail}",
+
+  // Whole disks
+  disk_missing: "Le disque n'est pas là ou ne se distingue pas d'un autre. Branche-le et réessaie.",
+  disk_in_use:
+    "Le disque est utilisé. Démonte-le, ferme les programmes qui s'en servent et réessaie.",
+  disk_system:
+    "Le système tourne depuis ce disque, il n'a donc pas été écrit. Seule la clé de secours peut le faire.",
+  disk_no_rights:
+    "Le programme de l'ordinateur n'a pas le droit d'accéder au disque. Installe-le de nouveau comme service.",
+  disk_locked: "Un lecteur du disque est verrouillé par BitLocker. Déverrouille-le et réessaie.",
+  disk_partition_table: "La table de partitions du disque est endommagée et illisible.",
+  disk_unsupported: "Ce type de disque n'est pas pris en charge.",
+  disk_too_small:
+    "Le disque est plus petit que celui de la sauvegarde. Prends-en un au moins aussi grand.",
+  disk_sector:
+    "Le disque est construit autrement que celui de la sauvegarde, ses secteurs ont une autre taille. Prends-en un autre.",
+  disk_changed:
+    "Le disque a été modifié ou utilisé entre-temps. Ferme les programmes qui s'en servent et réessaie.",
+  disk_volume_live:
+    "Ce lecteur a été lu pendant son utilisation. Les fichiers alors ouverts peuvent y être incomplets.",
+  "detail.volume": "Lecteur : {detail}",
 };

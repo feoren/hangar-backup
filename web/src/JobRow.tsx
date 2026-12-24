@@ -51,7 +51,9 @@ export function JobRow({ job, device, all, reload, alone }: JobRowProps) {
           <Link to={`/jobs/${String(job.id)}`}>{job.name}</Link>
           <small>
             {job.image
-              ? text("image.of", { source: plain(job.image.source) })
+              ? job.image.disk
+                ? text("disk.of", { size: bytes(job.image.disk.bytes) })
+                : text("image.of", { source: plain(job.image.source) })
               : job.paths.map((path) => shownPath(path, device.platform)).join(", ")}
           </small>
         </div>
@@ -70,11 +72,11 @@ export function JobRow({ job, device, all, reload, alone }: JobRowProps) {
         {!alone && !device.detached && isPaused(job) && <small>{text("job.paused")}</small>}
       </div>
       <div className="job-actions">
-        {/* Who looks for yesterday's file looks here first. An image goes back as a whole. */}
+        {/* Who looks for yesterday's file looks here first. An image has several ways back. */}
         {newest !== null && (manage || !job.image) && (
           <Link to={snapshotAddress(newest, null)} className="button quiet files">
             <Icon name="restore" />
-            {text(job.image ? "image.restore" : "job.files")}
+            {text(job.image ? "restore" : "job.files")}
           </Link>
         )}
         {running ? (

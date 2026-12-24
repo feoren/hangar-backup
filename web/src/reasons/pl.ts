@@ -58,6 +58,8 @@ export const pl: Sentences = {
   ended_early:
     "Przywracanie skończyło się, zanim wszystko wróciło. Uruchom je ponownie dla reszty.",
   disk_full: "Dysk jest pełny. Zwolnij miejsce i spróbuj ponownie.",
+  server_disk_full:
+    "Dysk serwera jest pełny. Zwolnij na nim miejsce, na przykład usuwając stare kopie, i utwórz kopię jeszcze raz.",
   backup_damaged: "Ta część kopii jest uszkodzona na serwerze. Weź ją z innej kopii.",
   not_in_backup: "Tego nie ma w kopii. Zajrzyj do wcześniejszej.",
   in_the_way: "W tym miejscu jest już coś innego. Przenieś to albo przywróć do innego folderu.",
@@ -108,4 +110,25 @@ export const pl: Sentences = {
   "detail.file": "Plik: {detail}",
   "detail.folder": "Folder: {detail}",
   "detail.script": "Skrypt: {detail}",
+
+  // Whole disks
+  disk_missing: "Dysku nie ma albo nie można go odróżnić od innego. Podłącz go i spróbuj ponownie.",
+  disk_in_use:
+    "Dysk jest używany. Odmontuj go, zamknij programy, które z niego korzystają, i spróbuj ponownie.",
+  disk_system:
+    "Z tego dysku działa system, dlatego nie został zapisany. Może to zrobić tylko pendrive ratunkowy.",
+  disk_no_rights:
+    "Program na komputerze nie ma dostępu do dysku. Zainstaluj go tam ponownie jako usługę.",
+  disk_locked:
+    "Wolumin na dysku jest zablokowany funkcją BitLocker. Odblokuj go i spróbuj ponownie.",
+  disk_partition_table: "Tablica partycji dysku jest uszkodzona i nie można jej odczytać.",
+  disk_unsupported: "Ten rodzaj dysku nie jest obsługiwany.",
+  disk_too_small: "Dysk jest mniejszy niż ten w kopii. Użyj co najmniej tak samo dużego.",
+  disk_sector:
+    "Dysk jest zbudowany inaczej niż ten w kopii, jego sektory mają inny rozmiar. Użyj innego.",
+  disk_changed:
+    "W międzyczasie dysk został zmieniony lub był używany. Zamknij programy, które z niego korzystają, i spróbuj ponownie.",
+  disk_volume_live:
+    "Ten dysk był czytany w trakcie używania. Pliki, które były wtedy otwarte, mogą być niekompletne.",
+  "detail.volume": "Dysk: {detail}",
 };

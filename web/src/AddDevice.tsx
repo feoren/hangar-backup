@@ -10,6 +10,7 @@ import {
   type Platform,
   type Target,
 } from "./api";
+import { isLocalHost } from "./address";
 import { dateTime } from "./format";
 import { navigate } from "./router";
 import { language, text } from "./text";
@@ -17,7 +18,7 @@ import { CopyButton, Dialog, ErrorText, Waiting, useSending } from "./ui";
 import { useLoaded } from "./useLoaded";
 
 /** Names the computer itself, so no other one finds the server there. */
-const isLocal = (invite: string) => /^(localhost|127\..*|\[::1\])$/.test(new URL(invite).hostname);
+const isLocal = (invite: string) => isLocalHost(new URL(invite).hostname);
 
 /** The order in which the systems are offered. */
 const SYSTEMS: readonly Platform[] = ["windows", "linux", "macos"];

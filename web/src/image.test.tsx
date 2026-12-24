@@ -308,7 +308,7 @@ it("names the source of an image job and always starts a full one", async () => 
   });
   await show(<Overview />);
   expect(shown()).toContain(text("image.of", { source: "D:\\VMs\\disk.vhdx" }));
-  expect(shown()).toContain(text("image.restore"));
+  expect(shown()).toContain(text("restore"));
   expect(shown()).not.toContain(text("job.files"));
   expect(document.querySelector(".more-menu")).toBeNull();
   await click(text("run.start"));
@@ -341,7 +341,7 @@ it("tells an image apart in the history and on its run", async () => {
   });
   await show(<History />);
   expect(shown()).toContain(`Laptop, ${text("image")}`);
-  expect(document.querySelector('a[href="/backups/8"]')?.textContent).toBe(text("image.restore"));
+  expect(document.querySelector('a[href="/backups/8"]')?.textContent).toBe(text("restore"));
   clear();
   serve(({ path }) => {
     if (path === "/devices") return Response.json([ABLE]);
@@ -360,6 +360,7 @@ describe("a backup of an image", () => {
       if (path === "/runs/8") return Response.json(IMAGE_RUN);
       if (path.startsWith("/runs?")) return Response.json([IMAGE_RUN]);
       if (path === "/devices") return Response.json(devices);
+      if (path === "/jobs") return Response.json([IMAGE_JOB]);
       if (path.startsWith("/snapshots/8/entries")) return problem(409, "image");
       return path === "/snapshots/8/restore-image"
         ? (answer ?? Response.json({ id: 12, result: null }))
@@ -386,7 +387,7 @@ describe("a backup of an image", () => {
     expect(shown()).toContain(text("image.plan.pick"));
     const field = target();
     if (!field) throw new Error("no target");
-    // A drive could hold the running system: not as a target for now.
+    // A whole disk has its own way back, with its own questions.
     type(field, "\\\\.\\PhysicalDrive1");
     expect(shown()).toContain(text("image.target.drive"));
     expect(submit()?.disabled).toBe(true);

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The package carries the programs to a folder of its own; the agent installs itself from there:
+     the same places, service and rights as without a package. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Hangar Backup Agent" Manufacturer="Hangar Backup" Version="$(Version)"
+           UpgradeCode="$(UpgradeCode)" Scope="perMachine">
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Hangar Backup is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- `msiexec /x <msi> DELETEDATA=1` removes the connection too. -->
+    <Property Id="DELETEDATA" Secure="yes" />
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="BaseFolder" Name="Hangar Backup">
+        <Directory Id="PackageFolder" Name="package" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Agent" Title="Hangar Backup Agent">
+      <Component Directory="PackageFolder">
+        <File Id="AgentProgram" Name="hangar-backup-agent.exe" Source="$(Agent)" />
+      </Component>
+      <Component Directory="PackageFolder">
+        <File Id="TrayProgram" Name="hangar-backup-tray.exe" Source="$(Tray)" />
+      </Component>
+    </Feature>
+
+    <!-- As the system, through WiX's quiet launcher: a program started directly gets a console window,
+         which a user can reach and so act as the system (CVE-2024-38014). What it prints goes into the
+         log of msiexec. A failure fails the installation or the removal; only a plain removal goes on,
+         so a broken installation can always be taken away. -->
+    <SetProperty Id="SetUp" Sequence="execute" Before="SetUp"
+                 Value="&quot;[#AgentProgram]&quot; install --from-package" />
+    <CustomAction Id="SetUp" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="no" Return="check" />
+    <SetProperty Id="Remove" Sequence="execute" Before="Remove"
+                 Value="&quot;[#AgentProgram]&quot; uninstall" />
+    <CustomAction Id="Remove" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <SetProperty Id="RemoveWithData" Sequence="execute" Before="RemoveWithData"
+                 Value="&quot;[#AgentProgram]&quot; uninstall --delete-data" />
+    <CustomAction Id="RemoveWithData" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="no" Return="check" />
+
+    <InstallExecuteSequence>
+      <Custom Action="Remove" Before="RemoveFiles"
+              Condition="(REMOVE=&quot;ALL&quot;) AND (NOT UPGRADINGPRODUCTCODE) AND (NOT DELETEDATA=&quot;1&quot;)" />
+      <Custom Action="RemoveWithData" Before="RemoveFiles"
+              Condition="(REMOVE=&quot;ALL&quot;) AND (NOT UPGRADINGPRODUCTCODE) AND (DELETEDATA=&quot;1&quot;)" />
+      <Custom Action="SetUp" Before="InstallFinalize" Condition="NOT (REMOVE=&quot;ALL&quot;)" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

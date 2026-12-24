@@ -44,7 +44,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::{failed, menu, Layout, SystemError};
-use crate::{log::log, real, ApiError, ServiceError};
+use crate::{log::log, real, AccessError, ApiError, ServiceError};
 
 const NAME: &str = "HangarBackupAgent";
 const TITLE: &str = "Hangar Backup Agent";
@@ -476,8 +476,10 @@ fn run_service(layout: &Layout) -> Result<(), SystemError> {
             result
         });
     let exit_code = match &ended {
-        // Nothing gets better by starting again.
-        Ok(()) | Err(ServiceError::Api(ApiError::Removed)) => ServiceExitCode::NO_ERROR,
+        // Nothing gets better by starting again; without a connection `install <invite>` starts it.
+        Ok(())
+        | Err(ServiceError::Api(ApiError::Removed))
+        | Err(ServiceError::Access(AccessError::Missing)) => ServiceExitCode::NO_ERROR,
         Err(_) => ServiceExitCode::ServiceSpecific(1),
     };
     match &ended {

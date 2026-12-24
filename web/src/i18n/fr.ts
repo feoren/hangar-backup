@@ -486,13 +486,11 @@ export const fr: Messages = {
   "image.hint":
     "Chaque sauvegarde relit tout le fichier et ne stocke que les blocs que le serveur n'a pas encore. Une image se restaure en entier.",
   "image.backup":
-    "Cette sauvegarde est une image de {size}. On ne peut pas encore en extraire des fichiers isolés. Elle se restaure en entier, dans un fichier.",
+    "Cette sauvegarde est une image de {size}. Elle se restaure en entier, dans un fichier.",
   "image.restore": "Réécrire",
   "image.target": "Fichier cible",
-  "image.target.hint":
-    "Le chemin complet d'un fichier sur {device}, par exemple {example}. Un disque ne peut pas encore être la cible.",
-  "image.target.drive":
-    "La réécriture sur un disque n'est pas encore possible. Saisis le chemin d'un fichier.",
+  "image.target.hint": "Le chemin complet d'un fichier sur {device}, par exemple {example}.",
+  "image.target.drive": "C'est un disque. Saisis ici le chemin d'un fichier.",
   "image.path.wrong": "Ce n'est pas un chemin complet sur cet ordinateur.",
   "image.overwrite": "Écraser le fichier s'il existe",
   "image.overwrite.hint":
@@ -519,8 +517,7 @@ export const fr: Messages = {
   "job.source": "Fichier",
   "job.source.hint":
     "Le chemin complet, par exemple {file}. Rien ne doit écrire dans le fichier pendant la sauvegarde : éteins donc d'abord une machine virtuelle. Sinon, l'image risque d'être inutilisable.",
-  "job.source.drive":
-    "Sauvegarder un disque entier n'est pas encore possible. Saisis le chemin d'un fichier.",
+  "job.source.drive": "C'est un disque. Saisis ici le chemin d'un fichier.",
   "image.progress": "{size} écrits",
   "image.cancelled": "La réécriture a été annulée. Le fichier cible est inchangé.",
   "job.missing.source": "Saisis d'abord le chemin de ce qu'il faut sauvegarder.",
@@ -918,6 +915,8 @@ export const fr: Messages = {
   "state.held": "En attente",
   "state.postponed": "Reportée",
   "health.paused": "En pause : {names}",
+  "health.disk_full":
+    "Le disque du serveur est plein, les nouvelles sauvegardes ne sont pas enregistrées. Supprime d'anciennes sauvegardes ou libère de la place autrement.",
   "health.why.paused":
     "L'ordinateur est en pause et une sauvegarde planifiée manque depuis plus d'un jour.",
   "health.why.quota": "La limite d'espace de l'ordinateur est atteinte.",
@@ -1022,6 +1021,7 @@ export const fr: Messages = {
   "move.summary.image": "Image, sans fichiers : {jobs}.",
   "move.summary.empty": "Pas encore de sauvegarde, donc sans fichiers : {jobs}.",
   "move.summary.now": "Suivent leur horaire dès maintenant : {jobs}.",
+  "move.summary.disk": "Arrivent désactivées, sans fichiers : {jobs}.",
   "move.summary.off": "Restent en pause : {jobs}.",
   "move.missing.looking": "Le dossier utilisateur est encore recherché.",
   "move.missing.choice": "Indique comment s'appelle le dossier utilisateur là-bas.",
@@ -1183,4 +1183,156 @@ export const fr: Messages = {
   "deed.lock_raised": "Délai de protection allongé",
   "deed.lock_lowering": "Réduction du délai de protection demandée",
   "deed.lock_lowering_withdrawn": "Réduction du délai de protection retirée",
+
+  // Whole disks and the rescue stick
+  disk: "Disque entier",
+  "job.content.disk.hint":
+    "Tout ce qu'il contient, y compris le système et les programmes. Pour le jour où le disque tombe en panne.",
+  "disk.needs_update":
+    "Mets d'abord à jour le programme sur cet ordinateur. Il pourra alors sauvegarder et réécrire des disques entiers.",
+  "job.missing.disk": "Choisis d'abord un disque.",
+  "disk.looking": "{device} va montrer ses disques …",
+  "disk.none": "Cet ordinateur n'indique aucun disque.",
+  "disk.none.open": "Aucun disque ne peut être choisi pour l'instant.",
+  "disk.which": "Quel disque",
+  "disk.target": "Vers quel disque",
+  "disk.refused": "Impossible à choisir",
+  "disk.system": "Système",
+  "disk.removable": "Amovible",
+  "disk.origin": "La sauvegarde vient d'ici",
+  "disk.unnamed": "Disque sans nom",
+  "disk.serial": "Numéro de série {serial}",
+  "disk.partition": "Partition {number}",
+  "disk.of": "Disque entier, {size}",
+  "disk.seen": "vu pour la dernière fois comme {path}",
+  "disk.other": "Choisir un autre disque",
+  "disk.linux":
+    "Sous Linux, seuls les disques non utilisés peuvent être choisis. Le disque depuis lequel tourne le système ne le peut pas.",
+  "disk.note.slow":
+    "Chaque sauvegarde relit le disque entier, ce qui peut durer des heures. Seul ce qui est nouveau est enregistré.",
+  "disk.note.bitlocker":
+    "Les lecteurs avec BitLocker sont déchiffrés dans la sauvegarde. Le serveur les chiffre lui-même. Après la réécriture, tu dois réactiver BitLocker.",
+  "disk.no.no_identity":
+    "Il n'a pas de numéro de série unique et pourrait être confondu avec un autre.",
+  "disk.no.in_use": "Il est utilisé. Démonte-le et ferme les programmes qui s'en servent.",
+  "disk.no.system.backup": "Le système tourne depuis ce disque.",
+  "disk.no.system.restore":
+    "Le système tourne depuis ce disque. Seule la clé de secours peut y écrire.",
+  "disk.no.read_only": "Il est protégé en écriture.",
+  "disk.no.unsupported": "Ce type de disque n'est pas pris en charge.",
+  "disk.no.encrypted_locked":
+    "Un lecteur de ce disque est chiffré et verrouillé. Déverrouille-le d'abord.",
+  "disk.no.no_rights": "Le programme de l'ordinateur n'a pas le droit d'y accéder.",
+  "disk.no.partition_table": "Sa table de partitions est illisible.",
+  "disk.no.small": "Il est trop petit. La sauvegarde a besoin de {size}.",
+  "disk.move":
+    "Disque entier : la tâche arrive désactivée, car elle appartient au disque de l'ancien ordinateur. Si tu déplaces ce disque, active-la là-bas. Sinon, crée-en une nouvelle.",
+  "disk.ways": "Voici un disque entier de {size}. De quoi as-tu besoin ?",
+  "disk.files": "Récupérer des fichiers isolés",
+  "disk.files.text": "Ouvre un lecteur et télécharge des fichiers ou des dossiers.",
+  "disk.files.unreadable":
+    "On ne peut pas extraire ici de fichiers isolés. Le disque entier revient quand même au complet.",
+  "disk.files.none":
+    "Aucune partition n'est reconnue dans cette sauvegarde. Le disque entier revient quand même au complet.",
+  "disk.partition.closed": "Pas de fichiers isolés ici.",
+  "disk.entry.closed": "Ce qui est illisible ici ne revient qu'avec le disque entier.",
+  "disk.entry.compressed": "Compressé, illisible séparément",
+  "disk.entry.encrypted": "Chiffré, illisible séparément",
+  "disk.entry.link": "Lien, illisible séparément",
+  "disk.entry.damaged": "Endommagé",
+  "disk.entry.unsupported": "Illisible séparément",
+  "disk.write": "Écrire sur un autre disque",
+  "disk.write.text":
+    "Pour un nouveau disque ou un second, branché à l'un de tes ordinateurs. Ce qu'il contient est perdu.",
+  "disk.write.start": "Choisir un disque",
+  "disk.write.nowhere":
+    "Aucun de tes ordinateurs ne peut écrire sur un disque pour l'instant. Mets à jour le programme sur un ordinateur Windows ou Linux, ou prends la clé de secours.",
+  "disk.write.device": "Sur quel ordinateur",
+  "disk.write.submit": "Effacer et écrire",
+  "disk.write.lost": "Tout ce qui est sur {disk} ({size}) sur {device} sera perdu.",
+  "disk.write.lost.text":
+    "Toutes ses partitions et tous ses fichiers sont remplacés. C'est irréversible.",
+  "disk.write.larger":
+    "Le disque est plus grand que l'ancien. Le reste demeure libre et tu pourras l'utiliser plus tard dans la gestion des disques.",
+  "disk.write.bitlocker":
+    "Si un lecteur était chiffré avec BitLocker, il ne l'est plus ensuite. Réactive BitLocker à cet endroit.",
+  "disk.confirm": "Pour confirmer",
+  "disk.confirm.serial": "Saisis {serial}, la fin du numéro de série.",
+  "disk.confirm.both": "Saisis {model} ou {serial}, la fin du numéro de série.",
+  "disk.partial":
+    "Le disque n'est peut-être écrit qu'en partie. Réécris toute la sauvegarde avant de t'en servir.",
+  "disk.restored": "Si un lecteur était chiffré avec BitLocker, réactive-le maintenant.",
+  "disk.error.target":
+    "Ce disque n'est plus là ou ne convient pas. Ferme cette fenêtre et choisis de nouveau.",
+  "disk.error.in_use":
+    "Ce disque est utilisé en ce moment. Attends que ce soit fini ou choisis-en un autre.",
+  rescue: "Clé de secours",
+  "rescue.why": "L'ordinateur ne démarre plus ?",
+  "rescue.why.text":
+    "Avec une clé de secours, il démarre depuis la clé USB et récupère son disque sur le serveur.",
+  "rescue.open": "Vers la clé de secours",
+  "rescue.no_job":
+    "La clé de secours réécrit la sauvegarde d'un disque entier. Il n'y en a pas encore pour cet ordinateur. Crée pour cela une tâche avec « Disque entier ».",
+  "rescue.intro":
+    "Quatre étapes pour retrouver un ordinateur qui démarre. Tu fais les deux premières sur un autre ordinateur, de préférence avant qu'il n'arrive quelque chose.",
+  "rescue.no_backup":
+    "Aucune sauvegarde d'un disque entier n'est encore terminée. Tu peux déjà préparer la clé.",
+  "rescue.load": "Télécharger le fichier",
+  "rescue.load.text": "Télécharge {file}. Tu le trouves en bas de la page, sous « Assets ».",
+  "rescue.load.open": "Ouvrir le téléchargement de la version {version}",
+  "rescue.make": "L'écrire sur une clé USB",
+  "rescue.make.text":
+    "La clé doit faire au moins 1 Go. Copier simplement le fichier ne suffit pas, prends l'un de ces programmes gratuits :",
+  "rescue.make.etcher":
+    "{program} pour Windows, macOS et Linux : choisis le fichier, choisis la clé, écris.",
+  "rescue.make.rufus": "{program} pour Windows : quand il le demande, choisis le mode {mode}.",
+  "rescue.make.lost":
+    "Tout ce qui est sur la clé est perdu. Si Windows propose ensuite de la formater, refuse.",
+  "rescue.boot": "Démarrer l'ordinateur depuis la clé",
+  "rescue.boot.cable": "Branche la clé et un câble réseau. Le Wi-Fi ne marche pas.",
+  "rescue.boot.menu":
+    "Allume l'ordinateur et appuie aussitôt plusieurs fois sur la touche du menu de démarrage. Selon l'appareil, c'est {keys}. Choisis-y la clé.",
+  "rescue.boot.secure": "Secure Boot peut rester activé.",
+  "rescue.type": "Saisir l'adresse et le code",
+  "rescue.type.text":
+    "La clé demande les deux. Rien n'est écrit avant que tu y confirmes le disque.",
+  "rescue.address": "Adresse du serveur",
+  "rescue.local":
+    "Cette adresse ne vaut que sur l'ordinateur où tourne le serveur. Ouvre cette page avec l'adresse réseau du serveur, et la bonne s'affichera ici.",
+  "rescue.code": "Code",
+  "rescue.code.make": "Créer un code",
+  "rescue.code.again": "Créer un nouveau code",
+  "rescue.code.text":
+    "Avec le code, la clé lit les sauvegardes de {device}. Un code précédent et une clé encore connectée perdent leur accès.",
+  "rescue.code.expires":
+    "Le code sert une fois, jusqu'au {when}. Ensuite, la clé reste connectée 24 heures.",
+  "rescue.code.letters":
+    "Majuscule ou minuscule, peu importe. Un rond est toujours un zéro, un trait toujours un un.",
+  "rescue.end": "Mettre fin à l'accès",
+  "rescue.end.title": "Mettre fin à l'accès de la clé ?",
+  "rescue.end.text":
+    "Un code ouvert ne marche plus et une clé connectée perd son accès. Si elle est en train d'écrire, elle s'arrête et le disque reste incomplet.",
+  "rescue.end.why":
+    "Terminé, ou quelqu'un a vu le code ? Mets fin à l'accès. C'est toujours possible, même si aucun n'est ouvert.",
+  "rescue.ended": "Plus aucun accès n'est ouvert.",
+  "rescue.guide": "Guide détaillé sur GitHub (en anglais)",
+
+  // What the server says about them
+  "disk.fixed": "Une tâche garde son disque. Pour un autre, crée une nouvelle tâche.",
+  "disk.not_listed": "L'ordinateur n'a pas pu indiquer ses disques. Réessaie.",
+  "rescue.running":
+    "La clé de secours écrit, puis vérifie chaque bloc. L'écran de l'ordinateur montre où elle en est.",
+  "restore.by_stick": "avec la clé de secours",
+  "error.image_limit":
+    "Ce dossier est trop grand pour être ouvert ici. Il revient avec le disque entier.",
+  "error.image_damaged": "Cette partie du lecteur est endommagée et illisible ici.",
+  "error.image_unsupported":
+    "Ceci ne peut pas être lu séparément ici. Cela revient avec le disque entier.",
+  "deed.rescue_code": "Code pour la clé de secours créé",
+  "deed.rescue_session": "Clé de secours connectée",
+  "deed.rescue_read": "La clé de secours lit une image",
+  "deed.rescue_restored": "Disque réécrit avec la clé de secours",
+  "deed.rescue_failed": "Échec de la réécriture avec la clé de secours",
+  "deed.rescue_ended": "Accès de la clé de secours terminé",
+  "notices.event.rescue_code": "Un code pour la clé de secours a été créé",
 };

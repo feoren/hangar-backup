@@ -1,0 +1,6 @@
+#!/bin/sh
+# $3 is the volume the package was installed to; only the running system gets a service.
+set -eu
+if [ "${3:-/}" = "/" ]; then
+    "/Library/Application Support/Hangar Backup/package/hangar-backup-agent" install --from-package
+fi

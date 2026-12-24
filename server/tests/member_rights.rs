@@ -70,7 +70,7 @@ const OPEN_WITH_ID: [(&str, Id, &str); 13] = [
 ];
 
 /// Everything else, for the admin alone. A new route goes into one of these lists on purpose.
-const CLOSED: [&str; 64] = [
+const CLOSED: [\&str; 67] = [
     "POST /recovery-key",
     "POST /recovery-key/saved",
     "GET /statistics",
@@ -81,6 +81,9 @@ const CLOSED: [&str; 64] = [
     "GET /downloads",
     "POST /installers/{target}",
     "POST /devices/{id}/browse",
+    "POST /devices/{id}/disks",
+    "POST /devices/{id}/rescue",
+    "DELETE /devices/{id}/rescue",
     "POST /devices/{id}/jobs",
     "PUT /jobs/{id}",
     "DELETE /jobs/{id}",

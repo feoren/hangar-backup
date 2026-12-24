@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hangar_backup_protocol::agent::{FinishRun, Progress, StartRun};
+use hangar_backup_protocol::disk::DiskId;
 use hangar_backup_protocol::ease::PausedBy;
 use hangar_backup_protocol::pattern::Excludes;
 use hangar_backup_protocol::{
@@ -20,6 +21,7 @@ use crate::api::{Api, ApiError};
 use crate::connected;
 use crate::control::{Control, Halt};
 use crate::device::platform;
+use crate::disks::{self, DiskError};
 use crate::drives;
 use crate::earlier::{Earlier, Failure, Remote};
 use crate::hooks::{self, HookError};
@@ -376,7 +378,7 @@ pub async fn execute(
                     .settings
                     .image
                     .as_ref()
-                    .map(|image| (image.source.clone(), image.disk.is_some()));
+                    .map(|image| (image.source.clone(), image.disk.clone()));
                 let sink = ChannelSink {
                     tx,
                     budget: Arc::new(Semaphore::new(BUDGET_KIB)),
@@ -387,13 +389,11 @@ pub async fn execute(
                     let mut sink = sink;
                     let halted = || control.halted().is_some();
                     if let Some((source, disk)) = image_source {
-                        // Not built yet: reading the path could back up another disk.
-                        if disk {
-                            let text = "This agent cannot back up whole disks yet.";
-                            let said = Said::about(reason::IMAGE_UNREADABLE, text, text);
-                            return Ok(Walked::Image(Err(said)));
-                        }
-                        return read_image(&mut sink, &source, &shared, &halted);
+                        // Never the path alone: it may name another disk by now.
+                        return match disk {
+                            Some(id) => read_disk(&mut sink, &id, &shared, &halted),
+                            None => read_image(&mut sink, &source, &shared, &halted),
+                        };
                     }
                     let seed = started.chunk_seed;
                     let settle = timing.settle;
@@ -439,6 +439,8 @@ pub async fn execute(
             Ok(Ok(Ok(walked))) => {
                 let (state, said) = match walked {
                     Walked::Files(summary) => judge(summary, &shared),
+                    // A disk may hold a volume that could not be read as it should.
+                    Walked::Image(Ok(())) if shared.warned() => (RunState::Warnings, None),
                     Walked::Image(Ok(())) => (RunState::Succeeded, None),
                     Walked::Image(Err(said)) | Walked::Refused(said) => {
                         (RunState::Failed, Some(said))
@@ -475,9 +477,10 @@ pub async fn execute(
         ))),
         Err(error) => {
             let why = error.to_string();
-            let code = match error.is_break() {
-                true => reason::SERVER_UNREACHABLE,
-                false => reason::AGENT_FAILED,
+            let code = match &error {
+                ApiError::DiskFull => reason::SERVER_DISK_FULL,
+                error if error.is_break() => reason::SERVER_UNREACHABLE,
+                _ => reason::AGENT_FAILED,
             };
             let end = End::failed(Said::about(code, why.clone(), why));
             broken = error.is_break().then_some(error);
@@ -622,6 +625,45 @@ fn read_image(
             Ok(Walked::Image(Err(said)))
         }
     }
+}
+
+/// Reads a whole disk, found by its identity, into the queue.
+fn read_disk(
+    sink: &mut ChannelSink,
+    id: &DiskId,
+    shared: &Shared,
+    halted: &dyn Fn() -> bool,
+) -> Result<Walked, Stopped> {
+    let failed = |error: DiskError| {
+        let text = format!("The disk could not be backed up: {error}.");
+        Ok(Walked::Image(Err(error.said(text))))
+    };
+    let (path, mut source) = match disks::open_source(id, halted) {
+        Ok(opened) => opened,
+        Err(_) if halted() => return Err(Stopped),
+        Err(error) => return failed(error),
+    };
+    let _reading = Reading::begin(&path);
+    match image::read(sink, source.as_mut(), shared, halted) {
+        Ok(_) => {}
+        Err(ReadError::Stopped) => return Err(Stopped),
+        // What ended the reading may be that the disk was taken into use.
+        Err(ReadError::Source(error)) => match source.finish() {
+            Err(changed @ DiskError::Changed) => return failed(changed),
+            _ => {
+                let text = format!("The disk could not be read: {error}.");
+                let said = Said::about(reason::IMAGE_UNREADABLE, error.to_string(), text);
+                return Ok(Walked::Image(Err(said)));
+            }
+        },
+    }
+    if let Err(error) = source.finish() {
+        return failed(error);
+    }
+    for (drive, said) in source.warnings() {
+        shared.warn(&drive, said, false);
+    }
+    Ok(Walked::Image(Ok(())))
 }
 
 /// An empty backup of a drive that was unplugged must never count as a success.

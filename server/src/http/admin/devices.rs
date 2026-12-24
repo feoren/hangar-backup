@@ -90,7 +90,7 @@ fn browsed(answer: Browsed) -> ApiResult<(Vec<BrowseEntry>, bool)> {
     }
 }
 
-fn silent() -> ApiError {
+pub(super) fn silent() -> ApiError {
     ApiError::new(
         StatusCode::GATEWAY_TIMEOUT,
         "silent",

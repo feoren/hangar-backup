@@ -39,6 +39,7 @@ export const zh: Sentences = {
   restore_waits: "之前的恢复仍在等待另一个程序正在使用的文件。请关闭那个程序。",
   ended_early: "恢复在全部完成之前就结束了。请重新开始以恢复其余内容。",
   disk_full: "驱动器已满。请腾出空间后重试。",
+  server_disk_full: "服务器磁盘已满。请在服务器上腾出空间（例如删除旧备份），然后重新备份。",
   backup_damaged: "备份的这一部分在服务器上已损坏。请从其他备份中获取。",
   not_in_backup: "备份中没有这项内容。请查看更早的备份。",
   in_the_way: "这个位置已经有别的东西。请移走它，或恢复到其他文件夹。",
@@ -75,4 +76,18 @@ export const zh: Sentences = {
   "detail.file": "文件：{detail}",
   "detail.folder": "文件夹：{detail}",
   "detail.script": "脚本：{detail}",
+
+  // Whole disks
+  disk_missing: "硬盘不存在，或无法与其他硬盘区分。请连接它，然后重试。",
+  disk_in_use: "硬盘正在使用中。请卸载它，关闭使用它的程序，然后重试。",
+  disk_system: "系统正从这个硬盘运行，因此没有写入。只有启动 U 盘可以写入它。",
+  disk_no_rights: "电脑上的程序无权访问硬盘。请在那里重新将它安装为服务。",
+  disk_locked: "硬盘上有一个驱动器被 BitLocker 锁定。请解锁，然后重试。",
+  disk_partition_table: "硬盘的分区表已损坏，无法读取。",
+  disk_unsupported: "不支持这种硬盘。",
+  disk_too_small: "这个硬盘比备份中的硬盘小。请使用至少同样大的硬盘。",
+  disk_sector: "这个硬盘的结构与备份中的不同，扇区大小不一样。请使用其他硬盘。",
+  disk_changed: "期间硬盘被更改或使用过。请关闭使用它的程序，然后重试。",
+  disk_volume_live: "读取这个驱动器时它正在使用中。当时打开的文件可能不完整。",
+  "detail.volume": "驱动器：{detail}",
 };

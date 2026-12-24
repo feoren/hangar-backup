@@ -72,6 +72,22 @@ const PLANS = [
   },
 ];
 
+const TB = 1e12;
+
+/** The disk Windows starts from, backed up as a whole every Saturday night. Only made when asked
+ * for: the pictures of the README show the jobs above. */
+const SYSTEM_DISK = { serial: "KS24A0071836", bytes: 1_000_204_886_016 };
+const DISK_PLAN = {
+  job: {
+    ...job(6, 1, "Whole computer", [], 22 * 60),
+    schedules: [{ kind: "full", weekdays: [5], minute: 22 * 60 }],
+    image: { source: "\\\\.\\PhysicalDrive0", disk: SYSTEM_DISK },
+  },
+  /** What is in use on it, and the least and the most that is new in a week. */
+  used: 214 * GB,
+  news: [3 * GB, 11 * GB],
+};
+
 /** A job as a new one starts: every day only what changed, on Sunday everything. */
 function job(id, deviceId, name, paths, minute) {
   return {
@@ -301,6 +317,146 @@ function file(name, size, daysBefore, time) {
   return { name, type: "file", size, daysBefore, time };
 }
 
+const part = (number, bytes, file_system, mounts = []) => ({
+  number,
+  offset: 0,
+  bytes,
+  file_system,
+  mounts,
+});
+const disk = (path, model, serial, bytes, partitions, more = {}) => ({
+  path,
+  model,
+  id: { serial, bytes },
+  sector: 512,
+  removable: false,
+  system: false,
+  partitions,
+  no_backup: null,
+  no_restore: null,
+  ...more,
+});
+
+/** What a computer says about its disks, by its id. The makers do not exist. */
+export const DISKS = {
+  1: [
+    disk(
+      "\\\\.\\PhysicalDrive0",
+      "Kestrel SSD 1TB",
+      SYSTEM_DISK.serial,
+      SYSTEM_DISK.bytes,
+      [
+        part(1, 105 * MB, "FAT32"),
+        part(2, 17 * MB, null),
+        part(3, 999.2 * GB, "NTFS", ["C:\\"]),
+        part(4, 850 * MB, "NTFS"),
+      ],
+      { system: true, no_restore: "system" },
+    ),
+    disk(
+      "\\\\.\\PhysicalDrive1",
+      "Kestrel HDD 2TB",
+      "KH19C0440215",
+      2_000_398_934_016,
+      [part(1, 2 * TB, "NTFS", ["D:\\"])],
+      { no_restore: "in_use" },
+    ),
+    disk("\\\\.\\PhysicalDrive2", "Marlin SSD 2TB", "ML7730019", 2_000_398_934_016, []),
+    disk(
+      "\\\\.\\PhysicalDrive3",
+      "USB Card Reader",
+      "",
+      62.5 * GB,
+      [part(1, 62.5 * GB, "exFAT", ["E:\\"])],
+      { removable: true, no_backup: "no_identity", no_restore: "no_identity" },
+    ),
+  ],
+  4: [
+    disk(
+      "/dev/nvme0n1",
+      "Kestrel SSD 500GB",
+      "KS22B0015507",
+      500_107_862_016,
+      [part(1, 537 * MB, "vfat", ["/boot/efi"]), part(2, 499 * GB, "ext4", ["/"])],
+      { system: true, no_backup: "system", no_restore: "system" },
+    ),
+    disk(
+      "/dev/sda",
+      "Marlin HDD 4TB",
+      "ML4410872",
+      4_000_787_030_016,
+      [part(1, 4 * TB, "ext4", ["/srv"])],
+      { no_backup: "in_use", no_restore: "in_use" },
+    ),
+    disk("/dev/sdb", "Marlin HDD 4TB", "ML4410991", 4_000_787_030_016, [part(1, 4 * TB, "ext4")]),
+  ],
+};
+
+/** The partitions in the image of the system disk. */
+export const IMAGE_PARTITIONS = [
+  { number: 1, bytes: 105 * MB, file_system: "FAT32", label: null, readable: false },
+  { number: 2, bytes: 17 * MB, file_system: null, label: null, readable: false },
+  { number: 3, bytes: 999.2 * GB, file_system: "NTFS", label: "Windows", readable: true },
+  { number: 4, bytes: 850 * MB, file_system: "NTFS", label: null, readable: true },
+];
+
+/** The folders of its largest partition, by path. */
+const IMAGE_FOLDERS = {
+  "": [
+    folder("Program Files", 12, "09:20"),
+    folder("Users", 90, "18:02"),
+    folder("Windows", 3, "03:14"),
+    file("pagefile.sys", 8_589_934_592, 0, "07:58"),
+  ],
+  "Program Files": [folder("Accounting", 33, "10:12"), folder("Mail", 12, "09:20")],
+  "Program Files/Accounting": [
+    file("Accounting.exe", 48_200_000, 33, "10:12"),
+    { ...file("Help.chm", 6_100_000, 33, "10:12"), unreadable: "compressed" },
+  ],
+  "Program Files/Mail": [file("Mail.exe", 31_700_000, 12, "09:20")],
+  Users: [
+    folder("Office", 0, "17:46"),
+    { ...folder("All Users", 400, "12:00"), kind: "link", unreadable: "link" },
+  ],
+  "Users/Office": [
+    folder("Desktop", 1, "16:31"),
+    folder("Documents", 0, "17:46"),
+    { ...file("Private.key", 3_300, 210, "08:44"), unreadable: "encrypted" },
+  ],
+  "Users/Office/Desktop": [file("To do.txt", 1_240, 1, "16:31")],
+  "Users/Office/Documents": [
+    file("Client list.xlsx", 212_000, 0, "17:46"),
+    file("Letterhead.docx", 58_400, 77, "11:05"),
+  ],
+  Windows: [folder("Fonts", 60, "13:00"), file("win.ini", 92, 400, "12:00")],
+  "Windows/Fonts": Array.from({ length: 130 }, (_, index) =>
+    file(`Typeface ${String(index + 1).padStart(3, "0")}.ttf`, 180_000 + index * 910, 60, "13:00"),
+  ),
+};
+const IMAGE_PAGE = 100;
+
+/** A part of a folder in the image; `undefined` for one that is not there. */
+export function imageFolder(run, partition, path, cursor) {
+  const names = partition === 3 ? IMAGE_FOLDERS[path] : path === "" ? [] : undefined;
+  if (!names) return undefined;
+  const from = Number(cursor ?? 0);
+  const midnight = Math.floor(run.started_at / DAY) * DAY;
+  return {
+    entries: names.slice(from, from + IMAGE_PAGE).map((one) => ({
+      name: one.name,
+      kind: one.kind ?? (one.type === "directory" ? "folder" : "file"),
+      size: one.size,
+      modified_ms: (midnight - one.daysBefore * DAY + minutesOf(one.time) * MINUTE) * 1000,
+      unreadable: one.unreadable ?? null,
+    })),
+    next: from + IMAGE_PAGE < names.length ? String(from + IMAGE_PAGE) : null,
+  };
+}
+const minutesOf = (time) => {
+  const [hours, minutes] = time.split(":").map(Number);
+  return hours * 60 + minutes;
+};
+
 /** What a run says about its end, in English and as a code. */
 function whyOf(end) {
   if (end === "failed") {
@@ -321,7 +477,7 @@ const ALARM = { job: 4, changed: 14_210, removed: 3_020 };
  * Everything the invented server knows. `now` is its clock, `offsetMinutes` how far the clock of
  * the reader is from UTC, so that backups are made at the same time of day everywhere.
  */
-export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0" } = {}) {
+export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0", disks = false } = {}) {
   const today = Math.floor((now + offsetMinutes * MINUTE) / DAY);
   const at = (daysAgo, minute) =>
     (today - daysAgo) * DAY + minute * MINUTE - offsetMinutes * MINUTE;
@@ -339,6 +495,7 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0" } = {
     can_pause: true,
     can_wake: true,
     can_no_links: true,
+    can_disks: true,
   };
 
   const devices = [
@@ -442,9 +599,48 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0" } = {
         if (due < now && (fixed || !missed)) made.push(backUp(plan, daysAgo, roll));
       }
     }
+    if (disks) made.push(...backUpDisk());
     made.sort((one, other) => one.started_at - other.started_at);
     // Newest first, as the server lists them.
     return made.map((run, index) => ({ id: index + 1, ...run })).reverse();
+  }
+
+  function backUpDisk() {
+    const { job, used, news } = DISK_PLAN;
+    // Its own dice, so that the other jobs stay as they are.
+    const roll = dice(20_261_224);
+    const made = [];
+    for (let daysAgo = DAYS; daysAgo >= 0; daysAgo -= 1) {
+      const startedAt = at(daysAgo, job.schedules[0].minute);
+      if ((today - daysAgo + 3) % 7 !== 5 || startedAt >= now) continue;
+      const fresh = Math.round(news[0] + (news[1] - news[0]) * roll());
+      made.push({
+        job_id: job.id,
+        job_name: job.name,
+        device_id: job.device_id,
+        device_name: "Office PC",
+        kind: "full",
+        trigger: "schedule",
+        state: "succeeded",
+        started_at: startedAt,
+        finished_at: startedAt + Math.round(SYSTEM_DISK.bytes / (160 * MB)),
+        stats: {
+          files: 1,
+          folders: 0,
+          bytes: SYSTEM_DISK.bytes,
+          files_read: 1,
+          bytes_read: SYSTEM_DISK.bytes,
+          bytes_uploaded: made.length === 0 ? Math.round(used * 0.8) : fresh,
+          files_skipped: 0,
+        },
+        current_path: null,
+        message: null,
+        restorable: true,
+        image: true,
+        warnings: [],
+      });
+    }
+    return made;
   }
 
   // Every backup with its warnings, newest first.
@@ -509,7 +705,7 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0" } = {
     trials,
     people,
     devices,
-    jobs: structuredClone(PLANS.map((plan) => plan.job)),
+    jobs: structuredClone([...PLANS, ...(disks ? [DISK_PLAN] : [])].map((plan) => plan.job)),
     runs,
     restores,
     alarm,

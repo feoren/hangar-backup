@@ -63,6 +63,9 @@ pub enum IconSource {
     Server,
 }
 
+/// With `install`: what a package of the system runs.
+pub const PACKAGE_ARGUMENT: &str = "--from-package";
+
 /// The icon is a few MB; more is not it.
 const MAX_DOWNLOAD_BYTES: usize = 64 * 1024 * 1024;
 
@@ -194,22 +197,117 @@ pub async fn install(
         connect::connect(&layout.settings(), invite, name, replace).await?;
     }
     let own = std::env::current_exe().map_err(failed("this program"))?;
-    let mut programs = programs(&layout, &own, icon == IconSource::BesideOrServer)?;
-    // Only the program itself is there: the icon comes from the server of the connection.
-    if programs.len() == 1 {
-        programs.extend(fetch_icon(&layout).await);
-    }
-    exchange(
-        &mut programs,
-        os::stop,
-        || os::register(&layout),
-        || os::start(&layout),
-    )?;
+    let programs = programs(&layout, &own, icon == IconSource::BesideOrServer)?;
+    set_up(&layout, programs, true).await?;
     // The backups need no icon.
     if let Err(error) = os::show_icon(&layout) {
         log(format!("the icon beside the clock: {error}"));
     }
     Ok(layout)
+}
+
+/// What [`install_package`] did.
+#[derive(Debug)]
+pub struct Packaged {
+    pub layout: Layout,
+    /// Without a connection the service waits for `install <invite>`.
+    pub connected: bool,
+    /// The installed program is newer than the one of the package and stays.
+    pub kept_newer: bool,
+}
+
+/// The installation a package of the system makes: the same places and service as [`install`], but
+/// without an invite. A connection that is there stays. An installed program that is newer than this
+/// one, because it updated itself, is not replaced: it sets the service up itself.
+///
+/// The icon is not started here: a package runs as the system, which must not start a program with a
+/// window in somebody's session. It comes with the next sign-in. A first installation that fails is
+/// taken away again; one that was there before, with or without a package, stays.
+pub async fn install_package() -> Result<Packaged, SystemError> {
+    os::check_admin()?;
+    let layout = Layout::system()?;
+    let connected = Access::exists(&layout.data);
+    let own = std::env::current_exe().map_err(failed("this program"))?;
+    let kept_newer = installed_version(&layout.agent) > version_key(VERSION);
+    if kept_newer {
+        let status = std::process::Command::new(&layout.agent)
+            .args(["install", PACKAGE_ARGUMENT])
+            .status()
+            .map_err(failed(layout.agent.display().to_string()))?;
+        if !status.success() {
+            return Err(SystemError::System(format!(
+                "the installed, newer agent could not set up its service: {status}"
+            )));
+        }
+    } else {
+        if connected {
+            keep_access(&layout.data)?;
+        }
+        // Before anything is written: nothing of an installation is there yet.
+        let first = !layout.agent.exists();
+        os::make_folders(&layout)?;
+        update::forget(&layout.data);
+        let programs = programs(&layout, &own, true)?;
+        let done = set_up(&layout, programs, connected).await;
+        if done.is_err() && first {
+            take_away(&layout);
+        }
+        done?;
+    }
+    Ok(Packaged {
+        layout,
+        connected,
+        kept_newer,
+    })
+}
+
+/// What a failed first installation left behind, as far as it can be removed. The connection and
+/// the log stay.
+fn take_away(layout: &Layout) {
+    let removed = os::stop()
+        .and_then(|()| os::unregister())
+        .and_then(|registered| remove(layout, false, registered));
+    if let Err(error) = removed {
+        log(format!("the failed installation was not removed: {error}"));
+    }
+}
+
+/// `X.Y.Z-Build` as numbers to compare.
+fn version_key(version: &str) -> Option<([u32; 3], u32)> {
+    let build = version.split_once('-').map_or(Ok(0), |(_, b)| b.parse());
+    Some((update::numbers(update::base(version))?, build.ok()?))
+}
+
+/// What the installed program says of itself; `None` without one that answers.
+fn installed_version(program: &Path) -> Option<([u32; 3], u32)> {
+    let output = std::process::Command::new(program)
+        .arg("--version")
+        .output()
+        .ok()
+        .filter(|output| output.status.success())?;
+    let text = String::from_utf8_lossy(&output.stdout);
+    version_key(text.split_whitespace().nth(1)?)
+}
+
+/// Puts the programs in place and registers the service; it starts only with a connection.
+async fn set_up(
+    layout: &Layout,
+    mut programs: Vec<Program>,
+    connected: bool,
+) -> Result<(), SystemError> {
+    // Only the program itself is there: the icon comes from the server of the connection.
+    if connected && programs.len() == 1 {
+        programs.extend(fetch_icon(layout).await);
+    }
+    exchange(
+        &mut programs,
+        os::stop,
+        || os::register(layout),
+        || match connected {
+            true => os::start(layout),
+            false => Ok(()),
+        },
+    )
 }
 
 /// Whether the access file of an earlier installation can be kept. One that belongs to the single
@@ -692,6 +790,16 @@ mod tests {
         result.unwrap_err();
         assert_eq!(called, ["stop", "register", "start"]);
         assert_eq!(names(&dir), ["agent", "source"]);
+    }
+
+    #[test]
+    fn a_newer_installed_program_is_recognised_by_version_and_build() {
+        assert!(version_key("0.10.0") > version_key("0.9.9-500"));
+        assert!(version_key("0.2.0-8") > version_key("0.2.0-7"));
+        assert!(version_key("0.2.0-1") > version_key("0.2.0"));
+        assert_eq!(version_key("0.2"), None);
+        // No answer is never newer than this build.
+        assert!(installed_version(Path::new("no-such-program")) < version_key(VERSION));
     }
 
     #[test]
