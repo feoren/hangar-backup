@@ -860,8 +860,22 @@ fn the_real_server_gives_the_stick_the_image_of_a_disk() {
         };
         api.finish(run, &finish, None, &control).await.unwrap();
         let fingerprint = app.fingerprint;
+        let admin = &app.admin;
+        let password = "a long password for the test";
+        let setup_code = admin.setup_code().unwrap();
+        let token = admin
+            .set_up(&setup_code, password.to_owned().into(), now_ms())
+            .await
+            .unwrap();
+        let session = admin.session(&token, now_ms()).await.unwrap();
+        let claim = admin.claim_of(Person::Admin).await.unwrap();
+        let confirmed = admin
+            .confirm_again(session, claim, password.to_owned().into(), None, now_ms())
+            .await
+            .unwrap();
         let code = app.rescue.make_code(
             &app.commands,
+            &confirmed,
             enrolled.device_id,
             fingerprint.as_ref(),
             now_ms(),
