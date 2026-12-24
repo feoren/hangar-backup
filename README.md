@@ -182,7 +182,7 @@ is in the [order of work](docs/wiki/pages/decisions/0002-roadmap.md).
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-restore-light.png">
-        <img alt="The backup Documents of Office PC as of today, 12:00 PM, opened at the folder Office, with a search field and arrows to older and newer backups. The folder Contracts and the files Budget 2027.xlsx and Project plan.docx are ticked; every file has a download button. The bar at the bottom says 3 selected and has the buttons Clear selection and Restore; Restore everything is at the top" src="docs/images/hangar-backup-restore-dark.png">
+        <img alt="The backup Documents of Office PC as of today, 12:00 PM, opened at the folder Office, with a search field and arrows to older and newer backups. The folder Contracts and the file Budget 2027.xlsx are ticked, a third one is further down; every file has a download button. The bar at the bottom says 3 selected and has the buttons Clear selection and Restore; Restore everything is at the top" src="docs/images/hangar-backup-restore-dark.png">
       </picture>
       <br><sub>Open any backup, search it, download a file or restore what you tick.</sub>
     </td>
@@ -207,7 +207,7 @@ is in the [order of work](docs/wiki/pages/decisions/0002-roadmap.md).
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-changes-light.png">
-        <img alt="The page What has changed for the job Documents of Office PC, comparing the backup of yesterday, 12:00 PM, with the one of today, 12:00 PM. Of five files one is new, three are changed and one is deleted; each shows its folder, its size now and before and a download button. Changed and deleted files have a box to tick, and one box selects them all" src="docs/images/hangar-backup-changes-dark.png">
+        <img alt="The page What has changed for the job Documents of Office PC, comparing the backup of yesterday, 12:00 PM, with the one of today, 12:00 PM. Of five files one is new, three are changed and one is deleted; each shows its folder, its size and a download button, changed ones also the size before. Changed and deleted files have a box to tick, and one box selects them all" src="docs/images/hangar-backup-changes-dark.png">
       </picture>
       <br><sub>Compare two backups and get back what was changed or deleted.</sub>
     </td>
