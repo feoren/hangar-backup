@@ -61,6 +61,7 @@ One English term per German domain term. Code, comments and documentation use th
 | Benachrichtigung | notice | mail, ntfy or webhook message of the server; never names a file |
 | Prüfung | check | the server reads everything the backups need and names damage |
 | Zweite Kopie | second copy | the encrypted store once more, in a folder or an S3 bucket |
+| Bekannter Browser | known browser | one a person signed in with before; its wrong passwords and codes are counted apart |
 | Alarm | alarm | unusually many files changed at once; holds back the retention of the job |
 | Festgehaltenes Backup | kept backup | has a label and is never deleted by a rule |
 | Zweiter Faktor | second factor | code of an app beside the password |
