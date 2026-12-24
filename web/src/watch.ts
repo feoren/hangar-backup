@@ -23,6 +23,7 @@ export const NOTICE_EVENTS = [
   "lock_lowering",
   "clock_jumped",
   "rescue_code",
+  "rescue_used",
 ] as const;
 export type NoticeEvent = (typeof NOTICE_EVENTS)[number];
 

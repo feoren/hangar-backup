@@ -228,6 +228,8 @@ export const pl: Messages = {
 
   "error.wrong_code": "Kod konfiguracji jest nieprawidłowy.",
   "error.wrong_password": "Hasło jest nieprawidłowe.",
+  "error.wrong_password.again":
+    "Hasło jest nieprawidłowe albo właśnie zmieniło się coś w twoim dostępie. Wpisz hasło jeszcze raz.",
   "error.too_many_attempts": "Zbyt wiele nieudanych prób. Poczekaj kilka minut.",
   "error.already_set_up": "Ten serwer jest już skonfigurowany. Zaloguj się.",
   "error.signed_out": "Zostałeś wylogowany. Zaloguj się ponownie.",
@@ -1093,6 +1095,7 @@ export const pl: Messages = {
   activity: "Dziennik",
   "activity.text": "Kto co zrobił w ciągu ostatnich 180 dni. Pliki nigdy nie są wymieniane.",
   "activity.unknown": "Nieznana nazwa",
+  "activity.address": "Adres {address}",
   "activity.none": "Na razie nic się nie wydarzyło.",
   lock: "Okres ochronny",
   "lock.text":
@@ -1280,6 +1283,7 @@ export const pl: Messages = {
   "rescue.running":
     "Pendrive ratunkowy zapisuje, a potem sprawdza każdy blok. Postęp widać na ekranie komputera.",
   "restore.by_stick": "z pendrive'a ratunkowego",
+  "restore.disk": "Dysk docelowy: {size}, numer seryjny {serial}",
   "error.image_limit": "Ten folder jest za duży, żeby go tu otworzyć. Wróci z całym dyskiem.",
   "error.image_damaged": "Ta część dysku jest uszkodzona i nie da się jej tu odczytać.",
   "error.image_unsupported": "Tego nie da się tu odczytać osobno. Wróci z całym dyskiem.",
@@ -1290,4 +1294,5 @@ export const pl: Messages = {
   "deed.rescue_failed": "Zapis z pendrive'a ratunkowego nie powiódł się",
   "deed.rescue_ended": "Zakończono dostęp pendrive'a ratunkowego",
   "notices.event.rescue_code": "Utworzono kod dla pendrive'a ratunkowego",
+  "notices.event.rescue_used": "Pendrive ratunkowy użył kodu",
 };

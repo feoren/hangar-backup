@@ -233,6 +233,8 @@ export const fr: Messages = {
 
   "error.wrong_code": "Le code de configuration est incorrect.",
   "error.wrong_password": "Le mot de passe est incorrect.",
+  "error.wrong_password.again":
+    "Le mot de passe est incorrect, ou quelque chose vient de changer dans ton accès. Saisis à nouveau ton mot de passe.",
   "error.too_many_attempts": "Trop de tentatives échouées. Attends quelques minutes.",
   "error.already_set_up": "Ce serveur est déjà configuré. Connecte-toi.",
   "error.signed_out": "Tu es déconnecté. Connecte-toi à nouveau.",
@@ -1132,6 +1134,7 @@ export const fr: Messages = {
   "activity.text":
     "Qui a fait quoi au cours des 180 derniers jours. Aucun fichier n'est jamais nommé.",
   "activity.unknown": "Nom inconnu",
+  "activity.address": "Adresse {address}",
   "activity.none": "Rien ne s'est passé pour l'instant.",
   lock: "Délai de protection",
   "lock.text":
@@ -1323,6 +1326,7 @@ export const fr: Messages = {
   "rescue.running":
     "La clé de secours écrit, puis vérifie chaque bloc. L'écran de l'ordinateur montre où elle en est.",
   "restore.by_stick": "avec la clé de secours",
+  "restore.disk": "Disque cible : {size}, numéro de série {serial}",
   "error.image_limit":
     "Ce dossier est trop grand pour être ouvert ici. Il revient avec le disque entier.",
   "error.image_damaged": "Cette partie du lecteur est endommagée et illisible ici.",
@@ -1335,4 +1339,5 @@ export const fr: Messages = {
   "deed.rescue_failed": "Échec de la réécriture avec la clé de secours",
   "deed.rescue_ended": "Accès de la clé de secours terminé",
   "notices.event.rescue_code": "Un code pour la clé de secours a été créé",
+  "notices.event.rescue_used": "Une clé de secours a utilisé le code",
 };

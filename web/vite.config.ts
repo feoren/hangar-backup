@@ -7,17 +7,19 @@ export default defineConfig({
     port: 1430,
     strictPort: true,
     // `changelog.test.ts` compares the version with the one of the workspace, `reason.test.tsx` the
-    // reasons with those of the protocol. An import marks a file outside as readable, but not when
+    // reasons with those of the protocol, `stick.test.tsx` what is done and told. An import marks a file outside as readable, but not when
     // the test itself comes from the cache of Vitest 5.1: after each change of such a file its test
     // then failed with "Denied ID" until the cache was gone. Vite asks for the path with and
     // without its "?raw", so each file is there twice; a whole folder would open more than needed.
     fs: {
       allow: [
         ".",
-        ...["../Cargo.toml", "../crates/hangar-backup-protocol/src/reason.rs"].flatMap((file) => [
-          file,
-          `${file}?raw`,
-        ]),
+        ...[
+          "../Cargo.toml",
+          "../crates/hangar-backup-protocol/src/reason.rs",
+          "../crates/hangar-backup-protocol/src/people.rs",
+          "../crates/hangar-backup-protocol/src/watch.rs",
+        ].flatMap((file) => [file, `${file}?raw`]),
       ],
     },
     // The server from `cargo run -p hangar-backup-server`, with its own certificate;

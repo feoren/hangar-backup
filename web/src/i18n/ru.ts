@@ -229,6 +229,8 @@ export const ru: Messages = {
 
   "error.wrong_code": "Неверный код настройки.",
   "error.wrong_password": "Неверный пароль.",
+  "error.wrong_password.again":
+    "Неверный пароль, или в вашем доступе только что что-то изменилось. Введите пароль ещё раз.",
   "error.too_many_attempts": "Слишком много неудачных попыток. Подождите несколько минут.",
   "error.already_set_up": "Этот сервер уже настроен. Войдите.",
   "error.signed_out": "Вы вышли из системы. Войдите снова.",
@@ -1096,6 +1098,7 @@ export const ru: Messages = {
   activity: "Журнал действий",
   "activity.text": "Кто что сделал за последние 180 дней. Файлы никогда не называются.",
   "activity.unknown": "Неизвестное имя",
+  "activity.address": "Адрес {address}",
   "activity.none": "Пока ничего не произошло.",
   lock: "Срок защиты",
   "lock.text":
@@ -1285,6 +1288,7 @@ export const ru: Messages = {
   "rescue.running":
     "Загрузочная флешка записывает данные, а затем проверяет каждый блок. Ход записи виден на экране компьютера.",
   "restore.by_stick": "с загрузочной флешки",
+  "restore.disk": "Целевой диск: {size}, серийный номер {serial}",
   "error.image_limit":
     "Эта папка слишком велика, чтобы открыть её здесь. Она вернётся со всем диском.",
   "error.image_damaged": "Эта часть диска повреждена, прочитать её здесь нельзя.",
@@ -1296,4 +1300,5 @@ export const ru: Messages = {
   "deed.rescue_failed": "Запись с загрузочной флешки не удалась",
   "deed.rescue_ended": "Доступ загрузочной флешки закрыт",
   "notices.event.rescue_code": "Создан код для загрузочной флешки",
+  "notices.event.rescue_used": "Загрузочная флешка использовала код",
 };

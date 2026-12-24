@@ -7,12 +7,12 @@ import { Members } from "./Members";
 import { NoticeCard } from "./NoticeCard";
 import { useRights } from "./rights";
 import { SecondCopy } from "./SecondCopy";
-import { SecondFactorCard, useCode } from "./SecondFactor";
+import { AgainError, SecondFactorCard, useCode, usePasswordAgain } from "./SecondFactor";
 import { MIN_PASSWORD_CHARS } from "./SignIn";
 import { StoreCheck } from "./StoreCheck";
 import { TrialPlan } from "./Trials";
 import { text } from "./text";
-import { CopyButton, Done, ErrorText, Field, PageTitle, useSending } from "./ui";
+import { CopyButton, Done, Field, PageTitle, useSending } from "./ui";
 
 interface SettingsProps {
   session: SessionInfo;
@@ -86,7 +86,7 @@ interface RecoveryKeyProps {
 }
 
 function RecoveryKey({ saved, refresh }: RecoveryKeyProps) {
-  const [password, setPassword] = useState("");
+  const again = usePasswordAgain();
   const [key, setKey] = useState<string | null>(null);
   // Once it is saved it is rarely needed: the question for the password waits behind a button.
   const [asked, setAsked] = useState(!saved);
@@ -94,10 +94,16 @@ function RecoveryKey({ saved, refresh }: RecoveryKeyProps) {
   const factor = useCode(error);
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
-    const answer = await send(() => fetchRecoveryKey(password, factor.code));
+    const answer = await send(() => fetchRecoveryKey(again.password, factor.code));
     // Asked for the code, or mistyped it: the password was right and stays.
-    if (!answer || factor.asks(answer) || (!answer.ok && answer.error === "code")) return;
-    setPassword("");
+    if (
+      !answer ||
+      factor.asks(answer) ||
+      again.refused(answer) ||
+      (!answer.ok && answer.error === "code")
+    )
+      return;
+    again.clear();
     if (!answer.ok) return;
     factor.forget();
     setKey(answer.value);
@@ -135,14 +141,7 @@ function RecoveryKey({ saved, refresh }: RecoveryKeyProps) {
         </div>
       ) : key === null ? (
         <form onSubmit={(event) => void submit(event)}>
-          <Field
-            label={text("password.label")}
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            change={setPassword}
-            required
-          />
+          <Field label={text("password.label")} {...again.input} />
           {factor.field}
           <div className="actions">
             <button type="submit" className={saved ? "quiet" : undefined} disabled={sending}>
@@ -162,7 +161,7 @@ function RecoveryKey({ saved, refresh }: RecoveryKeyProps) {
         </>
       )}
       <div role="alert">
-        <ErrorText error={factor.error} />
+        <AgainError error={factor.error} />
       </div>
     </section>
   );
@@ -170,7 +169,7 @@ function RecoveryKey({ saved, refresh }: RecoveryKeyProps) {
 
 function Password() {
   const { manage } = useRights();
-  const [old, setOld] = useState("");
+  const old = usePasswordAgain();
   const [password, setPassword] = useState("");
   const [repeated, setRepeated] = useState("");
   const [problem, setProblem] = useState<"password.short" | "password.differs" | null>(null);
@@ -189,10 +188,10 @@ function Password() {
     const found = check();
     setProblem(found);
     if (found) return;
-    const answer = await send(() => changePassword(old, password, factor.code));
-    if (factor.asks(answer) || !answer?.ok) return;
+    const answer = await send(() => changePassword(old.password, password, factor.code));
+    if (factor.asks(answer) || old.refused(answer) || !answer?.ok) return;
     factor.forget();
-    setOld("");
+    old.clear();
     setPassword("");
     setRepeated("");
     setChanged(true);
@@ -223,15 +222,7 @@ function Password() {
         <>
           <p>{text(manage ? "password.change.text" : "password.change.own")}</p>
           <form onSubmit={(event) => void submit(event)}>
-            <Field
-              label={text("password.old")}
-              type="password"
-              autoComplete="current-password"
-              value={old}
-              change={setOld}
-              required
-              autoFocus
-            />
+            <Field label={text("password.old")} {...old.input} autoFocus />
             <Field
               label={text("password.new")}
               hint={text("password.rule")}
@@ -252,7 +243,7 @@ function Password() {
             {factor.field}
             <div role="alert">
               {problem && <p className="error">{text(problem)}</p>}
-              <ErrorText error={factor.error} />
+              <AgainError error={factor.error} />
             </div>
             <div className="actions">
               <button

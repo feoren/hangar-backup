@@ -18,7 +18,7 @@ import { REFRESH_MS } from "./Overview";
 import { shownPath } from "./paths";
 import { Why } from "./reason";
 import { Link, snapshotAddress } from "./router";
-import { StateIcon, Warnings } from "./RunParts";
+import { StateIcon, TargetDisk, Warnings } from "./RunParts";
 import { text } from "./text";
 import { ErrorText, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
@@ -140,6 +140,7 @@ function Context({ entry }: { entry: Restore }) {
       {text("restore.source", { job: entry.jobName, when: dateTime(entry.snapshotAt * 1000) })},{" "}
       {text("restore.on", { device: entry.deviceName })}
       {entry.rescue && `, ${text("restore.by_stick")}`}
+      {entry.rescueDisk && <TargetDisk disk={entry.rescueDisk} />}
     </p>
   );
 }
