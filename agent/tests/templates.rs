@@ -140,6 +140,54 @@ fn no_program_is_taken_from_the_path() {
     assert!(!dir.path().join("ran").exists(), "docker from the PATH ran");
 }
 
+/// Whoever may write to the folder of a database could put a link to another one there.
+#[test]
+fn the_sqlite_program_follows_no_link() {
+    let dir = TempDir::new("template-sqlite-link");
+    let real = dir.path().join("real");
+    fs::create_dir_all(&real).unwrap();
+    fs::write(real.join("app.db"), b"x").unwrap();
+    let way = dir.path().join("way");
+    let plain = |path: &Path| {
+        path.to_str()
+            .unwrap()
+            .trim_start_matches(r"\\?\")
+            .to_owned()
+    };
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&real, &way).unwrap();
+    #[cfg(windows)]
+    assert!(Command::new("cmd")
+        .args(["/c", "mklink", "/J", &plain(&way), &plain(&real)])
+        .stdout(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success());
+    let database = plain(&way.join("app.db"));
+    let status = if cfg!(windows) {
+        let named = format!("$databases = @('{database}')");
+        let script = placed(
+            &dir,
+            "sqlite-before.ps1",
+            include_str!("../src/templates/sqlite-before.ps1"),
+            &[("$databases = @()", &named)],
+        );
+        // Never run: the link is noticed first.
+        fs::write(dir.path().join("hooks/sqlite3.exe"), b"").unwrap();
+        run_with(&script, &planted(dir.path(), &[]))
+    } else {
+        let copy = format!("copy {database}\n[ \"$number\"");
+        let script = placed(
+            &dir,
+            "sqlite-before.sh",
+            include_str!("../src/templates/sqlite-before.sh"),
+            &[("[ \"$number\"", &copy)],
+        );
+        run_with(&script, &planted(dir.path(), &[]))
+    };
+    assert_eq!(status.code(), Some(4));
+}
+
 /// The name, the script and what is filled in.
 #[cfg(unix)]
 type Script<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);

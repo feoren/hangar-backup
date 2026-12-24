@@ -28,16 +28,17 @@ use jiff::{Timestamp, ToSpan as _, ZonedDateTime};
 use tokio::sync::{mpsc, watch, Notify};
 use tokio::task::JoinHandle;
 
-use crate::access::{Access, AccessError, Readers};
+use crate::access::{parent_weakness, Access, AccessError, Readers};
 use crate::api::{Api, ApiError};
 use crate::ask::{Asked, Channel, PauseFor, Wish};
 use crate::backup::{self, Order, RunError};
 use crate::control::Control;
 use crate::pause::Book;
+use crate::place::Private;
 use crate::power::{self, Conditions};
 use crate::schedule::{thoroughness, Clock};
 use crate::status::{write_server, Board, Held, Outcome, Paused, Server};
-use crate::system::own_places;
+use crate::system::{own_places, private_folders};
 use crate::trial::Trial;
 use crate::{browse, hooks, image_restore, log, restore, trial, Settings};
 use hangar_backup_protocol::ease::{PauseRequest, PausedBy, MAX_PAUSE_MINUTES};
@@ -232,6 +233,9 @@ struct Shared {
     asking: Mutex<Option<JoinHandle<Vec<Drive>>>>,
     /// Held by each thread that asks for the folders.
     listing: Arc<()>,
+    /// The same for browsing and for the list of disks.
+    browsing: Arc<()>,
+    disk_listing: Arc<()>,
     /// Where the icon reads.
     status_dir: PathBuf,
     /// Told after every poll the server answered.
@@ -1004,6 +1008,14 @@ pub async fn run(
     if readers == Readers::Others {
         log("the access file can be read by others than the system and the administrators".into());
     }
+    // Told, not refused: a folder of one's own choice on a second drive is often such a one.
+    if let Some(above) = parent_weakness(&settings.dir) {
+        log(format!(
+            "others can replace what is in \"{}\", above the agent's folder: choose a folder that \
+             only the system and the administrators can change",
+            above.display()
+        ));
+    }
     let _lock = lock_folder(&settings.dir)?;
     trial::sweep(&settings.dir);
     folders::sweep(&settings.dir);
@@ -1048,6 +1060,8 @@ pub async fn run(
         connections: Mutex::new(Connections::load(&settings.dir, &origin)),
         asking: Mutex::new(None),
         listing: Default::default(),
+        browsing: Default::default(),
+        disk_listing: Default::default(),
         status_dir: settings.status_dir.clone(),
         state: Mutex::new(State {
             jobs: Vec::new(),
@@ -1305,6 +1319,30 @@ async fn answer(
     }
 }
 
+/// Runs `work`, which asks the system about drives, off the runtime. `None` when it does not end
+/// within `limit`, or when too many of its `lane` still wait: behind a dead drive a thread stays
+/// for good, so many are left there, and no more.
+async fn bounded<T: Send + 'static>(
+    lane: &Arc<()>,
+    limit: Duration,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    if Arc::strong_count(lane) > MAX_LISTING {
+        return None;
+    }
+    let held = lane.clone();
+    let done = tokio::task::spawn_blocking(move || {
+        let _held = held;
+        work()
+    });
+    tokio::time::timeout(limit, done).await.ok()?.ok()
+}
+
+/// What is told when the computer gives no answer.
+fn unanswered(text: &str) -> CommandResult {
+    Said::about(reason::AGENT_FAILED, text, text).failed()
+}
+
 async fn list_disks(
     api: Api,
     shared: Arc<Shared>,
@@ -1312,15 +1350,13 @@ async fn list_disks(
     fatal: mpsc::UnboundedSender<ApiError>,
     command: i64,
 ) {
-    let listed = tokio::task::spawn_blocking(|| CommandResult::Disks {
+    let limit = api.timing().listing_limit;
+    let listed = bounded(&shared.disk_listing, limit, || CommandResult::Disks {
         disks: crate::disks::list(),
     });
-    let limit = api.timing().listing_limit;
-    let told = tokio::time::timeout(limit, listed).await.ok();
-    let result = told.and_then(Result::ok).unwrap_or_else(|| {
-        let text = "The computer does not answer what disks it has.";
-        Said::about(reason::AGENT_FAILED, text, text).failed()
-    });
+    let result = listed
+        .await
+        .unwrap_or_else(|| unanswered("The computer does not answer what disks it has."));
     deliver(&api, &shutdown, &fatal, command, &result).await;
     shared.state().working.retain(|id| *id != command);
 }
@@ -1332,25 +1368,14 @@ async fn list_folders(
     fatal: mpsc::UnboundedSender<ApiError>,
     command: i64,
 ) {
-    // Behind a dead drive a thread stays for good: so many are left there, and no more.
-    let told = match Arc::strong_count(&shared.listing) > MAX_LISTING {
-        true => None,
-        false => {
-            let (dir, lane) = (shared.dir.clone(), shared.listing.clone());
-            let listed = tokio::task::spawn_blocking(move || {
-                let _lane = lane;
-                CommandResult::Folders {
-                    folders: folders::known(&dir),
-                    drives: drives::list(),
-                }
-            });
-            let limit = api.timing().listing_limit;
-            tokio::time::timeout(limit, listed).await.ok()
-        }
-    };
-    let result = told.and_then(Result::ok).unwrap_or_else(|| {
-        let text = "The computer does not answer what folders and drives it has.";
-        Said::about(reason::AGENT_FAILED, text, text).failed()
+    let dir = shared.dir.clone();
+    let limit = api.timing().listing_limit;
+    let listed = bounded(&shared.listing, limit, move || CommandResult::Folders {
+        folders: folders::known(&dir),
+        drives: drives::list(),
+    });
+    let result = listed.await.unwrap_or_else(|| {
+        unanswered("The computer does not answer what folders and drives it has.")
     });
     deliver(&api, &shutdown, &fatal, command, &result).await;
     shared.state().working.retain(|id| *id != command);
@@ -1364,10 +1389,19 @@ async fn browse(
     command: i64,
     path: Option<String>,
 ) {
-    let listed = tokio::task::spawn_blocking(move || browse::list(path.as_deref())).await;
-    if let Ok(result) = listed {
-        deliver(&api, &shutdown, &fatal, command, &result).await;
-    }
+    let folders = private_folders(&shared.dir, &shared.status_dir);
+    let limit = api.timing().listing_limit;
+    // Without knowing the agent's own folders nothing of them may be shown.
+    let listed = bounded(&shared.browsing, limit, move || {
+        match Private::new(&folders) {
+            Ok(private) => browse::list(path.as_deref(), &private),
+            Err(error) => unanswered(&format!("The agent's own folders cannot be told: {error}.")),
+        }
+    });
+    let result = listed
+        .await
+        .unwrap_or_else(|| unanswered("The computer does not answer what the folder holds."));
+    deliver(&api, &shutdown, &fatal, command, &result).await;
     shared.state().working.retain(|id| *id != command);
 }
 
@@ -1597,6 +1631,7 @@ async fn runner(
         let place = shared.connections().place(job.id);
         let dir = &shared.dir;
         let here = backup::Here {
+            status_dir: &shared.status_dir,
             dir,
             place,
             pause: shared.pause.clone(),
@@ -1740,6 +1775,29 @@ mod tests {
         }
     }
 
+    /// A drive that does not answer must not pile up threads, however often the server asks.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn questions_that_hang_are_given_up_and_no_more_are_started() {
+        let lane = Arc::new(());
+        let started = Arc::new(AtomicBool::new(false));
+        let (release, held) = std::sync::mpsc::channel::<()>();
+        let held = Arc::new(Mutex::new(held));
+        for _ in 0..MAX_LISTING {
+            let held = held.clone();
+            let told = bounded(&lane, Duration::from_millis(50), move || {
+                let _ = held.lock().unwrap().recv();
+            });
+            assert!(told.await.is_none());
+        }
+        let noted = started.clone();
+        let told = bounded(&lane, Duration::from_secs(5), move || {
+            noted.store(true, Ordering::SeqCst);
+        });
+        assert!(told.await.is_none());
+        assert!(!started.load(Ordering::SeqCst));
+        drop(release);
+    }
+
     /// An agent whose one job has missed a time.
     fn late(dir: &TempDir) -> Shared {
         let long_ago = Timestamp::UNIX_EPOCH;
@@ -1753,6 +1811,8 @@ mod tests {
             connections: Mutex::new(Connections::load(dir.path(), "here")),
             asking: Mutex::new(None),
             listing: Default::default(),
+            browsing: Default::default(),
+            disk_listing: Default::default(),
             status_dir: dir.path().to_owned(),
             state: Mutex::new(State {
                 jobs: Vec::new(),

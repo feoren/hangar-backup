@@ -17,6 +17,9 @@ number=0
 # fails until the application has cleaned up itself.
 copy() {
     [ -f "$1" ] || exit 3
+    # No link, neither the database nor its folder: whoever may write there could name one that
+    # only root may read.
+    if [ -L "$1" ] || [ -L "$(dirname -- "$1")" ]; then exit 4; fi
     number=$((number + 1))
     "$sqlite3" -readonly -bail -cmd '.timeout 30000' "$1" ".backup '$out/$number.db'"
 }

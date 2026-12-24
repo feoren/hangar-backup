@@ -21,6 +21,7 @@ use windows_sys::Win32::System::Registry::{
 use windows_sys::Win32::System::WindowsProgramming::{DRIVE_FIXED, DRIVE_REMOVABLE};
 
 use super::User;
+use crate::real;
 
 pub const PLACES: &[(FolderKind, &str)] = &[
     (FolderKind::Documents, "Documents"),
@@ -198,10 +199,13 @@ fn from_copy(hive: &Path, into: &Path, home: &Path) -> Option<Vec<(FolderKind, O
 
 /// The file itself, not what a link in its place leads to: the profile is its user's to change.
 fn plain_copy(from: &Path, to: &Path) -> io::Result<()> {
-    let file = OpenOptions::new()
-        .read(true)
-        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
-        .open(from)?;
+    // Its user can hold it back for ever with an oplock, and the list with it.
+    let file = real::bounded(real::PATIENCE, || {
+        OpenOptions::new()
+            .read(true)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+            .open(from)
+    })?;
     let meta = file.metadata()?;
     if meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
         || !meta.is_file()
@@ -292,6 +296,19 @@ mod tests {
         std::fs::create_dir(&scratch).unwrap();
         assert_eq!(from_copy(&hive, &scratch, dir.path()), None);
         assert_eq!(std::fs::read(&hive).unwrap(), b"not a registry");
+    }
+
+    #[test]
+    fn a_registry_its_user_holds_back_is_given_up_and_not_waited_for() {
+        let dir = crate::testutil::TempDir::new("folders-held");
+        let hive = dir.path().join("NTUSER.DAT");
+        std::fs::write(&hive, b"held").unwrap();
+        let _held = crate::testutil::oplock::Holder::new(&hive);
+        let (told, done) = std::sync::mpsc::channel();
+        let (from, to) = (hive.clone(), dir.path().join("copy"));
+        std::thread::spawn(move || told.send(plain_copy(&from, &to).is_err()));
+        let waited = real::PATIENCE + std::time::Duration::from_secs(20);
+        assert_eq!(done.recv_timeout(waited), Ok(true));
     }
 
     /// Looks at the accounts of the computer it runs on, and prints only how many.

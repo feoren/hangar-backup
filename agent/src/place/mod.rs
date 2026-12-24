@@ -7,6 +7,7 @@
 //! nor can the ones above it.
 
 mod own;
+mod private;
 #[cfg(unix)]
 mod unix;
 #[cfg(windows)]
@@ -16,7 +17,10 @@ use std::io;
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 
-pub use own::{Own, Places};
+#[cfg(windows)]
+pub use own::id_of;
+pub use own::{id_at, Own, Places};
+pub use private::{hooks_folder, Private};
 #[cfg(unix)]
 pub use unix::{Dir, Key};
 #[cfg(windows)]

@@ -243,6 +243,20 @@ const READS: u32 = FILE_READ_DATA | GENERIC_READ | GENERIC_ALL;
 /// What a folder's rights add beyond [`CHANGES`]: to delete or rename what lies in it.
 const FOLDER_CHANGES: u32 = CHANGES | FILE_DELETE_CHILD;
 
+/// Whether somebody else than [`exposure`] trusts can put something else in the place of what
+/// lies in `folder`: delete or rename it there, or rename the folder itself, which the root of a
+/// drive cannot be. To add something new beside it does not count. The handle needs `READ_CONTROL`.
+pub fn others_replace_in(folder: &File, root: bool) -> io::Result<bool> {
+    let mut rights = FILE_DELETE_CHILD | WRITE_DAC | WRITE_OWNER | GENERIC_ALL;
+    if !root {
+        rights |= DELETE;
+    }
+    with_security(folder, |owner, list| {
+        // SAFETY: both point into the descriptor, which `with_security` frees after this.
+        unsafe { Ok(owner.is_null() || !is_trusted(owner)? || !is_closed(list, rights, false)?) }
+    })
+}
+
 /// Who besides the system, the administrators and the agent's own user has a say over a file or
 /// folder. What is denied to somebody is not looked at, so this can only be too strict.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

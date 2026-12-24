@@ -19,6 +19,16 @@ shows. To add a computer the easy way, choose **Add computer** in the web interf
 - Installed as a service, the agent backs up the files of every user, also when nobody is signed in.
   Run by hand, it backs up what your user may read.
 - Pipes, sockets and devices are left out, on Linux also `/proc`, `/sys`, `/dev` and `/run`.
+- The agent's own folders (its access to the server, its state, notes and temporary files) are never
+  backed up and cannot be browsed, under whatever name they are reached, also through links, shares
+  and shadow copies. The [programs in the hook folder](#programs-before-and-after-a-backup) are
+  backed up. This does not count as a gap: a job over the whole drive still succeeds. A path of a job
+  that names such a folder itself is reported with a warning. An image of a whole disk holds every
+  byte of it, these files included, which is why only the admin can open or restore one.
+- On Linux and macOS a file with more than one name is left out, with a warning that names it, when
+  it belongs to somebody else than the folder it lies in, not everybody may read it, and the folder
+  is not root's: anybody may be able to give another user's file a second name in their own folder,
+  and the agent, which reads as root, would hand it over to them with the backup.
 
 ## After a restart
 
@@ -82,6 +92,9 @@ called too old, and one that is switched off is not reminded of at all. A backup
 as good. Each trouble is told once and at most once a day. The first 10 minutes after it starts it stays
 quiet, so the agent can catch up. While a due backup waits for the limits below, the icon says why.
 
+On Windows the icon only asks an agent whose pipe belongs to the system or the administrators, or,
+for an agent run by hand, to you with a folder of yours; otherwise it shows that none runs.
+
 **Back up now** starts every job that is switched on, the button beside a job only that one.
 Everybody signed in at the computer may do that, at most once a minute for each job, and for a job
 with [programs before or after it](#programs-before-and-after-a-backup) no sooner than 15 minutes after
@@ -89,6 +102,9 @@ its last backup ended. **Pause backups** and **Resume** are in the menu and the 
 [Pausing](#pausing); everything else is managed in the web interface.
 
 ## Limits
+
+A path on a share such as `\\server\share`, typed for a job or browsed, makes the service sign in to
+that computer with the account of this one. Name only computers you trust.
 
 The admin can limit each device in the web interface: how fast backups send, and that scheduled
 backups wait while the computer runs on its battery or on a metered connection. A backup that waited
@@ -246,7 +262,9 @@ under **Programs before and after**. On Windows the program is
   Homebrew's folder belongs to the user who installed it, who would then run programs as root.
 - Docker Desktop installed for one user only lies in that user's folder and is not used: that user
   could replace it. Install it for all users.
-- `sqlite` opens the databases read-only, so a journal somebody put beside them is not played back
+- `sqlite` refuses a database that is a link or lies in a folder that is one (exit code 4; only the
+  database and its folder are looked at, not the folders above). It opens the databases read-only,
+  so a journal somebody put beside them is not played back
   with the rights of the agent. A database without a write-ahead log (WAL) may then fail after a
   crash of the application, until the application has cleaned up by itself, which usually means
   starting it once. The copies are named `1.db`, `2.db` and so on, in the order of your lines.
@@ -273,6 +291,19 @@ folder is restored in or below the new one, and everything else where it came fr
 compared as a whole, on Windows without regard to case. Links in the backup stay as they are: one
 that points into the old folder still does. Owners and permissions come back as on any other device,
 and if two files of the backup would end up in one place, the second is left out and named.
+
+## A new token for a computer
+
+Versions before 0.2.0 backed up the agent's access file, which holds the token of the computer, when
+a job covered its folder (such as `C:\`, `/` or `/var`). Who can download from such a backup can act
+as that computer. To give it a new token:
+
+1. In the web interface open the computer and choose **Detach**. The old token counts no more; the
+   backups stay.
+2. Choose **Add computer** and run `hangar-backup-agent install "<invite>" --replace` on it (run by
+   hand: `connect` instead of `install`). It is a new computer for the server.
+3. On the old entry choose **Move to a new computer** to take over its jobs, and give the new one to
+   the members who had the old one.
 
 ## What a restore leaves alone
 
@@ -406,4 +437,6 @@ hangar-backup-agent connect "https://your-server:8480/invite#..."
 hangar-backup-agent run
 ```
 
-It then keeps its access in your user folder; `HANGAR_BACKUP_AGENT_DIR` names another one.
+It then keeps its access in your user folder; `HANGAR_BACKUP_AGENT_DIR` names another one. Choose a
+folder that nobody else can change, nor rename or delete in a folder above it; the agent says at its
+start when somebody can.

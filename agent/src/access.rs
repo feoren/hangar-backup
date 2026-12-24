@@ -353,6 +353,14 @@ mod platform {
         Ok((exposure.owner_is_other || exposure.others_change).then_some(Weakness::Folder))
     }
 
+    pub fn replaceable_in(folder: &Path) -> io::Result<bool> {
+        let opened = OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(folder)?;
+        real::others_replace_in(&opened, folder.parent().is_none())
+    }
+
     /// Back to the rules of a new file, on the handle.
     pub fn harden(file: &File) -> io::Result<()> {
         real::set_rules_on(file, SECRET_RULES)
@@ -438,6 +446,13 @@ mod platform {
         Ok(open.then_some(Weakness::Folder))
     }
 
+    /// With the sticky bit, as `/tmp` has it, only the owner of a name takes it away.
+    pub fn replaceable_in(folder: &Path) -> io::Result<bool> {
+        let meta = std::fs::metadata(folder)?;
+        let mode = meta.mode();
+        Ok(!trusted(meta.uid()) || (mode & 0o022 != 0 && mode & 0o1000 == 0))
+    }
+
     pub fn harden(file: &File) -> io::Result<()> {
         file.set_permissions(std::fs::Permissions::from_mode(0o600))
     }
@@ -450,7 +465,22 @@ mod platform {
 
 /// Also for the programs in the hook folder.
 pub(crate) use platform::{folder_weakness, protection};
-use platform::{harden, is_link_error, open_file};
+use platform::{harden, is_link_error, open_file, replaceable_in};
+
+/// The nearest folder above `dir` in which somebody else than [`folder_weakness`] trusts can put
+/// another folder in the place of the one on the way to it. The places the agent chooses itself
+/// have none; one named with `HANGAR_BACKUP_AGENT_DIR` may. Both the way as it is written and the
+/// one its links lead to are looked at; a folder that cannot be asked is passed over.
+pub fn parent_weakness(dir: &Path) -> Option<PathBuf> {
+    let written = std::path::absolute(dir).ok();
+    let led = fs::canonicalize(dir).ok();
+    [written, led].iter().flatten().find_map(|way| {
+        way.ancestors()
+            .skip(1)
+            .find(|above| replaceable_in(above).unwrap_or(false))
+            .map(Path::to_owned)
+    })
+}
 
 /// The agent's folder: `HANGAR_BACKUP_AGENT_DIR`, else the place the platform keeps state.
 pub fn default_dir(platform: Platform, var: &dyn Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
@@ -478,6 +508,36 @@ pub fn default_dir(platform: Platform, var: &dyn Fn(&str) -> Option<OsString>) -
 mod tests {
     use super::*;
     use crate::testutil::TempDir;
+
+    #[test]
+    fn a_folder_above_that_others_may_move_things_out_of_is_named() {
+        let dir = TempDir::new("access-above");
+        let open = dir.path().join("open");
+        #[cfg(windows)]
+        {
+            crate::real::make_folder(&open, "D:P(A;OICI;FA;;;WD)").unwrap();
+            assert!(replaceable_in(&open).unwrap());
+            let closed = dir.path().join("closed");
+            // Everybody may add to it, as to the folder for all users, and remove nothing.
+            let rules = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)(A;;0x100007;;;WD)";
+            crate::real::make_folder(&closed, rules).unwrap();
+            assert!(!replaceable_in(&closed).unwrap());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            fs::create_dir(&open).unwrap();
+            for (mode, replaceable) in [(0o777, true), (0o1777, false), (0o755, false)] {
+                fs::set_permissions(&open, fs::Permissions::from_mode(mode)).unwrap();
+                assert_eq!(replaceable_in(&open).unwrap(), replaceable, "{mode:o}");
+            }
+            fs::set_permissions(&open, fs::Permissions::from_mode(0o777)).unwrap();
+        }
+        let agent = open.join("agent");
+        fs::create_dir(&agent).unwrap();
+        let named = parent_weakness(&agent).unwrap();
+        assert!(named.ends_with("open"), "{named:?}");
+    }
 
     fn access() -> Access {
         Access {

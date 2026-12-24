@@ -203,14 +203,16 @@ mod os {
     use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
     use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
     use windows_sys::Win32::Storage::FileSystem::{
-        FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_WRITE_DATA, SECURITY_IDENTIFICATION, SYNCHRONIZE,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_ATTRIBUTES, FILE_READ_DATA, FILE_WRITE_DATA,
+        READ_CONTROL, SECURITY_IDENTIFICATION, SYNCHRONIZE,
     };
 
     use crate::real;
 
     /// To read and to write, and not to make another pipe of the same name, which
     /// `GENERIC_WRITE` would include.
-    const ASK: u32 = FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+    const ASK: u32 =
+        FILE_READ_DATA | FILE_WRITE_DATA | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE;
 
     /// Pipes lie in no folder, so the name tells whose agent it is.
     fn name(dir: &Path) -> OsString {
@@ -274,6 +276,33 @@ mod os {
         }
     }
 
+    /// Whether a pipe of this owner is the agent's. Anybody can make a pipe of the agent's name
+    /// while the agent does not run, and would learn what the icon asks and answer it what they
+    /// like. The system's and the administrators' is the service or one an administrator started;
+    /// the user's own counts only for an agent of their own, whose folder is theirs.
+    pub fn is_agents(owner: &str, user: &str, folder_owner: &str) -> bool {
+        const SYSTEM: &str = "S-1-5-18";
+        const ADMINISTRATORS: &str = "S-1-5-32-544";
+        matches!(owner, SYSTEM | ADMINISTRATORS) || (owner == user && folder_owner == user)
+    }
+
+    fn check_owner(dir: &Path, pipe: &File) -> io::Result<()> {
+        let folder = OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES | READ_CONTROL)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+            .open(dir);
+        let folder = match folder {
+            Ok(folder) => real::owner_text(&folder)?,
+            Err(_) => None,
+        };
+        let owner = real::owner_text(pipe)?.unwrap_or_default();
+        match is_agents(&owner, &real::user_text()?, &folder.unwrap_or_default()) {
+            true => Ok(()),
+            // As if no agent listened: nothing is said to this pipe.
+            false => Err(io::ErrorKind::NotFound.into()),
+        }
+    }
+
     pub fn connect(dir: &Path, patience: Duration) -> io::Result<File> {
         let begin = Instant::now();
         loop {
@@ -289,7 +318,11 @@ mod os {
                 {
                     std::thread::sleep(Duration::from_millis(50));
                 }
-                opened => return opened,
+                opened => {
+                    let pipe = opened?;
+                    check_owner(dir, &pipe)?;
+                    return Ok(pipe);
+                }
             }
         }
     }
@@ -455,6 +488,21 @@ mod tests {
             serving.await.unwrap();
             ask(dir.path(), 1).await.unwrap_err();
         }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_a_pipe_of_the_system_or_of_the_users_own_agent_is_spoken_to() {
+        let (user, other) = ("S-1-5-21-1-2-3-1001", "S-1-5-21-1-2-3-1002");
+        for owner in ["S-1-5-18", "S-1-5-32-544"] {
+            assert!(os::is_agents(owner, user, "S-1-5-32-544"));
+        }
+        assert!(os::is_agents(user, user, user));
+        // The user's own pipe in front of the service: its folder is not theirs.
+        assert!(!os::is_agents(user, user, "S-1-5-32-544"));
+        assert!(!os::is_agents(other, user, user));
+        assert!(!os::is_agents(other, user, other));
+        assert!(!os::is_agents("", user, ""));
     }
 
     /// Nobody takes the place of an agent that runs.

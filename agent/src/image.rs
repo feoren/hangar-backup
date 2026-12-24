@@ -29,6 +29,8 @@ pub enum SourceError {
     Open(io::Error),
     #[error("the folder of the source cannot be used: {0}")]
     Place(PlaceError),
+    #[error("the source belongs to the Hangar Backup agent")]
+    Own,
     #[error("the source is neither a file nor a block device")]
     Kind,
     #[error("the size of the source cannot be told: {0}")]
@@ -63,6 +65,18 @@ impl From<Stopped> for ReadError {
 pub struct Source {
     file: File,
     len: u64,
+}
+
+fn file_identity(file: &File) -> Option<(u64, u64)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        file.metadata().ok().map(|meta| (meta.dev(), meta.ino()))
+    }
+    #[cfg(windows)]
+    {
+        place::id_of(file)
+    }
 }
 
 /// Where the bytes of an image come from: a size, the bytes at a place, and optionally a way to
@@ -115,6 +129,15 @@ impl Source {
         let meta = file.metadata().map_err(SourceError::Open)?;
         let len = size_of_block_source(path, &file, &meta)?;
         Ok(Self { file, len })
+    }
+
+    /// As [`Source::open`], but never one of the agent's own files, under whatever name.
+    pub fn open_keeping_out(path: &str, private: &place::Private) -> Result<Self, SourceError> {
+        let source = Self::open(path)?;
+        match private.is_file(file_identity(&source.file)) {
+            true => Err(SourceError::Own),
+            false => Ok(source),
+        }
     }
 
     /// The `len` bytes at `at`, all of them or an error.
@@ -430,6 +453,24 @@ mod tests {
         assert!(is_being_read(other.to_str().unwrap()));
         drop(reading);
         assert!(!is_being_read(path));
+    }
+
+    #[test]
+    fn a_file_of_the_agent_is_no_source_under_any_name() {
+        let dir = TempDir::new("image-source-own");
+        let data = dir.path().join("data");
+        std::fs::create_dir_all(&data).unwrap();
+        std::fs::write(data.join("access.json"), b"token").unwrap();
+        let other = dir.path().join("disk.img");
+        std::fs::hard_link(data.join("access.json"), &other).unwrap();
+        let private = place::Private::new(std::slice::from_ref(&data)).unwrap();
+        for path in [data.join("access.json"), other] {
+            let opened = Source::open_keeping_out(path.to_str().unwrap(), &private);
+            assert!(matches!(opened, Err(SourceError::Own)));
+        }
+        let free = dir.path().join("free.img");
+        std::fs::write(&free, b"data").unwrap();
+        assert!(Source::open_keeping_out(free.to_str().unwrap(), &private).is_ok());
     }
 
     #[test]

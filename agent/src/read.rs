@@ -229,6 +229,9 @@ pub enum Failure {
     NotTheSame,
     /// On the way to the path of the job, see [`crate::within`].
     StrangeLink,
+    /// See [`second_name_of_another`].
+    #[cfg(unix)]
+    Foreign,
     Io(io::Error),
 }
 
@@ -258,6 +261,8 @@ impl Failure {
                 reason::FILE_IN_USE,
                 "In use by another program, and not the same file in the shadow copy.",
             ),
+            #[cfg(unix)]
+            Self::Foreign => return foreign(),
             Self::StrangeLink => (
                 reason::LINK_NOT_FOLLOWED,
                 "A link on the way there can be changed by others; name the folder it leads to.",
@@ -279,6 +284,50 @@ impl From<io::Error> for Failure {
 impl From<Stopped> for Failure {
     fn from(_: Stopped) -> Self {
         Self::Stopped
+    }
+}
+
+/// Whether a file with more than one name lies here under a name its owner need not know of: not
+/// the folder's owner's file, and not one everybody may read. Without `fs.protected_hardlinks`, and
+/// on macOS, a user can give such a name to a file only the system may read, and the agent, which
+/// reads as the system, would back it up for them. A folder of the system's own is its business.
+#[cfg(any(unix, test))]
+pub fn second_name_of_another(names: u64, file_owner: u32, mode: u32, folder_owner: u32) -> bool {
+    names > 1 && file_owner != folder_owner && folder_owner != 0 && mode & 0o004 == 0
+}
+
+#[cfg(unix)]
+pub fn foreign() -> Said {
+    let why = "another user's file under a second name";
+    let text = format!("Left out: {why} (a hard link), which the folder's owner may not read.");
+    Said::about(reason::FILE_UNREADABLE, why, text)
+}
+
+/// Opens as `inner` does, and looks at what was opened before anything is read of it.
+#[cfg(unix)]
+pub struct OwnNames<'a> {
+    pub inner: &'a dyn Open,
+    pub folder_owner: u32,
+}
+
+#[cfg(unix)]
+impl Open for OwnNames<'_> {
+    fn open(&self, path: &Path) -> Result<File, Failure> {
+        use std::os::unix::fs::MetadataExt as _;
+        let file = self.inner.open(path)?;
+        let meta = file.metadata()?;
+        match second_name_of_another(meta.nlink(), meta.uid(), meta.mode(), self.folder_owner) {
+            true => Err(Failure::Foreign),
+            false => Ok(file),
+        }
+    }
+
+    fn numbers(&self, file: &File, meta: &Metadata) -> Numbers {
+        self.inner.numbers(file, meta)
+    }
+
+    fn keeps_change_time(&self, file: &File, meta: &Metadata) -> bool {
+        self.inner.keeps_change_time(file, meta)
     }
 }
 
@@ -474,6 +523,43 @@ mod tests {
         let file = dir.path().join("e");
         std::fs::write(&file, b"").unwrap();
         assert!(cut(&file, 0).is_empty());
+    }
+
+    #[test]
+    fn only_a_second_name_for_a_file_its_folder_cannot_read_is_foreign() {
+        // (names, owner of the file, mode, owner of the folder)
+        assert!(second_name_of_another(2, 0, 0o100_600, 1000));
+        assert!(second_name_of_another(2, 1001, 0o100_640, 1000));
+        for (names, file, mode, folder) in [
+            (1, 0, 0o100_600, 1000),
+            (2, 1000, 0o100_600, 1000),
+            (2, 0, 0o100_644, 1000),
+            (2, 1000, 0o100_600, 0),
+        ] {
+            assert!(!second_name_of_another(names, file, mode, folder));
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_opened_file_is_what_is_looked_at() {
+        use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+        let dir = TempDir::new("read-foreign");
+        let file = dir.path().join("secret");
+        std::fs::write(&file, "secret").unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        std::fs::hard_link(&file, dir.path().join("second")).unwrap();
+        let within = Within::new(dir.path()).ok().unwrap();
+        let owner = std::fs::metadata(&file).unwrap().uid();
+        let opened = |folder_owner| {
+            OwnNames {
+                inner: &within,
+                folder_owner,
+            }
+            .open(&dir.path().join("second"))
+        };
+        assert!(opened(owner).is_ok());
+        assert!(matches!(opened(owner + 1), Err(Failure::Foreign)));
     }
 
     #[test]

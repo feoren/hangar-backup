@@ -29,8 +29,10 @@ use crate::hooks::{self, HookError};
 use crate::image::{self, ReadError, Reading, Source};
 use crate::log::log;
 use crate::pause::{Book, Gate};
+use crate::place::Private;
 use crate::running;
 use crate::shared::{Said, Shared};
+use crate::system::private_folders;
 use crate::upload::{ChannelSink, Uploader, BUDGET_KIB, QUEUE_ITEMS};
 use crate::walk::{Stopped, Summary, Walker};
 
@@ -204,6 +206,8 @@ fn pay(dir: &Path, owed: &running::Owed) {
 pub struct Here<'a> {
     /// The agent's folder with its hooks.
     pub dir: &'a Path,
+    /// What the icon reads: kept out of every backup like `dir`.
+    pub status_dir: &'a Path,
     /// Where the drive the job waits for was seen last.
     pub place: Option<String>,
     pub pause: Arc<Book>,
@@ -218,7 +222,12 @@ pub async fn execute(
     here: Here<'_>,
     begun: impl FnOnce(i64),
 ) -> Result<Finished, RunError> {
-    let Here { dir, place, pause } = here;
+    let Here {
+        dir,
+        status_dir,
+        place,
+        pause,
+    } = here;
     let timing = *api.timing();
     let hooks_before = job
         .settings
@@ -376,6 +385,7 @@ pub async fn execute(
                 let (shared, control) = (shared.clone(), control.clone());
                 let paths = paths.clone();
                 let data = dir.to_owned();
+                let folders = private_folders(dir, status_dir);
                 let image_source = job
                     .settings
                     .image
@@ -390,11 +400,19 @@ pub async fn execute(
                 tokio::task::spawn_blocking(move || {
                     let mut sink = sink;
                     let halted = || control.halted().is_some();
+                    let private = match Private::new(&folders) {
+                        Ok(private) => private,
+                        Err(error) => {
+                            let text = format!("The agent's own folders cannot be told: {error}.");
+                            let said = Said::about(reason::AGENT_FAILED, text.clone(), text);
+                            return Ok(Walked::Refused(said));
+                        }
+                    };
                     if let Some((source, disk)) = image_source {
                         // Never the path alone: it may name another disk by now.
                         return match disk {
                             Some(id) => read_disk(&mut sink, &id, &data, &shared, &halted),
-                            None => read_image(&mut sink, &source, &shared, &halted),
+                            None => read_image(&mut sink, &source, &private, &shared, &halted),
                         };
                     }
                     let seed = started.chunk_seed;
@@ -402,6 +420,7 @@ pub async fn execute(
                     Walker::new(
                         &mut sink, &shared, &excludes, earlier, seed, settle, &halted,
                     )
+                    .keeping_out(&private)
                     .run(&paths)
                     .map(Walked::Files)
                 })
@@ -611,11 +630,12 @@ pub async fn execute(
 fn read_image(
     sink: &mut ChannelSink,
     source: &str,
+    private: &Private,
     shared: &Shared,
     halted: &dyn Fn() -> bool,
 ) -> Result<Walked, Stopped> {
     let _reading = Reading::begin(source);
-    let read = Source::open(source)
+    let read = Source::open_keeping_out(source, private)
         .map_err(ReadError::from)
         .and_then(|mut source| image::read(sink, &mut source, shared, halted));
     match read {
