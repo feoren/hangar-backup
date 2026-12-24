@@ -133,9 +133,11 @@ export const fr: Sentences = {
   disk_too_small:
     "Le disque est plus petit que celui de la sauvegarde. Prends-en un au moins aussi grand.",
   disk_sector:
-    "Le disque est construit autrement que celui de la sauvegarde, ses secteurs ont une autre taille. Prends-en un autre.",
+    "Le disque est construit autrement que celui de la sauvegarde, ses secteurs ont une autre taille. Prends-en un autre. C'est aussi le cas quand la sauvegarde n'indique pas la taille des secteurs.",
   disk_changed:
     "Le disque a été modifié ou utilisé entre-temps. Ferme les programmes qui s'en servent et réessaie.",
+  disk_replaced:
+    "Le disque a une autre table de partitions qu'auparavant. Vérifie que c'est le bon.",
   disk_volume_live:
     "Ce lecteur a été lu pendant son utilisation. Les fichiers alors ouverts peuvent y être incomplets.",
   "detail.volume": "Lecteur : {detail}",

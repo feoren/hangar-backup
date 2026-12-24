@@ -14,6 +14,7 @@ use hangar_backup_protocol::reason;
 use crate::image::{is_being_read, Blocks};
 use crate::shared::Said;
 
+pub mod notes;
 pub mod write;
 
 #[cfg(target_os = "linux")]
@@ -62,6 +63,8 @@ pub enum DiskError {
     Unsupported(String),
     #[error("something was written to the disk, or it was taken into use, while it was read")]
     Changed,
+    #[error("the disk with this identity has another partition table than it had before")]
+    Replaced,
     #[error("the disk cannot be opened: {0}")]
     Open(std::io::Error),
 }
@@ -95,6 +98,7 @@ impl DiskError {
                 Said::about(reason::DISK_TABLE, why, text)
             }
             Self::Changed => Said::new(reason::DISK_CHANGED, text),
+            Self::Replaced => Said::new(reason::DISK_REPLACED, text),
             _ => Said::about(reason::DISK_UNSUPPORTED, why, text),
         }
     }
@@ -120,7 +124,6 @@ fn clean(text: &str, most: usize) -> String {
 /// What the systems' lists have in common: disks that cannot be told apart are refused, and
 /// everything stays within the limits of the wire.
 fn settle(mut disks: Vec<DiskInfo>) -> Vec<DiskInfo> {
-    disks.truncate(MAX_DISKS);
     let mut seen: HashMap<(String, u64), usize> = HashMap::new();
     for disk in &mut disks {
         disk.model = clean(&disk.model, MAX_DISK_TEXT_CHARS);
@@ -142,6 +145,8 @@ fn settle(mut disks: Vec<DiskInfo>) -> Vec<DiskInfo> {
             disk.no_restore = Some(DiskRefusal::NoIdentity);
         }
     }
+    // Only now: a disk that is cut off may be the twin of one that stays.
+    disks.truncate(MAX_DISKS);
     disks.retain(DiskInfo::is_valid);
     disks
 }
@@ -371,6 +376,15 @@ mod tests {
             assert_eq!(disk.no_restore, Some(DiskRefusal::NoIdentity));
         }
         assert!(DiskList { disks }.is_valid());
+    }
+
+    #[test]
+    fn a_twin_behind_the_end_of_the_list_still_counts() {
+        let mut many: Vec<DiskInfo> = (0..MAX_DISKS).map(|n| disk(&n.to_string())).collect();
+        many.push(disk("0"));
+        let disks = settle(many);
+        assert_eq!(disks.len(), MAX_DISKS);
+        assert_eq!(disks[0].no_restore, Some(DiskRefusal::NoIdentity));
     }
 
     #[test]

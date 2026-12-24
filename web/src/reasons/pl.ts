@@ -125,9 +125,10 @@ export const pl: Sentences = {
   disk_unsupported: "Ten rodzaj dysku nie jest obsługiwany.",
   disk_too_small: "Dysk jest mniejszy niż ten w kopii. Użyj co najmniej tak samo dużego.",
   disk_sector:
-    "Dysk jest zbudowany inaczej niż ten w kopii, jego sektory mają inny rozmiar. Użyj innego.",
+    "Dysk jest zbudowany inaczej niż ten w kopii, jego sektory mają inny rozmiar. Użyj innego. Tak samo jest, gdy kopia nie podaje rozmiaru sektorów.",
   disk_changed:
     "W międzyczasie dysk został zmieniony lub był używany. Zamknij programy, które z niego korzystają, i spróbuj ponownie.",
+  disk_replaced: "Dysk ma inną tablicę partycji niż wcześniej. Sprawdź, czy to właściwy dysk.",
   disk_volume_live:
     "Ten dysk był czytany w trakcie używania. Pliki, które były wtedy otwarte, mogą być niekompletne.",
   "detail.volume": "Dysk: {detail}",

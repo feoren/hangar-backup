@@ -2,6 +2,7 @@
 //! runs, one after the other: a backup of files that are just being restored would be worth little.
 
 use crate::connected::Connections;
+use crate::disks::notes::Notes;
 use crate::running;
 use crate::shared::Said;
 use crate::update::{self, Start};
@@ -1056,7 +1057,11 @@ pub async fn run(
             current: None,
             restores: VecDeque::new(),
             working: Vec::new(),
-            undelivered: HashMap::new(),
+            // An order for a whole disk that has ended must not run again.
+            undelivered: Notes::new(&settings.dir, &origin)
+                .answers()
+                .into_iter()
+                .collect(),
             taken: VecDeque::new(),
             asked: HashMap::new(),
             ran: ran.clone(),
@@ -1295,6 +1300,7 @@ async fn answer(
         if deliver(api, shutdown, fatal, command.id, &result).await {
             shared.state().undelivered.remove(&command.id);
             shared.upkeep.answered(&shared.dir, command.id);
+            forget_disk_order(shared, command.id);
         }
     }
 }
@@ -1401,6 +1407,8 @@ async fn run_restore(
     let control = Control::new(shutdown.clone());
     let places = own_places(&shared.dir, &shared.status_dir);
     let lane = &shared.restoring;
+    let notes = Notes::new(&shared.dir, &shared.origin);
+    let whole_disk = matches!(&order, Restoring::Image(order) if order.disk.is_some());
     let ended = match order {
         Restoring::Files(order) => {
             restore::execute(api, command, order, control, places, lane).await
@@ -1410,7 +1418,7 @@ async fn run_restore(
             trial::execute(api, command, order, control, dir, lane).await
         }
         Restoring::Image(order) => {
-            image_restore::execute(api, command, order, control, places).await
+            image_restore::execute(api, command, order, control, places, notes.clone()).await
         }
     };
     match ended {
@@ -1427,7 +1435,16 @@ async fn run_restore(
                 ),
                 _ => format!("restore {command} failed"),
             });
-            if !deliver(api, shutdown, fatal, command, &result).await {
+            if whole_disk {
+                if let Err(error) = notes.answer(command, &result) {
+                    log(format!(
+                        "the end of restore {command} cannot be noted: {error}"
+                    ));
+                }
+            }
+            if deliver(api, shutdown, fatal, command, &result).await {
+                forget_disk_order(shared, command);
+            } else {
                 shared.state().undelivered.insert(command, result);
             }
         }
@@ -1437,6 +1454,12 @@ async fn run_restore(
         }
     }
     shared.state().working.retain(|id| *id != command);
+}
+
+fn forget_disk_order(shared: &Shared, command: i64) {
+    if let Err(error) = Notes::new(&shared.dir, &shared.origin).forget(command) {
+        log(format!("the note of command {command} stays: {error}"));
+    }
 }
 
 enum Begin {

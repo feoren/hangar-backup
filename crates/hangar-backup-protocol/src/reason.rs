@@ -155,6 +155,9 @@ pub const DISK_SECTOR: &str = "disk_sector";
 pub const DISK_CHANGED: &str = "disk_changed";
 /// A volume was read while it was in use and may not be consistent; `detail` is the drive.
 pub const DISK_VOLUME_LIVE: &str = "disk_volume_live";
+/// The disk of this identity has another partition table than it had before: at the last backup,
+/// or when the restore that goes on was taken.
+pub const DISK_REPLACED: &str = "disk_replaced";
 
 /// Those that say of a warning that a whole path of the job is not in the backup. An empty folder is
 /// one of them: a drive that is not mounted looks like it.
@@ -243,6 +246,7 @@ pub const REASONS: &[&str] = &[
     DISK_SECTOR,
     DISK_CHANGED,
     DISK_VOLUME_LIVE,
+    DISK_REPLACED,
 ];
 
 /// Whether a code is about the programs around a backup.
