@@ -6,7 +6,7 @@ superseded_by:
 tags: [restore, web, agent, retention, users, update]
 sources: []
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-24
 ---
 
 # ADR 0007: Proof by restoring, easy setup and several users
@@ -38,7 +38,8 @@ Four slices, each tested and reviewed on its own.
 - **Unprotected folders:** the agent names drives and usual user folders, the server says which no
   job covers. Each hint can be hidden for good.
 - **Backup when a drive is connected**, known by the id of its volume and not by its letter; at most
-  once in a set number of hours.
+  once in a set number of hours. While it is away its paths are left out with a warning, and such a run never
+  pushes out the last backups with every path: retention measures those apart.
 - **Databases and Docker volumes** through hooks: templates for PostgreSQL, MariaDB, SQLite and for
   stopping a container, which somebody with administrator rights installs at the device with one command.
 

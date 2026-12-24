@@ -186,3 +186,6 @@ Server, agent, icon and web interface of ADR 0006 are in `main`, each reviewed. 
 
 ## [2026-12-24] update | Getting files back built
 Slice A of ADR 0007 (trial restore, comparing, preview, ZIP, search over all backups, moving) is in `main`, reviewed for quality and security. Green on the merged state: web, tray window, fmt, clippy and all 749 tests on Windows; server, agent and protocol on Linux (WSL); Docker build. Not checked: macOS at run time, a real NAS, PDF preview in Firefox. Changed: `decisions/0007-restoring-with-ease.md`.
+
+## [2026-12-24] update | Setting up built
+Slice B of ADR 0007 (suggested folders, what is unprotected, large folders, backup on connect, programs for databases and Docker, a reason with a sentence for every failure) is in `main`, reviewed for quality and security. Two findings of general use: SQLite writes the journal back only with the last connection, so two that close at once can leave everything in `-wal` (`rebuild-database` of 0.1.0 lost it that way), and a run in which a whole path of the job is missing must not push out the last one with it. Not checked: pulling out a real USB drive, the database programs under Windows, macOS at run time. Changed: `decisions/0007-restoring-with-ease.md`.
