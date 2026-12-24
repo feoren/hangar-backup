@@ -99,6 +99,16 @@ export const fr: Sentences = {
     "Un dossier ou un fichier de la tâche n'est pas là : son lecteur n'est pas branché, ou il a été supprimé ou renommé. Vérifie la tâche.",
   hook_after_owed:
     "Le script après une sauvegarde précédente ne s'est pas encore bien terminé. Regarde-le sur l'ordinateur. L'ordinateur réessaie de lui-même.",
+  paused:
+    "L'ordinateur est resté trop longtemps en pause, la sauvegarde ne pouvait pas attendre autant. Elle se fait d'elle-même après la pause.",
+  quota:
+    "La limite d'espace de cet ordinateur est atteinte, aucune nouvelle sauvegarde ne démarre donc. Augmente-la sur la page de l'ordinateur ou supprime d'anciennes sauvegardes.",
+  update_unsigned:
+    "Rien ne prouve que la nouvelle version vient de l'éditeur, elle n'a donc pas été installée. Mets sur le serveur les fichiers originaux d'une version publiée.",
+  update_failed:
+    "La nouvelle version n'a pas pu être récupérée ou mise en place. L'ordinateur continue avec l'ancienne. Réessaie.",
+  update_taken_back:
+    "La nouvelle version n'a pas démarré ou n'a pas atteint le serveur, l'ancienne est donc revenue. Les sauvegardes continuent comme avant.",
   "detail.said": "Message : {detail}",
   "detail.code": "Code de sortie : {detail}",
   "detail.drive": "C'est maintenant : {detail}",

@@ -66,6 +66,10 @@ export const ERROR_CODES = [
   "not_set_up",
   "never",
   "path",
+  "paused",
+  "pause",
+  "quota",
+  "no_update",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number] | "unreachable" | "other";
 
@@ -217,8 +221,43 @@ export interface Device {
   canFolders: boolean;
   /** Whether its agent notices a drive that is connected; known likewise. */
   canDrives: boolean;
+  /** Whether its agent keeps to a pause, and whether it can wake its computer; known likewise. */
+  canPause: boolean;
+  canWake: boolean;
   limits: DeviceLimits;
+  /** It makes no backups for now. Not the same as a job that is off. */
+  pause: Pause | null;
+  /** Whether it wakes from sleep for its schedule. */
+  wake: boolean;
+  quota: Quota | null;
+  /** A newer agent the server has for it. */
+  update: AgentUpdate | null;
 }
+
+export interface Pause {
+  sinceMs: number;
+  /** By the server's clock; `null` until somebody goes on. */
+  untilMs: number | null;
+  /** `device`: somebody at the computer itself, with the icon. */
+  by: "admin" | "device";
+}
+
+/** What the backups of a device may take. Above it no new one begins; nothing is deleted for it. */
+export interface Quota {
+  bytes: number | null;
+  /** What two devices share counts for both. */
+  usedBytes: number;
+  /** `null` before it was measured for the first time. */
+  measuredMs: number | null;
+}
+
+export interface AgentUpdate {
+  version: string;
+  /** While an order for it is open, or since the last one failed. */
+  order: UpdateOrder | null;
+}
+
+export type UpdateOrder = { state: "waiting" } | { state: "failed"; atMs: number; reason?: Reason };
 
 /** What a scheduled backup of a device waits for, and how fast it sends. */
 export interface DeviceLimits {
@@ -239,6 +278,30 @@ const deviceLimits: Check<DeviceLimits> = (value) => ({
   waitOnMetered: field(value, "wait_on_metered", optional(flag)) ?? false,
 });
 
+const pause: Check<Pause> = (value) => ({
+  sinceMs: field(value, "since_ms", number),
+  untilMs: field(value, "until_ms", optional(number)),
+  by: field(value, "by", oneOf(["admin", "device"] as const)),
+});
+
+const quota: Check<Quota> = (value) => ({
+  bytes: field(value, "bytes", optional(number)),
+  usedBytes: field(value, "used_bytes", number),
+  measuredMs: field(value, "measured_ms", optional(number)),
+});
+
+const updateOrder: Check<UpdateOrder> = (value) => {
+  const state = field(value, "state", oneOf(["waiting", "failed"] as const));
+  return state === "waiting"
+    ? { state }
+    : { state, atMs: field(value, "at_ms", number), ...reasonOf(value) };
+};
+
+const agentUpdate: Check<AgentUpdate> = (value) => ({
+  version: field(value, "version", text),
+  order: field(value, "order", optional(updateOrder)),
+});
+
 const device: Check<Device> = (value) => ({
   id: field(value, "id", number),
   name: field(value, "name", text),
@@ -255,7 +318,13 @@ const device: Check<Device> = (value) => ({
   canTry: field(value, "can_try", optional(flag)) ?? false,
   canFolders: field(value, "can_folders", optional(flag)) ?? false,
   canDrives: field(value, "can_drives", optional(flag)) ?? false,
+  canPause: field(value, "can_pause", optional(flag)) ?? false,
+  canWake: field(value, "can_wake", optional(flag)) ?? false,
   limits: field(value, "limits", optional(deviceLimits)) ?? NO_LIMITS,
+  pause: field(value, "pause", optional(pause)),
+  wake: field(value, "wake", optional(flag)) ?? false,
+  quota: field(value, "quota", optional(quota)),
+  update: field(value, "update", optional(agentUpdate)),
 });
 
 export const fetchDevices = () => get("/devices", list(device));
@@ -276,6 +345,24 @@ export const setLimits = (id: number, limits: DeviceLimits) =>
     },
     nothing,
   );
+
+/** `null` until somebody goes on. The server counts the minutes by its own clock. */
+export const pauseDevice = (id: number, minutes: number | null) =>
+  send("PUT", `/devices/${String(id)}/pause`, { minutes }, nothing);
+
+export const resumeDevice = (id: number) =>
+  send("DELETE", `/devices/${String(id)}/pause`, {}, nothing);
+
+export const setWake = (id: number, wake: boolean) =>
+  send("PUT", `/devices/${String(id)}/wake`, { wake }, nothing);
+
+/** `null` for no limit. */
+export const setQuota = (id: number, bytes: number | null) =>
+  send("PUT", `/devices/${String(id)}/quota`, { bytes }, nothing);
+
+/** Orders the newer agent for a device; `Device.update` says how it goes. */
+export const updateAgent = (id: number) =>
+  send("POST", `/devices/${String(id)}/update`, {}, nothing);
 
 /** The scripts a device may run around a backup; they lie in a folder of its agent. */
 export interface HookScripts {
@@ -605,6 +692,10 @@ export interface Run {
   image?: boolean;
   /** The last check of the store found it damaged. */
   damaged?: true;
+  /** It runs, and waits for the end of a pause. */
+  held?: true;
+  /** It ended for a pause, and is made again after it. */
+  postponed?: true;
   /** The name it is kept under: no rule and nobody deletes it until that ends. */
   kept?: string;
 }
@@ -635,9 +726,14 @@ const run: Check<Run> = (value) => ({
   message: field(value, "message", optional(text)),
   restorable: field(value, "restorable", flag),
   ...(field(value, "image", optional(flag)) ? { image: true } : {}),
+  ...(field(value, "held", optional(flag)) ? { held: true } : {}),
+  ...postponedOf(value),
   ...damagedOf(value),
   ...keptOf(value),
 });
+
+const postponedOf = (value: unknown): { postponed?: true } =>
+  field(value, "postponed", optional(flag)) ? { postponed: true } : {};
 
 const damagedOf = (value: unknown): { damaged?: true } =>
   field(value, "damaged", optional(flag)) ? { damaged: true } : {};
@@ -694,6 +790,7 @@ export interface PastRun {
   filesSkipped: number;
   /** As in `Run`. */
   damaged?: true;
+  postponed?: true;
 }
 
 /** A backup that is ordered and has not begun. */
@@ -783,6 +880,7 @@ const overview: Check<Overview> = (value) => ({
       restorable: field(past, "restorable", flag),
       filesSkipped: field(past, "files_skipped", number),
       ...damagedOf(past),
+      ...postponedOf(past),
     })),
   ),
 });

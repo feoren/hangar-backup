@@ -267,13 +267,23 @@ interface ConfirmProps {
   /** What is lost. */
   children: ReactNode;
   action: string;
+  /** Nothing is lost: an ordinary question. */
+  harmless?: boolean;
   request: () => Promise<Answer<unknown>>;
   done: () => void;
   close: () => void;
 }
 
-/** Asks before something is gone for good. */
-export function Confirm({ title, children, action, request, done, close }: ConfirmProps) {
+/** Asks before something is gone for good, or before it changes more than it seems. */
+export function Confirm({
+  title,
+  children,
+  action,
+  harmless = false,
+  request,
+  done,
+  close,
+}: ConfirmProps) {
   const { sending, error, send } = useSending();
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
@@ -291,7 +301,7 @@ export function Confirm({ title, children, action, request, done, close }: Confi
           <button type="button" className="quiet" onClick={close}>
             {text("cancel")}
           </button>
-          <button type="submit" className="danger" disabled={sending}>
+          <button type="submit" className={harmless ? undefined : "danger"} disabled={sending}>
             {action}
           </button>
         </div>
@@ -330,11 +340,13 @@ export function CopyButton({ value, quiet = false }: CopyButtonProps) {
 
 interface MoreMenuProps {
   label: string;
+  /** What the button shows instead of the three dots. */
+  face?: ReactNode;
   children: ReactNode;
 }
 
 /** A few more things to do, folded behind a button with three dots. Choosing one folds it. */
-export function MoreMenu({ label, children }: MoreMenuProps) {
+export function MoreMenu({ label, face, children }: MoreMenuProps) {
   const menu = useRef<HTMLDetailsElement>(null);
   const [open, setOpen] = useState(false);
   // A click anywhere else folds it again, as any menu does.
@@ -355,7 +367,7 @@ export function MoreMenu({ label, children }: MoreMenuProps) {
   return (
     <details
       ref={menu}
-      className="more-menu"
+      className={face ? "more-menu with-face" : "more-menu"}
       open={open}
       onToggle={(event) => {
         setOpen(event.currentTarget.open);
@@ -368,7 +380,7 @@ export function MoreMenu({ label, children }: MoreMenuProps) {
       }}
     >
       <summary aria-label={label} title={label}>
-        <Icon name="more" />
+        {face ?? <Icon name="more" />}
       </summary>
       <div className="more-items" onClick={fold}>
         {children}

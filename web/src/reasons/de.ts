@@ -100,6 +100,16 @@ export const de: Sentences = {
     "Ein Ordner oder eine Datei des Auftrags ist nicht da: Das Laufwerk ist nicht angesteckt, oder etwas wurde gelöscht oder umbenannt. Sieh dir den Auftrag an.",
   hook_after_owed:
     "Das Skript nach einem früheren Backup ist noch nicht gut ausgegangen. Sieh es dir auf dem Computer an. Der Computer versucht es von selbst wieder.",
+  paused:
+    "Der Computer war zu lange pausiert, das Backup konnte nicht so lange warten. Nach der Pause wird es von selbst gemacht.",
+  quota:
+    "Die Speichergrenze dieses Computers ist erreicht, deshalb beginnt kein neues Backup. Erhöhe sie auf der Seite des Computers oder lösche alte Backups.",
+  update_unsigned:
+    "Es ist nicht bewiesen, dass die neue Version vom Hersteller kommt, deshalb wurde sie nicht installiert. Lege die Originaldateien einer Veröffentlichung auf den Server.",
+  update_failed:
+    "Die neue Version ließ sich nicht holen oder einsetzen. Der Computer arbeitet mit der bisherigen weiter. Versuche es noch einmal.",
+  update_taken_back:
+    "Die neue Version startete nicht oder erreichte den Server nicht, deshalb ist die bisherige wieder da. Die Backups gehen weiter wie vorher.",
   "detail.said": "Meldung: {detail}",
   "detail.code": "Code: {detail}",
   "detail.drive": "Es ist jetzt: {detail}",

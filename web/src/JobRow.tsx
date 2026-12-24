@@ -9,6 +9,7 @@ import {
   type Device,
   type Job,
   type Kind,
+  type Pause,
   type Platform,
   type Run,
   type WaitingRun,
@@ -17,6 +18,7 @@ import { ago, bytes, count } from "./format";
 import { Icon } from "./Icon";
 import type { Everything } from "./Overview";
 import { plain, shownPath } from "./paths";
+import { AskToResume, Waits } from "./Pause";
 import { Link, snapshotAddress } from "./router";
 import { DayStrip, shownState, StateMark } from "./RunParts";
 import { text } from "./text";
@@ -74,7 +76,13 @@ export function JobRow({ job, device, all, reload, alone }: JobRowProps) {
           </Link>
         )}
         {running ? (
-          <Progress run={running} platform={device.platform} reload={reload} />
+          <Progress
+            run={running}
+            platform={device.platform}
+            pause={device.pause}
+            nowMs={nowMs}
+            reload={reload}
+          />
         ) : (
           <StartButton
             job={job}
@@ -104,6 +112,9 @@ export function newestRestorable(runs: { id: number; startedAt: number; restorab
 interface ProgressProps {
   run: Run;
   platform: Platform;
+  /** The one of its device, for a run that is held. */
+  pause: Pause | null;
+  nowMs: number;
   reload: () => Promise<void>;
 }
 
@@ -114,7 +125,7 @@ function progressText({ image, stats }: Run) {
     : text("progress", { files: count(stats.files), size: bytes(stats.bytes) });
 }
 
-export function Progress({ run, platform, reload }: ProgressProps) {
+export function Progress({ run, platform, pause, nowMs, reload }: ProgressProps) {
   const { error, send } = useSending();
   const [cancelled, setCancelled] = useState(false);
   const cancel = async () => {
@@ -124,7 +135,12 @@ export function Progress({ run, platform, reload }: ProgressProps) {
   };
   return (
     <div className="progress">
-      <progress aria-label={text("state.running")} />
+      {/* Nothing moves while it waits. */}
+      {run.held ? (
+        <Waits pause={pause} nowMs={nowMs} />
+      ) : (
+        <progress aria-label={text("state.running")} />
+      )}
       <small>{progressText(run)}</small>
       <small className="path">
         {run.currentPath === null ? "" : shownPath(run.currentPath, platform)}
@@ -156,6 +172,8 @@ export function StartButton(props: StartButtonProps) {
   const { sending, error, send } = useSending();
   const [order, setOrder] = useState<number | null>(null);
   const [refused, setRefused] = useState(false);
+  /** What was asked for while the computer is paused. */
+  const [asked, setAsked] = useState<Kind | null>(null);
   // The order somebody took back here: no refusal of the device.
   const withdrawn = useRef<number | null>(null);
   const open = order ?? waiting?.commandId ?? null;
@@ -188,6 +206,12 @@ export function StartButton(props: StartButtonProps) {
     setRefused(false);
     const answer = await send(() => runJob(job.id, kind));
     if (answer?.ok) setOrder(answer.value.id);
+    // Paused since this page was read.
+    else if (answer?.error === "paused") setAsked(kind);
+  };
+  const ask = async (kind: Kind) => {
+    if (device.pause) setAsked(kind);
+    else await start(kind);
   };
   const withdraw = async (id: number) => {
     withdrawn.current = id;
@@ -197,9 +221,11 @@ export function StartButton(props: StartButtonProps) {
   };
   const reason = !device.online
     ? "run.waits"
-    : busy || waiting?.taken
-      ? "run.queued"
-      : "run.ordered";
+    : device.pause
+      ? "pause.waits.open"
+      : busy || waiting?.taken
+        ? "run.queued"
+        : "run.ordered";
 
   return (
     <div className="start-run">
@@ -214,7 +240,7 @@ export function StartButton(props: StartButtonProps) {
             type="button"
             className="quiet"
             disabled={sending}
-            onClick={() => void start(hasBackup && !job.image ? job.method : "full")}
+            onClick={() => void ask(hasBackup && !job.image ? job.method : "full")}
           >
             {text("run.start")}
           </button>
@@ -224,7 +250,7 @@ export function StartButton(props: StartButtonProps) {
                 type="button"
                 className="plain"
                 disabled={sending}
-                onClick={() => void start("full")}
+                onClick={() => void ask("full")}
               >
                 {text("run.full")}
                 <small>{text("run.full.hint")}</small>
@@ -246,7 +272,20 @@ export function StartButton(props: StartButtonProps) {
         </>
       )}
       {refused && <p className="error">{text("run.refused")}</p>}
-      <ErrorText error={error} />
+      <ErrorText error={asked === null ? error : null} />
+      {asked !== null && (
+        <AskToResume
+          device={device}
+          start={async () => {
+            await start(asked);
+            // The computer goes on, also where the backup was refused.
+            await reload();
+          }}
+          close={() => {
+            setAsked(null);
+          }}
+        />
+      )}
     </div>
   );
 }

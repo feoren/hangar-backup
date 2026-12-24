@@ -151,7 +151,10 @@ const SUNDAY = 6;
 const NOON = 720;
 
 const longDay = new Intl.DateTimeFormat(language, { weekday: "long", timeZone: "UTC" });
-const LONG_DAYS = [0, 1, 2, 3, 4, 5, 6].map((day) => longDay.format(Date.UTC(2024, 0, 1 + day)));
+/** Monday first. */
+export const LONG_DAYS = [0, 1, 2, 3, 4, 5, 6].map((day) =>
+  longDay.format(Date.UTC(2024, 0, 1 + day)),
+);
 
 /** Every day but Sunday only what changed, on Sunday everything: as a new job starts. */
 export const daily = (method: Method, minute: number): Schedule[] => [

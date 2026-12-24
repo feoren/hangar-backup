@@ -1,8 +1,9 @@
 // The answer to the one question this page is opened for: is everything backed up?
 
-import type { Job, PastRun, Run, Schedule } from "./api";
+import type { Device, Job, PastRun, Run, Schedule } from "./api";
 import { ago } from "./format";
 import type { Everything } from "./Overview";
+import { quotaLevel } from "./Quota";
 import { Link } from "./router";
 import { shownState } from "./RunParts";
 import { text } from "./text";
@@ -36,6 +37,10 @@ export type Reason =
   | "noted"
   | "removed"
   | "late"
+  /** The same, and because its computer is paused. */
+  | "paused"
+  /** It failed, and its computer has no room left under its limit. */
+  | "quota"
   | "held"
   /** The check of the store found one of its backups damaged. */
   | "damaged"
@@ -59,7 +64,7 @@ export function lookReason(
   const shown = shownState(latest);
   if (shown === "warnings") return "gaps";
   if (shown === "failed" || shown === "removed" || shown === "noted") return shown;
-  if (shown !== "succeeded") return "unfinished";
+  if (shown !== "succeeded" && shown !== "postponed") return "unfinished";
   if (!job.enabled) return null;
   const due = lastDue(job.schedules, nowMs - DAY_MS);
   return due !== null && latest.startedAt * 1000 < due ? "late" : null;
@@ -67,6 +72,13 @@ export function lookReason(
 
 export const needsLook = (job: Job, latest: Run | undefined, nowMs: number) =>
   lookReason(job, latest, nowMs) !== null;
+
+/** What about the computer lies behind it. */
+function explained(reason: Reason, device: Device | undefined): Reason {
+  if (reason === "late" && device?.pause) return "paused";
+  if (reason === "failed" && quotaLevel(device?.quota ?? null) === "full") return "quota";
+  return reason;
+}
 
 type State = "good" | "running" | "look" | "none";
 
@@ -90,20 +102,22 @@ export function Health({ jobs, devices, overview, damage, untrusted, nowMs }: Ev
     if (found === null && overview.running.some((run) => run.jobId === job.id)) return [];
     const latest = overview.latest.find((run) => run.jobId === job.id);
     const reason = lookReason(job, latest, nowMs, found);
-    return reason === null ? [] : [{ job, reason }];
+    const device = devices.find(({ id }) => id === job.deviceId);
+    return reason === null ? [] : [{ job, reason: explained(reason, device) }];
   });
   const state: State =
     jobs.length === 0
       ? "none"
       : look.length > 0 || damage.parts > 0
         ? "look"
-        : overview.running.length > 0
+        : overview.running.some((run) => !run.held)
           ? "running"
           : "good";
   const backups = known.filter(restorable);
   const last = Math.max(0, ...backups.map(({ startedAt }) => startedAt));
   // The name of the computer only helps when there is more than one.
   const several = devices.length > 1;
+  const paused = devices.filter((device) => device.pause !== null);
   return (
     <section className="health" data-state={state} aria-labelledby="health-line">
       <svg viewBox="0 0 32 32" width="44" height="44" aria-hidden="true">
@@ -118,6 +132,11 @@ export function Health({ jobs, devices, overview, damage, untrusted, nowMs }: Ev
               : text("notices.event.store_damaged")}
         </h2>
         {last > 0 && <p className="muted">{text("health.last", { when: ago(last, nowMs) })}</p>}
+        {paused.length > 0 && (
+          <p className="muted">
+            {text("health.paused", { names: paused.map(({ name }) => name).join(", ") })}
+          </p>
+        )}
         {damage.parts > 0 && (
           <p>
             {look.length > 0 && `${text("notices.event.store_damaged")}. `}

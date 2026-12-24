@@ -131,7 +131,15 @@ export function Trial({ job, device, hasBackup, damage = null }: TrialProps) {
           {order !== null && (
             <div className="trial-running">
               <progress aria-label={text("trial")} />
-              <small>{text(device.online ? "trial.running" : "run.waits")}</small>
+              <small>
+                {text(
+                  !device.online
+                    ? "run.waits"
+                    : device.pause
+                      ? "pause.waits.open"
+                      : "trial.running",
+                )}
+              </small>
             </div>
           )}
         </div>

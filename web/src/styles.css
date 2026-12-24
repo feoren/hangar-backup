@@ -3622,6 +3622,7 @@ button.entry:not(:disabled):hover {
 
 .alarm > div {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 10px;
   min-width: 0;
 }
@@ -4093,6 +4094,7 @@ button.entry:not(:disabled):hover {
 
   .alarm .actions > * {
     flex: 1 1 auto;
+    white-space: normal;
   }
 
   .shell main > .storage {
@@ -4551,5 +4553,162 @@ dialog.large > h2 {
   .preview-turn button {
     min-width: 44px;
     min-height: 44px;
+  }
+}
+
+/* A computer that makes no backups for now, a limit that comes near, a newer agent: worth knowing,
+   and nothing is wrong. */
+.notice.still {
+  background: color-mix(in srgb, var(--mark) 9%, var(--panel));
+}
+
+.notice.banner.still > .icon {
+  color: var(--text);
+}
+
+.paused > div:empty,
+.pause-menu > div:empty,
+.quota > .quota-out > div:empty {
+  display: none;
+}
+
+.updates:focus {
+  outline: none;
+}
+
+.updates > .held-text > div:empty {
+  display: none;
+}
+
+/* A menu whose button says what it is for. */
+.more-menu.with-face > summary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  width: auto;
+  min-width: 40px;
+  padding: 0 12px;
+  color: var(--text);
+  font-weight: 500;
+}
+
+.more-menu.with-face > summary .icon {
+  fill: none;
+  stroke-width: 1.8;
+}
+
+/* Beside a page's title its button stands on the left, on a phone at the very edge. */
+.page-actions .with-face > .more-items {
+  right: auto;
+  left: 0;
+}
+
+.page-actions:has(.with-face) {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.page-actions:has(.with-face) summary {
+  white-space: nowrap;
+}
+
+/* Where a header needs two lines, its menu still opens into the page. */
+.device > header:has(> .pause-menu) {
+  justify-content: flex-end;
+}
+
+.device > header .more-menu > summary {
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border-color: transparent;
+}
+
+.device > header .more-menu > summary:hover,
+.device > header .more-menu[open] > summary {
+  color: var(--text);
+  background: var(--raised);
+}
+
+.quota {
+  display: grid;
+  gap: 12px;
+}
+
+.quota strong {
+  font-weight: 600;
+}
+
+.quota > p > strong {
+  font-size: 18px;
+}
+
+meter[data-level="near"]::-webkit-meter-optimum-value {
+  background: var(--mark-warn);
+}
+
+meter[data-level="near"]::-moz-meter-bar {
+  background: var(--mark-warn);
+}
+
+meter[data-level="full"]::-webkit-meter-optimum-value {
+  background: var(--mark-fail);
+}
+
+meter[data-level="full"]::-moz-meter-bar {
+  background: var(--mark-fail);
+}
+
+.quota-out {
+  display: grid;
+  gap: 8px;
+}
+
+.quota-out ul {
+  display: grid;
+  gap: 4px;
+  padding-inline-start: 20px;
+  list-style: disc;
+}
+
+.quota-near {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.quota-near a {
+  color: var(--text);
+}
+
+.amount {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 92px;
+  gap: 8px;
+}
+
+.weekly-when {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 200px));
+  gap: 12px;
+  padding-block: 6px 10px;
+}
+
+.weekly > .actions {
+  margin-top: 8px;
+}
+
+.update-list {
+  border: 0;
+}
+
+@media (pointer: coarse) {
+  .more-menu.with-face > summary,
+  .device > header .more-menu > summary {
+    min-width: 44px;
+    height: 44px;
   }
 }

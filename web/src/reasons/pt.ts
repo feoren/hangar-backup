@@ -90,6 +90,16 @@ export const pt: Sentences = {
     "Falta uma pasta ou um ficheiro da tarefa: a unidade não está ligada, ou foi eliminado ou mudou de nome. Verifica a tarefa.",
   hook_after_owed:
     "O script depois de uma cópia anterior ainda não terminou bem. Vê o que se passa com ele no computador. O computador volta a tentar por si.",
+  paused:
+    "O computador esteve em pausa demasiado tempo e a cópia não podia esperar tanto. É feita sozinha depois da pausa.",
+  quota:
+    "O limite de espaço deste computador foi atingido, por isso não começa nenhuma cópia nova. Aumenta-o na página do computador ou apaga cópias antigas.",
+  update_unsigned:
+    "Não está provado que a versão nova venha do fabricante, por isso não foi instalada. Coloca no servidor os ficheiros originais de uma versão publicada.",
+  update_failed:
+    "Não foi possível obter ou colocar a versão nova. O computador continua com a antiga. Tenta outra vez.",
+  update_taken_back:
+    "A versão nova não arrancou ou não chegou ao servidor, por isso a antiga voltou. As cópias continuam como antes.",
   "detail.said": "Mensagem: {detail}",
   "detail.code": "Código de saída: {detail}",
   "detail.drive": "Agora é: {detail}",

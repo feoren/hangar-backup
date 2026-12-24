@@ -94,6 +94,16 @@ export const es: Sentences = {
     "Falta una carpeta o un archivo de la tarea: la unidad no está conectada, o se eliminó o cambió de nombre. Revisa la tarea.",
   hook_after_owed:
     "El script posterior a una copia anterior aún no ha terminado bien. Revísalo en el equipo. El equipo lo vuelve a intentar por sí solo.",
+  paused:
+    "El equipo estuvo en pausa demasiado tiempo y la copia no podía esperar tanto. Se hace sola después de la pausa.",
+  quota:
+    "Se ha alcanzado el límite de espacio de este equipo, por eso no empieza ninguna copia nueva. Súbelo en la página del equipo o borra copias antiguas.",
+  update_unsigned:
+    "No está demostrado que la versión nueva venga del fabricante, por eso no se instaló. Pon en el servidor los archivos originales de una versión publicada.",
+  update_failed:
+    "La versión nueva no se pudo descargar o colocar. El equipo sigue trabajando con la anterior. Inténtalo de nuevo.",
+  update_taken_back:
+    "La versión nueva no arrancó o no llegó al servidor, por eso ha vuelto la anterior. Las copias siguen como antes.",
   "detail.said": "Mensaje: {detail}",
   "detail.code": "Código de salida: {detail}",
   "detail.drive": "Ahora es: {detail}",

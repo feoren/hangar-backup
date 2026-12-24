@@ -1,12 +1,15 @@
 import { useState, type SubmitEvent } from "react";
 
 import { removeDevice, renameDevice, type Device } from "./api";
+import { AgentUpdates } from "./AgentUpdates";
 import { Alarms } from "./Alarms";
 import { SearchForm } from "./DeviceSearchPage";
 import { DeviceLimitsForm } from "./DeviceLimits";
 import { date } from "./format";
 import { Icon } from "./Icon";
 import { fetchEverything, JobList, Presence, REFRESH_MS } from "./Overview";
+import { Paused, PauseMenu } from "./Pause";
+import { QuotaCard } from "./Quota";
 import { Link, navigate } from "./router";
 import { text } from "./text";
 import { Confirm, Dialog, ErrorText, Field, PageTitle, useSending, Waiting } from "./ui";
@@ -22,22 +25,28 @@ export function DevicePage({ id }: { id: number }) {
   const close = () => {
     setOpen(null);
   };
-  const hasJobs = value.jobs.some((job) => job.deviceId === id);
+  const jobs = value.jobs.filter((job) => job.deviceId === id);
+  const hasJobs = jobs.length > 0;
   return (
     <>
       <PageTitle title={device.name}>
         {hasJobs && (
-          <Link to={`/devices/${String(id)}/new-job`} className="button">
-            <Icon name="plus" />
-            {text("job.new")}
-          </Link>
+          <>
+            <PauseMenu device={device} nowMs={value.nowMs} reload={reload} />
+            <Link to={`/devices/${String(id)}/new-job`} className="button">
+              <Icon name="plus" />
+              {text("job.new")}
+            </Link>
+          </>
         )}
       </PageTitle>
       <p className="subtitle">
         <Presence device={device} nowMs={value.nowMs} />
       </p>
       {error && <Waiting error={error} />}
-      <Alarms all={value} reload={reload} jobs={value.jobs.filter((job) => job.deviceId === id)} />
+      <Paused device={device} nowMs={value.nowMs} reload={reload} />
+      <Alarms all={value} reload={reload} jobs={jobs} />
+      <AgentUpdates devices={[device]} reload={reload} />
       <section className="device card" aria-labelledby="jobs">
         <header>
           <h2 id="jobs">{text("jobs")}</h2>
@@ -45,15 +54,14 @@ export function DevicePage({ id }: { id: number }) {
         <JobList device={device} all={value} reload={reload} />
       </section>
       {/* Before the first job nothing is backed up, and the way to one is right above. */}
-      {hasJobs && (
-        <Unprotected device={device} jobs={value.jobs.filter((job) => job.deviceId === id)} />
-      )}
+      {hasJobs && <Unprotected device={device} jobs={jobs} />}
       {hasJobs && (
         <section className="card" aria-labelledby="search">
           <h2 id="search">{text("search")}</h2>
           <SearchForm device={id} query="" />
         </section>
       )}
+      <QuotaCard device={device} jobs={jobs} reload={reload} />
       <section className="card about" aria-labelledby="about">
         <h2 id="about">{text("device.about")}</h2>
         <dl className="facts">
@@ -96,7 +104,7 @@ export function DevicePage({ id }: { id: number }) {
           </button>
         </div>
       </section>
-      {device.canLimit && <DeviceLimitsForm device={device} reload={reload} />}
+      {(device.canLimit || device.canWake) && <DeviceLimitsForm device={device} reload={reload} />}
       {open === "rename" && (
         <Rename
           device={device}

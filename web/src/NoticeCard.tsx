@@ -1,8 +1,9 @@
-import { useId, useRef, useState, type SubmitEvent } from "react";
+import { useId, useRef, useState, type ReactNode, type SubmitEvent } from "react";
 
 import type { Answer, ErrorCode } from "./api";
 import { count } from "./format";
 import { Icon, type IconName } from "./Icon";
+import { LONG_DAYS } from "./Schedule";
 import { language, text } from "./text";
 import { Confirm, Dialog, Done, ErrorText, Field, Toggle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
@@ -13,12 +14,15 @@ import {
   saveNotices,
   SECRET_KEPT,
   testNotices,
+  testWeekly,
+  weeklyAt,
   type MailChannel,
   type NoticeChannel,
   type NoticeEvent,
   type NoticeSettings,
   type NtfyChannel,
   type WebhookChannel,
+  type WeeklyReport,
 } from "./watch";
 
 const SIGNS: Record<NoticeChannel["type"], IconName> = {
@@ -55,7 +59,7 @@ export function NoticeCard() {
 }
 
 /** Where something was changed, so its outcome shows right there. */
-type Part = "channels" | "events";
+type Part = "channels" | "events" | "weekly";
 
 /** Keeps every change at once: nothing waits for a button somebody may overlook. */
 function useNotices(start: NoticeSettings) {
@@ -128,7 +132,7 @@ function NoticeForm({ start }: { start: NoticeSettings }) {
     setNews(null);
     const answer = await save(next);
     // The dialogs tell their errors themselves.
-    if (answer.ok || part === "events") setNews({ part, error: answer.ok ? null : answer.error });
+    if (answer.ok || part !== "channels") setNews({ part, error: answer.ok ? null : answer.error });
     return answer;
   };
   const put = async (channel: NoticeChannel, picked: Picked | "new") => {
@@ -240,6 +244,23 @@ function NoticeForm({ start }: { start: NoticeSettings }) {
           {news.error ? <ErrorText error={news.error} /> : <Done>{text("saved")}</Done>}
         </div>
       )}
+      <Weekly
+        report={shown.weekly}
+        change={(weekly) => void change("weekly", { ...shown, weekly })}
+        disabled={channels.length === 0}
+        saving={saving}
+        begin={() => {
+          setNews(null);
+          setTested(null);
+        }}
+        tested={setTested}
+      >
+        {news?.part === "weekly" && (
+          <div role={news.error ? "alert" : undefined}>
+            {news.error ? <ErrorText error={news.error} /> : <Done>{text("saved")}</Done>}
+          </div>
+        )}
+      </Weekly>
       {editing !== null && (
         <Channel
           start={editing === "new" ? null : editing.channel}
@@ -265,6 +286,109 @@ function NoticeForm({ start }: { start: NoticeSettings }) {
         </Confirm>
       )}
     </>
+  );
+}
+
+/** As most weeks begin. */
+const MONDAY_MORNING = { weekday: 1, hour: 8 };
+const HOURS = Array.from({ length: 24 }, (_, hour) => hour);
+const hourName = new Intl.DateTimeFormat(language, { timeStyle: "short", timeZone: "UTC" });
+
+interface WeeklyProps {
+  report: WeeklyReport | null;
+  change: (report: WeeklyReport | null) => void;
+  /** Without a channel there is nowhere to send it. */
+  disabled: boolean;
+  saving: boolean;
+  begin: () => void;
+  /** How it went, channel by channel. */
+  tested: (errors: (string | null)[]) => void;
+  children: ReactNode;
+}
+
+/** The report of the week: on or off, when, and one right now to see what it looks like. */
+function Weekly({ report, change, disabled, saving, begin, tested, children }: WeeklyProps) {
+  const id = useId();
+  const { sending, error, send } = useSending();
+  const [sent, setSent] = useState<"all" | "some" | null>(null);
+  const offsetMinutes = -new Date().getTimezoneOffset();
+  const at = report && weeklyAt(report, offsetMinutes);
+  const choose = (next: WeeklyReport | null) => {
+    setSent(null);
+    change(next);
+  };
+  const test = async () => {
+    begin();
+    setSent(null);
+    const answer = await send(testWeekly);
+    if (!answer?.ok) return;
+    tested(answer.value);
+    setSent(answer.value.every((one) => one === null) ? "all" : "some");
+  };
+  return (
+    <fieldset className="events weekly" disabled={disabled}>
+      <legend>{text("weekly")}</legend>
+      <Toggle
+        label={text("weekly.on")}
+        hint={text("weekly.hint")}
+        checked={at !== null}
+        change={(on) => {
+          choose(on ? { ...MONDAY_MORNING, offsetMinutes } : null);
+        }}
+      />
+      {at && (
+        <div className="indented weekly-when">
+          <div className="field">
+            <label htmlFor={`${id}-day`}>{text("weekly.day")}</label>
+            <select
+              id={`${id}-day`}
+              value={at.weekday}
+              onChange={(event) => {
+                choose({ ...at, weekday: Number(event.target.value) });
+              }}
+            >
+              {LONG_DAYS.map((name, day) => (
+                <option key={name} value={day + 1}>
+                  {name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="field">
+            <label htmlFor={`${id}-hour`}>{text("weekly.hour")}</label>
+            <select
+              id={`${id}-hour`}
+              value={at.hour}
+              onChange={(event) => {
+                choose({ ...at, hour: Number(event.target.value) });
+              }}
+            >
+              {HOURS.map((hour) => (
+                <option key={hour} value={hour}>
+                  {hourName.format(Date.UTC(2024, 0, 1, hour))}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      )}
+      <div className="actions at-start">
+        <button
+          type="button"
+          className="quiet"
+          disabled={sending || saving}
+          onClick={() => void test()}
+        >
+          {text("weekly.test")}
+        </button>
+        {sent === "all" && <Done>{text("weekly.sent")}</Done>}
+      </div>
+      <div role="alert">
+        {sent === "some" && <p className="error">{text("weekly.some")}</p>}
+        <ErrorText error={error} />
+      </div>
+      {children}
+    </fieldset>
   );
 }
 

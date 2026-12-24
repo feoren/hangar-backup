@@ -8,14 +8,17 @@ import { text } from "./text";
 
 /**
  * A backup that ended well and was deleted since is none any more. `noted` is one with every file
- * in it, where only the script after it failed.
+ * in it, where only the script after it failed. `held` waits for the end of a pause, and
+ * `postponed` ended for one and is made again after it.
  */
-type ShownState = RunState | "removed" | "damaged" | "noted";
+type ShownState = RunState | "removed" | "damaged" | "noted" | "held" | "postponed";
 
 interface Shown {
   state: RunState;
   restorable: boolean;
   damaged?: true;
+  held?: true;
+  postponed?: true;
   /** What a list says of a run, and what the run says of itself. */
   filesSkipped?: number;
   stats?: RunStats;
@@ -23,6 +26,8 @@ interface Shown {
 
 export function shownState(run: Shown): ShownState {
   if (run.restorable && run.damaged) return "damaged";
+  if (run.state === "running" && run.held) return "held";
+  if (run.state === "failed" && run.postponed) return "postponed";
   const ended = run.state === "succeeded" || run.state === "warnings";
   if (ended && !run.restorable) return "removed";
   return run.state === "warnings" && (run.filesSkipped ?? run.stats?.filesSkipped) === 0
@@ -40,6 +45,8 @@ const MARKS: Record<ShownState, string> = {
   cancelled: "M3 8h10",
   removed: "M3 8h10",
   damaged: "M8 2 15 14H1ZM8 6.5v3.5M8 12v.5",
+  held: "M5.5 3.5v9M10.5 3.5v9",
+  postponed: "M8 2a6 6 0 1 0 .01 0ZM8 5v3.2l2 1.3",
 };
 
 /** The sign alone; whatever stands beside it has to name the state. */
@@ -131,6 +138,8 @@ export interface Day {
 
 const RANK: Record<ShownState, number> = {
   running: 0,
+  held: 0,
+  postponed: 1,
   removed: 1,
   cancelled: 1,
   failed: 2,

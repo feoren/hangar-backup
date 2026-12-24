@@ -90,6 +90,16 @@ export const tr: Sentences = {
     "Görevdeki bir klasör ya da dosya yerinde yok: sürücüsü bağlı değil ya da silinmiş veya adı değiştirilmiş. Göreve bir bak.",
   hook_after_owed:
     "Önceki bir yedekten sonraki betik henüz başarıyla bitmedi. Bilgisayarda ona bir bak. Bilgisayar kendiliğinden yeniden dener.",
+  paused:
+    "Bilgisayar çok uzun süre duraklatıldı, yedekleme bu kadar bekleyemedi. Duraklatmadan sonra kendiliğinden yapılır.",
+  quota:
+    "Bu bilgisayarın depolama sınırına ulaşıldı, bu yüzden yeni yedekleme başlamıyor. Sınırı bilgisayarın sayfasında yükselt veya eski yedekleri sil.",
+  update_unsigned:
+    "Yeni sürümün üreticiden geldiği kanıtlanamadı, bu yüzden kurulmadı. Sunucuya bir sürümün özgün dosyalarını koy.",
+  update_failed:
+    "Yeni sürüm alınamadı veya yerleştirilemedi. Bilgisayar eskisiyle çalışmaya devam ediyor. Yeniden dene.",
+  update_taken_back:
+    "Yeni sürüm başlamadı veya sunucuya ulaşamadı, bu yüzden eskisi geri geldi. Yedeklemeler eskisi gibi sürüyor.",
   "detail.said": "İleti: {detail}",
   "detail.code": "Çıkış kodu: {detail}",
   "detail.drive": "Şimdi: {detail}",

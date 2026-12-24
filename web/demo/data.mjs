@@ -273,6 +273,8 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0" } = {
     can_try: true,
     can_folders: true,
     can_drives: true,
+    can_pause: true,
+    can_wake: true,
   };
 
   const devices = [

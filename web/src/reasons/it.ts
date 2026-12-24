@@ -95,6 +95,16 @@ export const it: Sentences = {
     "Una cartella o un file dell'attività non c'è: l'unità non è collegata, oppure è stato eliminato o rinominato. Controlla l'attività.",
   hook_after_owed:
     "Lo script dopo un backup precedente non è ancora finito bene. Controllalo sul computer. Il computer riprova da solo.",
+  paused:
+    "Il computer è rimasto in pausa troppo a lungo, il backup non poteva aspettare tanto. Viene eseguito da solo dopo la pausa.",
+  quota:
+    "Il limite di spazio di questo computer è raggiunto, perciò non parte nessun nuovo backup. Alzalo nella pagina del computer o elimina vecchi backup.",
+  update_unsigned:
+    "Non è dimostrato che la nuova versione venga dal produttore, perciò non è stata installata. Metti sul server i file originali di una versione pubblicata.",
+  update_failed:
+    "Non è stato possibile scaricare o installare la nuova versione. Il computer continua con quella vecchia. Riprova.",
+  update_taken_back:
+    "La nuova versione non è partita o non ha raggiunto il server, perciò è tornata quella vecchia. I backup continuano come prima.",
   "detail.said": "Messaggio: {detail}",
   "detail.code": "Codice di uscita: {detail}",
   "detail.drive": "Ora è: {detail}",

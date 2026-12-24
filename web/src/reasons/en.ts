@@ -93,6 +93,16 @@ export const en = {
     "A folder or file of the job is not there: its drive is not connected, or it was deleted or renamed. Have a look at the job.",
   hook_after_owed:
     "The script after an earlier backup has not ended well yet. Have a look at it on the computer. The computer keeps trying again by itself.",
+  paused:
+    "The computer was paused for too long for this backup to wait. It is made by itself after the pause.",
+  quota:
+    "The storage limit of this computer is reached, so no new backup begins. Raise it on the page of the computer or delete old backups.",
+  update_unsigned:
+    "The new version is not proven to come from the maker, so it was not installed. Put the original files of a release on the server.",
+  update_failed:
+    "The new version could not be fetched or put in place. The computer keeps working with the old one. Try it again.",
+  update_taken_back:
+    "The new version did not start or did not reach the server, so the old one is back. Backups go on as before.",
   "detail.said": "Message: {detail}",
   "detail.code": "Exit code: {detail}",
   "detail.drive": "It is now: {detail}",

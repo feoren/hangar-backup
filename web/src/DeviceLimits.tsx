@@ -1,6 +1,6 @@
 import { useState, type SubmitEvent } from "react";
 
-import { setLimits, type Device, type DeviceLimits } from "./api";
+import { setLimits, setWake, type Device, type DeviceLimits } from "./api";
 import { text } from "./text";
 import { Done, Field, Toggle, useSending } from "./ui";
 
@@ -11,7 +11,7 @@ const MOST_MBIT = 10_000;
 export const toMbit = (kib: number) => Math.round((kib / KIB_PER_MBIT) * 10) / 10;
 export const toKib = (mbit: number) => Math.max(64, Math.round(mbit * KIB_PER_MBIT));
 
-/** What scheduled backups of a device wait for, and how fast it may send. */
+/** What scheduled backups of a device wait for, how fast it may send, and whether it wakes up. */
 export function DeviceLimitsForm({
   device,
   reload,
@@ -26,6 +26,7 @@ export function DeviceLimitsForm({
   );
   const [onBattery, setOnBattery] = useState(limits.waitOnBattery);
   const [onMetered, setOnMetered] = useState(limits.waitOnMetered);
+  const [wake, setWaking] = useState(device.wake);
   const [saved, setSaved] = useState(false);
   const { sending, error, send } = useSending();
   const change =
@@ -41,7 +42,13 @@ export function DeviceLimitsForm({
       waitOnBattery: onBattery,
       waitOnMetered: onMetered,
     };
-    const answer = await send(() => setLimits(device.id, next));
+    const answer = await send(async () => {
+      if (device.canWake && wake !== device.wake) {
+        const woken = await setWake(device.id, wake);
+        if (!woken.ok) return woken;
+      }
+      return device.canLimit ? setLimits(device.id, next) : { ok: true, value: null };
+    });
     if (!answer?.ok) return;
     setSaved(true);
     await reload();
@@ -50,15 +57,31 @@ export function DeviceLimitsForm({
     <section className="card about" aria-labelledby="limits">
       <h2 id="limits">{text("limits")}</h2>
       <form onSubmit={(event) => void submit(event)}>
-        <Toggle label={text("limits.battery")} checked={onBattery} change={change(setOnBattery)} />
-        <Toggle
-          label={text("limits.metered")}
-          hint={text("limits.metered.hint")}
-          checked={onMetered}
-          change={change(setOnMetered)}
-        />
-        <Toggle label={text("limits.speed")} checked={slowed} change={change(setSlowed)} />
-        {slowed && (
+        {device.canWake && (
+          <Toggle
+            label={text("wake")}
+            hint={text("wake.hint")}
+            checked={wake}
+            change={change(setWaking)}
+          />
+        )}
+        {device.canLimit && (
+          <>
+            <Toggle
+              label={text("limits.battery")}
+              checked={onBattery}
+              change={change(setOnBattery)}
+            />
+            <Toggle
+              label={text("limits.metered")}
+              hint={text("limits.metered.hint")}
+              checked={onMetered}
+              change={change(setOnMetered)}
+            />
+            <Toggle label={text("limits.speed")} checked={slowed} change={change(setSlowed)} />
+          </>
+        )}
+        {device.canLimit && slowed && (
           <div className="indented short-field">
             <Field
               label={text("limits.speed.unit")}
@@ -73,7 +96,7 @@ export function DeviceLimitsForm({
             />
           </div>
         )}
-        <p className="muted">{text("limits.hint")}</p>
+        {device.canLimit && <p className="muted">{text("limits.hint")}</p>}
         <div role="alert">
           {error && (
             <p className="error">

@@ -11,6 +11,7 @@ import {
   type Overview as OverviewData,
 } from "./api";
 import { AddDevice } from "./AddDevice";
+import { AgentUpdates } from "./AgentUpdates";
 import { Alarms } from "./Alarms";
 import { serverNow } from "./calendar";
 import { fetchTrials, wrongTrials } from "./ease";
@@ -18,6 +19,8 @@ import { ago, bytes } from "./format";
 import { Health } from "./Health";
 import { Icon } from "./Icon";
 import { JobRow } from "./JobRow";
+import { Paused, PauseMenu } from "./Pause";
+import { QuotaLine } from "./Quota";
 import { Link } from "./router";
 import { text } from "./text";
 import { ErrorText, PageTitle, useSending, Waiting } from "./ui";
@@ -97,6 +100,7 @@ export function Overview() {
           <CopyTrouble />
           <Health {...value} />
           <Notices overview={overview} reload={reload} />
+          <AgentUpdates devices={devices} reload={reload} />
           <section className="devices" aria-labelledby="devices">
             <h2 id="devices" className="unseen">
               {text("devices")}
@@ -109,7 +113,12 @@ export function Overview() {
                     <Link to={`/devices/${String(device.id)}`}>{device.name}</Link>
                   </h3>
                   <Presence device={device} nowMs={value.nowMs} />
+                  {value.jobs.some((job) => job.deviceId === device.id) && (
+                    <PauseMenu device={device} nowMs={value.nowMs} reload={reload} brief />
+                  )}
                 </header>
+                <Paused device={device} nowMs={value.nowMs} reload={reload} brief />
+                <QuotaLine device={device} />
                 <JobList device={device} all={value} reload={reload} />
               </section>
             ))}

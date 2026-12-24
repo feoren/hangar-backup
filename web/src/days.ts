@@ -37,6 +37,10 @@ export const clock = (ms: number, locale: string = language) =>
 /** For a list that names the day in each line: "Today, 01:10", before that "Mon 14 Dec, 01:10". */
 export function shortMoment(ms: number, nowMs: number, locale: string = language): string {
   if (dayStart(nowMs) - dayStart(ms) < 2 * 86_400_000 - 3_600_000) return moment(ms, nowMs, locale);
+  return shortDate(ms, nowMs, locale);
+}
+
+function shortDate(ms: number, nowMs: number, locale: string): string {
   const sameYear = new Date(ms).getFullYear() === new Date(nowMs).getFullYear();
   return new Intl.DateTimeFormat(locale, {
     weekday: "short",
@@ -51,6 +55,18 @@ export function shortMoment(ms: number, nowMs: number, locale: string = language
 /** "Today, 01:10". */
 export const moment = (ms: number, nowMs: number, locale: string = language) =>
   `${dayName(ms, nowMs, locale)}, ${clock(ms, locale)}`;
+
+/** For the middle of a sentence about what is to come: "18:00", "tomorrow, 07:00", then "Mon 28 Dec,
+ * 07:00". */
+export function comingMoment(ms: number, nowMs: number, locale: string = language): string {
+  const ahead = Math.round((dayStart(ms) - dayStart(nowMs)) / 86_400_000);
+  if (ahead <= 0) return clock(ms, locale);
+  if (ahead === 1) {
+    const relative = new Intl.RelativeTimeFormat(locale, { numeric: "auto" });
+    return `${relative.format(1, "day")}, ${clock(ms, locale)}`;
+  }
+  return shortDate(ms, nowMs, locale);
+}
 
 export interface DayGroup<T> {
   startMs: number;

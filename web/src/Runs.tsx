@@ -12,7 +12,6 @@ import {
   type Device,
   type ErrorCode,
   type Job,
-  type Platform,
   type Restore,
   type Run,
   type RunDetails,
@@ -28,6 +27,7 @@ import { Icon } from "./Icon";
 import { isPaused, JobRow, Progress } from "./JobRow";
 import { fetchEverything, REFRESH_MS, type Everything } from "./Overview";
 import { plain, shownPath } from "./paths";
+import { Paused } from "./Pause";
 import { Why } from "./reason";
 import { largeAddress, Link, navigate, snapshotAddress } from "./router";
 import { DamagedBackup, RunFacts, shownState, StateMark, Warnings } from "./RunParts";
@@ -479,6 +479,7 @@ export function JobPage({ id }: { id: number }) {
         <Link to={`/devices/${String(device.id)}`}>{device.name}</Link>
       </p>
       {error && <Waiting error={error} />}
+      <Paused device={device} nowMs={value.nowMs} reload={reload} />
       <Alarms all={value} reload={reload} jobs={[job]} />
       {job.held && <Held job={job} device={device} why={job.held} reload={reload} />}
       <DamagedBackups damaged={damaged} nowMs={value.nowMs} />
@@ -540,27 +541,29 @@ export function JobPage({ id }: { id: number }) {
   );
 }
 
-interface RunAndPlatform {
+interface RunAndDevice {
   run: RunDetails;
-  platform: Platform;
+  device: Device;
+  nowMs: number;
 }
 
-async function fetchRunAndPlatform(id: number): Promise<Answer<RunAndPlatform>> {
+async function fetchRunAndDevice(id: number): Promise<Answer<RunAndDevice>> {
   const [run, devices] = await Promise.all([fetchRun(id), fetchDevices()]);
   if (!run.ok) return run;
   if (!devices.ok) return devices;
   const device = devices.value.find((known) => known.id === run.value.deviceId);
   return device
-    ? { ok: true, value: { run: run.value, platform: device.platform } }
+    ? { ok: true, value: { run: run.value, device, nowMs: serverNow() } }
     : { ok: false, error: "not_found" };
 }
 
 export function RunPage({ id }: { id: number }) {
-  const load = useCallback(() => fetchRunAndPlatform(id), [id]);
+  const load = useCallback(() => fetchRunAndDevice(id), [id]);
   const { value, error, reload } = useLoaded(load, REFRESH_MS);
   const [deleted, setDeleted] = useState(false);
   if (!value) return <Waiting error={error} />;
-  const { run, platform } = value;
+  const { run, device, nowMs } = value;
+  const { platform } = device;
   const state = shownState(run);
   const unnamed = run.stats.filesSkipped - run.warnings.length;
   return (
@@ -590,11 +593,22 @@ export function RunPage({ id }: { id: number }) {
       </p>
       {state === "damaged" && <DamagedBackup />}
       {run.message !== null && (
-        <p className="notice">
+        <p className={state === "postponed" ? "notice still" : "notice"}>
           <Why reason={run.reason} message={run.message} />
         </p>
       )}
-      {run.state === "running" && <Progress run={run} platform={platform} reload={reload} />}
+      {run.state === "running" && (
+        <>
+          <Paused device={device} nowMs={nowMs} reload={reload} />
+          <Progress
+            run={run}
+            platform={platform}
+            pause={device.pause}
+            nowMs={nowMs}
+            reload={reload}
+          />
+        </>
+      )}
       <section className="card run-facts">
         <dl className="facts">
           <div>

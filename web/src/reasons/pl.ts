@@ -91,6 +91,16 @@ export const pl: Sentences = {
     "Brakuje folderu lub pliku z zadania: dysk nie jest podłączony albo coś usunięto lub zmieniono nazwę. Sprawdź zadanie.",
   hook_after_owed:
     "Skrypt po wcześniejszej kopii nie zakończył się jeszcze pomyślnie. Obejrzyj go na komputerze. Komputer sam spróbuje ponownie.",
+  paused:
+    "Komputer był wstrzymany zbyt długo, kopia nie mogła tyle czekać. Po pauzie zostanie utworzona sama.",
+  quota:
+    "Limit miejsca tego komputera został osiągnięty, dlatego nie zaczyna się nowa kopia. Zwiększ go na stronie komputera albo usuń stare kopie.",
+  update_unsigned:
+    "Nie ma dowodu, że nowa wersja pochodzi od producenta, dlatego jej nie zainstalowano. Umieść na serwerze oryginalne pliki wydania.",
+  update_failed:
+    "Nie udało się pobrać lub wstawić nowej wersji. Komputer działa dalej ze starą. Spróbuj jeszcze raz.",
+  update_taken_back:
+    "Nowa wersja nie ruszyła albo nie połączyła się z serwerem, dlatego wróciła stara. Kopie są tworzone jak dotąd.",
   "detail.said": "Komunikat: {detail}",
   "detail.code": "Kod wyjścia: {detail}",
   "detail.drive": "Teraz jest to: {detail}",

@@ -17,7 +17,9 @@ const HOOKS = {
   },
 };
 /** How long something started by hand takes here, in seconds. */
-const TAKES = { run: 12, restore: 6, check: 14, copy: 14, trial: 5 };
+const TAKES = { run: 12, restore: 6, check: 14, copy: 14, trial: 5, update: 9 };
+/** A run that was held for longer is made again after the pause (docs/http-api.md, "Pause"). */
+const LONGEST_HOLD = 2 * 3_600;
 
 const ok = (body = null) => ({ status: 200, body });
 const refused = (status, code) => ({ status, body: { code } });
@@ -44,7 +46,8 @@ const CODES = [
 ];
 
 /**
- * `clock` gives the seconds since 1970, `alarms` whether a backup looks wrong at the start,
+ * `clock` gives the seconds since 1970, `alarms` whether there is something to look at when it
+ * starts: a backup that looks wrong, a pause, a limit that is nearly reached and newer agents,
  * `damaged` the backups the last check found damaged.
  * `answer` returns `undefined` for a request this server does not know; `file` stands for bytes.
  */
@@ -83,11 +86,15 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
       "copy_failed",
       "disk_low",
       "trial_failed",
+      "quota_near",
     ],
     overdue_days: 3,
     language: "en",
+    weekly: { weekday: 1, hour: 8, offset_minutes: offsetMinutes },
   };
   const stored = () => data.storedBy(runs);
+  const usedBy = (id) => data.storedBy(runs.filter((run) => run.device_id === id));
+  for (const device of devices) device.quota = { bytes: null };
   const kept = () => runs.filter((run) => run.restorable);
   const check = {
     settings: { every_days: 30 },
@@ -128,6 +135,7 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
     ...run,
     message: null,
     reason: undefined,
+    ...(run.state === "failed" && run.reason?.code === "paused" && { postponed: true }),
     warnings: undefined,
     ...(run.restorable && check.last.snapshots.includes(run.id) && { damaged: true }),
   });
@@ -141,11 +149,57 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
     going.push(entry);
     return entry;
   }
-  const share = ({ from, until }) => Math.min(1, Math.max(0, (clock() - from) / (until - from)));
+  const share = ({ from, until, heldAt }) =>
+    Math.min(1, Math.max(0, ((heldAt ?? clock()) - from) / (until - from)));
+  const heldOn = (device) =>
+    going.filter((one) => one.heldAt !== undefined && one.run.device_id === device.id);
+
+  function pause(device, minutes, by = "admin", since = clock()) {
+    const until = minutes === null ? null : (since + minutes * 60) * 1000;
+    device.pause = { since_ms: since * 1000, until_ms: until, by };
+    for (const one of going) {
+      if (one.run?.device_id !== device.id || one.heldAt !== undefined) continue;
+      one.heldAt = clock();
+      one.run.held = true;
+    }
+  }
+  function goOn(device) {
+    delete device.pause;
+    for (const one of heldOn(device)) {
+      const waited = clock() - one.heldAt;
+      one.from += waited;
+      one.until += waited;
+      delete one.heldAt;
+      delete one.run.held;
+    }
+  }
+  /** Held for too long, a run ends and is made again after the pause. */
+  function giveUp(one) {
+    going.splice(going.indexOf(one), 1);
+    const run = { ...one.run };
+    delete run.held;
+    runs = [
+      {
+        ...run,
+        state: "failed",
+        finished_at: clock(),
+        current_path: null,
+        message: "the backups of the computer are paused",
+        reason: { code: "paused" },
+      },
+      ...runs,
+    ];
+    commands.set(one.command, { result: "failed", message: "paused", warnings: [] });
+  }
   /** What is over is carried out, in the order it ended. */
   function settle() {
-    const over = going.filter(({ until }) => until <= clock());
-    going = going.filter(({ until }) => until > clock());
+    for (const device of devices) {
+      if (device.pause?.until_ms && device.pause.until_ms <= clock() * 1000) goOn(device);
+      for (const one of heldOn(device)) if (clock() - one.heldAt > LONGEST_HOLD) giveUp(one);
+    }
+    const isOver = ({ until, heldAt }) => heldAt === undefined && until <= clock();
+    const over = going.filter(isOver);
+    going = going.filter((one) => !isOver(one));
     for (const one of over) one.done();
   }
   function progress(what) {
@@ -212,6 +266,23 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
       },
     });
     return entry;
+  }
+
+  /** The newer agent takes the place of the old one, as soon as the computer is there. */
+  function updateAgent(device) {
+    const id = (nextId += 1);
+    commands.set(id, null);
+    device.update.order = { state: "waiting" };
+    if (device.online) {
+      begin("update", {
+        command: id,
+        done: () => {
+          Object.assign(device, { agent_version: device.update.version, update: null });
+          commands.set(id, { result: "done" });
+        },
+      });
+    }
+    return ok({ id, result: null });
   }
 
   function restoreFrom(run, body) {
@@ -383,7 +454,31 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
         return ok({ key: "7QXM-4KTB-9HRC-2WNP-6VJD-8FLG-3YAS-5EUZ" });
 
       case "GET /devices":
-        return ok(devices);
+        return ok(
+          devices.map((device) => ({
+            ...device,
+            quota: {
+              ...device.quota,
+              used_bytes: usedBy(device.id),
+              measured_ms: (clock() - 20 * 60) * 1000,
+            },
+          })),
+        );
+      case "PUT /devices/#/pause":
+        pause(deviceOf(id), body.minutes);
+        return ok();
+      case "DELETE /devices/#/pause":
+        goOn(deviceOf(id));
+        return ok();
+      case "PUT /devices/#/wake":
+        deviceOf(id).wake = body.wake;
+        return ok();
+      case "PUT /devices/#/quota":
+        if (body.bytes !== null && body.bytes < 2 ** 30) return refused(422, "quota");
+        deviceOf(id).quota.bytes = body.bytes;
+        return ok();
+      case "POST /devices/#/update":
+        return deviceOf(id).update ? updateAgent(deviceOf(id)) : refused(409, "no_update");
       case "PATCH /devices/#":
         deviceOf(id).name = body.name;
         return ok();
@@ -448,6 +543,11 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
       }
       case "POST /jobs/#/run": {
         if (jobOf(id).held === "restoring") return refused(409, "restoring_files");
+        const device = deviceOf(jobOf(id).device_id);
+        if (device.pause) return refused(409, "paused");
+        if (device.quota.bytes !== null && usedBy(device.id) >= device.quota.bytes) {
+          return refused(409, "quota");
+        }
         const entry = backUp(jobOf(id), body.kind);
         entry.command = nextId += 1;
         commands.set(entry.command, null);
@@ -535,6 +635,8 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
         return ok();
       case "POST /notices/test":
         return ok({ errors: body.channels.map(() => null) });
+      case "POST /notices/weekly/test":
+        return ok({ errors: notices.channels.map(() => null) });
       case "GET /check":
         return ok({ ...check, running: progress("check") });
       case "PUT /check":
@@ -586,6 +688,39 @@ export function createBackend({ clock, offsetMinutes = 0, version, alarms = fals
       default:
         return undefined;
     }
+  }
+
+  // What somebody looking at the demo finds beside the calm days.
+  if (alarms) {
+    const [office, laptop, studio, server] = devices;
+    for (const device of [office, laptop, server]) {
+      device.agent_version = "0.1.0";
+      device.update = { version, order: null };
+    }
+    laptop.wake = true;
+    laptop.update.order = {
+      state: "failed",
+      at_ms: (clock() - 26 * 3_600) * 1000,
+      reason: { code: "update_taken_back" },
+    };
+    server.quota.bytes = Math.ceil(usedBy(server.id) / 0.86 / GB) * GB;
+    const failed = runs.find((run) => run.device_id === laptop.id && run.state === "failed");
+    if (failed) {
+      failed.message = "the backups of the computer were paused";
+      failed.reason = { code: "paused" };
+    }
+    // A backup runs on the MacBook, and somebody paused it a while ago for an hour.
+    const entry = backUp(
+      jobs.find((job) => job.device_id === studio.id),
+      "incremental",
+    );
+    entry.command = nextId += 1;
+    entry.from -= 25 * 60 + 5;
+    entry.until -= 25 * 60 + 5;
+    entry.run.started_at = entry.from;
+    entry.run.trigger = "schedule";
+    pause(studio, 60, "device", clock() - 25 * 60);
+    entry.heldAt = clock() - 25 * 60;
   }
 
   return { answer, opened };

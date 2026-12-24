@@ -18,6 +18,7 @@ export const NOTICE_EVENTS = [
   "copy_failed",
   "disk_low",
   "trial_failed",
+  "quota_near",
 ] as const;
 export type NoticeEvent = (typeof NOTICE_EVENTS)[number];
 
@@ -57,6 +58,29 @@ export interface NoticeSettings {
   overdueDays: number;
   /** The language the notices are written in. */
   language: string;
+  /** When the report of the week goes out; `null` for none. */
+  weekly: WeeklyReport | null;
+}
+
+/** By a clock `offsetMinutes` ahead of UTC, the one of the browser that chose it. */
+export interface WeeklyReport {
+  /** 1 for Monday to 7 for Sunday. */
+  weekday: number;
+  hour: number;
+  offsetMinutes: number;
+}
+
+const weeklyReport: Check<WeeklyReport> = (value) => ({
+  weekday: field(value, "weekday", number),
+  hour: field(value, "hour", number),
+  offsetMinutes: field(value, "offset_minutes", number),
+});
+
+/** The same moment of the week by a clock with another offset, as after a change of summer time. */
+export function weeklyAt(report: WeeklyReport, offsetMinutes: number): WeeklyReport {
+  const shift = Math.round((offsetMinutes - report.offsetMinutes) / 60);
+  const hours = ((report.weekday - 1) * 24 + report.hour + shift + 168) % 168;
+  return { weekday: Math.floor(hours / 24) + 1, hour: hours % 24, offsetMinutes };
 }
 
 const channel: Check<NoticeChannel> = (value) => {
@@ -90,13 +114,19 @@ const noticeSettings: Check<NoticeSettings> = (value) => ({
   events: field(value, "events", list(oneOf(NOTICE_EVENTS))),
   overdueDays: field(value, "overdue_days", number),
   language: field(value, "language", text),
+  weekly: field(value, "weekly", optional(weeklyReport)),
 });
 
-const noticeBody = ({ overdueDays, ...settings }: NoticeSettings) => ({
+const noticeBody = ({ overdueDays, weekly, ...settings }: NoticeSettings) => ({
   channels: settings.channels,
   events: settings.events,
   overdue_days: overdueDays,
   language: settings.language,
+  weekly: weekly && {
+    weekday: weekly.weekday,
+    hour: weekly.hour,
+    offset_minutes: weekly.offsetMinutes,
+  },
 });
 
 export const fetchNotices = () => get("/notices", noticeSettings);
@@ -104,12 +134,16 @@ export const fetchNotices = () => get("/notices", noticeSettings);
 export const saveNotices = (settings: NoticeSettings) =>
   send("PUT", "/notices", noticeBody(settings), nothing);
 
+const trialErrors: Check<(string | null)[]> = (value) =>
+  field(value, "errors", list(optional(text)));
+
 /** Sends a trial notice through each channel and saves nothing. One entry per channel, `null` for
  * one that worked. */
 export const testNotices = (settings: NoticeSettings) =>
-  send("POST", "/notices/test", noticeBody(settings), (value) =>
-    field(value, "errors", list(optional(text))),
-  );
+  send("POST", "/notices/test", noticeBody(settings), trialErrors);
+
+/** Sends the report of the last 7 days now, by the settings that are saved. */
+export const testWeekly = () => send("POST", "/notices/weekly/test", {}, trialErrors);
 
 // The check of the store
 
