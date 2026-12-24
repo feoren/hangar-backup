@@ -37,7 +37,7 @@ fn main() -> ExitCode {
 }
 
 fn start() -> Result<()> {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).collect::<Vec<_>>().into_iter();
     match args.next().as_deref() {
         Some("--help" | "-h") => {
             println!("{USAGE}\n\nWith `-` as the invite, it is read from the first line of stdin.");
@@ -59,6 +59,12 @@ fn start() -> Result<()> {
                 "Connected to {} as device {}. Start the agent with: hangar-backup-agent run",
                 connected.address, connected.device_id
             );
+            Ok(())
+        }
+        // Only for the packages of the system (`tools/packages`).
+        Some("install") if args.clone().eq([system::PACKAGE_ARGUMENT.to_owned()]) => {
+            let done = runtime()?.block_on(system::install_package())?;
+            println!("{}", packaged(&done));
             Ok(())
         }
         Some("install") => {
@@ -123,6 +129,21 @@ fn installed(layout: &system::Layout) -> String {
         "Installed as {}. The agent runs now and starts with the computer.",
         layout.agent.display()
     )
+}
+
+fn packaged(done: &system::Packaged) -> String {
+    let program = done.layout.agent.display();
+    let mut text = match done.connected {
+        true => format!("Installed as {program}. The connection stays and the agent runs."),
+        false => format!(
+            "Installed as {program}. Connect this computer with an invite from the web interface \
+             (administrator):\n  \"{program}\" install <invite>"
+        ),
+    };
+    if done.kept_newer {
+        text.push_str("\nThe installed agent is newer than this package and was kept.");
+    }
+    text
 }
 
 /// Without arguments: the invite behind the program installs it, on Windows. Where there is none,

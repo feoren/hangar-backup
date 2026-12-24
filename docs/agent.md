@@ -295,6 +295,39 @@ A new agent that does not reach the server within 10 minutes, or fails to start 
 to the old one. It waits for backups, restores and programs that are still owed. The icon is updated
 along with it. An agent built without the release key, and one run by hand, does not do this.
 
+## Install with a package
+
+Each release from 0.2.0 on carries packages besides the programs: `.deb` and `.rpm` (amd64 and
+arm64), `.msi` (x86_64 and aarch64) and `.pkg` (macOS, both processors). A package installs the
+agent in the same places, with the same service and rights as **Add computer** does, and needs no
+invite: the service waits, and you connect the computer afterwards. A file with `-unsigned` in its
+name is not signed; the release text says what a release is signed with.
+
+| System | Install | Then connect (invite from **Add computer**) | Remove, connection stays | Remove with the connection |
+| --- | --- | --- | --- | --- |
+| Debian, Ubuntu | `sudo apt install ./hangar-backup-agent_<version>_amd64.deb` | `sudo /usr/local/bin/hangar-backup-agent install "<invite>"` | `sudo apt remove hangar-backup-agent` | `sudo apt purge hangar-backup-agent` |
+| Fedora and other RPM | `sudo dnf install ./hangar-backup-agent-<version>-1.x86_64.rpm` | the same | `sudo dnf remove hangar-backup-agent` | first `sudo hangar-backup-agent uninstall --delete-data`, then remove |
+| Windows | double click the `.msi`, or `msiexec /i <msi> /qn` | double click the installer from **Add computer**, or as administrator `"C:\Program Files\Hangar Backup\service\hangar-backup-agent.exe" install "<invite>"` | **Installed apps**, or `msiexec /x <msi>` | `msiexec /x <msi> DELETEDATA=1` |
+| macOS | `sudo installer -pkg <pkg> -target /` | `sudo "/Library/Application Support/Hangar Backup/hangar-backup-agent" install "<invite>"` | `sudo ".../hangar-backup-agent" uninstall`, then `sudo pkgutil --forget com.feoren.hangar-backup.agent` and delete the `package` folder | `uninstall --delete-data` |
+
+- A package over an installed agent, however it was installed, keeps its connection and settings.
+- The package only owns a copy of the programs in a folder of its own
+  (`/usr/lib/hangar-backup-agent`, `...\Hangar Backup\package`). The installed program is not a file of
+  the package, so [updating itself](#updating-itself) keeps working, and the version your package
+  manager shows may then be older than the one that runs.
+- A package never puts an older program over a newer one, so reinstalling an old package keeps what
+  updated itself.
+- On Linux without a running systemd (a container, an image being built) the package only places its
+  copy and says which command finishes the installation.
+
+### Check what you downloaded
+
+With a signed release: `gpg --import hangar-backup-release.asc`, then
+`gpg --verify SHA256SUMS.asc SHA256SUMS` and `sha256sum -c --ignore-missing SHA256SUMS`; for RPM also
+`rpm --import hangar-backup-release.asc && rpm -K <rpm>`. Compare the key's fingerprint with the one
+published by the project. Every release also has a provenance:
+`gh attestation verify <file> -R feoren/hangar-backup`.
+
 ## Build it yourself
 
 Get an invite from **Add computer** in the web interface, opened with the server's network address: an
