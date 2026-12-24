@@ -1,0 +1,19 @@
+#!/bin/bash
+# Prints every disk that holds a rescue stick, one path per line: these are never a target. Told by
+# the name of its file system, on the disk itself (written as an image, DVD) or on a partition
+# (copied by a program that makes a FAT stick). Only reads.
+label=HBRESCUE
+for path in /sys/block/*; do
+  disk=/dev/${path##*/}
+  case $disk in /dev/loop* | /dev/ram*) continue ;; esac
+  # The first record of an ISO 9660 file system: "CD001" and, 32 characters long, the name.
+  record=$(dd if="$disk" bs=1 skip=32769 count=71 status=none 2> /dev/null | tr '\0' ' ')
+  found=
+  [[ ${record:0:5} != CD001 || ${record:39:32} != "$label "* ]] || found=1
+  for part in "$path"/"${path##*/}"*/partition; do
+    [ -e "$part" ] || continue
+    part=$(dirname "$part")
+    [ "$(blkid -p -s LABEL -o value "/dev/${part##*/}" 2> /dev/null)" != $label ] || found=1
+  done
+  [ -z "$found" ] || echo "$disk"
+done

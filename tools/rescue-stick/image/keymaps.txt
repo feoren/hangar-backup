@@ -1,0 +1,33 @@
+# Keyboards that can be chosen: name, layout and variant of xkb-data, label. The two alphabets of a
+# Greek or Cyrillic keyboard change with Alt+Shift; it starts with Latin letters.
+us	us	-	English (US)
+us-intl	us	intl	English (US, international)
+gb	gb	-	English (UK)
+de	de	-	Deutsch
+at	at	-	Deutsch (Österreich)
+ch	ch	-	Deutsch (Schweiz)
+ch-fr	ch	fr	Français (Suisse)
+fr	fr	-	Français
+be	be	-	Français, Nederlands (Belgique, België)
+ca	ca	-	Français (Canada)
+es	es	-	Español
+latam	latam	-	Español (Latinoamérica)
+it	it	-	Italiano
+pt	pt	-	Português
+br	br	-	Português (Brasil)
+nl	nl	-	Nederlands
+pl	pl	-	Polski
+tr	tr	-	Türkçe (Q)
+tr-f	tr	f	Türkçe (F)
+gr	us,gr	-	Ελληνικά (Alt+Shift)
+ru	us,ru	-	Русский (Alt+Shift)
+ua	us,ua	-	Українська (Alt+Shift)
+jp	jp	-	Japanese
+cz	cz	-	Čeština
+sk	sk	-	Slovenčina
+hu	hu	-	Magyar
+ro	ro	-	Română
+dk	dk	-	Dansk
+no	no	-	Norsk
+se	se	-	Svenska
+fi	fi	-	Suomi

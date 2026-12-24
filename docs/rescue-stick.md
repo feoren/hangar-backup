@@ -1,0 +1,118 @@
+# Rescue stick
+
+Writes the image of a whole disk back to a computer that no longer starts: from a USB stick or a
+DVD, without the installed system. The computer needs a network cable to a network from which it
+reaches your Hangar Backup server.
+
+## Make the stick
+
+You need a USB stick of 1 GB or more. **Everything on it is lost.** Any computer will do.
+
+1. Download `hangar-backup-rescue-amd64.iso` and `hangar-backup-rescue-amd64.sha256` from the
+   [release](https://github.com/feoren/hangar-backup/releases) of your server's version.
+2. Compare the checksum with the one in the `.sha256` file:
+
+   ```powershell
+   # Windows, PowerShell
+   Get-FileHash hangar-backup-rescue-amd64.iso
+   ```
+
+   ```sh
+   # Linux
+   sha256sum -c hangar-backup-rescue-amd64.sha256
+   # macOS
+   shasum -a 256 -c hangar-backup-rescue-amd64.sha256
+   ```
+
+   Where the file was built can be checked too, with the [GitHub CLI](https://cli.github.com):
+   `gh attestation verify hangar-backup-rescue-amd64.iso -R feoren/hangar-backup`
+3. Write it to the stick **as an image**, not by copying the file:
+   - **[balenaEtcher](https://etcher.balena.io)** (Windows, macOS, Linux): choose the file, choose
+     the stick, *Flash*.
+   - **[Rufus](https://rufus.ie)** (Windows): choose the stick and the file, *Start*, and in the
+     question that follows *Write in DD Image mode*.
+   - **Linux**, in a terminal. Find the stick with `lsblk -o NAME,SIZE,MODEL,TRAN`; it is the whole
+     disk, such as `/dev/sdX`, not a partition such as `/dev/sdX1`. The wrong name destroys another
+     disk:
+
+     ```sh
+     sudo dd if=hangar-backup-rescue-amd64.iso of=/dev/sdX bs=4M conv=fsync status=progress
+     ```
+   - **DVD:** burn the file as an image (Windows: right click, *Burn disc image*).
+
+Windows may then offer to format the stick, because it cannot read all of it. Do not. To use the
+stick for something else later, format it again.
+
+Make the stick before you need it, and start it once on the computer it is for: only that shows
+that the computer starts from it and finds its disk and its network card.
+
+## Start from it
+
+1. Connect the network cable and the stick, then switch the computer on.
+2. Open the boot menu, on most computers with F12, F11, F10, F9, F8 or Esc right after switching on,
+   and choose the stick. On Windows that still starts: hold Shift while you click *Restart*, then
+   *Use a device*.
+3. After 5 seconds the stick loads itself into memory, from a slow stick or a DVD for minutes, and
+   starts the program that asks for everything else.
+
+Once the program is on the screen you may pull the stick out: everything runs from memory. The stick
+never offers itself as the disk to write to.
+
+### Secure Boot
+
+Leave it switched on. The stick starts with the boot loader and the kernel of Debian, signed for
+Microsoft's keys, which nearly every computer trusts. If it says that the stick is not allowed
+(*Security violation*, *Access denied*, *Invalid signature*):
+
+- Some newer computers trust only Windows at first.
+  Look in the settings of the computer for *Allow Microsoft 3rd Party UEFI CA* or, on a Surface,
+  *Microsoft & 3rd party CA*, and switch it on. Secure Boot stays on.
+- If BitLocker protects a disk you want to keep, have its recovery key at hand before you change
+  anything there: Windows may ask for it at the next start.
+
+Secure Boot covers the boot loader, the kernel and its drivers. The rest of the stick it does not
+check, on this stick as on every other Linux; that is what the checksum above is for.
+
+## What it can do
+
+- 64-bit computers with Intel or AMD processors, with UEFI (with or without Secure Boot) or BIOS, and
+  at least 1 GB of memory.
+- Disks on SATA, NVMe, USB and SAS, memory cards and eMMC, also behind Intel VMD, and the common RAID
+  controllers that show their disks as one (such as Broadcom MegaRAID, HPE Smart Array, Dell PERC).
+- Wired network cards, also on USB, with an address by DHCP or typed in.
+- The languages of Hangar Backup except Japanese and Chinese, which the console has no letters for;
+  there it speaks English. More than 30 keyboards.
+
+**Nothing is written by itself.** The stick does not mount, repair or put together any disk, uses no
+swap space on them and does not set the clock of the computer. It has no login, no SSH and no open
+port.
+
+## What it cannot do
+
+- **Wi-Fi.** Use a cable or a network adapter on USB. Nor networks that ask for a login (802.1X) or
+  a proxy.
+- **RAID that is made by the system** or by Intel Rapid Storage, Linux RAID, LVM and Storage Spaces:
+  it shows the single disks, not the array. Do not write an image of an array to one of them.
+- Disks of a storage network (iSCSI, Fibre Channel). They are left out, since other computers may be
+  using them.
+- Computers with ARM processors, Macs with Apple chips and 32-bit UEFI.
+- Being one of several systems on a stick made with a tool such as Ventoy: this is not tested, and
+  the stick would then not know itself. Give it a stick of its own.
+
+## When something does not work
+
+| What you see | What to do |
+| --- | --- |
+| The computer ignores the stick | Try another USB port, switch off *Fast Boot* in the settings of the computer, write the stick again as an image. |
+| *The system on the stick is damaged* | Write it again; if that does not help, use another stick. |
+| The screen stays black after the menu | Start the stick again and choose *with messages* in the menu. |
+| No network | Is the cable in, and does the socket work? Without DHCP, type the address in. A few old cards need firmware that Debian does not have; `SOURCES.txt` on the stick lists them. A network adapter on USB helps. |
+| The certificate of the server is not valid yet, or no longer | The clock is wrong and no time server answers. Set the clock in the settings of the computer. |
+| A disk is missing | In the settings of the computer change *RAID* or *RST* to *AHCI* for the time of the restore, and back afterwards. |
+
+## What is on it
+
+Hangar Backup and unchanged packages of [Debian](https://www.debian.org) 13. `SOURCES.txt` on the
+stick, also attached to the release as `hangar-backup-rescue-amd64.sources.txt`, lists every package
+with its version and where its source code is; `licenses/` holds their licenses. How the stick is
+built and tested: [tools/rescue-stick](../tools/rescue-stick/README.md).

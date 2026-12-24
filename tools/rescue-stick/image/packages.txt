@@ -1,0 +1,11 @@
+# Packages of the running system, one per line; their dependencies come along, nothing recommended.
+# Left out on purpose: SSH, a login, LVM, mdadm, cryptsetup, tools that make or repair file systems.
+ca-certificates
+iproute2
+kbd
+kmod
+systemd
+systemd-resolved
+systemd-sysv
+systemd-timesyncd
+udev
