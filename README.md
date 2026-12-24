@@ -173,7 +173,7 @@ is in the [order of work](docs/wiki/pages/decisions/0002-roadmap.md).
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-job-light.png">
-        <img alt="The page New backup job for Office PC. Step 1, What do you want to back up: Files and folders is chosen instead of Image. Found on the computer and ticked are Documents, Pictures and Desktop; Browser and Saved games are not. Below them are the folders D:\Music and D:\Videos, chosen by hand, and the button Choose other folders" src="docs/images/hangar-backup-job-dark.png">
+        <img alt="The page New backup job for Office PC. Step 1, What do you want to back up: Files and folders is chosen instead of Whole disk or Image. Found on the computer and ticked are Documents, Pictures and Desktop; Browser and Saved games are not. Below them are the folders D:\Music and D:\Videos, chosen by hand, and the button Choose other folders" src="docs/images/hangar-backup-job-dark.png">
       </picture>
       <br><sub>A new job proposes what is on the computer. Often two clicks are enough.</sub>
     </td>
@@ -224,6 +224,22 @@ is in the [order of work](docs/wiki/pages/decisions/0002-roadmap.md).
         <img alt="The section Users of the settings: Mara sees Office PC and Family laptop, Jonas is invited to MacBook Air with a link that is valid until December 18, and Studio help is locked. Below them are the buttons Add user and Activity, then signing in with two steps" src="docs/images/hangar-backup-users-dark.png">
       </picture>
       <br><sub>Invite others: each sees only the computers you share.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-disk-light.png">
+        <img alt="The backup Whole computer of Office PC as of Saturday, December 12, 10:00 PM, a whole disk of 1 TB. Get single files lists its partitions: Windows with 999 GB and Partition 4 can be opened, Partition 1 and Partition 2 cannot, as single files only come out of NTFS. Below it are Write to another disk with the button Choose a disk, and Computer no longer starts with the button To the rescue stick" src="docs/images/hangar-backup-disk-dark.png">
+      </picture>
+      <br><sub>A whole disk: open a partition for single files, or get all of it back.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-rescue-light.png">
+        <img alt="The page Rescue stick for Office PC with four steps: download the file, write it to a USB stick, start the computer from the stick, type the address and the code. The last step shows the address backup.example.org and an invented code of eight groups that works once until December 17, 3:05 PM, with the buttons Create a new code and End access" src="docs/images/hangar-backup-rescue-dark.png">
+      </picture>
+      <br><sub>When a computer no longer starts: four steps from a USB stick to its disk.</sub>
     </td>
   </tr>
 </table>

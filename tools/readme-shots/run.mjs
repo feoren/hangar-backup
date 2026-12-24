@@ -32,6 +32,11 @@ const MAX_BYTES = 300 * KB;
 const SCHEMES = ["dark", "light"];
 
 const DATA = makeData();
+/** The newest backup of a whole disk. */
+const DISK_BACKUP = makeData({ disks: true }).runs.find((run) => run.image && run.restorable).id;
+
+/** Where the server of the pictures is, for a page that shows its own address. */
+const PUBLIC_ADDRESS = "https://backup.example.org";
 
 /** The same browser on every machine: "Add computer" offers its system first. */
 const USER_AGENT =
@@ -58,11 +63,20 @@ const tick = (row, name) => `(() => {
   target.click();
 })()`;
 
+/** Types into the field of the open dialog, as the page itself hears it. */
+const typeInDialog = (value) => `(() => {
+  const field = document.querySelector("dialog input");
+  const { set } = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+  set.call(field, ${JSON.stringify(value)});
+  field.dispatchEvent(new Event("input", { bubbles: true }));
+})()`;
+
 /**
  * The scenes, in README order. `file`: the image name without scheme; `address`: the page;
  * `ready`: what must be true once it is there; `steps`: what to run then, each with what must be
  * true before the next; `top`: the element the page is scrolled to; `width` and `height`: the
- * window, if not the usual one; `state`: what the invented server starts with.
+ * window, if not the usual one; `state`: what the invented server starts with; `named`: whether the
+ * page is opened at PUBLIC_ADDRESS, as it shows where it is.
  */
 const SCENES = [
   {
@@ -93,7 +107,7 @@ const SCENES = [
     // A new job: what was found on the computer, and two folders chosen there.
     name: "job",
     file: "hangar-backup-job",
-    height: 750,
+    height: 846,
     address: "/devices/1/new-job",
     ready: shows(".job-form button", "Choose"),
     steps: [
@@ -168,6 +182,33 @@ const SCENES = [
     height: 684,
   },
   {
+    // The backup of a whole disk: its partitions and the ways to get all of it back.
+    name: "disk",
+    file: "hangar-backup-disk",
+    address: `/backups/${DISK_BACKUP}`,
+    ready: shows(".entries li", "Partition 2"),
+    state: { disks: true },
+    height: 910,
+  },
+  {
+    // What to do when a computer no longer starts, up to the code for the rescue stick.
+    name: "rescue",
+    file: "hangar-backup-rescue",
+    address: "/devices/1/rescue",
+    ready: shows(".rescue-typed"),
+    state: { disks: true },
+    named: true,
+    height: 1296,
+    steps: [
+      {
+        run: click(".step button", "Create code"),
+        ready: `Boolean(document.querySelector("dialog input"))`,
+      },
+      { run: typeInDialog("an invented password") },
+      { run: click("dialog button[type=submit]"), ready: shows(".rescue-code") },
+    ],
+  },
+  {
     // What was kept of one file, from the newest version on.
     name: "versions",
     file: "hangar-backup-versions",
@@ -237,6 +278,30 @@ const CALM = `(() => {
 /** What does not fit: the page must not scroll sideways, whatever the text. */
 const TOO_WIDE = `document.documentElement.scrollWidth > document.documentElement.clientWidth`;
 
+/** Answers for PUBLIC_ADDRESS from the server at `url`, so nothing leaves the computer. */
+async function answerAs(page, url) {
+  page.on("Fetch.requestPaused", ({ requestId, request }) => {
+    const answer = async () => {
+      const { pathname, search } = new URL(request.url);
+      const response = await fetch(`${url()}${pathname}${search}`, {
+        method: request.method,
+        headers: request.headers,
+        ...(request.postData && { body: request.postData }),
+      });
+      const body = Buffer.from(await response.arrayBuffer()).toString("base64");
+      const responseHeaders = [...response.headers]
+        .filter(([header]) => !["content-length", "transfer-encoding"].includes(header))
+        .map(([header, value]) => ({ name: header, value }));
+      const responseCode = response.status;
+      await page.send("Fetch.fulfillRequest", { requestId, responseCode, responseHeaders, body });
+    };
+    answer().catch(() =>
+      page.send("Fetch.failRequest", { requestId, errorReason: "Failed" }).catch(() => undefined),
+    );
+  });
+  await page.send("Fetch.enable", { patterns: [{ urlPattern: `${PUBLIC_ADDRESS}/*` }] });
+}
+
 async function render(page, url, scene, scheme) {
   await page.send("Emulation.setDeviceMetricsOverride", {
     width: scene.width ?? WIDTH,
@@ -257,7 +322,7 @@ async function render(page, url, scene, scheme) {
     source: prelude(scheme),
   });
   try {
-    await page.goto(`${url}${scene.address}`);
+    await page.goto(`${scene.named ? PUBLIC_ADDRESS : url}${scene.address}`);
     const steps = [{ ready: scene.ready }, ...(scene.steps ?? [])];
     for (const [index, { run, ready }] of steps.entries()) {
       if (run) await page.evaluate(run);
@@ -337,6 +402,7 @@ async function main() {
     mkdirSync(WORK, { recursive: true });
     mkdirSync(out, { recursive: true });
     page = await launchBrowser(browser, path.join(WORK, "profile"));
+    await answerAs(page, () => server.url);
     for (const scene of scenes) {
       server = await startServer(REPO, version, scene.state);
       for (const scheme of SCHEMES) {
