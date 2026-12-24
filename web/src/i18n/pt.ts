@@ -1046,7 +1046,7 @@ export const pt: Messages = {
   "members.unlock": "Desbloquear",
   "members.lock.title": "Bloquear {name}?",
   "members.lock.text":
-    "A sessão termina logo em todos os navegadores e só é possível entrar quando desbloqueares o utilizador. As partilhas ficam como estão.",
+    "A sessão termina logo em todos os navegadores e só é possível entrar quando desbloqueares o utilizador. As partilhas ficam como estão. Os restauros que ainda não começaram são anulados.",
   "members.remove.title": "Remover {name}?",
   "members.remove.text":
     "O acesso termina logo e os restauros que ainda não começaram são anulados. Todas as cópias se mantêm, tal como as entradas do registo.",

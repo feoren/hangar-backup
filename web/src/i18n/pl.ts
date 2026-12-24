@@ -1046,7 +1046,7 @@ export const pl: Messages = {
   "members.unlock": "Odblokuj",
   "members.lock.title": "Zablokować: {name}?",
   "members.lock.text":
-    "Wszystkie przeglądarki zostaną od razu wylogowane, a logowanie będzie możliwe dopiero po odblokowaniu. Udostępnione komputery pozostają bez zmian.",
+    "Wszystkie przeglądarki zostaną od razu wylogowane, a logowanie będzie możliwe dopiero po odblokowaniu. Udostępnione komputery pozostają bez zmian. Nierozpoczęte przywracania zostaną wycofane.",
   "members.remove.title": "Usunąć: {name}?",
   "members.remove.text":
     "Dostęp kończy się od razu, a nierozpoczęte przywracania zostaną wycofane. Wszystkie kopie pozostają, tak samo wpisy w dzienniku.",

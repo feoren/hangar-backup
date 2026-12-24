@@ -1037,7 +1037,7 @@ export const en = {
   "members.unlock": "Unlock",
   "members.lock.title": "Lock {name}?",
   "members.lock.text":
-    "Every browser is signed out at once, and signing in is not possible until you unlock the user. The shared computers stay as they are.",
+    "Every browser is signed out at once, and signing in is not possible until you unlock the user. The shared computers stay as they are. Restores that have not begun are withdrawn.",
   "members.remove.title": "Remove {name}?",
   "members.remove.text":
     "The access ends at once, and restores that have not begun are withdrawn. All backups stay, and so do the entries in the activity.",

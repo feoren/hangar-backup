@@ -1081,7 +1081,7 @@ export const fr: Messages = {
   "members.unlock": "Débloquer",
   "members.lock.title": "Bloquer {name} ?",
   "members.lock.text":
-    "Tous les navigateurs sont déconnectés aussitôt, et la connexion reste impossible jusqu'à ce que tu débloques l'utilisateur. Les partages restent inchangés.",
+    "Tous les navigateurs sont déconnectés aussitôt, et la connexion reste impossible jusqu'à ce que tu débloques l'utilisateur. Les partages restent inchangés. Les restaurations pas encore commencées sont annulées.",
   "members.remove.title": "Retirer {name} ?",
   "members.remove.text":
     "L'accès prend fin aussitôt et les restaurations pas encore commencées sont annulées. Toutes les sauvegardes restent, ainsi que les entrées du journal.",

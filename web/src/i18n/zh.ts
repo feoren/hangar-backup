@@ -963,7 +963,8 @@ export const zh: Messages = {
   "members.lock": "锁定",
   "members.unlock": "解锁",
   "members.lock.title": "锁定 {name}？",
-  "members.lock.text": "所有浏览器会立即退出登录，解锁之前无法登录。共享的电脑保持不变。",
+  "members.lock.text":
+    "所有浏览器会立即退出登录，解锁之前无法登录。共享的电脑保持不变。尚未开始的恢复会被撤回。",
   "members.remove.title": "移除 {name}？",
   "members.remove.text":
     "访问立即终止，尚未开始的恢复会被撤回。所有备份以及活动记录中的条目都会保留。",

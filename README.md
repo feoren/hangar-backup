@@ -225,8 +225,8 @@ Your backups stay on your own hardware, encrypted on the way and on the disk.
   a reverse proxy, the certificates the system trusts count.
 - **Password guessing is slowed down.** After 10 wrong passwords the server takes no more from that
   address for up to 10 minutes. Signing in can also ask for a code from your phone.
-- **Users see only what you give them** and restore a backup only to the computer it is from, never
-  into the folders of the system.
+- **Users see only what you give them** and restore a backup only to the computer it is from: to
+  its original place, or into a folder a job backs up that is not one of the system.
 
 ### What it does not protect
 

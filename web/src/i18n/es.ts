@@ -1048,7 +1048,7 @@ export const es: Messages = {
   "members.unlock": "Desbloquear",
   "members.lock.title": "¿Bloquear a {name}?",
   "members.lock.text":
-    "Se cierra la sesión en todos los navegadores de inmediato y no se podrá entrar hasta que desbloquees al usuario. Los equipos compartidos no cambian.",
+    "Se cierra la sesión en todos los navegadores de inmediato y no se podrá entrar hasta que desbloquees al usuario. Los equipos compartidos no cambian. Se anulan las restauraciones que aún no han empezado.",
   "members.remove.title": "¿Quitar a {name}?",
   "members.remove.text":
     "El acceso termina de inmediato y se anulan las restauraciones que aún no han empezado. Se conservan todas las copias y las entradas del registro.",

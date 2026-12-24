@@ -181,7 +181,7 @@ session the answer is 401. A session ends 24 hours after its last use and 30 day
 | ✓ `GET /members`, `POST /members` | `Member`; `MemberSettings`, `MemberInvite`; 422 `member` for a name or device that is none, 409 `name` when somebody has it, 409 `too_many` |
 | ✓ `PUT /members/{id}`, `DELETE /members/{id}` | `MemberSettings`, none; in force at once; removing ends the sessions and withdraws the restores that have not begun |
 | ✓ `POST /members/{id}/invite` | none, `MemberInvite`: a new password; the old one, the second factor and all sessions end at once; one that is locked stays so, and joins only once unlocked |
-| ✓ `PUT /members/{id}/locked`, `DELETE /members/{id}/second-factor` | `MemberLock`, none; locking ends the sessions |
+| ✓ `PUT /members/{id}/locked`, `DELETE /members/{id}/second-factor` | `MemberLock`, none; locking ends the sessions and withdraws the restores no device has begun |
 | ✓ `POST /join` | `JoinRequest`, no session needed; signs in. 403 `invite` for a code that is unknown, used or too old, 422 `password_length`; counts like a sign-in |
 | ✓ `GET /activity?before=&limit=` | `Activity`, newest first, 50 by default and 200 at most; `role` `member` without a `member` is a sign-in with a name nobody has; failed sign-ins, and downloads from the backups of one device, once an hour for each person; what else a member does again within an hour is counted in `count` of the one entry; of the admin at most the newest 5000 entries of each deed |
 | ✓ `POST /devices/{id}/hooks` | `{}`, `HookList`; 409 `unsupported`, 504 `silent`. The agent answers the command `list_hooks` with `browsed`: first the folder, then the programs that may start now; names that are none are left out |

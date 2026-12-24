@@ -17,10 +17,11 @@ Only the latest release receives security fixes.
   the key, which lives in a volume of its own.
 - A member sees and restores only the backups of the devices the admin gave to them, each only onto
   the device it is from, and there only to the original place or, without overwriting anything, into
-  folders a job backs up, never into those of the system and its programs. A job can also have other
-  folders whose files a program runs, such as that of a website: do not give such a device to
-  somebody who may not write there. Locking or removing a member, or a new invite, ends their
-  sessions at once. A restore the device has already begun goes on.
+  folders a job backs up, never into those of the system and its programs. The original place can be
+  one of the system, when a job backs it up. A job can also have other folders whose files a program
+  runs, such as that of a website: do not give such a device to somebody who may not write there.
+  Locking or removing a member, or a new invite, ends their sessions at once. A restore the device
+  has already begun goes on.
 - The server holds that key: its admin, and anyone who takes over the running server, can read the
   backups.
 - A device reaches only its own jobs and backups, and cannot delete any. Nor can it make the

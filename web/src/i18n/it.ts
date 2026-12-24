@@ -1057,7 +1057,7 @@ export const it: Messages = {
   "members.unlock": "Sblocca",
   "members.lock.title": "Bloccare {name}?",
   "members.lock.text":
-    "Tutti i browser vengono disconnessi subito e non si può accedere finché non sblocchi l'utente. Le condivisioni restano come sono.",
+    "Tutti i browser vengono disconnessi subito e non si può accedere finché non sblocchi l'utente. Le condivisioni restano come sono. I ripristini non ancora iniziati vengono annullati.",
   "members.remove.title": "Rimuovere {name}?",
   "members.remove.text":
     "L'accesso termina subito e i ripristini non ancora iniziati vengono annullati. Tutti i backup restano, così come le voci del registro.",

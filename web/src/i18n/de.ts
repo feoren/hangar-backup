@@ -1068,7 +1068,7 @@ export const de: Messages = {
   "members.unlock": "Entsperren",
   "members.lock.title": "{name} sperren?",
   "members.lock.text":
-    "Alle Browser werden sofort abgemeldet, und Anmelden geht erst wieder, wenn du den Benutzer entsperrst. Die Freigaben bleiben, wie sie sind.",
+    "Alle Browser werden sofort abgemeldet, und Anmelden geht erst wieder, wenn du den Benutzer entsperrst. Die Freigaben bleiben, wie sie sind. Wiederherstellungen, die noch nicht begonnen haben, werden zurückgenommen.",
   "members.remove.title": "{name} entfernen?",
   "members.remove.text":
     "Der Zugang endet sofort, und Wiederherstellungen, die noch nicht begonnen haben, werden zurückgenommen. Alle Backups bleiben, auch die Einträge im Protokoll.",

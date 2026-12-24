@@ -1030,7 +1030,7 @@ export const tr: Messages = {
   "members.unlock": "Kilidi aç",
   "members.lock.title": "{name} kilitlensin mi?",
   "members.lock.text":
-    "Tüm tarayıcılarda oturum hemen kapatılır ve sen kilidi açana kadar oturum açılamaz. Paylaşımlar olduğu gibi kalır.",
+    "Tüm tarayıcılarda oturum hemen kapatılır ve sen kilidi açana kadar oturum açılamaz. Paylaşımlar olduğu gibi kalır. Henüz başlamamış geri yüklemeler geri çekilir.",
   "members.remove.title": "{name} kaldırılsın mı?",
   "members.remove.text":
     "Erişim hemen sona erer ve henüz başlamamış geri yüklemeler geri çekilir. Tüm yedekler ve kayıttaki girişler kalır.",
