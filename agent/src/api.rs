@@ -13,6 +13,10 @@ use hangar_backup_protocol::agent::{
     EntryPageResponse, FinishRun, MissingChunks, PollResponse, Progress, ProgressResponse,
     RestoreCount, StartRun, StartedRun, AGENT_FEATURES, MAX_PAGE_BYTES,
 };
+#[cfg(any(target_os = "linux", test))]
+use hangar_backup_protocol::disk::{
+    RescueImages, RescueResult, RescueSession, RescueSessionRequest, RESCUE_HALF_BYTES,
+};
 use hangar_backup_protocol::image::ImagePage;
 use hangar_backup_protocol::{
     validate_address, ChunkId, Fingerprint, InviteError, Target, PROTOCOL_HEADER, PROTOCOL_VERSION,
@@ -39,6 +43,8 @@ use crate::timing::Timing;
 /// with a little around it.
 const MAX_ANSWER_BYTES: usize = MAX_PAGE_BYTES + 1024;
 const BASE: &str = "/agent/v1";
+/// The routes of the boot stick.
+const RESCUE_BASE: &str = "/api/v1/rescue";
 const MAX_HEALTH_BYTES: usize = 1024;
 const UNKNOWN: i64 = i64::MIN;
 /// A program of a few MB, also over a slow line.
@@ -111,6 +117,8 @@ struct Inner {
     client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
     origin: String,
     token: Option<DeviceToken>,
+    /// [`BASE`], or [`RESCUE_BASE`] for a boot stick.
+    base: &'static str,
     timing: Timing,
     pace: Pace,
     /// Whether the server's config says it takes the code beside a message.
@@ -156,12 +164,39 @@ impl Api {
         token: Option<DeviceToken>,
         timing: Timing,
     ) -> Result<Self, ApiError> {
-        validate_address(address)?;
         let tls = match fingerprint {
             Some(fingerprint) => hangar_backup_tls::client_config(fingerprint)
                 .map_err(|error| ApiError::Tls(error.to_string()))?,
             None => system_config()?,
         };
+        Self::build(address, tls, token, BASE, timing)
+    }
+
+    /// The boot stick: `start` pins the certificate the rescue code names; without it the
+    /// system's certificate authorities decide. `token` is that of the session.
+    #[cfg(any(target_os = "linux", test))]
+    pub fn rescue(
+        address: &str,
+        start: Option<[u8; RESCUE_HALF_BYTES]>,
+        token: Option<DeviceToken>,
+        timing: Timing,
+    ) -> Result<Self, ApiError> {
+        let tls = match start {
+            Some(start) => hangar_backup_tls::client_config_starting(start)
+                .map_err(|error| ApiError::Tls(error.to_string()))?,
+            None => system_config()?,
+        };
+        Self::build(address, tls, token, RESCUE_BASE, timing)
+    }
+
+    fn build(
+        address: &str,
+        tls: ClientConfig,
+        token: Option<DeviceToken>,
+        base: &'static str,
+        timing: Timing,
+    ) -> Result<Self, ApiError> {
+        validate_address(address)?;
         let mut http = HttpConnector::new();
         http.enforce_http(false);
         http.set_nodelay(true);
@@ -181,6 +216,7 @@ impl Api {
                 client,
                 origin: address.to_owned(),
                 token,
+                base,
                 timing,
                 pace: Pace::default(),
                 reasons: AtomicBool::new(false),
@@ -301,6 +337,33 @@ impl Api {
         .map(drop)
     }
 
+    /// Takes the code of a boot stick. One try: the code is gone once the server took it.
+    #[cfg(any(target_os = "linux", test))]
+    pub async fn rescue_session(&self, code: String) -> Result<RescueSession, ApiError> {
+        let request = RescueSessionRequest { code };
+        let tries = Tries::Once(self.timing().attempt_timeout);
+        self.json("/session".into(), &request, tries, &Control::idle())
+            .await
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    pub async fn rescue_images(&self) -> Result<RescueImages, ApiError> {
+        let spec = empty(Method::GET, "/images".into());
+        decode(&self.exchange(&spec, self.retry(), &Control::idle()).await?)
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    pub async fn rescue_result(
+        &self,
+        snapshot: i64,
+        result: &RescueResult,
+    ) -> Result<(), ApiError> {
+        let path = format!("/images/{snapshot}/result");
+        self.post(path, result, self.retry(), &Control::idle())
+            .await
+            .map(drop)
+    }
+
     /// The next part of the file list a restore needs, from this page on.
     pub async fn restore_entries(
         &self,
@@ -324,7 +387,10 @@ impl Api {
     ) -> Result<ImagePage, ApiError> {
         let spec = empty(
             Method::GET,
-            format!("/commands/{command}/image?page={page}"),
+            match self.inner.base == RESCUE_BASE {
+                true => format!("/images/{command}/blocks?page={page}"),
+                false => format!("/commands/{command}/image?page={page}"),
+            },
         );
         decode(&self.exchange(&spec, self.retry(), control).await?)
     }
@@ -357,7 +423,10 @@ impl Api {
     ) -> Result<Bytes, ApiError> {
         let spec = empty(
             Method::GET,
-            format!("/commands/{command}/chunks/{id}?page={page}"),
+            match self.inner.base == RESCUE_BASE {
+                true => format!("/images/{command}/chunks/{id}?page={page}"),
+                false => format!("/commands/{command}/chunks/{id}?page={page}"),
+            },
         );
         Ok(self.exchange(&spec, self.retry(), control).await?.body)
     }
@@ -597,7 +666,7 @@ impl Api {
         let inner = &self.inner;
         let mut request = Request::builder()
             .method(spec.method.clone())
-            .uri(format!("{}{BASE}{}", inner.origin, spec.path))
+            .uri(format!("{}{}{}", inner.origin, inner.base, spec.path))
             .header(PROTOCOL_HEADER, PROTOCOL_VERSION)
             .header(USER_AGENT, format!("hangar-backup-agent/{VERSION}"))
             .header(CONTENT_TYPE, spec.content_type)

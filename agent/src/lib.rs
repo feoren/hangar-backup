@@ -34,6 +34,7 @@ mod power;
 mod read;
 #[cfg(windows)]
 mod real;
+mod rescue;
 mod restore;
 mod running;
 mod schedule;
@@ -73,6 +74,7 @@ pub use ask::{ask_for_backup, ask_for_pause, Asked, PauseFor};
 pub use backup::RunError;
 pub use connect::{connect, ConnectError, Connected};
 pub use device::platform;
+pub use rescue::rescue;
 pub use service::{run, ServiceError};
 pub use status::{
     read as read_status, read_journal, read_server, Entry, Held, JobLine, Journal, Paused, Server,

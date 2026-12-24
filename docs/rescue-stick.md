@@ -73,6 +73,38 @@ Microsoft's keys, which nearly every computer trusts. If it says that the stick 
 Secure Boot covers the boot loader, the kernel and its drivers. The rest of the stick it does not
 check, on this stick as on every other Linux; that is what the checksum above is for.
 
+## Write the disk back
+
+Before you start, make a code in the web interface at the computer you want back. It works once, for
+one hour. Then follow the screen; you move with the arrow keys, take with Enter and go back with Esc.
+
+1. **Language and keyboard.**
+2. **Network.** The stick asks for an address by itself. Without DHCP you type in a fixed address,
+   gateway and name server.
+3. **Server.** Type the address you open in the browser. `https://` and the port may be left out;
+   the stick tries port 8480 and 443. It never connects without encryption.
+4. **Code.** Dashes and capitals do not matter, and O and 0 or I, L and 1 are taken for each other.
+   The code names the certificate of your server: with another certificate the stick stops and the
+   code is not sent. Behind a reverse proxy with a public certificate the certificate authorities
+   decide, as in a browser, and then the clock of the stick has to be right.
+5. **Backup.** The images of this computer, newest first, with date (UTC) and size.
+6. **Disk.** Model, size, serial number and what is on it. Nothing is chosen for you. A disk that
+   cannot be written says why: too small, in use, write protected, not readable, no serial number.
+   The stick itself is not listed.
+7. **Confirm** by typing the last four characters of the serial number. Everything on that disk is
+   lost.
+8. **Writing and checking**, with progress and time left. The partition table is written last, so a
+   disk that is not finished does not start. If the server or the network goes away, the stick waits
+   and goes on. Esc asks before it cancels.
+9. **Done.** Pull the stick out, restart, and switch BitLocker on again if the disk had it.
+
+The access opened by the code lasts 24 hours and only reads the images of this one computer. It is
+kept in the memory of the computer, so if the program ends and starts again, it offers to go on where
+it was; after switching the computer off you need a new code. When the access ends meanwhile, the
+stick asks for a new code and goes on. A larger disk than the original is fine: the second partition
+table moves to its end, and the partitions keep their size. A disk whose sector size is not that of
+the backed-up one is refused.
+
 ## What it can do
 
 - 64-bit computers with Intel or AMD processors, with UEFI (with or without Secure Boot) or BIOS, and
