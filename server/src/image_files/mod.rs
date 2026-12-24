@@ -7,10 +7,12 @@
 mod blocks;
 mod folder;
 mod ntfs;
+mod quiet;
 #[cfg(test)]
 mod tests;
 mod volume;
 
+use std::cmp::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -19,14 +21,15 @@ use hangar_backup_protocol::disk::{
     ImageEntries, ImageEntry, ImageEntryKind, ImagePartition, ImagePartitions, ImageUnreadable,
     MAX_IMAGE_ENTRIES,
 };
-use hangar_backup_protocol::{fold_case, MAX_PATH_BYTES};
+use hangar_backup_protocol::{fold_letter, MAX_PATH_BYTES};
 use tokio::runtime::Handle;
 use tokio::sync::Semaphore;
 
 pub use self::blocks::Disk;
-use self::blocks::{Failure, Stored};
-pub use self::folder::Name;
-pub use self::ntfs::{Content, Node, NodeKind};
+use self::blocks::Stored;
+pub use self::blocks::{Failure, Watch};
+pub use self::folder::{Name, Names};
+pub use self::ntfs::{Content, Node, NodeKind, MAX_NAMES_BYTES};
 use self::ntfs::{Fault, FileSystem, ROOT};
 use self::volume::Volume;
 use crate::app::App;
@@ -60,6 +63,9 @@ pub enum ImageFileError {
     Unreadable(ImageUnreadable),
     #[error("this is too large, too deep or takes too long to read out of an image")]
     Limit,
+    /// Nobody hears it.
+    #[error("whoever asked is gone")]
+    Gone,
     #[error(transparent)]
     Store(#[from] StoreError),
 }
@@ -78,6 +84,10 @@ fn why(reason: &ImageUnreadable) -> &'static str {
 pub struct Places {
     questions: Arc<Semaphore>,
     pub downloads: Arc<Semaphore>,
+    /// How often a long download asks whether whoever reads it still may.
+    pub check_every: Duration,
+    /// For one entry of a ZIP, without the content of a file.
+    pub patience: Duration,
 }
 
 impl Default for Places {
@@ -85,6 +95,8 @@ impl Default for Places {
         Self {
             questions: Arc::new(Semaphore::new(MAX_QUESTIONS)),
             downloads: Arc::new(Semaphore::new(MAX_DOWNLOADS)),
+            check_every: Duration::from_secs(3),
+            patience: PATIENCE,
         }
     }
 }
@@ -97,10 +109,21 @@ pub async fn check(app: &App, snapshot: i64) -> Result<(), ImageFileError> {
     }
 }
 
-/// Opens the image. Only for a thread that may block.
-pub fn open(app: Arc<App>, runtime: Handle, snapshot: i64) -> Result<Disk, ImageFileError> {
+/// Opens the image. Only for a thread that may block. Reading ends with the server, and as soon as
+/// `watch` says so.
+pub fn open(
+    app: Arc<App>,
+    runtime: Handle,
+    snapshot: i64,
+    mut watch: Watch,
+) -> Result<Disk, ImageFileError> {
+    let stopping = app.stopping.subscribe();
     let blocks = Stored::open(app, runtime, snapshot)?;
-    Ok(Disk::new(Box::new(blocks), Some(Instant::now() + PATIENCE)))
+    let disk = Disk::new(Box::new(blocks), Some(Instant::now() + PATIENCE));
+    Ok(disk.watched_by(Box::new(move || match *stopping.borrow() {
+        true => Some(Failure::Store(StoreError::Stopping)),
+        false => watch(),
+    })))
 }
 
 /// Answers a question on a thread of its own.
@@ -112,14 +135,20 @@ pub async fn ask<T: Send + 'static>(
     check(app, snapshot).await?;
     let place = app.image_files.questions.clone().acquire_owned().await;
     let (owned, runtime) = (app.clone(), Handle::current());
+    // Dropped with this future, when the browser goes.
+    let waiting = Arc::new(());
+    let gone = Arc::downgrade(&waiting);
     let answer = tokio::task::spawn_blocking(move || {
         // Kept until the thread is done, also when nobody waits for the answer any more.
         let _place = place;
-        question(open(owned, runtime, snapshot)?)
+        let watch = move || (gone.strong_count() == 0).then_some(Failure::Gone);
+        question(open(owned, runtime, snapshot, Box::new(watch))?)
     });
     // It panicked over what the image holds.
     let damaged = ImageFileError::Unreadable(ImageUnreadable::Damaged);
-    answer.await.unwrap_or(Err(damaged))
+    let answer = answer.await.unwrap_or(Err(damaged));
+    drop(waiting);
+    answer
 }
 
 struct Place {
@@ -159,6 +188,7 @@ fn explain(disk: &mut Disk, fault: Fault) -> ImageFileError {
     match disk.take_failure() {
         Some(Failure::Store(error)) => return error.into(),
         Some(Failure::Late) => return ImageFileError::Limit,
+        Some(Failure::Gone) => return ImageFileError::Gone,
         None => {}
     }
     match fault {
@@ -251,9 +281,10 @@ impl Files {
         explain(&mut self.0.volume().disk, fault)
     }
 
-    /// From here on reading ends when whoever asked is gone, not by the clock.
-    pub fn without_deadline(&mut self) {
-        self.0.volume().disk.set_deadline(None);
+    /// How long what is read next may take. Without it reading ends only when whoever asked is gone.
+    pub fn give(&mut self, time: Option<Duration>) {
+        let deadline = time.map(|time| Instant::now() + time);
+        self.0.volume().disk.set_deadline(deadline);
     }
 
     /// Names in a path are separated by `/` and have to be written as the folder has them.
@@ -275,11 +306,11 @@ impl Files {
             if depth > 0 && !matches!(self.node(&found)?.kind, NodeKind::Folder) {
                 return Err(ImageFileError::NotFound);
             }
-            let names = self.names(&found)?;
-            let next = names.into_iter().find(|its| its.name == name);
+            let names = self.names(&found, MAX_NAMES_BYTES)?.names;
+            let next = names.into_iter().find(|its| *its.name == *name);
             let next = next.ok_or(ImageFileError::NotFound)?;
             found = Found {
-                name: next.name,
+                name: next.name.into(),
                 number: next.number,
                 sequence: next.sequence,
             };
@@ -292,15 +323,16 @@ impl Files {
         node.map_err(|fault| self.explain(fault))
     }
 
-    pub fn names(&mut self, of: &Found) -> Result<Vec<Name>, ImageFileError> {
-        let names = self.0.names(of.number, of.sequence);
+    /// In `most` bytes of memory.
+    pub fn names(&mut self, of: &Found, most: usize) -> Result<Names, ImageFileError> {
+        let names = self.0.names(of.number, of.sequence, most);
         names.map_err(|fault| self.explain(fault))
     }
 
     /// A folder's names, when it is one and no link.
-    pub fn folder(&mut self, of: &Found) -> Result<Vec<Name>, ImageFileError> {
+    pub fn folder(&mut self, of: &Found) -> Result<Names, ImageFileError> {
         match self.node(of)?.kind {
-            NodeKind::Folder => self.names(of),
+            NodeKind::Folder => self.names(of, MAX_NAMES_BYTES),
             NodeKind::Link => Err(ImageFileError::Unreadable(ImageUnreadable::Link)),
             NodeKind::File { .. } => Err(ImageFileError::NotFound),
         }
@@ -338,9 +370,8 @@ impl Files {
             None => 0,
         };
         let folder = self.find(path)?;
-        let mut names = self.folder(&folder)?;
-        names
-            .sort_by_cached_key(|name| (!name.is_folder, fold_case(&name.name), name.name.clone()));
+        let mut names = self.folder(&folder)?.names;
+        names.sort_unstable_by(in_order);
         let end = names.len().min(begin.saturating_add(MAX_IMAGE_ENTRIES));
         let page = names.get(begin..end).ok_or(ImageFileError::Query)?;
         let next = (end < names.len()).then(|| end.to_string());
@@ -360,6 +391,16 @@ impl Files {
     }
 }
 
+/// Folders first, then without case. Nothing is copied: there may be half a million names. The record
+/// decides between equal ones, or a page could have what an earlier one had.
+fn in_order(one: &Name, other: &Name) -> Ordering {
+    let kind = other.is_folder.cmp(&one.is_folder);
+    let folded = one.name.chars().map(fold_letter);
+    kind.then_with(|| folded.cmp(other.name.chars().map(fold_letter)))
+        .then_with(|| one.name.cmp(&other.name))
+        .then_with(|| (one.number, one.sequence).cmp(&(other.number, other.sequence)))
+}
+
 fn entry(name: &Name, node: Result<Node, ImageUnreadable>) -> ImageEntry {
     let modified_ms = node.as_ref().ok().map(|node| modified_ms(node.modified));
     let (kind, size, unreadable) = match node.map(|node| node.kind) {
@@ -374,7 +415,7 @@ fn entry(name: &Name, node: Result<Node, ImageUnreadable>) -> ImageEntry {
         },
     };
     ImageEntry {
-        name: name.name.clone(),
+        name: name.name.to_string(),
         kind,
         size,
         modified_ms,

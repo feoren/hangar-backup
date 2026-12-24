@@ -69,7 +69,33 @@ pub async fn answer(app: Arc<App>, order: Order) -> ApiResult<Response> {
         .clone()
         .try_acquire_owned()
         .map_err(|_| ApiError::busy(BUSY_SECONDS))?;
-    order.reading.go_on(&app).await?;
+    let name = check(&app, &order).await?;
+    let (pieces, received) = mpsc::channel(AHEAD);
+    tokio::spawn(send(app, order, pieces, place));
+    Ok(response(&name, received))
+}
+
+/// What [`answer`] would say before the archive, with the same reasons to refuse it. Takes no place.
+pub async fn head(app: &App, order: &Order) -> ApiResult<Response> {
+    has_place(app)?;
+    Ok(head_of(&check(app, order).await?))
+}
+
+pub(super) fn has_place(app: &App) -> ApiResult<()> {
+    match app.zip_downloads.available_permits() {
+        0 => Err(ApiError::busy(BUSY_SECONDS)),
+        _ => Ok(()),
+    }
+}
+
+/// The answer to HEAD for an archive that nobody takes.
+pub(super) fn head_of(name: &str) -> Response {
+    response(name, mpsc::channel(1).1)
+}
+
+/// The name of the archive, when it can be made.
+async fn check(app: &App, order: &Order) -> ApiResult<String> {
+    order.reading.go_on(app).await?;
     if app.store.is_image(order.reading.snapshot).await? {
         return Err(StoreError::NoFiles.into());
     }
@@ -83,10 +109,11 @@ pub async fn answer(app: Arc<App>, order: Order) -> ApiResult<Response> {
         }
         _ => None,
     };
-    let name = name.unwrap_or_else(|| format!("backup-{}", order.reading.snapshot));
-    let (pieces, received) = mpsc::channel(AHEAD);
-    tokio::spawn(send(app, order, pieces, place));
-    let mut response = Response::new(Body::new(Archive { pieces: received }));
+    Ok(name.unwrap_or_else(|| format!("backup-{}", order.reading.snapshot)))
+}
+
+pub(super) fn response(name: &str, pieces: mpsc::Receiver<Piece>) -> Response {
+    let mut response = Response::new(Body::new(Archive { pieces }));
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,
@@ -96,7 +123,7 @@ pub async fn answer(app: Arc<App>, order: Order) -> ApiResult<Response> {
         header::CONTENT_DISPOSITION,
         attachment(&format!("{name}.zip")),
     );
-    Ok(response)
+    response
 }
 
 pub(super) enum Piece {
@@ -106,8 +133,8 @@ pub(super) enum Piece {
     Broken(StoreError),
 }
 
-pub(super) struct Archive {
-    pub(super) pieces: mpsc::Receiver<Piece>,
+struct Archive {
+    pieces: mpsc::Receiver<Piece>,
 }
 
 impl HttpBody for Archive {
@@ -345,7 +372,7 @@ impl Notes {
         self.count += 1;
         for part in line {
             // One entry, one line, whatever its name holds.
-            let plain = part.chars().map(|letter| match letter.is_control() {
+            let plain = part.chars().map(|letter| match archive::misleads(letter) {
                 true => ' ',
                 false => letter,
             });

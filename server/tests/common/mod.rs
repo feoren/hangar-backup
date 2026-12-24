@@ -5,6 +5,7 @@
 
 pub mod backups;
 pub mod fakes;
+pub mod images;
 pub mod people;
 pub mod place;
 

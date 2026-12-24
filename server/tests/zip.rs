@@ -467,3 +467,75 @@ async fn a_download_nobody_takes_gives_its_place_back() {
     );
     setup.server.stop().await;
 }
+
+/// HEAD says what GET would, for a file as for a ZIP, and takes no place.
+#[tokio::test]
+async fn head_tells_what_a_download_would_say() {
+    let test = "zip-head";
+    let long = [b"some ".as_slice(), b"content"];
+    let files = vec![
+        file("/home/me/Größe.txt", &long),
+        file("/home/me/empty", &[]),
+    ];
+    let pages = vec![[home(), files].concat()];
+    let setup = Setup::new(test, pages, &long).await;
+    let app = &setup.server.app;
+    let ask = async |method: &str, route: &str| {
+        let path = format!("/snapshots/{}/{route}", setup.snapshot);
+        let cookie = &setup.cookie;
+        setup.server.web(method, &path, cookie, Value::Null).await
+    };
+    let both = async |route: &str| {
+        let (head, get) = (ask("HEAD", route).await, ask("GET", route).await);
+        assert!(head.bytes.is_empty(), "{route}");
+        assert_eq!(head.status, get.status, "{route}");
+        let code = (get.status != 200).then(|| get.code());
+        assert_eq!(head.header("x-error-code"), code, "{route}");
+        for name in [
+            "content-type",
+            "content-length",
+            "content-disposition",
+            "content-security-policy",
+            "x-content-type-options",
+            "retry-after",
+        ] {
+            assert_eq!(head.header(name), get.header(name), "{route} {name}");
+        }
+        get.status
+    };
+    let sound = "file?path=/home/me/Gr%C3%B6%C3%9Fe.txt";
+    for (route, status) in [
+        (sound, 200),
+        ("file?path=/home/me/empty", 200),
+        ("file?path=/home/me/none", 404),
+        ("file?path=/home/me", 404),
+        ("file", 400),
+        ("zip", 200),
+        ("zip?path=/home/me", 200),
+        ("zip?path=/none", 404),
+    ] {
+        assert_eq!(both(route).await, status, "{route}");
+    }
+    let count = async || {
+        let sum = "SELECT count(*) * 1000000 + coalesce(sum(count), 0) FROM activity";
+        let rows = sqlx::query_scalar::<_, i64>(sum);
+        rows.fetch_one(&app.store.pool()).await.unwrap()
+    };
+    let before = count().await;
+    let places = app.zip_downloads.clone();
+    let one = places.clone().try_acquire_owned().unwrap();
+    for route in ["zip", sound, "zip"] {
+        assert_eq!(ask("HEAD", route).await.status, 200);
+    }
+    let other = places.try_acquire_owned().unwrap();
+    assert_eq!(count().await, before, "nothing was downloaded");
+    assert_eq!(both("zip").await, 503);
+    drop((one, other));
+
+    for path in tree(&folder_of(test).join("data/chunks")).keys() {
+        let path = folder_of(test).join("data/chunks").join(path);
+        std::fs::write(path, [1; 60]).unwrap();
+    }
+    assert_eq!(both(sound).await, 410);
+    setup.server.stop().await;
+}

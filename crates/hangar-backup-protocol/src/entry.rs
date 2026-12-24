@@ -162,7 +162,9 @@ pub fn is_below(path: &str, folder: &str) -> bool {
 /// by whole names. Windows does not tell upper and lower case apart there, see [`fold_case`].
 pub fn rest_below<'a>(path: &'a str, folder: &str, platform: Platform) -> Option<&'a str> {
     let same = |a: &str, b: &str| {
-        a == b || platform == Platform::Windows && a.chars().map(fold).eq(b.chars().map(fold))
+        a == b
+            || platform == Platform::Windows
+                && a.chars().map(fold_letter).eq(b.chars().map(fold_letter))
     };
     let mut rest = Some(path);
     for name in folder.trim_end_matches('/').split('/') {
@@ -182,10 +184,11 @@ pub fn rest_below<'a>(path: &'a str, folder: &str, platform: Platform) -> Option
 /// `text` with every letter in one case, as Windows compares names: only letters that stand in
 /// pairs of one and one. `ß` is not `SS` there, and neither the dotless `ı` nor `İ` is `i`.
 pub fn fold_case(text: &str) -> String {
-    text.chars().map(fold).collect()
+    text.chars().map(fold_letter).collect()
 }
 
-fn fold(letter: char) -> char {
+/// One letter as [`fold_case`] has it.
+pub fn fold_letter(letter: char) -> char {
     // Nearly every letter of a path, and much faster.
     if letter.is_ascii() {
         return letter.to_ascii_uppercase();

@@ -1,25 +1,20 @@
 //! Partitions, folders, files and ZIPs out of the stored image of a disk, over HTTP. The volume in it
 //! is the one of `server/tests/fixtures/ntfs/make.py`.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
-use hangar_backup_disk::testing::{gpt_disk, BASIC};
-use hangar_backup_protocol::image::{Block, ImagePage, ImagePart, IMAGE_BLOCK_BYTES};
-use hangar_backup_protocol::{
-    BackupKind, ChunkId, ImageSettings, JobSettings, Method, Retention, RunState, Trigger,
-};
-use hangar_backup_server::store::NewRun;
+use hangar_backup_protocol::ChunkId;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 
 mod common;
 use common::backups::*;
+use common::images::{crowd, disk, escaped, list_of_unknown, records, Named, Setup, BLOCK};
 use common::{folder_of, root, Answer, Server};
-
-const BLOCK: usize = IMAGE_BLOCK_BYTES as usize;
 
 /// Opens the archive with Python, which checks every check value, unpacks it and tells what is
 /// there.
@@ -106,142 +101,6 @@ fn list() -> List {
         (path, of)
     };
     lines.map(line).collect()
-}
-
-/// A disk with the volume in its only partition, and the number of a block in which the second half
-/// of `sparse.bin` begins, but no list of a folder and no record lies.
-fn disk() -> (Vec<u8>, usize) {
-    let packed = include_bytes!("fixtures/ntfs/small.img.zst");
-    let volume = zstd::decode_all(&packed[..]).unwrap();
-    let begin = format!("{:08x} {:08x}", 61, 0);
-    let late = volume
-        .windows(begin.len())
-        .position(|bytes| bytes == begin.as_bytes())
-        .unwrap();
-    let at = BLOCK - late % BLOCK;
-    let (first, sectors) = (at as u64 / 512, volume.len() as u64 / 512);
-    let partition = (BASIC, first, first + sectors - 1);
-    let mut disk = gpt_disk(first + sectors + 40, &[partition]);
-    disk[at..at + volume.len()].copy_from_slice(&volume);
-    (disk, (at + late) / BLOCK)
-}
-
-fn chunk_files(data: &Path) -> HashSet<PathBuf> {
-    let mut files = HashSet::new();
-    for folder in std::fs::read_dir(data.join("chunks")).unwrap() {
-        let folder = folder.unwrap();
-        if folder.file_name() != "tmp" {
-            let inside = std::fs::read_dir(folder.path()).unwrap();
-            files.extend(inside.map(|file| file.unwrap().path()));
-        }
-    }
-    files
-}
-
-struct Setup {
-    server: Server,
-    cookie: String,
-    snapshot: i64,
-    /// Where the block with the second half of `sparse.bin` is kept.
-    late: PathBuf,
-}
-
-impl Setup {
-    async fn new(test: &str) -> Self {
-        let (image, late) = disk();
-        let (mut setup, files) = Self::with(test, &image).await;
-        setup.late = files[late].clone();
-        setup
-    }
-
-    /// A backup of the image, and the file of each block with data.
-    async fn with(test: &str, image: &[u8]) -> (Self, Vec<PathBuf>) {
-        Self::on(Server::start(test).await, test, image).await
-    }
-
-    async fn on(server: Server, test: &str, image: &[u8]) -> (Self, Vec<PathBuf>) {
-        let cookie = server.set_up().await;
-        let store = &server.app.store;
-        let device = add_job(store, 1).await.device;
-        sqlx::query("UPDATE devices SET features = 'image' WHERE id = ?")
-            .bind(device)
-            .execute(&store.pool())
-            .await
-            .unwrap();
-        let settings = JobSettings {
-            name: "Disk".into(),
-            enabled: true,
-            method: Method::Incremental,
-            paths: Vec::new(),
-            excludes: Vec::new(),
-            schedules: Vec::new(),
-            retention: Retention {
-                keep_last: None,
-                keep_days: None,
-            },
-            image: Some(ImageSettings {
-                source: "/dev/sdb".into(),
-                disk: None,
-            }),
-            hooks: None,
-            on_connect: None,
-        };
-        let job = server.app.jobs.create(device, settings).await.unwrap().id;
-        let run = NewRun {
-            device,
-            job,
-            kind: BackupKind::Full,
-            trigger: Trigger::Manual,
-        };
-        let run = start(store, run).await;
-        let data = folder_of(test).join("data");
-        let (mut blocks, mut files) = (Vec::new(), Vec::new());
-        for bytes in image.chunks(BLOCK) {
-            let block = Block::of(bytes);
-            let before = chunk_files(&data);
-            if let Block::Chunk(id) = block {
-                store.put_chunk(run, id, bytes.to_vec()).await.unwrap();
-            }
-            let new = chunk_files(&data).difference(&before).next().cloned();
-            files.push(new.unwrap_or_default());
-            blocks.push(block);
-        }
-        let page = ImagePage {
-            page: 0,
-            parts: vec![ImagePart {
-                len: image.len() as u64,
-            }],
-            first: 0,
-            blocks,
-        };
-        store.put_image_page(run, page).await.unwrap();
-        let ended = end(RunState::Succeeded, 1);
-        store.finish_run(run, ended).await.unwrap();
-        let setup = Self {
-            server,
-            cookie,
-            snapshot: run.run,
-            late: PathBuf::new(),
-        };
-        (setup, files)
-    }
-
-    async fn get(&self, route: &str) -> Answer {
-        let path = format!("/snapshots/{}/image/{route}", self.snapshot);
-        self.server
-            .web("GET", &path, &self.cookie, Value::Null)
-            .await
-    }
-
-    async fn refused(&self, route: &str, status: u16, code: &str) {
-        let answer = self.get(route).await;
-        assert_eq!((answer.status, answer.code()), (status, code), "{route}");
-    }
-}
-
-/// For a query.
-fn escaped(path: &str) -> String {
-    path.bytes().map(|byte| format!("%{byte:02X}")).collect()
 }
 
 #[tokio::test]
@@ -564,5 +423,289 @@ async fn large_downloads_are_measured() {
             }
         }
         setup.server.stop().await;
+    }
+}
+
+/// A crowd of names with nothing to send for any of them: each stands for a file with the longest
+/// list of attributes there may be, of kinds nobody knows.
+fn slow(count: usize) -> Vec<u8> {
+    let mut image = list_of_unknown(8192, 1);
+    let names = (0..count).map(|at| Named {
+        name: format!("{at:08}"),
+        space: 1,
+        record: 0,
+    });
+    crowd(&mut image, 1, names);
+    image
+}
+
+const SLOW: &str = "/many/file%20number%20000149.txt";
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_list_of_attributes_that_never_ends_is_left_out() {
+    // 30 times 8 MiB. Windows ends at 256 KiB.
+    let image = list_of_unknown(256 * 1024, 30);
+    let (setup, _) = Setup::with("image-files-endless", &image).await;
+    let begin = Instant::now();
+    let path = escaped("/many/file number 000000.txt");
+    setup
+        .refused(
+            &format!("file?partition=0&path={path}"),
+            409,
+            "image_damaged",
+        )
+        .await;
+    let notes = notes_of(&setup, "image-files-endless", "/many").await;
+    assert!(begin.elapsed() < Duration::from_secs(20));
+    let line = "Left out, damaged in the image: /many/file number 000000.txt";
+    assert!(notes.contains(line), "{notes}");
+    setup.server.stop().await;
+}
+
+/// The text beside the files of a ZIP.
+async fn notes_of(setup: &Setup, test: &str, path: &str) -> String {
+    let answer = setup.get(&format!("zip?partition=0&path={path}")).await;
+    assert_eq!(answer.status, 200, "{}", answer.text);
+    let (bytes, whole) = joined(&answer);
+    assert!(whole);
+    let archive = folder_of(test).join("notes.zip");
+    std::fs::write(&archive, bytes).unwrap();
+    assert!(read(&archive).len() > 1);
+    let python = Command::new(if cfg!(windows) { "py" } else { "python3" })
+        .args(["-I", "-X", "utf8", "-c"])
+        .arg("import sys, zipfile; print(zipfile.ZipFile(sys.argv[1]).read('hangar-backup-notes.txt').decode())")
+        .arg(&archive)
+        .output()
+        .unwrap();
+    String::from_utf8(python.stdout).unwrap()
+}
+
+/// What ends a ZIP that has nothing to send for a long time.
+enum Ending {
+    ClientLeaves,
+    SignOut,
+    ServerStops,
+}
+
+/// How long it takes from there until its thread is through.
+async fn ends(test: &str, how: Ending) -> Duration {
+    let server = Server::start_changed(test, |app| {
+        app.image_files.check_every = Duration::from_millis(200);
+    })
+    .await;
+    // Takes minutes when nothing ends it.
+    let (setup, _) = Setup::on(server, test, &slow(20_000)).await;
+    let places = setup.server.app.zip_downloads.clone();
+    let route = format!(
+        "/snapshots/{}/image/zip?partition=0&path={SLOW}",
+        setup.snapshot
+    );
+    let app = setup.server.app.clone();
+    let begin = {
+        let request = setup.server.web("GET", &route, &setup.cookie, Value::Null);
+        tokio::pin!(request);
+        let early = tokio::time::timeout(Duration::from_secs(3), &mut request).await;
+        assert!(early.is_err(), "it is not slow enough to see anything");
+        assert_eq!(places.available_permits(), 1);
+        match how {
+            Ending::ClientLeaves => Instant::now(),
+            Ending::SignOut => {
+                let out = setup
+                    .server
+                    .web("POST", "/logout", &setup.cookie, Value::Null);
+                assert_eq!(out.await.status, 204);
+                let begin = Instant::now();
+                let answer = tokio::time::timeout(Duration::from_secs(30), request).await;
+                assert!(!joined(&answer.expect("it goes on without a session")).1);
+                begin
+            }
+            Ending::ServerStops => {
+                app.stopping.send_replace(true);
+                let begin = Instant::now();
+                let answer = tokio::time::timeout(Duration::from_secs(30), request).await;
+                assert!(!joined(&answer.expect("it goes on while the server stops")).1);
+                begin
+            }
+        }
+    };
+    while places.available_permits() < 2 {
+        assert!(begin.elapsed() < Duration::from_secs(30), "it goes on");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let took = begin.elapsed();
+    drop(app);
+    setup.server.stop().await;
+    took
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_zip_with_nothing_to_send_ends_when_the_browser_goes() {
+    let took = ends("image-files-gone", Ending::ClientLeaves).await;
+    assert!(took < Duration::from_secs(10), "{took:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_zip_with_nothing_to_send_ends_with_the_session() {
+    let took = ends("image-files-signed-out", Ending::SignOut).await;
+    assert!(took < Duration::from_secs(10), "{took:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_zip_with_nothing_to_send_ends_with_the_server() {
+    let took = ends("image-files-stopping", Ending::ServerStops).await;
+    assert!(took < Duration::from_secs(10), "{took:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_takes_too_long_is_left_out_of_a_zip_and_named() {
+    let test = "image-files-patience";
+    let server = Server::start_changed(test, |app| {
+        app.image_files.patience = Duration::ZERO;
+    })
+    .await;
+    let (setup, _) = Setup::on(server, test, &slow(3)).await;
+    let answer = setup.get(&format!("zip?partition=0&path={SLOW}")).await;
+    let (bytes, whole) = joined(&answer);
+    assert!(whole);
+    let text = String::from_utf8_lossy(&bytes);
+    assert!(text.contains("file number 000149.txt/"));
+    let notes = notes_of(&setup, test, SLOW).await;
+    for name in 0..3 {
+        let line = format!(
+            "takes too long to read out of an image: /many/file number 000149.txt/{name:08}"
+        );
+        assert!(notes.contains(&line), "{notes}");
+    }
+    setup.server.stop().await;
+}
+
+#[tokio::test]
+async fn names_no_system_makes_come_apart_and_are_told() {
+    let test = "image-files-names";
+    let mut image = list_of_unknown(16, 1);
+    assert!(records(&image).len() > 10);
+    let names = [
+        ("twice.txt", 1, 1),
+        ("twice.txt", 1, 2),
+        ("photo\u{202E}gpj.exe", 1, 3),
+        ("Hangar-Backup-Notes.TXT", 1, 4),
+        ("A long name.txt", 1, 5),
+        ("ALONGN~1.TXT", 2, 5),
+        ("ALONE~1.TXT", 2, 6),
+    ];
+    let names = names.map(|(name, space, record)| Named {
+        name: name.to_owned(),
+        space,
+        record,
+    });
+    crowd(&mut image, 1, names.into_iter());
+    let (setup, _) = Setup::with(test, &image).await;
+    let notes = notes_of(&setup, test, SLOW).await;
+    let folder = "/many/file number 000149.txt";
+    for line in [
+        format!("Left out, the folder has this name twice: {folder}/twice.txt"),
+        format!("Renamed: {folder}/photo gpj.exe -> file number 000149.txt/photo_gpj~"),
+        format!("Renamed: {folder}/Hangar-Backup-Notes.TXT -> "),
+        "1 entries that only the file system shows".to_owned(),
+    ] {
+        assert!(notes.contains(&line), "{line}\n{notes}");
+    }
+    let told = read(&folder_of(test).join("notes.zip"));
+    let mut names: Vec<_> = told.iter().map(|it| it["name"].as_str().unwrap()).collect();
+    assert_eq!(names.len(), 6, "{names:?}");
+    names.sort_unstable();
+    names.dedup_by_key(|name| name.to_lowercase());
+    assert_eq!(names.len(), 6);
+    setup.server.stop().await;
+}
+
+/// HEAD says what GET would and leaves nothing behind.
+#[tokio::test]
+async fn head_tells_what_a_download_would_say() {
+    let setup = Setup::new("image-files-head").await;
+    let app = setup.server.app.clone();
+    let head = async |route: &str| {
+        let path = format!("/snapshots/{}/image/{route}", setup.snapshot);
+        setup
+            .server
+            .web("HEAD", &path, &setup.cookie, Value::Null)
+            .await
+    };
+    for route in [
+        "file?partition=1&path=/streams.txt",
+        "file?partition=1&path=/sparse.bin",
+        "file?partition=1&path=/none",
+        "file?partition=1&path=/junction",
+        "file?partition=1&path=/compact.exe",
+        "file?partition=1&path=/Folder",
+        "file?partition=1",
+        "file?partition=2&path=/a",
+        "zip?partition=1",
+        "zip?partition=1&path=/Folder/a",
+        "zip?partition=1&path=/junction",
+        "zip?partition=1&path=/none",
+        "zip?partition=x",
+    ] {
+        same(&head(route).await, &setup.get(route).await, route);
+    }
+    let count = async || {
+        let rows = sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) * 1000000 + coalesce(sum(count), 0) FROM activity",
+        );
+        rows.fetch_one(&app.store.pool()).await.unwrap()
+    };
+    let before = count().await;
+    let files = app.image_files.downloads.clone();
+    let zips = app.zip_downloads.clone();
+    // No place is taken: with one left many may ask at once.
+    let taken = (
+        files.clone().try_acquire_many_owned(3),
+        zips.clone().try_acquire_owned(),
+    );
+    let (file, zip) = ("file?partition=1&path=/streams.txt", "zip?partition=1");
+    let all = tokio::join!(
+        head(file),
+        head(zip),
+        head(file),
+        head(zip),
+        head(file),
+        head(zip)
+    );
+    for answer in [all.0, all.1, all.2, all.3, all.4, all.5] {
+        assert_eq!(answer.status, 200);
+        assert!(answer.bytes.is_empty());
+    }
+    let rest = (files.try_acquire_owned(), zips.try_acquire_owned());
+    assert!(rest.0.is_ok() && rest.1.is_ok());
+    for route in [file, zip] {
+        let answer = head(route).await;
+        assert_eq!(
+            (answer.status, answer.header("x-error-code")),
+            (503, Some("busy"))
+        );
+        assert_eq!(answer.header("retry-after"), Some("30"));
+    }
+    drop((taken, rest));
+    assert_eq!(count().await, before);
+    drop(app);
+    setup.server.stop().await;
+}
+
+fn same(head: &Answer, get: &Answer, route: &str) {
+    assert!(head.bytes.is_empty(), "{route}");
+    assert_eq!(head.status, get.status, "{route}");
+    if get.status != 200 {
+        assert_eq!(head.header("x-error-code"), Some(get.code()), "{route}");
+    }
+    for name in [
+        "content-type",
+        "content-length",
+        "content-disposition",
+        "content-security-policy",
+        "x-content-type-options",
+        "x-error-code",
+        "retry-after",
+    ] {
+        assert_eq!(head.header(name), get.header(name), "{route} {name}");
     }
 }

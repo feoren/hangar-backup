@@ -354,6 +354,12 @@ async fn every_route_is_open_or_closed_to_members() {
                 let answer = (refused.status, refused.code());
                 assert_eq!(answer, (403, "admin_only"), "{route} {id}");
             }
+            // Every GET answers HEAD as well.
+            if method == "GET" {
+                let head = server.web("HEAD", &path, &setup.anna, Value::Null).await;
+                let answer = (head.status, head.header("x-error-code"));
+                assert_eq!(answer, (403, Some("admin_only")), "HEAD {route} {id}");
+            }
             let stranger = server.web(method, &path, "", Value::Null).await;
             assert_eq!(stranger.status, 401, "{route}");
         }
@@ -380,6 +386,17 @@ async fn every_route_is_open_or_closed_to_members() {
         let theirs = theirs.text.replace(&foreign.to_string(), "9999");
         assert_eq!((none.status, none.text), (404, theirs), "{route}");
         assert_eq!(ask("", 9999).await.status, 401, "{route}");
+        if method == "GET" {
+            let path = format!("{}{query}", path.replace("{id}", &foreign.to_string()));
+            for (cookie, status, code) in [
+                (setup.anna.as_str(), 404, "not_found"),
+                ("", 401, "signed_out"),
+            ] {
+                let head = server.web("HEAD", &path, cookie, Value::Null).await;
+                let answer = (head.status, head.header("x-error-code"));
+                assert_eq!(answer, (status, Some(code)), "HEAD {route}");
+            }
+        }
     }
     for route in OPEN {
         let (method, path) = route.split_once(' ').unwrap();

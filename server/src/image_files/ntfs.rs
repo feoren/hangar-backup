@@ -6,7 +6,6 @@
 //! the reasons why a file cannot be read. What does not fit together is damage, never a guess.
 
 use std::collections::HashSet;
-use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use hangar_backup_protocol::disk::ImageUnreadable;
 use ntfs::attribute_value::NtfsAttributeValue;
@@ -15,18 +14,23 @@ use ntfs::{
     Ntfs, NtfsAttribute, NtfsAttributeFlags, NtfsAttributeType, NtfsError, NtfsFile, NtfsFileFlags,
 };
 
-use super::folder::{read_node, Name};
+use super::folder::{Names, Reader};
+use super::quiet::catch;
 use super::volume::{Extent, Volume, BOOT_BYTES};
 
 /// The first records belong to the file system itself.
 pub const FIRST_FILE: u64 = 24;
 pub const ROOT: u64 = 5;
-/// A file in so many pieces takes 50 MiB to describe.
-const MAX_EXTENTS: usize = 2_000_000;
-/// Pieces an attribute list names. Windows ends at 256 KiB, about 8000.
-const MAX_LISTED: usize = 100_000;
-/// Names in one folder.
-const MAX_NAMES: usize = 500_000;
+/// A file in so many pieces takes 8 MiB to describe, and as much again while it is put together. The
+/// file table is one, too, and stays in memory.
+const MAX_EXTENTS: usize = 250_000;
+/// Of an attribute list, as Windows has it.
+const MAX_LIST_BYTES: u64 = 256 * 1024;
+/// Entries of one, known or not; none is shorter than 26 bytes.
+const MAX_LISTED: usize = 10_000;
+/// Memory for the names of a folder, or of all folders a ZIP is in at the time. About 500,000 names
+/// of usual length.
+pub const MAX_NAMES_BYTES: usize = 48 * 1024 * 1024;
 const INDEX_RECORD_BYTES: std::ops::RangeInclusive<u32> = 512..=65536;
 /// No NTFS volume is larger.
 const MAX_FILE_BYTES: u64 = 1 << 53;
@@ -143,7 +147,7 @@ impl FileSystem {
 
     /// Gives the volume back when it holds no file system this server reads.
     pub fn open(mut volume: Volume) -> Result<Self, Box<(Volume, Fault)>> {
-        let started = catch_unwind(AssertUnwindSafe(|| start(&mut volume)));
+        let started = catch(|| start(&mut volume));
         match started.unwrap_or(Err(DAMAGED)) {
             Ok((ntfs, records)) => Ok(Self {
                 ntfs,
@@ -156,7 +160,7 @@ impl FileSystem {
 
     pub fn label(&mut self) -> Option<String> {
         let read = || self.ntfs.volume_name(&mut self.volume)?.ok();
-        let label = catch_unwind(AssertUnwindSafe(read)).ok()??;
+        let label = catch(read)??;
         let label = label.name().to_string_lossy();
         (!label.is_empty() && !label.contains(char::is_control)).then_some(label)
     }
@@ -164,7 +168,7 @@ impl FileSystem {
     /// What a record is. `sequence` tells whether it still belongs to the file it was named for.
     pub fn node(&mut self, number: u64, sequence: u16) -> Result<Node, Fault> {
         // What the crate stumbles over in this file is no reason to refuse the others.
-        catch_unwind(AssertUnwindSafe(|| self.read_node(number, sequence))).unwrap_or(Err(DAMAGED))
+        catch(|| self.read_node(number, sequence)).unwrap_or(Err(DAMAGED))
     }
 
     fn read_node(&mut self, number: u64, sequence: u16) -> Result<Node, Fault> {
@@ -218,12 +222,12 @@ impl FileSystem {
         })
     }
 
-    /// The names in a folder, sorted as the volume has them.
-    pub fn names(&mut self, number: u64, sequence: u16) -> Result<Vec<Name>, Fault> {
-        catch_unwind(AssertUnwindSafe(|| self.read_names(number, sequence))).unwrap_or(Err(DAMAGED))
+    /// The names in a folder, in `most` bytes of memory.
+    pub fn names(&mut self, number: u64, sequence: u16, most: usize) -> Result<Names, Fault> {
+        catch(|| self.read_names(number, sequence, most)).unwrap_or(Err(DAMAGED))
     }
 
-    fn read_names(&mut self, number: u64, sequence: u16) -> Result<Vec<Name>, Fault> {
+    fn read_names(&mut self, number: u64, sequence: u16, most: usize) -> Result<Names, Fault> {
         let (ntfs, volume) = (&self.ntfs, &mut self.volume);
         let file = File::open(ntfs, volume, self.records, number, sequence)?;
         if !file.record.is_directory() {
@@ -249,13 +253,12 @@ impl FileSystem {
             cluster if cluster <= record_bytes => cluster,
             _ => 512,
         };
-        let mut names = Vec::new();
-        let mut waiting = Vec::new();
-        read_node(root.get(16..).ok_or(DAMAGED)?, &mut names, &mut waiting).ok_or(DAMAGED)?;
+        let mut names = Reader::new(number == ROOT, most);
+        names.read(root.get(16..).ok_or(DAMAGED)?)?;
         // Each record once: a damaged one may name the one it hangs on.
         let mut seen = HashSet::new();
         let mut record = vec![0; record_bytes as usize];
-        while let Some(place) = waiting.pop() {
+        while let Some(place) = names.below.pop() {
             let Some(Joined {
                 bytes,
                 kept: Kept::Extents { extents, written },
@@ -274,12 +277,9 @@ impl FileSystem {
             if u64::from_le_bytes(array(&record, 16)?) != place {
                 return Err(DAMAGED);
             }
-            read_node(&record[24..], &mut names, &mut waiting).ok_or(DAMAGED)?;
-            if names.len() > MAX_NAMES {
-                return Err(Fault::Limit);
-            }
+            names.read(&record[24..])?;
         }
-        Ok(names)
+        Ok(names.end())
     }
 
     /// Bytes of a file from `at` on, all of `out`.
@@ -464,14 +464,19 @@ impl<'n> File<'n> {
                 continue;
             }
             check_len(&attribute)?;
+            if list.is_some() || attribute.value_length() > MAX_LIST_BYTES {
+                return Err(DAMAGED);
+            }
             let mut entries = attribute
                 .structured_value::<_, NtfsAttributeList>(volume)?
                 .entries();
             let mut all = Vec::new();
+            let mut count = 0;
             while let Some(entry) = entries.next(volume) {
                 let entry = entry?;
-                if all.len() >= MAX_LISTED {
-                    return Err(Fault::Limit);
+                count += 1;
+                if count > MAX_LISTED {
+                    return Err(DAMAGED);
                 }
                 // Kinds this server does not know do not matter to it.
                 let Ok(ty) = entry.ty() else {
