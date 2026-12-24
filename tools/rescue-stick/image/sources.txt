@@ -1,0 +1,19 @@
+Hangar Backup rescue stick @VERSION@
+
+This stick holds Hangar Backup (MIT License, licenses/hangar-backup.txt) and unchanged programs,
+drivers and firmware of Debian 13 "trixie". Each package keeps its own license: the text is in
+licenses/<package>.txt, licenses shared by many are in licenses/common/. Many are under the GNU GPL
+or LGPL, so you may have their source code, change it and pass it on.
+
+The source code of every package, in exactly the version used here, is kept by Debian:
+
+  https://snapshot.debian.org/package/<source package>/<source version>/
+  https://snapshot.debian.org/archive/debian/@SNAPSHOT@/
+  https://snapshot.debian.org/archive/debian-security/@SNAPSHOT@/
+
+The scripts that made this image are in tools/rescue-stick/ of the source code of Hangar Backup,
+https://github.com/feoren/hangar-backup, at the tag of this version.
+
+Firmware (the packages named firmware-*) runs on the devices themselves, not in the system. Its
+makers allow passing it on unchanged; for most of it there is no source code.
+

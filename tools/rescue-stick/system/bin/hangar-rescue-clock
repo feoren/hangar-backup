@@ -1,0 +1,18 @@
+#!/bin/bash
+# The clock, which certificates are checked against. The computer's own clock is never set.
+#   hangar-rescue-clock                       "synchronized" or "unverified", then the time in UTC
+#   hangar-rescue-clock set <YYYY-MM-DD> <HH:MM>   by hand, in UTC; a time server still corrects it
+set -euo pipefail
+case "${1-} $#" in
+  ' 0')
+    state=unverified
+    [ ! -e /run/systemd/timesync/synchronized ] || state=synchronized
+    echo "$state $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+    ;;
+  'set 3')
+    [[ $2 =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}$ && $3 =~ ^[0-9]{2}:[0-9]{2}$ ]] \
+      || { echo "not a time such as 2026-12-31 18:05: $2 $3" >&2; exit 2; }
+    date -u -s "$2 $3" > /dev/null
+    ;;
+  *) sed -n '2,4s/^# \{0,1\}//p' "$0" >&2; exit 2 ;;
+esac

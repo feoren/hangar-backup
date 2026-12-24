@@ -1,0 +1,31 @@
+#!/bin/busybox sh
+# First program of the rescue stick: checks the system GRUB loaded into memory and starts it. It
+# never looks at a disk.
+export PATH=/bin
+/bin/busybox --install -s /bin
+
+stop() {
+  # In QEMU, and only there, the automatic test reads the reason from the serial port.
+  [ "$(cat /sys/class/dmi/id/sys_vendor 2> /dev/null)" != QEMU ] || echo "hangar-rescue: stopped: $1" > /dev/ttyS0
+  echo
+  echo "Hangar Backup Rescue cannot start: $1"
+  echo "Nothing on this computer was changed. Write the stick again, or try another one."
+  echo "Press Enter to restart."
+  read -r _
+  reboot -f
+}
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+echo "Starting Hangar Backup Rescue ..."
+for module in /modules/*.ko; do insmod "$module" || stop "a part of the system does not load"; done
+sha256sum -c -s system.sha256 || stop "the system on the stick is damaged"
+mount -t squashfs -o loop,ro /system.squashfs /medium || stop "the system does not open"
+mount -t tmpfs -o size=50%,mode=0755 tmpfs /memory || stop "too little memory"
+mkdir /memory/changes /memory/work
+mount -t overlay -o lowerdir=/medium,upperdir=/memory/changes,workdir=/memory/work overlay /system \
+  || stop "too little memory"
+umount /proc /sys
+mount -o move /dev /system/dev
+exec switch_root /system /sbin/init

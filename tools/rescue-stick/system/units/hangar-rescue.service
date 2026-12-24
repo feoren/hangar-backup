@@ -1,0 +1,17 @@
+[Unit]
+Description=Hangar Backup Rescue on the first console
+After=systemd-udev-trigger.service
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/lib/hangar-rescue/session
+StandardInput=tty-force
+StandardOutput=tty
+StandardError=tty
+TTYPath=/dev/tty1
+TTYReset=yes
+TTYVHangup=yes
+Restart=always
+RestartSec=1
+# The last one to go when memory gets short.
+OOMScoreAdjust=-900
