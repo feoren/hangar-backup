@@ -3,9 +3,17 @@ import { useState, type SubmitEvent } from "react";
 import { serverNow } from "./calendar";
 import { date } from "./format";
 import { Icon } from "./Icon";
-import { fetchLock, MAX_LOCK_DAYS, setLock, withdrawLowering, type LockStatus } from "./people";
+import {
+  fetchLock,
+  lowerLock,
+  MAX_LOCK_DAYS,
+  raiseLock,
+  withdrawLowering,
+  type LockStatus,
+} from "./people";
+import { useCode } from "./SecondFactor";
 import { text } from "./text";
-import { Confirm, ErrorText, Field, useSending, Waiting } from "./ui";
+import { Confirm, Dialog, ErrorText, Field, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
 const REFRESH_MS = 10_000;
@@ -144,21 +152,8 @@ interface QuestionProps {
 }
 
 function Question({ present, wanted, close, done }: QuestionProps) {
-  const request = () => setLock(wanted);
   if (wanted !== null && (present === null || wanted > present)) {
-    return (
-      <Confirm
-        title={text(present === null ? "lock.start.title" : "lock.raise.title", {
-          days: allDays(wanted),
-        })}
-        action={text(present === null ? "lock.start" : "lock.raise")}
-        request={request}
-        done={done}
-        close={close}
-      >
-        {text("lock.raise.text", { days: allDays(wanted) })}
-      </Confirm>
-    );
+    return <Raise first={present === null} days={wanted} close={close} done={done} />;
   }
   const when = date(serverNow() + (present ?? 0) * DAY_MS);
   return (
@@ -170,11 +165,62 @@ function Question({ present, wanted, close, done }: QuestionProps) {
       }
       action={text("lock.ask")}
       harmless
-      request={request}
+      request={() => lowerLock(wanted)}
       done={done}
       close={close}
     >
       {text("lock.lower.text", { days: allDays(present ?? 0), when })}
     </Confirm>
+  );
+}
+
+interface RaiseProps {
+  /** None was in force until now. */
+  first: boolean;
+  days: number;
+  close: () => void;
+  done: () => void;
+}
+
+/** With the password: a longer period cannot be taken back. */
+function Raise({ first, days, close, done }: RaiseProps) {
+  const [password, setPassword] = useState("");
+  const { sending, error, send } = useSending();
+  const factor = useCode(error);
+  const submit = async (event: SubmitEvent) => {
+    event.preventDefault();
+    const answer = await send(() => raiseLock(days, password, factor.code));
+    if (!factor.asks(answer) && answer?.ok) done();
+  };
+  return (
+    <Dialog
+      title={text(first ? "lock.start.title" : "lock.raise.title", { days: allDays(days) })}
+      close={close}
+    >
+      <form onSubmit={(event) => void submit(event)}>
+        <p>{text("lock.raise.text", { days: allDays(days) })}</p>
+        <Field
+          label={text("password.label")}
+          type="password"
+          autoComplete="current-password"
+          value={password}
+          change={setPassword}
+          required
+          autoFocus
+        />
+        {factor.field}
+        <div role="alert">
+          <ErrorText error={factor.error} />
+        </div>
+        <div className="actions">
+          <button type="button" className="quiet" onClick={close}>
+            {text("cancel")}
+          </button>
+          <button type="submit" className="danger" disabled={sending || password === ""}>
+            {text(first ? "lock.start" : "lock.raise")}
+          </button>
+        </div>
+      </form>
+    </Dialog>
   );
 }

@@ -8,7 +8,18 @@ import { date } from "./format";
 import { LockPeriod } from "./LockPeriod";
 import { NoticeCard } from "./NoticeCard";
 import { History, JobPage } from "./Runs";
-import { asked, clear, click, sent, serveInvented, settle, show, shown, type } from "./testing";
+import {
+  asked,
+  clear,
+  click,
+  problem,
+  sent,
+  serveInvented,
+  settle,
+  show,
+  shown,
+  type,
+} from "./testing";
 import { text } from "./text";
 
 const DAY_MS = 86_400_000;
@@ -35,6 +46,13 @@ const answer = (label: string) =>
   press([...dialog().querySelectorAll("button")].find((button) => button.textContent === label));
 
 describe("the lock period", () => {
+  /** The password that a longer period asks for. */
+  async function identify() {
+    const field = dialog().querySelector<HTMLInputElement>("[type=password]");
+    if (!field) throw new Error("no password");
+    type(field, "a good password");
+    await settle();
+  }
   async function wish(days: string, button: string) {
     const input = document.querySelector<HTMLInputElement>(".lock-form input");
     if (!input) throw new Error("no field");
@@ -51,8 +69,14 @@ describe("the lock period", () => {
       text("lock.raise.text", { days: text("lock.days", { count: 14 }) }),
     );
     expect(sent).toEqual([]);
+    expect(dialog().querySelector<HTMLButtonElement>("[type=submit]")?.disabled).toBe(true);
+    await identify();
     await answer(text("lock.start"));
-    expect(sent.at(-1)).toMatchObject({ method: "PUT", path: "/lock", body: { days: 14 } });
+    expect(sent.at(-1)).toMatchObject({
+      method: "PUT",
+      path: "/lock",
+      body: { days: 14, password: "a good password" },
+    });
     expect(shown()).toContain(text("lock.on", { days: text("lock.days", { count: 14 }) }));
   });
 
@@ -72,7 +96,27 @@ describe("the lock period", () => {
     await show(<LockPeriod />);
     await wish("30", text("lock.change"));
     expect(dialog().textContent).toContain(text("lock.raise.title"));
+    await identify();
     await answer(text("lock.raise"));
+    expect(shown()).toContain(text("lock.on", { days: text("lock.days", { count: 30 }) }));
+  });
+
+  it("asks for the code, too, where the second factor is on", async () => {
+    serveInvented({ lockDays: 7 }, ({ path, body }) =>
+      path === "/lock" && body !== null && !JSON.stringify(body).includes("code")
+        ? problem(401, "code_needed")
+        : undefined,
+    );
+    await show(<LockPeriod />);
+    await wish("30", text("lock.change"));
+    await identify();
+    await answer(text("lock.raise"));
+    const code = dialog().querySelector<HTMLInputElement>('[autocomplete="one-time-code"]');
+    if (!code) throw new Error("no code");
+    expect(dialog().querySelector("[role=alert]")?.textContent).toBe("");
+    type(code, "123456");
+    await answer(text("lock.raise"));
+    expect(sent.at(-1)?.body).toEqual({ days: 30, password: "a good password", code: "123456" });
     expect(shown()).toContain(text("lock.on", { days: text("lock.days", { count: 30 }) }));
   });
 

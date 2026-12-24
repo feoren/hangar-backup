@@ -19,6 +19,7 @@ export const NOTICE_EVENTS = [
   "disk_low",
   "trial_failed",
   "quota_near",
+  "lock_raised",
   "lock_lowering",
   "clock_jumped",
 ] as const;

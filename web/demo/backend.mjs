@@ -163,6 +163,7 @@ export function createBackend({
       "disk_low",
       "trial_failed",
       "quota_near",
+      "lock_raised",
       "lock_lowering",
       "clock_jumped",
     ],
@@ -658,7 +659,11 @@ export function createBackend({
         const wanted = body.days;
         if (wanted !== null && (wanted < 1 || wanted > 365)) return refused(422, "lock");
         if (lock.days === null || (wanted !== null && wanted >= lock.days)) {
-          if (wanted !== lock.days) note("lock_raised");
+          if (wanted !== lock.days) {
+            if (!body.password) return refused(401, "wrong_password");
+            if (codeMissing(body)) return codeMissing(body);
+            note("lock_raised");
+          }
           Object.assign(lock, { days: wanted, lowering: null });
         } else {
           lock.lowering = { days: wanted, from: clock() + lock.days * 86_400 };

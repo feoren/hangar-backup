@@ -197,7 +197,7 @@ export const setUp = (setupCode: string, password: string) =>
   send("POST", "/setup", { setup_code: setupCode, password }, nothing);
 
 /** The one of the second factor or a recovery code; the server asks for it when needed. */
-const withCode = (code: string | undefined) =>
+export const withCode = (code: string | undefined) =>
   code === undefined ? {} : { code: code.replace(/\s/g, "") };
 
 /** Without a name it is the admin. */

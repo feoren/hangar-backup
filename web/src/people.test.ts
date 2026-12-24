@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 
 import { fetchDevices } from "./api";
-import { fetchActivity, fetchLock, fetchMembers, setLock } from "./people";
+import { fetchActivity, fetchLock, fetchMembers, lowerLock } from "./people";
 import { DEVICE, serve } from "./testing";
 
 afterEach(() => {
@@ -44,7 +44,7 @@ it("refuses answers of another shape", async () => {
 
 it("carries until when something is locked", async () => {
   serve(() => Response.json({ code: "locked", until: 1_800_000_000 }, { status: 409 }));
-  expect(await setLock(3)).toEqual({ ok: false, error: "locked", until: 1_800_000_000 });
+  expect(await lowerLock(3)).toEqual({ ok: false, error: "locked", until: 1_800_000_000 });
 });
 
 it("takes a device of an older server for one that is neither detached nor up to it", async () => {

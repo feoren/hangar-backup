@@ -1,7 +1,7 @@
 // Several users and the lock period (ADR 0007, crates/hangar-backup-protocol/src/people.rs). Names
 // are the server's.
 
-import { get, nothing, query, send } from "./api";
+import { get, nothing, query, send, withCode } from "./api";
 import { field, flag, list, number, oneOf, optional, text, type Check } from "./check";
 
 // Members
@@ -91,6 +91,7 @@ export const DEEDS = [
   "job_deleted",
   "device_deleted",
   "device_detached",
+  "notices_changed",
   "lock_raised",
   "lock_lowering",
   "lock_lowering_withdrawn",
@@ -153,6 +154,11 @@ const lockStatus: Check<LockStatus> = (value) => ({
 export const fetchLock = () => get("/lock", lockStatus);
 
 /** `null` turns it off. */
-export const setLock = (days: number | null) => send("PUT", "/lock", { days }, lockStatus);
+/** A longer period holds at once and cannot be taken back, so it asks for the password again. */
+export const raiseLock = (days: number, password: string, code?: string) =>
+  send("PUT", "/lock", { days, password, ...withCode(code) }, lockStatus);
+
+/** Asks for a shorter period, or none. */
+export const lowerLock = (days: number | null) => send("PUT", "/lock", { days }, lockStatus);
 
 export const withdrawLowering = () => send("DELETE", "/lock/lowering", {}, nothing);
