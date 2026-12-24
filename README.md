@@ -40,9 +40,11 @@ hardware and is open source under the MIT license.
 
 > [!NOTE]
 > **Hangar Backup is in beta.** Backing up and restoring work and are tested, but features and settings
-> may still change between versions. Do not rely on it for your only copy yet. Installing the agent as a service is untested on Linux, and on
-> macOS the agent is built but untested. A release says in its text what is signed; a
-> package with `-unsigned` in its name is not, and Windows then warns before it starts the agent.
+> may still change between versions. Do not rely on it for your only copy yet. On Linux the packages
+> are tested in containers with Debian, Ubuntu and Fedora; on macOS the agent is built but untested. The rescue stick is tested
+> in virtual machines with Secure Boot: start it once on your own computer before you need it. A
+> release says in its text what is signed; a package with `-unsigned` in its name is not, and Windows
+> then warns before it starts the agent.
 
 ## Get started
 
@@ -100,8 +102,9 @@ computer is in the [agent guide](docs/agent.md).
   itself and takes over what it had already done.
 - **Old backups go by themselves.** Keep the last few, those of some days, or both. An empty backup
   or one with large gaps never pushes a good one out.
-- **Large files as an image.** A job can keep the image of one large file, such as a virtual disk;
-  later backups store only the blocks that changed.
+- **Whole disks as an image.** On Windows also the disk with the running system, on Linux a disk that
+  is not in use. A job can also keep the image of one large file, such as a virtual disk. Later
+  backups store only the blocks that changed.
 - **Honest results.** A file that could not be read is a warning with its path, never a silent gap.
 - **Tried out by itself.** Once a week every computer restores a few files it still has, compares them
   and deletes them again. The job says whether it worked.
@@ -117,6 +120,9 @@ computer is in the [agent guide](docs/agent.md).
   PDF files and text, and download a file or a whole folder as a ZIP.
 - **Find what was deleted long ago.** One search goes through all backups of a computer, every file
   has a page with its earlier versions, and two backups can be compared.
+- **A computer that no longer starts.** Start it from a [rescue stick](docs/rescue-stick.md) with a
+  code from the web interface and write its disk back from the server. Single files come out of the
+  image without it.
 - **Move to a new computer.** It takes over the jobs and files of the old one in a few steps.
 - **Back to a computer.** Restore folders to their original place or to another folder, and watch
   the progress.
@@ -148,7 +154,8 @@ the home screen.
 
 ### Not part of it yet
 
-Images of whole disks, mail servers, and more than one admin.
+Images of whole disks on macOS or of a Linux system while it runs, mail servers, and more than one
+admin.
 Access lists, extended attributes and alternate data streams are not kept either. What comes next
 is in the [order of work](docs/wiki/pages/decisions/0002-roadmap.md).
 
