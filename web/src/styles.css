@@ -125,6 +125,12 @@ small,
   color: var(--muted);
 }
 
+/* A serial number may be one long word. */
+.target-disk {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
 small {
   font-size: 13px;
 }

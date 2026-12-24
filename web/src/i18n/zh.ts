@@ -212,6 +212,7 @@ export const zh: Messages = {
 
   "error.wrong_code": "设置码错误。",
   "error.wrong_password": "密码错误。",
+  "error.wrong_password.again": "密码错误，或者你的访问设置刚刚有更改。请重新输入密码。",
   "error.too_many_attempts": "失败次数过多，请等待几分钟。",
   "error.already_set_up": "此服务器已设置完毕，请登录。",
   "error.signed_out": "你已退出登录，请重新登录。",
@@ -1008,6 +1009,7 @@ export const zh: Messages = {
   activity: "活动记录",
   "activity.text": "过去 180 天内谁做了什么。从不记录文件名。",
   "activity.unknown": "未知名称",
+  "activity.address": "地址 {address}",
   "activity.none": "暂无记录。",
   lock: "锁定期",
   "lock.text": "在此期间，任何人、任何方式都无法删除备份：点击、规则，或得到你密码的人都不行。",
@@ -1171,6 +1173,7 @@ export const zh: Messages = {
   "disk.not_listed": "电脑无法列出它的硬盘。请重试。",
   "rescue.running": "启动 U 盘正在写入，之后会检查每个数据块。进度显示在电脑屏幕上。",
   "restore.by_stick": "使用启动 U 盘",
+  "restore.disk": "目标硬盘：{size}，序列号 {serial}",
   "error.image_limit": "此文件夹太大，无法在这里打开。它会随整个硬盘一起恢复。",
   "error.image_damaged": "驱动器的这一部分已损坏，无法在这里读取。",
   "error.image_unsupported": "这里无法单独读取它。它会随整个硬盘一起恢复。",
@@ -1181,4 +1184,5 @@ export const zh: Messages = {
   "deed.rescue_failed": "用启动 U 盘写回失败",
   "deed.rescue_ended": "已结束启动 U 盘的访问",
   "notices.event.rescue_code": "已生成启动 U 盘的代码",
+  "notices.event.rescue_used": "启动 U 盘已使用代码",
 };

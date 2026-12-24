@@ -1057,6 +1057,8 @@ export interface Restore {
   progress: RestoreProgress | null;
   /** Whether a boot stick wrote it: nobody ordered it here, and it does not say how far it is. */
   rescue: boolean;
+  /** The disk the stick says it wrote; `null` until it says how it went. */
+  rescueDisk: DiskId | null;
 }
 
 /**
@@ -1094,6 +1096,7 @@ const restoreEntry: Check<Restore> = (value) => ({
   kept: field(value, "kept", number),
   progress: field(value, "progress", optional(restoreProgress)),
   rescue: field(value, "rescue", optional(flag)) ?? false,
+  rescueDisk: field(value, "rescue_disk", optional(diskId)),
 });
 
 export const fetchRestores = () => get("/restores", list(restoreEntry));

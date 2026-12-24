@@ -11,7 +11,7 @@ import {
   withdrawLowering,
   type LockStatus,
 } from "./people";
-import { useCode } from "./SecondFactor";
+import { AgainError, useCode, usePasswordAgain } from "./SecondFactor";
 import { text } from "./text";
 import { Confirm, Dialog, ErrorText, Field, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
@@ -129,6 +129,7 @@ function Period({ lock, reload }: PeriodProps) {
       {asked && (
         <Question
           present={days}
+          reload={reload}
           wanted={asked.days}
           close={() => {
             setAsked(null);
@@ -147,15 +148,22 @@ function Period({ lock, reload }: PeriodProps) {
 interface QuestionProps {
   present: number | null;
   wanted: number | null;
+  reload: () => Promise<void>;
   close: () => void;
   done: () => void;
 }
 
-function Question({ present, wanted, close, done }: QuestionProps) {
+function Question({ present, wanted, reload, close, done }: QuestionProps) {
   if (wanted !== null && (present === null || wanted > present)) {
     return <Raise first={present === null} days={wanted} close={close} done={done} />;
   }
   const when = date(serverNow() + (present ?? 0) * DAY_MS);
+  const lower = async () => {
+    const answer = await lowerLock(wanted);
+    // By now it would be a longer period: known again, this asks for the password.
+    if (!answer.ok && answer.error === "wrong_password") await reload();
+    return answer;
+  };
   return (
     <Confirm
       title={
@@ -165,7 +173,7 @@ function Question({ present, wanted, close, done }: QuestionProps) {
       }
       action={text("lock.ask")}
       harmless
-      request={() => lowerLock(wanted)}
+      request={lower}
       done={done}
       close={close}
     >
@@ -184,13 +192,14 @@ interface RaiseProps {
 
 /** With the password: a longer period cannot be taken back. */
 function Raise({ first, days, close, done }: RaiseProps) {
-  const [password, setPassword] = useState("");
+  const again = usePasswordAgain();
   const { sending, error, send } = useSending();
   const factor = useCode(error);
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
-    const answer = await send(() => raiseLock(days, password, factor.code));
-    if (!factor.asks(answer) && answer?.ok) done();
+    const answer = await send(() => raiseLock(days, again.password, factor.code));
+    if (factor.asks(answer) || again.refused(answer)) return;
+    if (answer?.ok) done();
   };
   return (
     <Dialog
@@ -199,24 +208,16 @@ function Raise({ first, days, close, done }: RaiseProps) {
     >
       <form onSubmit={(event) => void submit(event)}>
         <p>{text("lock.raise.text", { days: allDays(days) })}</p>
-        <Field
-          label={text("password.label")}
-          type="password"
-          autoComplete="current-password"
-          value={password}
-          change={setPassword}
-          required
-          autoFocus
-        />
+        <Field label={text("password.label")} {...again.input} autoFocus />
         {factor.field}
         <div role="alert">
-          <ErrorText error={factor.error} />
+          <AgainError error={factor.error} />
         </div>
         <div className="actions">
           <button type="button" className="quiet" onClick={close}>
             {text("cancel")}
           </button>
-          <button type="submit" className="danger" disabled={sending || password === ""}>
+          <button type="submit" className="danger" disabled={sending || again.password === ""}>
             {text(first ? "lock.start" : "lock.raise")}
           </button>
         </div>

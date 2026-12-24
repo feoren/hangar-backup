@@ -40,7 +40,7 @@ import { Paused } from "./Pause";
 import { Why } from "./reason";
 import { useRights } from "./rights";
 import { largeAddress, Link, navigate, snapshotAddress } from "./router";
-import { DamagedBackup, RunFacts, shownState, StateMark, Warnings } from "./RunParts";
+import { DamagedBackup, RunFacts, shownState, StateMark, TargetDisk, Warnings } from "./RunParts";
 import { ScheduleText } from "./Schedule";
 import { text } from "./text";
 import { Trial } from "./Trials";
@@ -91,6 +91,7 @@ function Restores() {
                   {text("restore.on", { device: restore.deviceName })}
                   {restore.rescue && `, ${text("restore.by_stick")}`}
                 </small>
+                {restore.rescueDisk && <TargetDisk disk={restore.rescueDisk} />}
               </span>
               <span className="row-state">
                 {restore.state === "running" ? (

@@ -233,6 +233,8 @@ export const pt: Messages = {
 
   "error.wrong_code": "O código de configuração está errado.",
   "error.wrong_password": "A palavra-passe está errada.",
+  "error.wrong_password.again":
+    "A palavra-passe está errada ou algo acabou de mudar no teu acesso. Escreve de novo a tua palavra-passe.",
   "error.too_many_attempts": "Demasiadas tentativas falhadas. Espera alguns minutos.",
   "error.already_set_up": "Este servidor já está configurado. Inicia sessão.",
   "error.signed_out": "A tua sessão foi terminada. Inicia sessão novamente.",
@@ -1094,6 +1096,7 @@ export const pt: Messages = {
   activity: "Registo de atividade",
   "activity.text": "Quem fez o quê nos últimos 180 dias. Os ficheiros nunca são indicados.",
   "activity.unknown": "Nome desconhecido",
+  "activity.address": "Endereço {address}",
   "activity.none": "Ainda não aconteceu nada.",
   lock: "Período de proteção",
   "lock.text":
@@ -1282,6 +1285,7 @@ export const pt: Messages = {
   "rescue.running":
     "A pen de arranque está a escrever e depois verifica cada bloco. O ecrã do computador mostra até onde chegou.",
   "restore.by_stick": "com a pen de arranque",
+  "restore.disk": "Disco de destino: {size}, número de série {serial}",
   "error.image_limit": "Esta pasta é demasiado grande para abrir aqui. Volta com o disco inteiro.",
   "error.image_damaged": "Esta parte da unidade está danificada e não se consegue ler aqui.",
   "error.image_unsupported":
@@ -1293,4 +1297,5 @@ export const pt: Messages = {
   "deed.rescue_failed": "Falhou a escrita de volta com a pen de arranque",
   "deed.rescue_ended": "Acesso da pen de arranque terminado",
   "notices.event.rescue_code": "Foi criado um código para a pen de arranque",
+  "notices.event.rescue_used": "Uma pen de arranque usou o código",
 };
