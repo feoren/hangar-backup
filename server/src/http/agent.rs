@@ -391,7 +391,7 @@ async fn proof_request(
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<Json<ProofRequest>> {
     let id = path?.0;
-    let _place = app.bodies.place(device.0).await.ok_or_else(stopping)?;
+    let _place = room(&app, device.0, PAGE_ROOM).await?;
     let request = app.commands.proof_request(&app.store, device.0, id);
     Ok(Json(request.await?))
 }
@@ -403,6 +403,8 @@ async fn check_proof(
     Body(proof): Body<FileProof>,
 ) -> ApiResult<Json<ProofAnswer>> {
     let id = path?.0;
+    // For the chunk it reads to compare.
+    let _place = room(&app, device.0, u64::from(MAX_CHUNK_BYTES)).await?;
     let answer = app.commands.check_proof(&app.store, device.0, id, &proof);
     Ok(Json(answer.await?))
 }
