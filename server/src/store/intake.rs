@@ -14,7 +14,7 @@ use super::lists::{with_upper_drive, ImageList, RunList};
 use super::objects::{Objects, Sent};
 use super::reading::count_files;
 use super::report::{lacks_path, missing, Report};
-use super::runs::GivenUp;
+use super::runs::{Ending, GivenUp};
 use super::turns::{blocking, Waiting};
 use super::{NewRun, ObjectError, ObjectKind, ObjectName, RunOf, Store, Stored};
 
@@ -368,10 +368,13 @@ impl Store {
             .finish_run(
                 of,
                 &end,
-                report.as_ref(),
-                lacks_path,
-                paused,
+                Ending {
+                    report: report.as_ref(),
+                    lacks_path,
+                    paused,
+                },
                 &self.manifests,
+                &self.lock_clock,
             )
             .await?;
         self.lists().remove(&of.run);

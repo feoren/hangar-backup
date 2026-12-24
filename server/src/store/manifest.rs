@@ -76,6 +76,10 @@ pub struct ManifestRun {
     /// Why the admin keeps it. Missing in manifests from before that could be.
     #[serde(default)]
     pub kept: Option<String>,
+    /// What the clock of the lock period said when it was complete. Missing in manifests from before
+    /// there was one.
+    #[serde(default)]
+    pub lock_ms: Option<i64>,
 }
 
 /// The folder of the manifests. A file is named by the number of its snapshot, which is also part
@@ -213,7 +217,7 @@ pub async fn describe(
 ) -> Result<Option<Manifest>, StoreError> {
     let run: Option<ManifestRun> = sqlx::query_as(
         "SELECT id, kind, started_by, local, connected, lacks_path, state, stats, report,
-                started_ms, finished_ms, kept
+                started_ms, finished_ms, kept, lock_ms
          FROM runs WHERE id = ? AND has_snapshot = 1",
     )
     .bind(snapshot)

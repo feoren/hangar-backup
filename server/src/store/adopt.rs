@@ -6,6 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
+use std::sync::Arc;
 
 use hangar_backup_protocol::agent::MAX_PAGE_BYTES;
 use hangar_backup_protocol::MAX_CHUNK_BYTES;
@@ -15,6 +16,7 @@ use super::key::{KeyError, MasterKey, KEY_FILE};
 use super::manifest::{self, describe, Manifest, Manifests};
 use super::objects::{ObjectError, ObjectName, Objects};
 use super::retention::hold;
+use super::safeguards::SafeguardsFile;
 use super::{
     blocking, files, folder_error, lock, read_listing, Store, StoreError, CHUNKS, DATABASE_FILE,
     MANIFESTS, PAGES,
@@ -38,6 +40,8 @@ pub struct Rebuilt {
     /// The names of the devices that may connect again. One that was removed since its last backup
     /// may be among them.
     pub devices: Vec<String>,
+    /// The lock period, from the file beside the database; `None` when it is off, or the file gone.
+    pub lock_days: Option<u16>,
 }
 
 impl Store {
@@ -255,9 +259,24 @@ impl Store {
         if let Some(last) = there.last() {
             db.skip_run_ids(*last).await?;
         }
-        rebuilt.devices = sqlx::query_scalar("SELECT name FROM devices ORDER BY id")
-            .fetch_all(&db.pool)
+        // The clock of the lock period goes on from the newest backup: nobody knows how much of the
+        // time since then has passed.
+        let clock_ms: i64 = sqlx::query_scalar(
+            "UPDATE lock_state SET clock_ms =
+               MIN(clock_ms, COALESCE((SELECT MAX(lock_ms) FROM runs), clock_ms))
+             RETURNING clock_ms",
+        )
+        .fetch_one(&db.pool)
+        .await?;
+        let safeguards = Arc::new(SafeguardsFile::new(data, &key));
+        db.apply_safeguards(&safeguards, clock_ms).await?;
+        rebuilt.lock_days = sqlx::query_scalar("SELECT days FROM lock_state")
+            .fetch_one(&db.pool)
             .await?;
+        rebuilt.devices =
+            sqlx::query_scalar("SELECT name FROM devices WHERE detached_ms IS NULL ORDER BY id")
+                .fetch_all(&db.pool)
+                .await?;
         db.close().await?;
         if rebuilt.snapshots == 0 {
             remove_database(&temporary).map_err(folder_error(data))?;
@@ -363,6 +382,15 @@ impl Db {
         .await?
         .rows_affected();
         if added == 1 {
+            // With its old settings, and its device may have lost its access since.
+            sqlx::query(
+                "UPDATE jobs SET settings = json_set(settings, '$.enabled', json('false'))
+                 WHERE id = ? AND device_id IN
+                   (SELECT id FROM devices WHERE detached_ms IS NOT NULL)",
+            )
+            .bind(job.id)
+            .execute(&mut *tx)
+            .await?;
             // Differs from every number an agent that is still running may know.
             sqlx::query("UPDATE devices SET config_revision = ? WHERE id = ?")
                 .bind(now_ms())
@@ -385,13 +413,14 @@ impl Db {
         let adopted = sqlx::query(
             "INSERT INTO runs (id, device_id, job_id, kind, started_by, state, has_snapshot, pages,
                                stats, report, started_ms, sign_ms, finished_ms, local, kept,
-                               connected, lacks_path)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9, ?10, ?10, ?11, ?12, ?13, ?14, ?15)
+                               connected, lacks_path, lock_ms)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9, ?10, ?10, ?11, ?12, ?13, ?14, ?15,
+                     (SELECT MIN(COALESCE(?16, ?11, clock_ms), clock_ms) FROM lock_state))
              ON CONFLICT (id) DO UPDATE SET state = excluded.state, has_snapshot = 1,
                pages = excluded.pages, stats = excluded.stats, report = excluded.report,
                finished_ms = excluded.finished_ms, kept = excluded.kept, ended_by = NULL,
                stopped_for = NULL, held = 0,
-               lacks_path = excluded.lacks_path
+               lacks_path = excluded.lacks_path, lock_ms = excluded.lock_ms
              WHERE device_id = ?2 AND job_id = ?3 AND started_ms = ?10",
         )
         .bind(run.id)
@@ -409,6 +438,7 @@ impl Db {
         .bind(&run.kept)
         .bind(run.connected)
         .bind(run.lacks_path)
+        .bind(run.lock_ms)
         .execute(&mut *tx)
         .await?
         .rows_affected();

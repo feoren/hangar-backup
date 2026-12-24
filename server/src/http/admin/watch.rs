@@ -6,6 +6,7 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::Json;
+use hangar_backup_protocol::people::{LockRequest, LockStatus};
 use hangar_backup_protocol::watch::{
     CheckSettings, CheckStatus, CopySettings, CopyStatus, NoticeSettings, NoticeTest,
 };
@@ -86,5 +87,21 @@ pub(super) async fn dismiss_alarm(
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<StatusCode> {
     app.store.dismiss_alarm(path?.0).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub(super) async fn lock(State(app): State<Arc<App>>) -> ApiResult<Json<LockStatus>> {
+    Ok(Json(app.store.lock_status().await?))
+}
+
+pub(super) async fn set_lock(
+    State(app): State<Arc<App>>,
+    Body(request): Body<LockRequest>,
+) -> ApiResult<Json<LockStatus>> {
+    Ok(Json(app.store.set_lock(request.days).await?))
+}
+
+pub(super) async fn withdraw_lowering(State(app): State<Arc<App>>) -> ApiResult<StatusCode> {
+    app.store.withdraw_lowering().await?;
     Ok(StatusCode::NO_CONTENT)
 }

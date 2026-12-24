@@ -50,6 +50,16 @@ pub(super) async fn remove_device(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Ends the access of a device for good; its backups stay.
+pub(super) async fn detach(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+) -> ApiResult<StatusCode> {
+    let device = path?.0;
+    app.detach(device, now_ms()).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 /// What lies in a folder of the device, for choosing what to back up or where to restore to.
 pub(super) async fn browse(
     State(app): State<Arc<App>>,

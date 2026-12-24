@@ -24,6 +24,8 @@ pub struct ApiError {
     code: &'static str,
     message: String,
     retry_after: Option<u64>,
+    /// When what is locked can go, in seconds since 1970.
+    until: Option<i64>,
 }
 
 pub type ApiResult<T> = Result<T, ApiError>;
@@ -35,6 +37,7 @@ impl ApiError {
             code,
             message: message.into(),
             retry_after: None,
+            until: None,
         }
     }
 
@@ -61,6 +64,13 @@ impl ApiError {
         }
     }
 
+    fn locked(until: i64, error: &dyn std::fmt::Display) -> Self {
+        Self {
+            until: Some(until),
+            ..Self::new(StatusCode::CONFLICT, "locked", error.to_string())
+        }
+    }
+
     /// The work is not done yet; the same request goes on with it.
     pub fn unfinished() -> Self {
         Self {
@@ -84,7 +94,7 @@ impl IntoResponse for ApiError {
         let body = ErrorBody {
             code: self.code.into(),
             message: self.message,
-            until: None,
+            until: self.until,
         };
         let mut response = (self.status, Json(body)).into_response();
         if let Some(seconds) = self.retry_after {
@@ -184,6 +194,7 @@ impl From<DeviceError> for ApiError {
             DeviceError::Quota => (StatusCode::UNPROCESSABLE_ENTITY, "quota"),
             DeviceError::Unsupported => (StatusCode::CONFLICT, "unsupported"),
             DeviceError::Restoring => (StatusCode::CONFLICT, "restoring"),
+            DeviceError::Locked { until } => return Self::locked(*until, &error),
             DeviceError::Token => (StatusCode::UNAUTHORIZED, "token"),
             DeviceError::Random(_) | DeviceError::Database(_) => return Self::internal(&error),
         };
@@ -230,6 +241,8 @@ impl From<JobsError> for ApiError {
             JobsError::Handed => (StatusCode::CONFLICT, "handed_out"),
             JobsError::Over => (StatusCode::CONFLICT, "over"),
             JobsError::Restoring => (StatusCode::CONFLICT, "restoring"),
+            JobsError::Locked { until } => return Self::locked(*until, &error),
+            JobsError::Detached => (StatusCode::CONFLICT, "detached"),
             JobsError::RestoringFiles => (StatusCode::CONFLICT, "restoring_files"),
             JobsError::Answer => (StatusCode::UNPROCESSABLE_ENTITY, "answer"),
             JobsError::Stopping
@@ -284,6 +297,9 @@ impl From<StoreError> for ApiError {
             StoreError::Cursor => (StatusCode::UNPROCESSABLE_ENTITY, "query"),
             StoreError::Restoring(_) => (StatusCode::CONFLICT, "restoring"),
             StoreError::Kept(_) => (StatusCode::CONFLICT, "kept"),
+            StoreError::Locked { until, .. } => return Self::locked(*until, &error),
+            StoreError::LockDays => (StatusCode::UNPROCESSABLE_ENTITY, "lock"),
+            StoreError::NoDevice(_) => (StatusCode::NOT_FOUND, "not_found"),
             StoreError::KeepLabel => (StatusCode::UNPROCESSABLE_ENTITY, "label"),
             StoreError::TooManyIds => (StatusCode::UNPROCESSABLE_ENTITY, "too_many"),
             StoreError::Order => (StatusCode::UNPROCESSABLE_ENTITY, "order"),

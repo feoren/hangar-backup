@@ -26,7 +26,9 @@ pub(super) async fn remove_snapshot(
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<StatusCode> {
     let id = path?.0;
-    app.commands.withdraw_trials(&[id], now_ms()).await?;
+    // A trial of one that stays goes on.
+    let free = app.store.unlocked(&[id]).await?;
+    app.commands.withdraw_trials(&free, now_ms()).await?;
     app.store.delete_snapshot(id).await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -35,7 +37,8 @@ pub(super) async fn remove_snapshots(
     State(app): State<Arc<App>>,
     Body(request): Body<DeleteSnapshots>,
 ) -> ApiResult<Json<DeletedSnapshots>> {
-    app.commands.withdraw_trials(&request.ids, now_ms()).await?;
+    let free = app.store.unlocked(&request.ids).await?;
+    app.commands.withdraw_trials(&free, now_ms()).await?;
     Ok(Json(app.store.delete_snapshots(&request.ids).await?))
 }
 

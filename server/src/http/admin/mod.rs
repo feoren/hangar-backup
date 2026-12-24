@@ -23,7 +23,7 @@ use super::error::ApiError;
 use super::setup;
 use crate::app::App;
 use devices::{
-    ask_folders, browse, devices, go_on, hide_folders, hooks, invite, pause, remove_device,
+    ask_folders, browse, detach, devices, go_on, hide_folders, hooks, invite, pause, remove_device,
     rename_device, set_limits, set_quota, set_wake, suggestions, update, versions,
 };
 use jobs::{
@@ -40,8 +40,8 @@ use snapshots::{
     remove_snapshots, restore, restore_image, search, zip,
 };
 use watch::{
-    check, copy, dismiss_alarm, notices, prepare_copy, save_check, save_copy, save_notices,
-    start_check, start_copy, test_notices, test_weekly,
+    check, copy, dismiss_alarm, lock, notices, prepare_copy, save_check, save_copy, save_notices,
+    set_lock, start_check, start_copy, test_notices, test_weekly, withdraw_lowering,
 };
 
 /// Another website cannot send this header without the server's consent, which it never gives.
@@ -63,6 +63,9 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/retention/resume", post(resume_retention))
         .route("/devices", get(devices))
         .route("/devices/{id}", patch(rename_device).delete(remove_device))
+        .route("/devices/{id}/access", delete(detach))
+        .route("/lock", get(lock).put(set_lock))
+        .route("/lock/lowering", delete(withdraw_lowering))
         .route("/enrollments", post(invite))
         .route("/downloads", get(setup::list))
         .route("/installers/{target}", post(setup::installer))

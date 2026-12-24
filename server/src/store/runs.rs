@@ -15,7 +15,7 @@ use super::db::Db;
 use super::manifest::{self, Manifests};
 use super::objects::ObjectName;
 use super::report::Report;
-use super::{blocking, StoreError};
+use super::{blocking, Going, LockClock, StoreError};
 use crate::clock::now_ms;
 use crate::devices::is_paused;
 use crate::jobs::is_being_filled;
@@ -73,6 +73,15 @@ pub struct RunOf {
     pub run: i64,
 }
 
+/// What the server itself found out about the end of a run.
+pub struct Ending<'a> {
+    pub report: Option<&'a ObjectName>,
+    /// A folder of the job is not there.
+    pub lacks_path: bool,
+    /// The device kept to a pause.
+    pub paused: bool,
+}
+
 /// Why the server ended a run its device did not end.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -123,6 +132,10 @@ impl Db {
         after: Option<i64>,
     ) -> Result<Registered, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        // Its request may have been let in a moment before.
+        if is_detached(&mut tx, new.device).await? {
+            return Err(StoreError::NoJob(new.job));
+        }
         if is_being_filled(&mut tx, new.job).await? {
             return Err(StoreError::RestoringFiles);
         }
@@ -415,16 +428,17 @@ impl Db {
         &self,
         of: RunOf,
         end: &FinishRun,
-        report: Option<&ObjectName>,
-        lacks_path: bool,
-        paused: bool,
+        found: Ending<'_>,
         manifests: &Arc<Manifests>,
+        lock_clock: &LockClock,
     ) -> Result<(), StoreError> {
         let (state, pages, stats) = (end.state, end.pages, &end.stats);
         let snapshot = state.has_snapshot();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let lock_ms = lock_clock.save(&mut tx, now_ms()).await?;
         let changed = sqlx::query(
-            "UPDATE runs SET state = ?, finished_ms = ?, has_snapshot = ?, pages = ?, stats = ?,
+            "UPDATE runs SET state = ?, finished_ms = ?, has_snapshot = ?, lock_ms = ?,
+             pages = ?, stats = ?,
              report = ?, lacks_path = ?, stopped_for = ?,
              to_compare = (? AND EXISTS (SELECT 1 FROM jobs WHERE jobs.id = job_id
                                          AND json_type(settings, '$.image') IS NULL))
@@ -433,11 +447,12 @@ impl Db {
         .bind(name(state)?)
         .bind(now_ms())
         .bind(snapshot)
+        .bind(snapshot.then_some(lock_ms))
         .bind(snapshot.then_some(pages))
         .bind(to_json(stats)?)
-        .bind(report.map(|report| report.as_bytes().as_slice()))
-        .bind(lacks_path)
-        .bind(paused.then(|| name(StoppedFor::Paused)).transpose()?)
+        .bind(found.report.map(|report| report.as_bytes().as_slice()))
+        .bind(found.lacks_path)
+        .bind(found.paused.then(|| name(StoppedFor::Paused)).transpose()?)
         .bind(snapshot)
         .bind(of.run)
         .bind(of.device)
@@ -485,14 +500,6 @@ impl Db {
             let manifests = manifests.clone();
             blocking(move || manifests.write(&manifest)).await?;
         }
-        tx.commit().await?;
-        Ok(())
-    }
-
-    /// The run stays in the history. Not while a device restores from it.
-    pub async fn delete_snapshot(&self, run: i64) -> Result<(), StoreError> {
-        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        forget_snapshot(&mut tx, run).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -639,8 +646,47 @@ impl Db {
     }
 }
 
-/// Part of a transaction. Changes nothing when it fails.
-pub(super) async fn forget_snapshot(tx: &mut SqliteConnection, run: i64) -> Result<(), StoreError> {
+/// Whether the access of a device was taken away.
+pub(crate) async fn is_detached(
+    connection: &mut SqliteConnection,
+    device: i64,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM devices WHERE id = ? AND detached_ms IS NOT NULL)",
+    )
+    .bind(device)
+    .fetch_one(connection)
+    .await
+}
+
+/// Ends the runs of a device as if the admin had cancelled each, and names them.
+pub(super) async fn cancel_all(
+    tx: &mut SqliteConnection,
+    device: i64,
+) -> Result<Vec<i64>, sqlx::Error> {
+    let ended: Vec<i64> = sqlx::query_scalar(
+        "UPDATE runs SET state = 'cancelled', cancel = 1, cancel_ms = COALESCE(cancel_ms, ?1),
+           finished_ms = ?1
+         WHERE state = 'running' AND device_id = ?2 RETURNING id",
+    )
+    .bind(now_ms())
+    .bind(device)
+    .fetch_all(&mut *tx)
+    .await?;
+    forget_cancelled(tx, &ended).await?;
+    Ok(ended)
+}
+
+/// Every single backup that goes, goes here: part of a transaction. Changes nothing when it fails.
+/// Those that go with their job or device ask the clock of the lock period as well.
+pub(super) async fn forget_snapshot(
+    tx: &mut SqliteConnection,
+    lock_clock: &LockClock,
+    run: i64,
+) -> Result<(), StoreError> {
+    if let Some(until) = lock_clock.hold(&mut *tx, Going::Snapshot(run)).await? {
+        return Err(StoreError::Locked { id: run, until });
+    }
     let restoring: bool = sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM commands WHERE snapshot_id = ? AND result IS NULL)",
     )

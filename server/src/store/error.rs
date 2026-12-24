@@ -50,6 +50,16 @@ pub enum StoreError {
     Restoring(i64),
     #[error("the admin keeps snapshot {0}; it can go once that mark is taken off")]
     Kept(i64),
+    #[error("snapshot {id} is locked; nobody can delete it yet")]
+    Locked {
+        id: i64,
+        /// Seconds since 1970.
+        until: i64,
+    },
+    #[error("a lock period has 1 to 365 days")]
+    LockDays,
+    #[error("there is no device {0}")]
+    NoDevice(i64),
     #[error("the reason to keep a snapshot has 1 to 100 characters")]
     KeepLabel,
     #[error("at most 1000 snapshots are deleted at once")]

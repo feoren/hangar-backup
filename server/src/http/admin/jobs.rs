@@ -114,6 +114,7 @@ pub(super) async fn remove_job(
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<StatusCode> {
     let id = path?.0;
+    app.jobs.check_unlocked(id).await?;
     app.commands.withdraw_trials_of(id, now_ms()).await?;
     app.jobs.remove(id).await?;
     app.changes.send_replace(());

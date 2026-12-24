@@ -92,6 +92,16 @@ struct QuotaRow {
     holds: bool,
 }
 
+/// What the lock period has to say.
+#[derive(sqlx::FromRow)]
+struct LockRow {
+    lowering: bool,
+    lowering_told: bool,
+    /// Within the last day.
+    jumped: bool,
+    jump_told: bool,
+}
+
 /// Which device and job a notice names, and what it says about them.
 struct Named {
     device: String,
@@ -204,6 +214,15 @@ impl Notices {
         };
         found.push(((NoticeEvent::CopyFailed, 0), copy));
         found.push(((NoticeEvent::DiskLow, 0), about_disk(disk)));
+        let lock: LockRow = sqlx::query_as(
+            "SELECT lowering_from_ms IS NOT NULL AS lowering, lowering_told,
+                    COALESCE(jumped_ms > clock_ms - ?, 0) AS jumped, jump_told
+             FROM lock_state",
+        )
+        .bind(DAY_MS)
+        .fetch_one(&mut *tx)
+        .await?;
+        found.extend(about_lock(&lock).map(|(event, state)| ((event, 0), state)));
 
         for (key, state) in found {
             let (event, subject) = key;
@@ -254,6 +273,14 @@ impl Notices {
                     .bind(subject)
                     .execute(&mut *tx)
                     .await?;
+                }
+                let told_of = match event {
+                    NoticeEvent::LockLowering => Some("UPDATE lock_state SET lowering_told = 1"),
+                    NoticeEvent::ClockJumped => Some("UPDATE lock_state SET jump_told = 1"),
+                    _ => None,
+                };
+                if let Some(told_of) = told_of {
+                    sqlx::query(told_of).execute(&mut *tx).await?;
                 }
                 if !is_urgent(event) {
                     sqlx::query(
@@ -450,6 +477,25 @@ fn about_quota(row: &QuotaRow) -> State {
     } else {
         State::Unknown
     }
+}
+
+/// Both begin with [`State::Again`]: another request, or another jump, is news of its own.
+fn about_lock(row: &LockRow) -> [(NoticeEvent, State); 2] {
+    let lowering = match (row.lowering, row.lowering_told) {
+        (true, false) => State::Again,
+        (true, true) => State::Wrong,
+        (false, _) => State::Fine,
+    };
+    let jump = match (row.jumped, row.jump_told) {
+        (true, false) => State::Again,
+        (true, true) => State::Wrong,
+        // Nothing ends it that is worth a word.
+        (false, _) => State::Moot,
+    };
+    [
+        (NoticeEvent::LockLowering, lowering),
+        (NoticeEvent::ClockJumped, jump),
+    ]
 }
 
 fn about_disk(disk: Option<Disk>) -> State {

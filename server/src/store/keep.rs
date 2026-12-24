@@ -102,13 +102,14 @@ impl Store {
             if answer.deleted.contains(&id) || answer.refused.iter().any(|one| one.id == id) {
                 continue;
             }
-            let reason = match forget_snapshot(&mut tx, id).await {
+            let reason = match forget_snapshot(&mut tx, &self.lock_clock, id).await {
                 Ok(()) | Err(StoreError::NoSnapshot(_)) => {
                     answer.deleted.push(id);
                     continue;
                 }
                 Err(StoreError::Restoring(_)) => RefusedReason::Restoring,
                 Err(StoreError::Kept(_)) => RefusedReason::Kept,
+                Err(StoreError::Locked { .. }) => RefusedReason::Locked,
                 Err(error) => return Err(error),
             };
             answer.refused.push(RefusedDelete { id, reason });

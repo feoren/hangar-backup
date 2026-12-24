@@ -32,7 +32,7 @@ const MAX_SETTINGS_BYTES: usize = 256 * 1024;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const DEFAULT_OVERDUE_DAYS: u32 = 5;
 /// All but [`NoticeEvent::Weekly`], which has a setting of its own.
-const EVENTS: [NoticeEvent; 9] = [
+const EVENTS: [NoticeEvent; 11] = [
     NoticeEvent::BackupFailed,
     NoticeEvent::BackupGaps,
     NoticeEvent::BackupOverdue,
@@ -42,7 +42,13 @@ const EVENTS: [NoticeEvent; 9] = [
     NoticeEvent::DiskLow,
     NoticeEvent::TrialFailed,
     NoticeEvent::QuotaNear,
+    NoticeEvent::LockLowering,
+    NoticeEvent::ClockJumped,
 ];
+/// Those that settings from before them cannot name. They are on until somebody saves the settings
+/// without them, which this key in `meta` tells.
+const NEWER: [NoticeEvent; 2] = [NoticeEvent::LockLowering, NoticeEvent::ClockJumped];
+const KNOWS_NEWER: &str = "notices_know_lock";
 
 #[derive(Debug, thiserror::Error)]
 pub enum NoticeError {
@@ -97,11 +103,20 @@ impl Notices {
                 weekly: None,
             });
         };
-        self.seal
+        let mut settings: NoticeSettings = self
+            .seal
             .open(PURPOSE.as_bytes(), &sealed, MAX_SETTINGS_BYTES)
             .map(Zeroizing::new)
             .and_then(|plain| serde_json::from_slice(&plain).ok())
-            .ok_or(NoticeError::Unreadable)
+            .ok_or(NoticeError::Unreadable)?;
+        let knows: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM meta WHERE key = ?)")
+            .bind(KNOWS_NEWER)
+            .fetch_one(&self.pool)
+            .await?;
+        if !knows {
+            settings.events.extend(NEWER);
+        }
+        Ok(settings)
     }
 
     /// For the web interface: no secret, no address that holds one.
@@ -123,6 +138,10 @@ impl Notices {
         sqlx::query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)")
             .bind(SETTINGS_KEY)
             .bind(sealed)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT OR IGNORE INTO meta (key, value) VALUES (?, x'01')")
+            .bind(KNOWS_NEWER)
             .execute(&mut *tx)
             .await?;
         if planned_anew {

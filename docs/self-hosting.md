@@ -317,7 +317,7 @@ any more. Do this before the new server is started for the first time.
 5. The log shows a setup code: open the web interface and choose a new password. Devices, jobs and
    backups are there. Backups that were deleted in the last days before the loss are there again too.
    Look at what each job keeps; until you have confirmed it, nothing old is deleted.
-6. Restore a file. Then set the second copy, the notices and the second factor again. Prepare
+6. Restore a file. Then set the lock period, the second copy, the notices and the second factor again. Prepare
    the same folder or bucket once: this server then takes the copy over. Until then it leaves it alone.
 
 Whether the devices go on by themselves depends on the copy of `/config`, as described above.
@@ -340,6 +340,13 @@ with the server stopped again: `docker compose run --rm server discard-manifest 
 If you put an older copy of the database back instead, do it while the server is stopped, and delete
 `hangar-backup.db-wal` and `hangar-backup.db-shm` beside it first: they belong to the newer one. Check
 right after the start what each job keeps: the copy may hold older rules.
+
+The lock period and the computers whose access you took away are kept twice: in the database and in
+the file `safeguards` beside it. Where the two differ, the longer period counts, a shorter one that
+was asked for has to be asked for again, and an access that was taken away stays so. After
+`rebuild-database` the days are counted on from the newest backup, so backups may stay locked for
+longer than before, never shorter. The second copy does not hold that file: on a new server made from
+it, set the lock period and take the accesses away again before you let anybody in.
 
 The password, the second factor and the settings of notices and of the second copy are only in the
 database. After `rebuild-database` set them again and prepare the second copy once; the log shows a setup

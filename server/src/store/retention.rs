@@ -92,8 +92,9 @@ impl Job {
 
 impl Store {
     /// Forgets the snapshots that the retention of their job does not keep. One that is being
-    /// restored goes later. Those of a job with an open alarm stay, and so do all until the newest
-    /// is compared with the one before. What the next one is compared with for the alarm stays too.
+    /// restored or is locked goes later. Those of a job with an open alarm stay, and so do all until
+    /// the newest is compared with the one before. What the next one is compared with for the alarm
+    /// stays too.
     pub async fn retain(&self, now_ms: i64) -> Result<(), StoreError> {
         if self.retention_held().await? {
             return Ok(());
@@ -101,6 +102,7 @@ impl Store {
         self.count_files().await?;
         let mut connection = self.db.pool.acquire().await?;
         let going = surplus(&mut connection, now_ms).await?;
+        let going = self.lock_clock.unlocked(&mut connection, going).await?;
         drop(connection);
         if going.is_empty() {
             return Ok(());
@@ -111,9 +113,12 @@ impl Store {
         }
         // Looked at again where nobody can change a rule or delete one in between.
         let mut tx = self.db.pool.begin_with("BEGIN IMMEDIATE").await?;
-        for snapshot in surplus(&mut tx, now_ms).await? {
-            match forget_snapshot(&mut tx, snapshot).await {
-                Ok(()) | Err(StoreError::Restoring(_) | StoreError::Kept(_)) => {}
+        let going = surplus(&mut tx, now_ms).await?;
+        for snapshot in self.lock_clock.unlocked(&mut tx, going).await? {
+            match forget_snapshot(&mut tx, &self.lock_clock, snapshot).await {
+                Ok(())
+                | Err(StoreError::Restoring(_) | StoreError::Kept(_) | StoreError::Locked { .. }) =>
+                    {}
                 Err(error) => return Err(error),
             }
         }
