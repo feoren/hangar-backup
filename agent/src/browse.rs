@@ -10,16 +10,17 @@ use hangar_backup_protocol::agent::{BrowseEntry, CommandResult, MAX_BROWSE_ENTRI
 use hangar_backup_protocol::validate_path;
 
 use crate::paths::{join, name_text, to_system};
+use crate::place::{hooks_folder, id_at, Private};
 
 /// What lies directly in `path`, folders first; without a path the places everything begins at.
-pub fn list(path: Option<&str>) -> CommandResult {
+pub fn list(path: Option<&str>, private: &Private) -> CommandResult {
     let Some(path) = path else {
         return CommandResult::Browsed {
             entries: roots(),
             more: false,
         };
     };
-    match validate_path(path).map(|()| children(path, &to_system(path))) {
+    match validate_path(path).map(|()| children(path, &to_system(path), private)) {
         Ok(Ok((entries, more))) => CommandResult::Browsed { entries, more },
         Ok(Err(error)) => failed(error.to_string()),
         Err(error) => failed(error.to_string()),
@@ -54,8 +55,19 @@ fn roots() -> Vec<BrowseEntry> {
     vec![folder("/")]
 }
 
-fn children(path: &str, system: &Path) -> std::io::Result<(Vec<BrowseEntry>, bool)> {
+fn children(
+    path: &str,
+    system: &Path,
+    private: &Private,
+) -> std::io::Result<(Vec<BrowseEntry>, bool)> {
     let mut entries = Vec::new();
+    let here = id_at(system);
+    // Below one of the agent's own folders there is nothing to choose.
+    if private.is_folder_inside(here) {
+        return Ok((entries, false));
+    }
+    let own = private.is_top(here);
+    let mut more = false;
     for entry in fs::read_dir(system)? {
         // One that vanished or cannot be looked at is nothing to choose.
         let Ok(entry) = entry else { continue };
@@ -64,6 +76,16 @@ fn children(path: &str, system: &Path) -> std::io::Result<(Vec<BrowseEntry>, boo
         let Some(name) = name_text(&name) else {
             continue;
         };
+        if own && !hooks_folder(name) {
+            continue;
+        }
+        if meta.is_dir() && private.is_folder_inside(id_at(&entry.path())) {
+            continue;
+        }
+        // Cut while it is read: a folder may hold millions of names.
+        if entries.len() >= 2 * MAX_BROWSE_ENTRIES {
+            more |= keep_first(&mut entries, MAX_BROWSE_ENTRIES);
+        }
         let path = join(path, name);
         if validate_path(&path).is_ok() {
             entries.push(BrowseEntry {
@@ -74,10 +96,16 @@ fn children(path: &str, system: &Path) -> std::io::Result<(Vec<BrowseEntry>, boo
             });
         }
     }
-    entries.sort_by(order);
-    let more = entries.len() > MAX_BROWSE_ENTRIES;
-    entries.truncate(MAX_BROWSE_ENTRIES);
+    more |= keep_first(&mut entries, MAX_BROWSE_ENTRIES);
     Ok((entries, more))
+}
+
+/// Sorts and keeps the first `most`; whether that left something out.
+fn keep_first(entries: &mut Vec<BrowseEntry>, most: usize) -> bool {
+    entries.sort_by(order);
+    let more = entries.len() > most;
+    entries.truncate(most);
+    more
 }
 
 fn order(a: &BrowseEntry, b: &BrowseEntry) -> Ordering {
@@ -99,7 +127,8 @@ mod tests {
         }
         fs::write(dir.path().join("a.txt"), b"12345").unwrap();
         let path = to_protocol(dir.path()).unwrap();
-        let CommandResult::Browsed { entries, more } = list(Some(&path)) else {
+        let CommandResult::Browsed { entries, more } = list(Some(&path), &Private::default())
+        else {
             panic!("not listed");
         };
         assert!(!more);
@@ -119,8 +148,47 @@ mod tests {
     }
 
     #[test]
+    fn only_the_first_of_too_many_stay_folders_before_files() {
+        let entry = |name: &str, is_folder| BrowseEntry {
+            path: name.into(),
+            name: name.into(),
+            is_folder,
+            size: None,
+        };
+        let mut entries = vec![entry("c", false), entry("b", false), entry("z", true)];
+        assert!(keep_first(&mut entries, 2));
+        let names: Vec<_> = entries.iter().map(|entry| entry.name.as_str()).collect();
+        assert_eq!(names, ["z", "b"]);
+        assert!(!keep_first(&mut entries, 2));
+    }
+
+    #[test]
+    fn of_the_agents_own_folder_only_the_hooks_are_listed() {
+        let dir = TempDir::new("browse-own");
+        let data = dir.path().join("data");
+        for folder in ["hooks", "trial"] {
+            fs::create_dir_all(data.join(folder)).unwrap();
+        }
+        fs::write(data.join("access.json"), "token").unwrap();
+        let private = Private::new(std::slice::from_ref(&data)).unwrap();
+        let listed = |folder: &std::path::Path| {
+            let path = to_protocol(folder).unwrap();
+            let CommandResult::Browsed { entries, .. } = list(Some(&path), &private) else {
+                panic!("not listed");
+            };
+            entries
+                .into_iter()
+                .map(|entry| entry.name)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(listed(&data), ["hooks"]);
+        assert!(listed(&data.join("trial")).is_empty());
+        assert_eq!(listed(dir.path()), ["data"]);
+    }
+
+    #[test]
     fn it_starts_at_the_roots_and_says_what_cannot_be_listed() {
-        let CommandResult::Browsed { entries, .. } = list(None) else {
+        let CommandResult::Browsed { entries, .. } = list(None, &Private::default()) else {
             panic!("not listed");
         };
         assert!(!entries.is_empty());
@@ -128,7 +196,10 @@ mod tests {
             .iter()
             .all(|entry| entry.is_folder && validate_path(&entry.path).is_ok()));
         for path in ["relative", "/a/../b", "/not/there/at/all"] {
-            assert!(matches!(list(Some(path)), CommandResult::Failed { .. }));
+            assert!(matches!(
+                list(Some(path), &Private::default()),
+                CommandResult::Failed { .. }
+            ));
         }
     }
 }

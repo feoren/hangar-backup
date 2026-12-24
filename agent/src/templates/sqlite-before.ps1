@@ -13,6 +13,11 @@ New-Item -ItemType Directory -Force $out | Out-Null
 $number = 0
 foreach ($database in $databases) {
     if (-not (Test-Path -LiteralPath $database -PathType Leaf)) { exit 3 }
+    # No link, neither the database nor its folder: whoever may write there could name one that
+    # only the system may read.
+    foreach ($item in $database, (Split-Path -Parent $database)) {
+        if ((Get-Item -LiteralPath $item -Force).LinkType -in 'SymbolicLink', 'Junction') { exit 4 }
+    }
     $number++
     $copy = Join-Path $out "$number.db"
     # Read-only: a database opened for writing plays back the journal that lies beside it, which

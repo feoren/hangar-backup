@@ -25,6 +25,7 @@ use crate::device::platform;
 use crate::earlier::Earlier;
 use crate::numbers::Numbers;
 use crate::paths;
+use crate::place::{hooks_folder, Private};
 use crate::read::{self, describe, Attrs, Failure, FileId, Outcome};
 use crate::restore::is_own_name;
 use crate::shadow::Shadow;
@@ -95,6 +96,11 @@ struct Frame {
     system: PathBuf,
     id: Option<FileId>,
     names: std::vec::IntoIter<String>,
+    /// One of the agent's own folders, of which only the hooks are read.
+    own: bool,
+    /// Who owns the folder, for files with a second name.
+    #[cfg(unix)]
+    owner: u32,
 }
 
 /// What a visit found.
@@ -124,6 +130,8 @@ pub struct Walker<'a, S: Sink> {
     lost: bool,
     /// Where files that other programs hold open are read from.
     shadow: Shadow,
+    /// What is left out without a word.
+    private: Option<&'a Private>,
 }
 
 impl<'a, S: Sink> Walker<'a, S> {
@@ -150,6 +158,49 @@ impl<'a, S: Sink> Walker<'a, S> {
             within: None,
             lost: false,
             shadow: Shadow::new(&[]),
+            private: None,
+        }
+    }
+
+    /// Leaves out the agent's own folders and files.
+    pub fn keeping_out(mut self, private: &'a Private) -> Self {
+        self.private = Some(private);
+        self
+    }
+
+    /// Whether the folder or file at `system` is one of the agent's own, or below them.
+    fn is_private(&self, system: &Path, meta: &Metadata) -> bool {
+        let Some(private) = self.private.filter(|private| !private.is_empty()) else {
+            return false;
+        };
+        if meta.is_dir() {
+            private.is_folder_inside(self.identity(system, meta))
+        } else {
+            meta.is_file()
+                && private.may_be_file(meta.len())
+                && private.is_file(self.identity(system, meta))
+        }
+    }
+
+    fn is_private_top(&self, system: &Path, meta: &Metadata) -> bool {
+        self.private
+            .is_some_and(|private| private.is_top(self.identity(system, meta)))
+    }
+
+    /// Which folder or file this is. Windows says so only of one that is open, for which its
+    /// attributes are enough, also while another program holds it.
+    fn identity(&self, system: &Path, meta: &Metadata) -> Option<(u64, u64)> {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            let _ = system;
+            Some((meta.dev(), meta.ino()))
+        }
+        #[cfg(windows)]
+        {
+            let _ = meta;
+            let (file, _) = self.within().ok()?.real(system).ok()?;
+            crate::place::id_of(&file)
         }
     }
 
@@ -228,6 +279,16 @@ impl<'a, S: Sink> Walker<'a, S> {
                 return Ok(false);
             }
         };
+        if self.is_private(&system, &meta) {
+            self.warn(
+                path,
+                Said::new(
+                    reason::PATH_EXCLUDED,
+                    "Belongs to the Hangar Backup agent; nothing of it is backed up.",
+                ),
+            );
+            return Ok(false);
+        }
         let seen = self.visit(path, &system, &meta)?;
         self.drain()?;
         let reason = match seen {
@@ -295,6 +356,11 @@ impl<'a, S: Sink> Walker<'a, S> {
         if self.excludes.matches(name, path) || self.virtual_folder(path) {
             return Ok(());
         }
+        // By the folder, so that also what was made since the run began is left out.
+        let own = self.stack.last().is_some_and(|frame| frame.own);
+        if own && !hooks_folder(name) {
+            return Ok(());
+        }
         match self.within().and_then(|within| within.look(system)) {
             // The files of Windows' memory can never be backed up, which is no loss, so they are
             // passed over like an excluded path: a run over a whole drive must not end with warnings
@@ -314,6 +380,7 @@ impl<'a, S: Sink> Walker<'a, S> {
                 }
                 Ok(())
             }
+            Ok(meta) if self.is_private(system, &meta) => Ok(()),
             Ok(meta) => self.visit(path, system, &meta).map(drop),
             Err(Failure::Gone) => {
                 self.gone(path);
@@ -449,6 +516,9 @@ impl<'a, S: Sink> Walker<'a, S> {
             system: system.to_owned(),
             id: read::file_id(meta, self.numbers(system, meta)),
             names: names.into_iter(),
+            own: self.is_private_top(system, meta),
+            #[cfg(unix)]
+            owner: std::os::unix::fs::MetadataExt::uid(meta),
         };
         if listed.is_empty() && error.is_none() {
             self.close(&frame);
@@ -482,6 +552,22 @@ impl<'a, S: Sink> Walker<'a, S> {
             }
         }
         self.shared.set_current(path);
+        #[cfg(unix)]
+        let folder_owner = {
+            use std::os::unix::fs::MetadataExt as _;
+            let owner = self.stack.last().map(|frame| frame.owner).or_else(|| {
+                let above = system.parent()?;
+                std::fs::metadata(above).ok().map(|meta| meta.uid())
+            });
+            // Unknown is nobody's: then no second name of a file that not all may read.
+            let owner = owner.unwrap_or(u32::MAX);
+            // Also for what is taken over from an earlier run without being opened.
+            if read::second_name_of_another(meta.nlink(), meta.uid(), meta.mode(), owner) {
+                self.warn(path, read::foreign());
+                return Ok(Seen::Failed);
+            }
+            owner
+        };
         let within = self.within.as_ref();
         let same = |entry: &Entry| {
             unchanged(entry, system, meta)
@@ -508,8 +594,15 @@ impl<'a, S: Sink> Walker<'a, S> {
             return Ok(Seen::Failed);
         };
         let expected = read::file_id(meta, within.numbers_at(system, meta));
+        #[cfg(unix)]
+        let opened_from = &read::OwnNames {
+            inner: within,
+            folder_owner,
+        };
+        #[cfg(not(unix))]
+        let opened_from = within;
         let mut outcome = read::read_file(
-            within,
+            opened_from,
             system,
             expected,
             self.seed,
@@ -599,6 +692,7 @@ impl<S: Sink> Walker<'_, S> {
     /// path that is replaced again and again is a warning, never a loop.
     fn look_again(&mut self, path: &str, system: &Path) -> Result<Seen, Stopped> {
         match self.within().and_then(|within| within.look(system)) {
+            Ok(meta) if self.is_private(system, &meta) => Ok(Seen::Read),
             Ok(meta) if meta.is_file() => self.file_once_more(path, system, &meta, false),
             Ok(meta) if meta.is_dir() || meta.file_type().is_symlink() => {
                 self.visit(path, system, &meta)
@@ -776,6 +870,120 @@ mod tests {
         }
         let path = protocol(root);
         (dir, path)
+    }
+
+    /// A source folder with the agent's folder in it, as a job over a whole drive has it.
+    fn with_agent_folder(name: &str) -> (TempDir, String, Private) {
+        let dir = TempDir::new(name);
+        let data = dir.path().join("source").join("agent data");
+        for folder in ["hooks", "trial/restored"] {
+            fs::create_dir_all(data.join(folder)).unwrap();
+        }
+        for file in [
+            "access.json",
+            "access.json.tmp",
+            "journal.json",
+            "trial/restored/x",
+            "hooks/dump.ps1",
+        ] {
+            fs::write(data.join(file), format!("secret of {file}")).unwrap();
+        }
+        fs::write(dir.path().join("source/mine.txt"), "mine").unwrap();
+        // Another name of the token, somewhere else in the source.
+        fs::hard_link(
+            data.join("access.json"),
+            dir.path().join("source/copy.json"),
+        )
+        .unwrap();
+        let private = Private::new(std::slice::from_ref(&data)).unwrap();
+        // Made after the run began: known by the folder it is in.
+        fs::write(data.join("access.json.new"), "secret").unwrap();
+        let source = protocol(&dir.path().join("source"));
+        (dir, source, private)
+    }
+
+    fn walk_keeping_out(root: &str, private: &Private) -> Walked {
+        let excludes = Excludes::new(&[], platform());
+        let mut sink = Collect::default();
+        let shared = Shared::default();
+        let earlier = Earlier::default();
+        let summary = Walker::new(&mut sink, &shared, &excludes, earlier, 0, SETTLE, &|| false)
+            .keeping_out(private)
+            .run(&[root.to_owned()])
+            .unwrap();
+        Walked {
+            sink,
+            shared,
+            summary,
+        }
+    }
+
+    const KEPT: [&str; 5] = [
+        "",
+        "/agent data",
+        "/agent data/hooks",
+        "/agent data/hooks/dump.ps1",
+        "/mine.txt",
+    ];
+
+    #[test]
+    fn the_agents_own_folder_is_left_out_but_for_the_hooks() {
+        let (dir, root, private) = with_agent_folder("walk-own");
+        let walked = walk_keeping_out(&root, &private);
+        assert_eq!(names(&walked, &root), KEPT);
+        assert!(walked.shared.warnings().is_empty());
+        assert_eq!(walked.summary.readable, 1);
+        // Named by the job itself, or through a folder below: said, and nothing taken.
+        for inside in ["source/agent data/trial", "source/copy.json"] {
+            let walked = walk_keeping_out(&protocol(&dir.path().join(inside)), &private);
+            assert!(walked.sink.entries.is_empty(), "{inside}");
+            assert_eq!(walked.shared.warnings().len(), 1, "{inside}");
+        }
+        let data = protocol(&dir.path().join("source/agent data"));
+        let walked = walk_keeping_out(&data, &private);
+        assert_eq!(names(&walked, &data), ["", "/hooks", "/hooks/dump.ps1"]);
+    }
+
+    /// The path says nothing: a link above the job leads to the same folder.
+    #[test]
+    fn the_agents_own_folder_is_known_through_a_link() {
+        let (dir, _, private) = with_agent_folder("walk-own-link");
+        let link = dir.path().join("way");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(dir.path().join("source"), &link).unwrap();
+        #[cfg(windows)]
+        assert!(std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(link.to_string_lossy().trim_start_matches(r"\\?\"))
+            .arg(
+                dir.path()
+                    .join("source")
+                    .to_string_lossy()
+                    .trim_start_matches(r"\\?\")
+            )
+            .status()
+            .unwrap()
+            .success());
+        let root = protocol(&link.join("agent data"));
+        let walked = walk_keeping_out(&root, &private);
+        assert_eq!(names(&walked, &root), ["", "/hooks", "/hooks/dump.ps1"]);
+    }
+
+    /// Another program holds the file, so it would be read from the shadow copy, which is another
+    /// volume: it is known before, on the live one.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_name_of_the_token_is_left_out_before_any_shadow_copy() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let (dir, root, private) = with_agent_folder("walk-own-locked");
+        let _held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(dir.path().join("source/copy.json"))
+            .unwrap();
+        let walked = walk_keeping_out(&root, &private);
+        assert_eq!(names(&walked, &root), KEPT);
+        assert!(walked.shared.warnings().is_empty());
     }
 
     #[test]

@@ -138,6 +138,16 @@ impl Layout {
     }
 }
 
+/// The folders whose content no backup reads, see [`Private`]: also those of an installed service
+/// when this agent runs by hand.
+pub(crate) fn private_folders(dir: &Path, status_dir: &Path) -> Vec<PathBuf> {
+    let mut folders = vec![dir.to_owned(), status_dir.to_owned()];
+    if let Ok(layout) = Layout::system() {
+        folders.extend([layout.data, layout.status]);
+    }
+    folders
+}
+
 /// What no restore may write to: the agent's folders, the installed programs and the files that
 /// make the system start them, also of a service when this agent runs by hand.
 pub(crate) fn own_places(dir: &Path, status_dir: &Path) -> Places {
