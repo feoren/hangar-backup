@@ -19,7 +19,14 @@ use crate::image::{Blocks, SourceError};
 
 /// Mount points that make a disk the one of the running system; the last is that of the boot
 /// stick's own medium.
-const SYSTEM_MOUNTS: [&str; 5] = ["/", "/usr", "/boot", "/boot/efi", "/run/live/medium"];
+const SYSTEM_MOUNTS: [&str; 6] = [
+    "/",
+    "/usr",
+    "/boot",
+    "/boot/efi",
+    "/efi",
+    "/run/live/medium",
+];
 /// How often a disk that is read is looked at again.
 const LOOK_EVERY: Duration = Duration::from_secs(2);
 /// `BLKRRPART`: read the partition table again.
@@ -67,7 +74,13 @@ fn plain(text: &str) -> String {
         .replace("\\134", "\\")
 }
 
-fn usage(root: &Path) -> Use {
+/// A table of `/proc`. As bytes: one name that is no UTF-8 must not hide all the others.
+fn table(path: PathBuf) -> io::Result<String> {
+    Ok(String::from_utf8_lossy(&fs::read(path)?).into_owned())
+}
+
+/// An error when what is in use cannot be told.
+fn usage(root: &Path) -> io::Result<Use> {
     let block = root.join("sys/class/block");
     // `major:minor` to the name of the device.
     let by_number: HashMap<String, String> = names(&block)
@@ -81,7 +94,7 @@ fn usage(root: &Path) -> Use {
         name.map(str::to_owned)
     };
     let mut found = Use::default();
-    let mounts = fs::read_to_string(root.join("proc/self/mountinfo")).unwrap_or_default();
+    let mounts = table(root.join("proc/self/mountinfo"))?;
     for line in mounts.lines() {
         let Some((before, after)) = line.split_once(" - ") else {
             continue;
@@ -104,7 +117,11 @@ fn usage(root: &Path) -> Use {
             entry.1 = kind.to_owned();
         }
     }
-    let swaps = fs::read_to_string(root.join("proc/swaps")).unwrap_or_default();
+    let swaps = match table(root.join("proc/swaps")) {
+        // A kernel without swap has no such table.
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        swaps => swaps?,
+    };
     for line in swaps.lines().skip(1) {
         if let Some(source) = line.split_whitespace().next() {
             found.busy.extend(named(&plain(source)));
@@ -116,7 +133,7 @@ fn usage(root: &Path) -> Use {
             .busy
             .extend(names(&btrfs.join(file_system).join("devices")));
     }
-    found
+    Ok(found)
 }
 
 /// The device and everything built upon it: the mapped and RAID devices that hold it.
@@ -175,6 +192,8 @@ fn is_disk(disk: &Path) -> bool {
 
 fn list_in(root: &Path, has_rights: bool) -> Vec<DiskInfo> {
     let used = usage(root);
+    let unknown = used.is_err();
+    let used = used.unwrap_or_default();
     let block = root.join("sys/block");
     let mut disks = Vec::new();
     for name in names(&block) {
@@ -243,7 +262,7 @@ fn list_in(root: &Path, has_rights: bool) -> Vec<DiskInfo> {
             Some(DiskRefusal::Unsupported)
         } else if system {
             Some(DiskRefusal::System)
-        } else if in_use {
+        } else if in_use || unknown {
             Some(DiskRefusal::InUse)
         } else {
             None
@@ -305,17 +324,24 @@ fn hold(disk: &DiskInfo, write: bool) -> Result<File, DiskError> {
     Ok(file)
 }
 
-/// Sectors written to the disk since it was found, over all its partitions.
-fn written(name: &str) -> Option<u64> {
-    let stat = text(Path::new("/sys/block").join(name).join("stat"))?;
-    stat.split_whitespace().nth(6)?.parse().ok()
+/// Sectors written to the disk since it was found, over all its partitions. An error when the
+/// system cannot tell: a write during the reading would go unnoticed.
+fn written(root: &Path, name: &str) -> Result<u64, DiskError> {
+    let disk = root.join("sys/block").join(name);
+    if number(disk.join("queue/iostats")) == Some(0) {
+        let text = "the system counts no writes for this disk (queue/iostats is 0)";
+        return Err(DiskError::Unsupported(text.to_owned()));
+    }
+    let stat = text(disk.join("stat"));
+    let count = stat.and_then(|stat| stat.split_whitespace().nth(6)?.parse().ok());
+    count.ok_or_else(|| DiskError::Unsupported("the writes to the disk cannot be read".to_owned()))
 }
 
 struct LinuxSource {
     device: Device,
     name: String,
     id: DiskId,
-    written: Option<u64>,
+    written: u64,
     looked: Instant,
 }
 
@@ -324,7 +350,7 @@ impl LinuxSource {
         let disks = super::list();
         let now = disks.iter().find(|disk| disk.id == self.id);
         let free = now.is_some_and(|disk| disk.no_backup.is_none());
-        match free && written(&self.name) == self.written {
+        match free && written(Path::new("/"), &self.name)? == self.written {
             true => Ok(()),
             false => Err(DiskError::Changed),
         }
@@ -347,6 +373,10 @@ impl Blocks for LinuxSource {
         }
         Blocks::read_at(&mut self.device, at, len)
     }
+
+    fn sector(&self) -> Option<u32> {
+        Some(self.device.sector)
+    }
 }
 
 impl DiskSource for LinuxSource {
@@ -365,7 +395,7 @@ pub fn open_source(
     let name = sys_name(disk);
     Ok(Box::new(LinuxSource {
         device: Device::new(file, disk.id.bytes, disk.sector),
-        written: written(&name),
+        written: written(Path::new("/"), &name)?,
         name,
         id: disk.id.clone(),
         looked: Instant::now(),
@@ -472,6 +502,46 @@ mod tests {
             "proc/swaps",
             "Filename Type Size Used Priority\n/dev/sdc partition 1 0 -2\n",
         );
+    }
+
+    #[test]
+    fn a_table_of_mounts_that_cannot_be_read_refuses_every_disk() {
+        let dir = TempDir::new("disks-mounts");
+        computer(dir.path());
+        let mounts = dir.path().join("proc/self/mountinfo");
+        // A name that is no UTF-8 changes nothing.
+        let mut content = fs::read(&mounts).unwrap();
+        content.extend_from_slice(b"22 20 8:49 / /media/\xff rw - ext4 /dev/sdd1 rw\n");
+        fs::write(&mounts, content).unwrap();
+        let disks = list_in(dir.path(), true);
+        assert!(disks[0].system);
+        assert_eq!(disks[3].no_backup, Some(DiskRefusal::InUse));
+        fs::remove_file(&mounts).unwrap();
+        assert!(list_in(dir.path(), true)
+            .iter()
+            .all(|disk| disk.no_restore.is_some()));
+    }
+
+    #[test]
+    fn a_disk_mounted_as_efi_holds_the_system() {
+        let dir = TempDir::new("disks-efi");
+        computer(dir.path());
+        let mounts = dir.path().join("proc/self/mountinfo");
+        fs::write(mounts, "20 1 8:49 / /efi rw - vfat /dev/sdd1 rw\n").unwrap();
+        assert!(list_in(dir.path(), true)[3].system);
+    }
+
+    #[test]
+    fn writes_that_cannot_be_counted_are_no_count() {
+        let dir = TempDir::new("disks-stat");
+        computer(dir.path());
+        assert!(written(dir.path(), "sdd").is_err());
+        let disk = dir.path().join("sys/block/sdd");
+        fs::write(disk.join("stat"), "1 0 8 0 2 0 16 0\n").unwrap();
+        assert_eq!(written(dir.path(), "sdd").unwrap(), 16);
+        fs::create_dir_all(disk.join("queue")).unwrap();
+        fs::write(disk.join("queue/iostats"), "0\n").unwrap();
+        assert!(written(dir.path(), "sdd").is_err());
     }
 
     #[test]

@@ -106,7 +106,10 @@ fn cut(bytes: &[u8]) -> Vec<&[u8]> {
 fn page(number: u32, len: usize, first: u64, blocks: Vec<Block>) -> ImagePage {
     ImagePage {
         page: number,
-        parts: vec![ImagePart { len: len as u64 }],
+        parts: vec![ImagePart {
+            len: len as u64,
+            sector: None,
+        }],
         first,
         blocks,
     }

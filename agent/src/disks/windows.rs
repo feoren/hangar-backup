@@ -15,7 +15,10 @@ use std::time::{Duration, Instant};
 use hangar_backup_disk::{Kind, Layout, LayoutError};
 use hangar_backup_protocol::disk::{DiskId, DiskInfo, DiskPartition, DiskRefusal};
 use hangar_backup_protocol::reason;
-use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{
+    CloseHandle, ERROR_FILE_NOT_FOUND, ERROR_INVALID_FUNCTION, ERROR_NOT_READY,
+    ERROR_NOT_SUPPORTED, ERROR_NO_MEDIA_IN_DRIVE, ERROR_NO_MORE_FILES, INVALID_HANDLE_VALUE,
+};
 use windows_sys::Win32::Security::{
     GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
 };
@@ -30,8 +33,9 @@ use windows_sys::Win32::System::Ioctl::{
     FSCTL_ALLOW_EXTENDED_DASD_IO, FSCTL_DISMOUNT_VOLUME, FSCTL_LOCK_VOLUME,
     IOCTL_DISK_GET_DRIVE_GEOMETRY_EX, IOCTL_DISK_GET_DRIVE_LAYOUT_EX, IOCTL_DISK_GET_LENGTH_INFO,
     IOCTL_DISK_IS_WRITABLE, IOCTL_DISK_UPDATE_PROPERTIES, IOCTL_STORAGE_QUERY_PROPERTY,
-    PARTITION_INFORMATION_EX, PARTITION_STYLE_GPT, PARTITION_STYLE_MBR,
-    STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR, STORAGE_DEVICE_DESCRIPTOR, STORAGE_PROPERTY_QUERY,
+    PARTITION_INFORMATION_EX, PARTITION_INFORMATION_GPT, PARTITION_INFORMATION_MBR,
+    PARTITION_STYLE_GPT, PARTITION_STYLE_MBR, STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR,
+    STORAGE_DEVICE_DESCRIPTOR, STORAGE_PROPERTY_QUERY,
 };
 use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ};
 use windows_sys::Win32::System::SystemInformation::GetWindowsDirectoryW;
@@ -53,6 +57,8 @@ const MOST_DRIVES: u32 = 128;
 /// `FVE_E_LOCKED_VOLUME`, what asking a volume locked by BitLocker answers.
 const LOCKED_VOLUME: i32 = 0x8031_0000_u32 as i32;
 const ERROR_WRITE_PROTECT: i32 = 19;
+/// `BusTypeUsb`: what hangs on USB is taken along as easily as a medium.
+const BUS_USB: i32 = 7;
 /// How often a volume that another program has open is asked to be locked.
 const LOCK_TRIES: u32 = 20;
 /// The MBR types and GPT types of a dynamic disk and of Storage Spaces, whose volumes may span
@@ -107,7 +113,8 @@ fn control(file: &File, code: u32, input: &[u8], output: &mut [u8]) -> io::Resul
 /// A plain value out of an answer, at any alignment.
 ///
 /// # Safety
-/// `T` must be a structure of numbers for which every bit pattern is a value.
+/// `T` must be a structure of numbers for which every bit pattern is a value: no `bool`, no
+/// enum, no reference. A structure with a field of such a type is read field by field.
 unsafe fn value<T>(bytes: &[u8], at: usize) -> Option<T> {
     let end = at.checked_add(size_of::<T>())?;
     let part = bytes.get(at..end)?;
@@ -145,17 +152,25 @@ struct Told {
 fn identifier(file: &File) -> Option<String> {
     let mut answer = [0u8; 1024];
     let got = property(file, StorageDeviceIdProperty, &mut answer).ok()?;
-    let answer = &answer[..got];
+    identifier_in(answer.get(..got)?)
+}
+
+/// Only the kinds of identifier that are one of a kind in the world: EUI-64 and NAA (which Windows
+/// calls the FCPH name). A vendor's own text is often the same on every disk of a model.
+fn identifier_in(answer: &[u8]) -> Option<String> {
+    const EUI64: u32 = 2;
+    const NAA: u32 = 3;
     // `STORAGE_DEVICE_ID_DESCRIPTOR`: version, size, count, then the identifiers; each has code
     // set, type, size, offset of the next, association and the bytes.
     let number = |at: usize| Some(u32::from_le_bytes(answer.get(at..at + 4)?.try_into().ok()?));
     let short = |at: usize| Some(u16::from_le_bytes(answer.get(at..at + 2)?.try_into().ok()?));
     let mut at = 12;
     for _ in 0..number(8)? {
+        let kind = number(at + 4)?;
         let size = usize::from(short(at + 8)?);
         let next = usize::from(short(at + 10)?);
         // Only what names the device itself.
-        if number(at + 12)? == 0 {
+        if matches!(kind, EUI64 | NAA) && number(at + 12)? == 0 {
             let bytes = answer.get(at + 16..at + 16 + size)?;
             if bytes.iter().any(|byte| *byte != 0) {
                 return Some(bytes.iter().map(|byte| format!("{byte:02x}")).collect());
@@ -169,13 +184,39 @@ fn identifier(file: &File) -> Option<String> {
     None
 }
 
+/// What of a `STORAGE_DEVICE_DESCRIPTOR` is used.
+struct Descriptor {
+    removable: bool,
+    vendor: u32,
+    product: u32,
+    serial: u32,
+    bus: i32,
+}
+
+/// Read field by field: the structure holds a truth value, and whatever a driver answers there is
+/// a byte, not a `bool`.
+fn descriptor(answer: &[u8]) -> Option<Descriptor> {
+    macro_rules! field {
+        ($name:ident, $type:ty) => {{
+            let at = std::mem::offset_of!(STORAGE_DEVICE_DESCRIPTOR, $name);
+            let bytes = answer.get(at..at + size_of::<$type>())?;
+            <$type>::from_le_bytes(bytes.try_into().ok()?)
+        }};
+    }
+    Some(Descriptor {
+        removable: field!(RemovableMedia, u8) != 0,
+        vendor: field!(VendorIdOffset, u32),
+        product: field!(ProductIdOffset, u32),
+        serial: field!(SerialNumberOffset, u32),
+        bus: field!(BusType, i32),
+    })
+}
+
 fn told(file: &File) -> io::Result<Told> {
     let mut answer = [0u8; 2048];
     let got = property(file, StorageDeviceProperty, &mut answer)?;
     let answer = &answer[..got];
-    // SAFETY: a structure of numbers.
-    let descriptor: STORAGE_DEVICE_DESCRIPTOR =
-        unsafe { value(answer, 0) }.ok_or(io::ErrorKind::InvalidData)?;
+    let descriptor = descriptor(answer).ok_or(io::ErrorKind::InvalidData)?;
     let text = |offset: u32| {
         let bytes = answer
             .get(offset as usize..)
@@ -197,20 +238,16 @@ fn told(file: &File) -> io::Result<Told> {
         .and_then(|_| unsafe { value::<STORAGE_ACCESS_ALIGNMENT_DESCRIPTOR>(&alignment, 0) })
         .map(|found| found.BytesPerLogicalSector)
         .filter(|sector| *sector != 0);
-    let serial = text(descriptor.SerialNumberOffset);
+    let serial = text(descriptor.serial);
     Ok(Told {
-        model: format!(
-            "{} {}",
-            text(descriptor.VendorIdOffset),
-            text(descriptor.ProductIdOffset)
-        )
-        .trim()
-        .to_owned(),
+        model: format!("{} {}", text(descriptor.vendor), text(descriptor.product))
+            .trim()
+            .to_owned(),
         serial: match serial.is_empty() {
             true => identifier(file).unwrap_or_default(),
             false => serial,
         },
-        removable: descriptor.RemovableMedia || descriptor.BusType == 7,
+        removable: descriptor.removable || descriptor.bus == BUS_USB,
         bytes: u64::try_from(geometry.DiskSize).map_err(|_| io::ErrorKind::InvalidData)?,
         sector: logical.unwrap_or(geometry.Geometry.BytesPerSector),
     })
@@ -237,38 +274,59 @@ fn partitions(file: &File) -> Vec<Entry> {
     let first = std::mem::offset_of!(DRIVE_LAYOUT_INFORMATION_EX, PartitionEntry);
     (0..count as usize)
         .filter_map(|index| {
-            let at = first + index * size_of::<PARTITION_INFORMATION_EX>();
-            // SAFETY: a structure of numbers and a union of such; only the member of the style
-            // the system names is read below.
-            let entry: PARTITION_INFORMATION_EX = unsafe { value(&answer, at) }?;
-            let spanning = if style == PARTITION_STYLE_GPT {
-                // SAFETY: the style is GPT.
-                let kind = unsafe { entry.Anonymous.Gpt.PartitionType };
-                let kind = u128::from(kind.data1) << 96
-                    | u128::from(kind.data2) << 80
-                    | u128::from(kind.data3) << 64
-                    | u128::from(u64::from_be_bytes(kind.data4));
-                GPT_SPANNING.contains(&kind)
-            } else if style == PARTITION_STYLE_MBR {
-                // SAFETY: the style is MBR.
-                let kind = unsafe { entry.Anonymous.Mbr.PartitionType };
-                // Empty slots and the extended partition are no partitions of their own.
-                if matches!(kind, 0 | 0x05 | 0x0F) {
-                    return None;
-                }
-                kind == MBR_DYNAMIC
-            } else {
-                return None;
-            };
-            let bytes = u64::try_from(entry.PartitionLength).ok()?;
-            (bytes > 0).then_some(Entry {
-                number: entry.PartitionNumber,
-                offset: u64::try_from(entry.StartingOffset).ok()?,
-                bytes,
-                spanning,
-            })
+            entry(
+                &answer,
+                first + index * size_of::<PARTITION_INFORMATION_EX>(),
+                style,
+            )
         })
         .collect()
+}
+
+/// One `PARTITION_INFORMATION_EX` at `at`, read field by field: it holds truth values.
+fn entry(answer: &[u8], at: usize, style: i32) -> Option<Entry> {
+    let union = at + std::mem::offset_of!(PARTITION_INFORMATION_EX, Anonymous);
+    let spanning = if style == PARTITION_STYLE_GPT {
+        let at = union + std::mem::offset_of!(PARTITION_INFORMATION_GPT, PartitionType);
+        // A GUID: its first three parts are numbers of this computer, the last eight bytes in
+        // their order.
+        let bytes: [u8; 16] = answer.get(at..at + 16)?.try_into().ok()?;
+        let kind = u128::from(u32::from_le_bytes(bytes[0..4].try_into().ok()?)) << 96
+            | u128::from(u16::from_le_bytes(bytes[4..6].try_into().ok()?)) << 80
+            | u128::from(u16::from_le_bytes(bytes[6..8].try_into().ok()?)) << 64
+            | u128::from(u64::from_be_bytes(bytes[8..16].try_into().ok()?));
+        GPT_SPANNING.contains(&kind)
+    } else if style == PARTITION_STYLE_MBR {
+        let at = union + std::mem::offset_of!(PARTITION_INFORMATION_MBR, PartitionType);
+        let kind = *answer.get(at)?;
+        // Empty slots and the extended partition are no partitions of their own.
+        if matches!(kind, 0 | 0x05 | 0x0F) {
+            return None;
+        }
+        kind == MBR_DYNAMIC
+    } else {
+        return None;
+    };
+    let eight = |field: usize| {
+        let bytes = answer.get(at + field..at + field + 8)?;
+        u64::try_from(i64::from_le_bytes(bytes.try_into().ok()?)).ok()
+    };
+    let number = at + std::mem::offset_of!(PARTITION_INFORMATION_EX, PartitionNumber);
+    let number = u32::from_le_bytes(answer.get(number..number + 4)?.try_into().ok()?);
+    let bytes = eight(std::mem::offset_of!(
+        PARTITION_INFORMATION_EX,
+        PartitionLength
+    ))?;
+    let offset = eight(std::mem::offset_of!(
+        PARTITION_INFORMATION_EX,
+        StartingOffset
+    ))?;
+    (bytes > 0).then_some(Entry {
+        number,
+        offset,
+        bytes,
+        spanning,
+    })
 }
 
 #[derive(Clone)]
@@ -317,11 +375,46 @@ fn extents(volume: &File) -> io::Result<Vec<(u32, u64, u64)>> {
         .ok_or_else(|| io::ErrorKind::InvalidData.into())
 }
 
-/// Everything about one volume; `None` for one that lies on no disk (an optical drive, say).
-fn volume(name: String) -> Option<Volume> {
-    let extents = extents(&ask(name.trim_end_matches('\\')).ok()?).ok()?;
-    let wide_name = wide(&name);
-    let mut paths = vec![0u16; 4096];
+/// What one question to a volume or a disk came to.
+enum Answer<T> {
+    Is(T),
+    /// There is nothing of the kind: no drive of that number, no medium, a volume on no disk.
+    Nothing,
+    /// It may be there, and it cannot be told what it is.
+    Failed,
+}
+
+/// What a row of questions came to. Without `complete` something of this computer is not known,
+/// and nothing may be concluded from what is missing.
+struct Asked<T> {
+    found: Vec<T>,
+    complete: bool,
+}
+
+/// Whether the error says that there is nothing to ask about, not that asking did not work.
+fn nothing_there(error: &io::Error) -> bool {
+    // An optical drive or a floppy has no extents; a reader without a medium is not ready.
+    const NONE: [u32; 5] = [
+        ERROR_INVALID_FUNCTION,
+        ERROR_FILE_NOT_FOUND,
+        ERROR_NOT_READY,
+        ERROR_NOT_SUPPORTED,
+        ERROR_NO_MEDIA_IN_DRIVE,
+    ];
+    let code = error.raw_os_error().map(i32::cast_unsigned);
+    code.is_some_and(|code| NONE.contains(&code))
+}
+
+fn answered<T>(error: &io::Error) -> Answer<T> {
+    match nothing_there(error) {
+        true => Answer::Nothing,
+        false => Answer::Failed,
+    }
+}
+
+/// Where a volume is mounted: an error is not the same as nowhere.
+fn mounts(wide_name: &[u16]) -> io::Result<Vec<String>> {
+    let mut paths = vec![0u16; 32 * 1024];
     let mut length = 0;
     // SAFETY: the name ends with a zero, and the buffer is given with its length.
     let found = unsafe {
@@ -332,15 +425,27 @@ fn volume(name: String) -> Option<Volume> {
             &raw mut length,
         )
     };
-    let mounts = if found == 0 {
-        Vec::new()
-    } else {
-        // Strings one after the other, each with its zero.
-        paths
-            .split(|unit| *unit == 0)
-            .take_while(|path| !path.is_empty())
-            .map(String::from_utf16_lossy)
-            .collect()
+    if found == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // Strings one after the other, each with its zero.
+    Ok(paths
+        .split(|unit| *unit == 0)
+        .take_while(|path| !path.is_empty())
+        .map(String::from_utf16_lossy)
+        .collect())
+}
+
+/// Everything about one volume.
+fn volume(name: String) -> Answer<Volume> {
+    let extents = match ask(name.trim_end_matches('\\')).and_then(|file| extents(&file)) {
+        Ok(extents) if extents.is_empty() => return Answer::Nothing,
+        Ok(extents) => extents,
+        Err(error) => return answered(&error),
+    };
+    let wide_name = wide(&name);
+    let Ok(mounts) = mounts(&wide_name) else {
+        return Answer::Failed;
     };
     let mut kind = [0u16; 64];
     // SAFETY: the name ends with a zero, and the buffer is given with its length; everything else
@@ -358,7 +463,7 @@ fn volume(name: String) -> Option<Volume> {
         )
     };
     let locked = named == 0 && io::Error::last_os_error().raw_os_error() == Some(LOCKED_VOLUME);
-    Some(Volume {
+    Answer::Is(Volume {
         file_system: (named != 0).then(|| from_wide(&kind)),
         locked,
         name,
@@ -367,30 +472,41 @@ fn volume(name: String) -> Option<Volume> {
     })
 }
 
-fn volume_names() -> Vec<String> {
+fn volume_names() -> Asked<String> {
     let mut names = Vec::new();
     let mut name = [0u16; 64];
     // SAFETY: the buffer is given with its length.
     let search = unsafe { FindFirstVolumeW(name.as_mut_ptr(), name.len() as u32) };
     if search == INVALID_HANDLE_VALUE {
-        return names;
+        return Asked {
+            found: names,
+            complete: false,
+        };
     }
-    loop {
+    let complete = loop {
         names.push(from_wide(&name));
         // SAFETY: the search is open and the buffer is given with its length.
         let next = unsafe { FindNextVolumeW(search, name.as_mut_ptr(), name.len() as u32) };
-        if next == 0 || names.len() > 1024 {
-            break;
+        if next == 0 {
+            let end = io::Error::last_os_error().raw_os_error();
+            break end == Some(ERROR_NO_MORE_FILES.cast_signed());
         }
-    }
+        if names.len() > 1024 {
+            break false;
+        }
+    };
     // SAFETY: the search is open and closed once.
     unsafe { FindVolumeClose(search) };
-    names
+    Asked {
+        found: names,
+        complete,
+    }
 }
 
 /// Runs `probe` for every key on a thread of its own and takes what answers within `limit`. A
 /// thread stuck on a dead disk is left behind; after a few of them the key is not asked any more.
-fn probe_all<K, T>(keys: Vec<K>, limit: Duration, probe: fn(K) -> Option<T>) -> Vec<T>
+/// Whoever did not answer makes the answer incomplete.
+fn probe_all<K, T>(keys: Vec<K>, limit: Duration, probe: fn(K) -> Answer<T>) -> Asked<T>
 where
     K: ToString + Send + 'static,
     T: Send + 'static,
@@ -399,10 +515,12 @@ where
     let stuck = || STUCK.lock().unwrap_or_else(PoisonError::into_inner);
     let (sender, receiver) = mpsc::channel();
     let mut asked = 0;
+    let mut complete = true;
     for (order, key) in keys.into_iter().enumerate() {
         let name = key.to_string();
         // Other lists may be asking at the same moment; only those that hang stay noted.
         if stuck().iter().filter(|known| **known == name).count() >= 4 {
+            complete = false;
             continue;
         }
         stuck().push(name.clone());
@@ -415,7 +533,10 @@ where
             }
             let _ = sender.send((order, found));
         });
-        asked += usize::from(spawned.is_ok());
+        match spawned {
+            Ok(_) => asked += 1,
+            Err(_) => complete = false,
+        }
     }
     drop(sender);
     let deadline = Instant::now() + limit;
@@ -423,16 +544,27 @@ where
     for _ in 0..asked {
         let left = deadline.saturating_duration_since(Instant::now());
         let Ok((order, answer)) = receiver.recv_timeout(left) else {
+            complete = false;
             break;
         };
-        found.extend(answer.map(|answer| (order, answer)));
+        match answer {
+            Answer::Is(answer) => found.push((order, answer)),
+            Answer::Nothing => {}
+            Answer::Failed => complete = false,
+        }
     }
     found.sort_by_key(|(order, _)| *order);
-    found.into_iter().map(|(_, answer)| answer).collect()
+    Asked {
+        found: found.into_iter().map(|(_, answer)| answer).collect(),
+        complete,
+    }
 }
 
-fn volumes(limit: Duration) -> Vec<Volume> {
-    probe_all(volume_names(), limit, volume)
+fn volumes(limit: Duration) -> Asked<Volume> {
+    let names = volume_names();
+    let mut volumes = probe_all(names.found, limit, volume);
+    volumes.complete &= names.complete;
+    volumes
 }
 
 /// What the program may do with disks: only an elevated one anything.
@@ -511,18 +643,20 @@ fn holding<'a>(volumes: &'a [Volume], path: &Path) -> Option<&'a Volume> {
         .map(|(_, volume)| volume)
 }
 
-/// The disks that hold the running system.
-fn system_disks(volumes: &[Volume]) -> Vec<u32> {
-    let boot = system_partition();
-    let windows = holding(volumes, Path::new(&windows_folder()));
+/// The disks that hold the running system. Without the volume of Windows and the one of the boot
+/// manager it cannot be told, which is not the same as none.
+fn system_disks(volumes: &[Volume]) -> Option<Vec<u32>> {
+    let boot = system_partition()?;
+    let windows = holding(volumes, Path::new(&windows_folder()))?;
     let boot = volumes
         .iter()
-        .filter(|volume| boot.is_some() && nt_name(volume) == boot);
-    windows
-        .into_iter()
-        .chain(boot)
-        .flat_map(|volume| volume.extents.iter().map(|extent| extent.0))
-        .collect()
+        .find(|volume| nt_name(volume).as_ref() == Some(&boot))?;
+    Some(
+        [windows, boot]
+            .iter()
+            .flat_map(|volume| volume.extents.iter().map(|extent| extent.0))
+            .collect(),
+    )
 }
 
 /// What one disk says of itself.
@@ -533,13 +667,20 @@ struct Probed {
     read_only: bool,
 }
 
-fn probe(number: u32) -> Option<Probed> {
-    let file = ask(&drive(number)).ok()?;
-    // A card reader without a card has no size.
-    let told = told(&file).ok().filter(|told| told.bytes > 0)?;
+fn probe(number: u32) -> Answer<Probed> {
+    let file = match ask(&drive(number)) {
+        Ok(file) => file,
+        Err(error) => return answered(&error),
+    };
+    let told = match told(&file) {
+        // A card reader without a card has no size.
+        Ok(told) if told.bytes == 0 => return Answer::Nothing,
+        Ok(told) => told,
+        Err(error) => return answered(&error),
+    };
     let read_only = control(&file, IOCTL_DISK_IS_WRITABLE, &[], &mut [])
         .is_err_and(|error| error.raw_os_error() == Some(ERROR_WRITE_PROTECT));
-    Some(Probed {
+    Answer::Is(Probed {
         number,
         entries: partitions(&file),
         told,
@@ -558,21 +699,61 @@ fn number_of(path: &str) -> Option<u32> {
 pub fn list(limit: Duration) -> Vec<DiskInfo> {
     let found = probe_all((0..MOST_DRIVES).collect(), limit, probe);
     let volumes = volumes(limit);
-    let system = system_disks(&volumes);
-    let rights = elevated();
-    // The disk of the agent itself must not be written over.
+    let system = system_disks(&volumes.found);
     let own = std::env::current_exe()
         .ok()
-        .and_then(|path| holding(&volumes, &path).cloned());
+        .and_then(|path| holding(&volumes.found, &path).cloned());
+    let drives_known = found.complete;
+    let known = Known {
+        rights: elevated(),
+        system,
+        own,
+    };
+    assemble(found.found, drives_known, &volumes, &known)
+}
+
+/// What is known of this computer apart from its disks and volumes.
+struct Known {
+    rights: bool,
+    /// `None` when the disks of the running system cannot be told.
+    system: Option<Vec<u32>>,
+    /// The volume of the agent itself, whose disk must not be written over.
+    own: Option<Volume>,
+}
+
+/// The list of the disks. When anything of this computer is not known, none of them is offered as
+/// a target: a volume that did not answer may lie on any, and a disk that did not answer may carry
+/// the same identity as one that did.
+fn assemble(
+    found: Vec<Probed>,
+    drives_known: bool,
+    volumes: &Asked<Volume>,
+    known: &Known,
+) -> Vec<DiskInfo> {
+    let unknown = if !drives_known {
+        Some(DiskRefusal::NoIdentity)
+    } else if !volumes.complete || known.system.is_none() {
+        Some(DiskRefusal::InUse)
+    } else {
+        None
+    };
+    let Known {
+        rights,
+        system,
+        own,
+    } = known;
     found
         .into_iter()
         .map(|disk| {
             let number = disk.number;
             let on: Vec<&Volume> = volumes
+                .found
                 .iter()
                 .filter(|volume| volume.extents.iter().any(|extent| extent.0 == number))
                 .collect();
-            let is_system = system.contains(&number);
+            let is_system = system
+                .as_ref()
+                .is_some_and(|system| system.contains(&number));
             let spanning = disk.entries.iter().any(|entry| entry.spanning)
                 || on.iter().any(|volume| volume.extents.len() > 1);
             let has_own = own
@@ -591,7 +772,7 @@ pub fn list(limit: Duration) -> Vec<DiskInfo> {
             } else if has_own {
                 Some(DiskRefusal::InUse)
             } else {
-                disk.read_only.then_some(DiskRefusal::ReadOnly)
+                disk.read_only.then_some(DiskRefusal::ReadOnly).or(unknown)
             });
             let partitions = disk
                 .entries
@@ -763,9 +944,6 @@ fn lock(volume: &str) -> io::Result<File> {
 /// A volume without a shadow copy that somebody could write to: kept from that for the run, or,
 /// when it is in use, said to have been read as it was.
 fn keep_still(volume: &Volume, locked: &mut Vec<File>, warnings: &mut Vec<(String, Said)>) {
-    if volume.mounts.is_empty() {
-        return;
-    }
     match lock(volume.device()) {
         Ok(held) => locked.push(held),
         Err(_) => {
@@ -780,6 +958,8 @@ fn keep_still(volume: &Volume, locked: &mut Vec<File>, warnings: &mut Vec<(Strin
 }
 
 struct WindowsSource {
+    /// The logical sector size of the disk, as the system tells it.
+    sector: u32,
     disk: Composite,
     layout: Option<Layout>,
     path: String,
@@ -801,6 +981,10 @@ impl Blocks for WindowsSource {
 
     fn is_free(&mut self, at: u64, len: u32) -> bool {
         self.disk.is_free(at, len)
+    }
+
+    fn sector(&self) -> Option<u32> {
+        Some(self.sector)
     }
 }
 
@@ -836,6 +1020,37 @@ fn places(layout: &Option<Layout>) -> Vec<(u64, u64)> {
         .collect()
 }
 
+/// Every volume of this computer, or an error: one that is not known would be read while it is
+/// written to, or written over while it is in use.
+fn all_of(volumes: Asked<Volume>) -> Result<Vec<Volume>, DiskError> {
+    match volumes.complete {
+        true => Ok(volumes.found),
+        false => Err(DiskError::Unsupported(
+            "not every volume of this computer answered".to_owned(),
+        )),
+    }
+}
+
+/// The volumes on the disk that is to be written, when it can be told that it is none of the
+/// running system.
+fn may_write(
+    volumes: Asked<Volume>,
+    system: impl FnOnce(&[Volume]) -> Option<Vec<u32>>,
+    number: u32,
+) -> Result<Vec<Volume>, DiskError> {
+    let all = all_of(volumes)?;
+    let Some(system) = system(&all) else {
+        return Err(DiskError::Unsupported(
+            "the disks of the running system cannot be told".to_owned(),
+        ));
+    };
+    if system.contains(&number) {
+        return Err(DiskError::Refused(DiskRefusal::System));
+    }
+    let on = |volume: &Volume| volume.extents.iter().any(|extent| extent.0 == number);
+    Ok(all.into_iter().filter(on).collect())
+}
+
 pub fn open_source(
     disk: &DiskInfo,
     halted: &dyn Fn() -> bool,
@@ -847,7 +1062,7 @@ pub fn open_source(
             LayoutError::Read(error) => DiskError::Open(error),
             error => DiskError::Table(error.to_string()),
         })?;
-    let on: Vec<Volume> = volumes(super::DISK_LIMIT)
+    let on: Vec<Volume> = all_of(volumes(super::DISK_LIMIT))?
         .into_iter()
         .filter(|volume| volume.extents.iter().any(|extent| extent.0 == number))
         .collect();
@@ -879,10 +1094,13 @@ pub fn open_source(
         if volume.locked {
             return Err(DiskError::Locked(volume.shown()));
         }
-        let ntfs = volume
-            .file_system
-            .as_deref()
-            .is_some_and(|name| name == "NTFS");
+        // By its boot sector too: a volume that does not name its file system is not thereby
+        // another one.
+        let ntfs = partition.ntfs
+            || volume
+                .file_system
+                .as_deref()
+                .is_some_and(|name| name == "NTFS");
         // An NTFS volume with a drive letter is in use, whatever type the table gives it. An
         // unlocked BitLocker volume is read through its shadow copy, in the clear.
         if ntfs && (partition.kind == Kind::Data || !volume.mounts.is_empty() || bitlocker) {
@@ -913,6 +1131,7 @@ pub fn open_source(
         snapshot = Some(set);
     }
     Ok(Box::new(WindowsSource {
+        sector: disk.sector,
         disk: Composite::new(Box::new(device), extents, sources),
         layout,
         path: disk.path.clone(),
@@ -964,15 +1183,9 @@ pub fn open_target(disk: &DiskInfo) -> Result<Box<dyn Target>, DiskError> {
     let number = number_of(&disk.path).ok_or(DiskError::Missing)?;
     let device = open_disk(disk, true)?;
     let mut held = Vec::new();
-    let all = volumes(super::DISK_LIMIT);
     // Looked at once more, now that the disk is open.
-    if system_disks(&all).contains(&number) {
-        return Err(DiskError::Refused(DiskRefusal::System));
-    }
-    for volume in all
-        .iter()
-        .filter(|volume| volume.extents.iter().any(|extent| extent.0 == number))
-    {
+    let on = may_write(volumes(super::DISK_LIMIT), system_disks, number)?;
+    for volume in &on {
         let file = lock(volume.device()).map_err(|_| DiskError::Refused(DiskRefusal::InUse))?;
         control(&file, FSCTL_DISMOUNT_VOLUME, &[], &mut [])
             .map_err(|_| DiskError::Refused(DiskRefusal::InUse))?;

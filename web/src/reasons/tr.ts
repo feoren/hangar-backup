@@ -122,9 +122,10 @@ export const tr: Sentences = {
   disk_unsupported: "Bu tür diskler desteklenmiyor.",
   disk_too_small: "Disk yedektekinden küçük. En az onun kadar büyük bir disk kullan.",
   disk_sector:
-    "Disk yedektekinden farklı yapıda, sektörlerinin boyutu başka. Başka bir disk kullan.",
+    "Disk yedektekinden farklı yapıda, sektörlerinin boyutu başka. Başka bir disk kullan. Yedekte sektör boyutu belirtilmemişse de aynı durum olur.",
   disk_changed:
     "Disk bu sırada değişti ya da kullanıldı. Onu kullanan programları kapat ve yeniden dene.",
+  disk_replaced: "Diskteki bölüm tablosu öncekinden farklı. Doğru disk olduğunu kontrol et.",
   disk_volume_live: "Bu sürücü kullanılırken okundu. O sırada açık olan dosyalar eksik olabilir.",
   "detail.volume": "Sürücü: {detail}",
 };

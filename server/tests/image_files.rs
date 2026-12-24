@@ -210,6 +210,7 @@ impl Setup {
             page: 0,
             parts: vec![ImagePart {
                 len: image.len() as u64,
+                sector: None,
             }],
             first: 0,
             blocks,

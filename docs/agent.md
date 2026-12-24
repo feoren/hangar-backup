@@ -147,27 +147,40 @@ original files are not read. What a cut-off trial left is removed when the agent
 The agent backs up a whole disk as an image and writes it back, on Windows and Linux. macOS has no
 list of disks. Disks need the service (administrator or root rights). A disk is recognized by its
 serial number and size, not by its path; a disk without a serial number, or two that cannot be told
-apart, cannot be chosen.
+apart, cannot be chosen. On Windows a disk without a serial number is only recognized by an
+identifier that is unique in the world (EUI-64 or NAA). Disks on USB are marked as removable in the
+list; many USB bridges report a serial number of their own, or the same one for every case, so
+check size and model before writing to such a disk. When something of the computer does not answer
+(a volume, a drive, the table of what is mounted), nothing is offered as a target and the backup of
+a disk fails.
 
 **Backing up.** Every byte of the disk goes into the image.
 
 - Windows: the NTFS volumes of the disk, also the running system, are read from one set of shadow
   copies, and only their used clusters; free space is stored as zeros. Everything else (partition
   table, EFI partition, gaps, other file systems) is read from the disk. A volume of another file
-  system with a drive letter is locked for the run; when it is in use it is read all the same and
-  the run ends with a warning that names it. A BitLocker volume has to be unlocked; the image then
+  system, and every volume that is not read from a shadow copy, is locked for the run; when it is in
+  use it is read all the same and the run ends with a warning that names it. A BitLocker volume has to be unlocked; the image then
   holds it in the clear, so BitLocker has to be turned on again after a restore. A locked volume
   fails the run. Dynamic disks, Storage Spaces and volumes that span disks are not supported.
 - Linux: only a disk of which nothing is mounted, swapped on or held by LVM, RAID or dm-crypt. It
   is held exclusively while it is read, so nothing can be mounted from it, and the run fails when
   something is written to it meanwhile. The system a computer runs from is therefore never
-  backed up this way.
+  backed up this way. A disk for which the system counts no writes (`queue/iostats` is 0) is not
+  backed up, because such a write would go unnoticed.
+
+A run ends with a warning when the disk of that serial number and size has another partition table
+(GPT disk GUID or MBR signature) than at the last backup.
 
 **Writing back.** The target is chosen by its identity and has to be at least as large as the disk
-of the image and have the same sector size; both are checked before anything is written. The disk of
+of the image and have the same sector size; both are checked before anything is written. The sector
+size is measured at the backup and stored with it: an image without it, such as one of a file or
+device path, is not written to a whole disk. The disk of
 the running system, the disk the agent runs from and a disk in use are refused. The partition tables
 of the target are wiped first and written last, so a restore that breaks off leaves nothing that
-could be started; order it again. Every block is read back past the cache of the system and
+could be started; order it again. When the agent is restarted during a restore, it goes on only
+if the target still has the table it had when the order was taken, or none because writing had
+begun. Every block is read back past the cache of the system and
 compared. On a larger GPT disk the second table is moved to the end; the added space stays
 unallocated.
 

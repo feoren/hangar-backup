@@ -93,6 +93,8 @@ pub enum WriteError {
     Differs { block: u64 },
     #[error("{0}")]
     Stopped(ApiError),
+    #[error("{0}; the start of the disk could not be zeroed, so it may look like one to start")]
+    Unwiped(Box<WriteError>),
 }
 
 /// What is written where, found out before the target is touched.
@@ -266,10 +268,13 @@ pub fn prepare(pages: &mut dyn Pages, target_bytes: u64, sector: u32) -> Result<
             need: bytes,
         });
     }
-    if !matches!(sector, 512 | 4096) || bytes % u64::from(sector) != 0 {
+    // The sector size of the disk that was backed up, never guessed: an image without it could
+    // only be written by luck.
+    let measured = list.parts[0].sector == Some(sector);
+    if !measured || bytes % u64::from(sector) != 0 {
         return Err(WriteError::Sector { target: sector });
     }
-    let layout = match Layout::read(&mut list) {
+    let layout = match Layout::read_with_sector(&mut list, Some(sector)) {
         Ok(layout) => layout,
         Err(error @ LayoutError::Read(_)) => {
             return Err(match list.failed.take() {
@@ -340,6 +345,8 @@ struct Writer<'a, 'w> {
     plan: &'a Plan,
     watch: &'w mut dyn FnMut(Step) -> Result<(), ApiError>,
     written: u64,
+    /// The writing of the first tables has begun.
+    tables: bool,
 }
 
 impl Writer<'_, '_> {
@@ -417,12 +424,16 @@ impl Writer<'_, '_> {
     /// What the patches put behind the end of the image.
     fn beyond(&self) -> Vec<Patch> {
         let bytes = self.plan.bytes;
-        let behind = self
-            .plan
-            .patches
-            .iter()
-            .filter(|patch| patch.offset >= bytes);
-        behind.cloned().collect()
+        // One that begins inside the image is cut there: what lies before is in the blocks.
+        let behind = self.plan.patches.iter().filter_map(|patch| {
+            let skip = usize::try_from(bytes.saturating_sub(patch.offset)).ok()?;
+            let rest = patch.bytes.get(skip..).filter(|rest| !rest.is_empty())?;
+            Some(Patch {
+                offset: patch.offset.max(bytes),
+                bytes: rest.to_vec(),
+            })
+        });
+        behind.collect()
     }
 
     fn run(&mut self, resume_from: u64) -> Result<(), WriteError> {
@@ -457,6 +468,7 @@ impl Writer<'_, '_> {
             }
         }
         // Everything else is there and right: now the tables, the start of the disk last.
+        self.tables = true;
         for index in (1..head).rev() {
             self.step(Phase::Writing, index)?;
             let data = self.expected(index)?;
@@ -503,13 +515,17 @@ pub fn write(
         plan,
         watch,
         written: 0,
+        tables: false,
     };
-    let done = writer.run(resume_from);
-    if matches!(done, Err(WriteError::Differs { .. })) {
-        // A disk that is not what was backed up must not look like one that can be started.
-        let sector = vec![0; plan.sector as usize];
-        let _ = writer.put(0, &sector);
-        let _ = writer.flush();
+    let mut done = writer.run(resume_from);
+    // A disk that is not wholly what was backed up must not look like one that can be started.
+    let differs = matches!(done, Err(WriteError::Differs { .. }));
+    if done.is_err() && (writer.tables || differs) {
+        let start = vec![0; 2 * plan.sector as usize];
+        let zeroed = writer.put(0, &start).and_then(|()| writer.flush());
+        if zeroed.is_err() {
+            done = done.map_err(|cause| WriteError::Unwiped(Box::new(cause)));
+        }
     }
     // Also after a failure: the system should not keep a table that is gone.
     let _ = writer.target.table_changed();
@@ -531,7 +547,10 @@ pub mod memory {
     impl Image {
         /// The image of `len` bytes that `read` hands out block by block, in pages of `per_page`.
         pub fn read(len: u64, per_page: usize, mut read: impl FnMut(u64, u32) -> Block2) -> Self {
-            let parts = vec![ImagePart { len }];
+            let parts = vec![ImagePart {
+                len,
+                sector: Some(512),
+            }];
             let mut chunks = HashMap::new();
             let blocks: Vec<Block> = (0..len.div_ceil(BLOCK))
                 .map(|index| {
@@ -557,6 +576,14 @@ pub mod memory {
                 })
                 .collect();
             Self { pages, chunks }
+        }
+
+        /// As one that was taken of a disk with sectors of this size, 512 until said.
+        pub fn sectors(mut self, sector: Option<u32>) -> Self {
+            for page in &mut self.pages {
+                page.parts[0].sector = sector;
+            }
+            self
         }
 
         pub fn of(bytes: &[u8], per_page: usize) -> Self {
@@ -592,6 +619,8 @@ pub mod memory {
         pub writes: Vec<(u64, usize)>,
         /// A bit that the disk loses at this place.
         pub rotten: Option<u64>,
+        /// Writes at this place fail, from the given number of writes there on.
+        pub broken: Option<(u64, usize)>,
     }
 
     impl Disk {
@@ -602,6 +631,7 @@ pub mod memory {
                 sector,
                 writes: Vec::new(),
                 rotten: None,
+                broken: None,
             }
         }
     }
@@ -618,6 +648,14 @@ pub mod memory {
         fn write_at(&mut self, at: u64, bytes: &[u8]) -> io::Result<()> {
             let sector = u64::from(self.sector);
             assert_eq!((at % sector, bytes.len() as u64 % sector), (0, 0));
+            if let Some((place, left)) = &mut self.broken {
+                if *place == at {
+                    match left.checked_sub(1) {
+                        Some(fewer) => *left = fewer,
+                        None => return Err(io::ErrorKind::Other.into()),
+                    }
+                }
+            }
             self.writes.push((at, bytes.len()));
             self.bytes[at as usize..][..bytes.len()].copy_from_slice(bytes);
             if let Some(rotten) = self.rotten {
@@ -681,7 +719,7 @@ mod tests {
     fn a_disk_of_the_same_size_comes_back_bit_for_bit_with_its_table_last() {
         for sector in [512, 4096] {
             let bytes = source(sector);
-            let mut image = Image::of(&bytes, 5);
+            let mut image = Image::of(&bytes, 5).sectors(Some(sector));
             let mut target = Disk::new(bytes.len(), sector);
             restore(&mut image, &mut target).unwrap();
             assert!(target.bytes == bytes);
@@ -721,6 +759,87 @@ mod tests {
                 "{error}"
             );
             assert!(target.writes.is_empty());
+        }
+    }
+
+    #[test]
+    fn an_image_of_unknown_or_other_sectors_is_refused_whatever_its_table_says() {
+        // A master boot record and a file system this program does not know: nothing in the
+        // bytes says how large a sector is.
+        let mut bytes = vec![0u8; 8 * MIB];
+        bytes[450] = 0x83;
+        bytes[454..458].copy_from_slice(&256u32.to_le_bytes());
+        bytes[458..462].copy_from_slice(&256u32.to_le_bytes());
+        bytes[510..512].copy_from_slice(&[0x55, 0xAA]);
+        for (measured, target, fits) in [
+            (Some(4096), 512, false),
+            (Some(4096), 4096, true),
+            (Some(512), 4096, false),
+            (None, 512, false),
+            (None, 4096, false),
+        ] {
+            let mut image = Image::of(&bytes, 100).sectors(measured);
+            let planned = prepare(&mut image, bytes.len() as u64, target);
+            match planned {
+                Ok(_) => assert!(fits, "{measured:?} onto {target}"),
+                Err(error) => {
+                    assert!(
+                        !fits && matches!(error, WriteError::Sector { .. }),
+                        "{error}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_second_table_that_begins_inside_the_image_is_written_whole() {
+        let sectors = 24 * BLOCK / 512;
+        let partitions: Vec<_> = (0..20)
+            .map(|index| (BASIC, 2048 * (index + 1), 2048 * (index + 2) - 1))
+            .collect();
+        let bytes = gpt_disk_of(512, sectors, &partitions);
+        let mut target = Disk::new(bytes.len() + 16 * 1024, 512);
+        restore(&mut Image::of(&bytes, 100), &mut target).unwrap();
+        // The header in the last sector and the list of the partitions before it.
+        let end = target.bytes.len();
+        let header = &target.bytes[end - 512..];
+        assert_eq!(&header[..8], b"EFI PART");
+        let list = u64::from_le_bytes(header[72..80].try_into().unwrap()) as usize * 512;
+        assert!(list < bytes.len() && list + 128 * 128 > bytes.len());
+        assert_eq!(
+            target.bytes[list..list + 128 * 128],
+            target.bytes[1024..1024 + 128 * 128]
+        );
+    }
+
+    #[test]
+    fn a_failure_after_the_tables_are_written_leaves_the_first_two_sectors_empty() {
+        let bytes = source(512);
+        // Wiping and writing the table put two things at the start of the disk; the third is
+        // taking it away again.
+        for (writes_at_start, unwiped) in [(3, false), (2, true)] {
+            let mut target = Disk::new(bytes.len(), 512);
+            target.broken = Some((0, writes_at_start));
+            let mut image = Image::of(&bytes, 100);
+            let plan = prepare(&mut image, target.len(), 512).unwrap();
+            let ended = write(
+                &mut image,
+                &mut target,
+                &plan,
+                0,
+                &mut |step| match step.phase == Phase::Checking && step.block == 0 {
+                    true => Err(ApiError::Halted(Halt::Cancelled)),
+                    false => Ok(()),
+                },
+            );
+            match unwiped {
+                false => {
+                    assert!(matches!(ended, Err(WriteError::Stopped(_))));
+                    assert!(head(&target.bytes, 512).iter().all(|byte| *byte == 0));
+                }
+                true => assert!(matches!(ended, Err(WriteError::Unwiped(_)))),
+            }
         }
     }
 

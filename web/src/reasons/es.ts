@@ -130,9 +130,11 @@ export const es: Sentences = {
   disk_too_small:
     "El disco es más pequeño que el de la copia. Usa uno que sea al menos igual de grande.",
   disk_sector:
-    "El disco no está construido como el de la copia: sus sectores tienen otro tamaño. Usa otro.",
+    "El disco no está construido como el de la copia: sus sectores tienen otro tamaño. Usa otro. Tampoco es posible si la copia no indica el tamaño de los sectores.",
   disk_changed:
     "El disco se ha cambiado o usado mientras tanto. Cierra los programas que lo usan e inténtalo de nuevo.",
+  disk_replaced:
+    "El disco tiene una tabla de particiones distinta a la de antes. Comprueba que sea el correcto.",
   disk_volume_live:
     "Esta unidad se leyó mientras se usaba. Los archivos que estaban abiertos pueden estar incompletos.",
   "detail.volume": "Unidad: {detail}",

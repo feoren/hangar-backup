@@ -86,8 +86,10 @@ export const zh: Sentences = {
   disk_partition_table: "硬盘的分区表已损坏，无法读取。",
   disk_unsupported: "不支持这种硬盘。",
   disk_too_small: "这个硬盘比备份中的硬盘小。请使用至少同样大的硬盘。",
-  disk_sector: "这个硬盘的结构与备份中的不同，扇区大小不一样。请使用其他硬盘。",
+  disk_sector:
+    "这个硬盘的结构与备份中的不同，扇区大小不一样。请使用其他硬盘。如果备份中没有记录扇区大小，也会出现这种情况。",
   disk_changed: "期间硬盘被更改或使用过。请关闭使用它的程序，然后重试。",
+  disk_replaced: "这个硬盘的分区表与之前不同。请确认是正确的硬盘。",
   disk_volume_live: "读取这个驱动器时它正在使用中。当时打开的文件可能不完整。",
   "detail.volume": "驱动器：{detail}",
 };

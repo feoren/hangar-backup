@@ -16,6 +16,7 @@
 //! The parts of an image are written one after the other from the start of the target. Where each
 //! one belongs on a disk is for the slice that keeps the partition table.
 
+use crate::disks::notes::Notes;
 use crate::shared::Said;
 use hangar_backup_protocol::reason;
 use std::fs::File;
@@ -128,6 +129,7 @@ pub async fn execute(
     order: ImageRestoreOrder,
     control: Arc<Control>,
     places: place::Places,
+    notes: Notes,
 ) -> Result<Option<CommandResult>, ApiError> {
     let source = Source {
         api: api.clone(),
@@ -139,7 +141,7 @@ pub async fn execute(
         let budget = place::Budget::keeping_out(&places);
         match order.disk {
             // Never the path alone: it may name another disk than the one that was chosen.
-            Some(ref id) => write_disk(&order, id, source),
+            Some(ref id) => write_disk(&order, id, source, &notes),
             None => Restorer::new(&order, source, budget).run(),
         }
     });
@@ -240,12 +242,18 @@ impl Pages for Downloads {
 }
 
 /// Writes the image onto the disk the admin chose by its identity.
-fn write_disk(order: &ImageRestoreOrder, id: &DiskId, source: Source) -> Result<Done, End> {
+fn write_disk(
+    order: &ImageRestoreOrder,
+    id: &DiskId,
+    source: Source,
+    notes: &Notes,
+) -> Result<Done, End> {
     if !order.overwrite {
         return Err(TargetError::Exists.into());
     }
     // Found, checked and locked before anything else is asked.
     let mut disk = disks::open_target(id, &[])?;
+    notes.accept(source.command, disk.as_mut())?;
     let fetcher = Fetcher::new(
         source.api.clone(),
         source.control.clone(),
@@ -702,6 +710,7 @@ mod tests {
         let page = ImagePage {
             page: 0,
             parts: vec![ImagePart {
+                sector: None,
                 len: bytes.len() as u64,
             }],
             first: 0,

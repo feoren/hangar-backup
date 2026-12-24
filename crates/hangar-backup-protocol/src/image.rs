@@ -60,6 +60,10 @@ impl Block {
 pub struct ImagePart {
     /// In bytes, at least 1.
     pub len: u64,
+    /// The logical sector size of the disk, 512 or 4096, as it was measured; only for an image of
+    /// a whole disk, which is written only onto a disk of the same.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sector: Option<u32>,
 }
 
 impl ImagePart {
@@ -111,7 +115,16 @@ pub fn total_bytes(parts: &[ImagePart]) -> Option<u64> {
 
 /// Checks the parts alone.
 pub fn validate_parts(parts: &[ImagePart]) -> Result<u64, ImageError> {
-    if parts.is_empty() || parts.len() > MAX_IMAGE_PARTS || parts.iter().any(|part| part.len == 0) {
+    let whole_sectors = |part: &ImagePart| match part.sector {
+        None => true,
+        Some(sector) => matches!(sector, 512 | 4096) && part.len.is_multiple_of(sector.into()),
+    };
+    if parts.is_empty()
+        || parts.len() > MAX_IMAGE_PARTS
+        || parts
+            .iter()
+            .any(|part| part.len == 0 || !whole_sectors(part))
+    {
         return Err(ImageError::Parts);
     }
     total_blocks(parts).ok_or(ImageError::Parts)
@@ -185,7 +198,13 @@ mod tests {
     fn page(parts: &[u64], first: u64, blocks: Vec<Block>) -> ImagePage {
         ImagePage {
             page: 0,
-            parts: parts.iter().map(|len| ImagePart { len: *len }).collect(),
+            parts: parts
+                .iter()
+                .map(|len| ImagePart {
+                    len: *len,
+                    sector: None,
+                })
+                .collect(),
             first,
             blocks,
         }
@@ -234,6 +253,22 @@ mod tests {
         assert_eq!(refs[1].len, 3);
         let zeros = page(&[MIB], 0, vec![Block::Zero]);
         assert!(zeros.chunk_refs().is_empty());
+    }
+
+    #[test]
+    fn a_sector_size_is_512_or_4096_and_left_out_when_unknown() {
+        let part = |len, sector| validate_parts(&[ImagePart { len, sector }]);
+        assert!(part(MIB, Some(512)).is_ok());
+        assert!(part(MIB, Some(4096)).is_ok());
+        assert!(part(MIB, Some(1024)).is_err());
+        assert!(part(MIB + 512, Some(4096)).is_err());
+        let unknown = ImagePart {
+            len: 1,
+            sector: None,
+        };
+        let json = serde_json::to_value(unknown).unwrap();
+        assert_eq!(json, serde_json::json!({ "len": 1 }));
+        assert_eq!(serde_json::from_value::<ImagePart>(json).unwrap(), unknown);
     }
 
     #[test]

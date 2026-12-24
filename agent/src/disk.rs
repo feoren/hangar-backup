@@ -104,6 +104,54 @@ impl Clusters {
     }
 }
 
+/// The map of a volume as it comes in, kept as one bit per MiB: the image is taken in blocks of
+/// that size, and the map of every cluster of a large volume takes hundreds of MiB.
+#[cfg(any(windows, test))]
+struct Condensed {
+    cluster_bytes: u64,
+    /// How many clusters one bit stands for; 1 when a cluster is a MiB or more.
+    per: u64,
+    used: Vec<u8>,
+    /// Clusters added so far.
+    told: u64,
+}
+
+#[cfg(any(windows, test))]
+impl Condensed {
+    fn new(cluster_bytes: u64) -> Self {
+        Self {
+            cluster_bytes,
+            per: ((1 << 20) / cluster_bytes.max(1)).max(1),
+            used: Vec::new(),
+            told: 0,
+        }
+    }
+
+    /// The next stretch of the map, one bit per cluster.
+    fn add(&mut self, map: &[u8]) {
+        for byte in map {
+            for bit in 0..8 {
+                let group = (self.told + bit) / self.per;
+                let at = (group / 8) as usize;
+                if at >= self.used.len() {
+                    self.used.push(0);
+                }
+                self.used[at] |= (byte >> bit & 1) << (group % 8);
+            }
+            self.told += 8;
+        }
+    }
+
+    /// Of a volume of `count` clusters. A last stretch that is not whole is not known as free.
+    fn finish(self, count: u64) -> Clusters {
+        Clusters {
+            cluster_bytes: self.cluster_bytes * self.per,
+            count: count / self.per,
+            used: self.used,
+        }
+    }
+}
+
 /// A volume that leaves its free clusters unread.
 pub struct Used<B> {
     pub volume: B,
@@ -265,13 +313,14 @@ pub fn volume_clusters(volume: &std::fs::File) -> std::io::Result<Clusters> {
     if cluster_bytes == 0 || count == 0 {
         return Err(std::io::ErrorKind::InvalidData.into());
     }
-    let mut used = Vec::with_capacity(count.div_ceil(8) as usize);
+    let mut condensed = Condensed::new(cluster_bytes);
+    let mut told = 0u64;
     // The answer may be cut short; it begins at the cluster asked for, rounded down to eight.
     const HEADER: usize = 16;
     let mut answer = vec![0u8; HEADER + (1 << 20)];
-    while (used.len() as u64) * 8 < count {
+    while told < count {
         let start = STARTING_LCN_INPUT_BUFFER {
-            StartingLcn: (used.len() as i64) * 8,
+            StartingLcn: told as i64,
         };
         // SAFETY: as above; the input is read for its stated size, the output written for its.
         let done = unsafe {
@@ -299,14 +348,10 @@ pub fn volume_clusters(volume: &std::fs::File) -> std::io::Result<Clusters> {
         if got == 0 {
             return Err(std::io::ErrorKind::InvalidData.into());
         }
-        used.extend_from_slice(&answer[HEADER..HEADER + got]);
+        condensed.add(&answer[HEADER..HEADER + got]);
+        told += got as u64 * 8;
     }
-    used.truncate(count.div_ceil(8) as usize);
-    Ok(Clusters {
-        cluster_bytes,
-        count,
-        used,
-    })
+    Ok(condensed.finish(count))
 }
 
 #[cfg(test)]
@@ -343,6 +388,26 @@ mod tests {
                 .map(<[u8]>::to_vec)
                 .ok_or(SourceError::Short { at })
         }
+    }
+
+    #[test]
+    fn the_map_of_a_volume_is_kept_as_one_bit_per_mib() {
+        // Clusters of 4 KiB, 256 to a MiB; 3 MiB and a rest of a volume.
+        let count = 3 * 256 + 8;
+        let mut map = vec![0u8; count / 8];
+        map[32 + 5] = 0b100;
+        let mut condensed = Condensed::new(4096);
+        // In pieces that do not end where a MiB does.
+        for piece in map.chunks(7) {
+            condensed.add(piece);
+        }
+        let clusters = condensed.finish(count as u64);
+        assert_eq!(clusters.used.len(), 1);
+        let mib = 1 << 20;
+        assert!(clusters.is_free(0, mib));
+        assert!(!clusters.is_free(u64::from(mib), mib));
+        assert!(clusters.is_free(2 * u64::from(mib), mib));
+        assert!(!clusters.is_free(3 * u64::from(mib), 4096));
     }
 
     #[test]

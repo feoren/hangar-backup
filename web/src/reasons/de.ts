@@ -137,9 +137,11 @@ export const de: Sentences = {
   disk_too_small:
     "Die Festplatte ist kleiner als die im Backup. Nimm eine, die mindestens so groß ist.",
   disk_sector:
-    "Die Festplatte ist anders aufgebaut als die im Backup, ihre Sektoren haben eine andere Größe. Nimm eine andere.",
+    "Die Festplatte ist anders aufgebaut als die im Backup, ihre Sektoren haben eine andere Größe. Nimm eine andere. Das geht auch nicht, wenn das Backup die Sektorgröße nicht nennt.",
   disk_changed:
     "Die Festplatte wurde währenddessen verändert oder benutzt. Schließe Programme, die darauf zugreifen, und versuche es noch einmal.",
+  disk_replaced:
+    "Auf der Festplatte liegt eine andere Partitionstabelle als vorher. Prüfe, ob es die richtige ist.",
   disk_volume_live:
     "Dieses Laufwerk wurde gelesen, während es benutzt wurde. Dateien, die gerade offen waren, können darin unvollständig sein.",
   "detail.volume": "Laufwerk: {detail}",

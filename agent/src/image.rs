@@ -81,6 +81,12 @@ pub trait Blocks {
     fn is_free(&mut self, _at: u64, _len: u32) -> bool {
         false
     }
+
+    /// The logical sector size, when the source is a whole disk. It is stored with the image: the
+    /// partition table counts in sectors, and a disk with others cannot take it.
+    fn sector(&self) -> Option<u32> {
+        None
+    }
 }
 
 impl Blocks for Source {
@@ -333,7 +339,10 @@ pub fn read(
     if source.is_empty() {
         return Err(SourceError::Empty.into());
     }
-    let parts = vec![ImagePart { len: source.len() }];
+    let parts = vec![ImagePart {
+        len: source.len(),
+        sector: source.sector(),
+    }];
     let blocks = total_blocks(&parts).ok_or(SourceError::TooLarge)?;
     shared.files.store(parts.len() as u64, Relaxed);
     shared.bytes.store(source.len(), Relaxed);

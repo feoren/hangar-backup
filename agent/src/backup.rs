@@ -21,6 +21,7 @@ use crate::api::{Api, ApiError};
 use crate::connected;
 use crate::control::{Control, Halt};
 use crate::device::platform;
+use crate::disks::notes::{self, Notes};
 use crate::disks::{self, DiskError};
 use crate::drives;
 use crate::earlier::{Earlier, Failure, Remote};
@@ -374,6 +375,7 @@ pub async fn execute(
             let reader = {
                 let (shared, control) = (shared.clone(), control.clone());
                 let paths = paths.clone();
+                let data = dir.to_owned();
                 let image_source = job
                     .settings
                     .image
@@ -391,7 +393,7 @@ pub async fn execute(
                     if let Some((source, disk)) = image_source {
                         // Never the path alone: it may name another disk by now.
                         return match disk {
-                            Some(id) => read_disk(&mut sink, &id, &shared, &halted),
+                            Some(id) => read_disk(&mut sink, &id, &data, &shared, &halted),
                             None => read_image(&mut sink, &source, &shared, &halted),
                         };
                     }
@@ -631,6 +633,7 @@ fn read_image(
 fn read_disk(
     sink: &mut ChannelSink,
     id: &DiskId,
+    data: &Path,
     shared: &Shared,
     halted: &dyn Fn() -> bool,
 ) -> Result<Walked, Stopped> {
@@ -644,6 +647,9 @@ fn read_disk(
         Err(error) => return failed(error),
     };
     let _reading = Reading::begin(&path);
+    let notes = Notes::new(data, "");
+    let table = notes::table_of(source.as_mut());
+    let replaced = notes.replaced(id, &table);
     match image::read(sink, source.as_mut(), shared, halted) {
         Ok(_) => {}
         Err(ReadError::Stopped) => return Err(Stopped),
@@ -662,6 +668,16 @@ fn read_disk(
     }
     for (drive, said) in source.warnings() {
         shared.warn(&drive, said, false);
+    }
+    if replaced {
+        let text = format!(
+            "{path} has another partition table than at the last backup of this disk. Check \
+             that it is the right one."
+        );
+        shared.warn(&path, Said::new(reason::DISK_REPLACED, text), false);
+    }
+    if let Err(error) = notes.backed_up(id, &table) {
+        log(format!("the table of the disk cannot be noted: {error}"));
     }
     Ok(Walked::Image(Ok(())))
 }

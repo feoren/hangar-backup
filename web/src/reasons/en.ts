@@ -127,9 +127,11 @@ export const en = {
   disk_too_small:
     "The disk is smaller than the one in the backup. Use one that is at least as large.",
   disk_sector:
-    "The disk is built differently from the one in the backup, its sectors have another size. Use another one.",
+    "The disk is built differently from the one in the backup, its sectors have another size. Use another one. The same happens when the backup does not say the sector size.",
   disk_changed:
     "The disk was changed or used in the meantime. Close programs that use it and try again.",
+  disk_replaced:
+    "The disk has another partition table than before. Check that it is the right one.",
   disk_volume_live:
     "This drive was read while it was in use. Files that were open may be incomplete in it.",
   "detail.volume": "Drive: {detail}",

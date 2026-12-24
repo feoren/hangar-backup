@@ -128,9 +128,11 @@ export const it: Sentences = {
   disk_too_small:
     "Il disco è più piccolo di quello del backup. Usane uno almeno altrettanto grande.",
   disk_sector:
-    "Il disco è fatto diversamente da quello del backup, i suoi settori hanno un'altra dimensione. Usane un altro.",
+    "Il disco è fatto diversamente da quello del backup, i suoi settori hanno un'altra dimensione. Usane un altro. Succede anche se il backup non indica la dimensione dei settori.",
   disk_changed:
     "Nel frattempo il disco è stato modificato o usato. Chiudi i programmi che lo usano e riprova.",
+  disk_replaced:
+    "Il disco ha una tabella delle partizioni diversa da prima. Controlla che sia quello giusto.",
   disk_volume_live:
     "Questa unità è stata letta mentre era in uso. I file aperti in quel momento possono essere incompleti.",
   "detail.volume": "Unità: {detail}",

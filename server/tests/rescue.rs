@@ -93,6 +93,7 @@ async fn back_up_disk(server: &Server, job: NewRun, contents: &[&[u8]]) -> i64 {
     let parts: Vec<ImagePart> = contents
         .iter()
         .map(|content| ImagePart {
+            sector: None,
             len: content.len() as u64,
         })
         .collect();
