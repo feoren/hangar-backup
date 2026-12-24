@@ -133,6 +133,29 @@ pub const UPDATE_FAILED: &str = "update_failed";
 /// The new agent did not start or did not reach the server; the old one is back.
 pub const UPDATE_TAKEN_BACK: &str = "update_taken_back";
 
+/// The disk of the job or restore is not there, has no identity, or there are two alike.
+pub const DISK_MISSING: &str = "disk_missing";
+/// The disk, or something on it, is mounted or otherwise in use.
+pub const DISK_IN_USE: &str = "disk_in_use";
+/// The disk holds the running system, which is never written over.
+pub const DISK_SYSTEM: &str = "disk_system";
+/// The agent has no administrator or root rights to open disks.
+pub const DISK_NO_RIGHTS: &str = "disk_no_rights";
+/// A volume on the disk is locked by BitLocker; `detail` is the drive or partition.
+pub const DISK_LOCKED: &str = "disk_locked";
+/// The partition table of the disk is damaged; `detail` is how.
+pub const DISK_TABLE: &str = "disk_partition_table";
+/// The disk cannot be handled; `detail` is why.
+pub const DISK_UNSUPPORTED: &str = "disk_unsupported";
+/// The disk to write is smaller than the image.
+pub const DISK_TOO_SMALL: &str = "disk_too_small";
+/// The disk to write has sectors of another size than the disk of the image.
+pub const DISK_SECTOR: &str = "disk_sector";
+/// Something was written to the disk, or it was taken into use, while it was read.
+pub const DISK_CHANGED: &str = "disk_changed";
+/// A volume was read while it was in use and may not be consistent; `detail` is the drive.
+pub const DISK_VOLUME_LIVE: &str = "disk_volume_live";
+
 /// Those that say of a warning that a whole path of the job is not in the backup. An empty folder is
 /// one of them: a drive that is not mounted looks like it.
 pub const WITHOUT_A_PATH: &[&str] = &[
@@ -209,6 +232,17 @@ pub const REASONS: &[&str] = &[
     UPDATE_UNSIGNED,
     UPDATE_FAILED,
     UPDATE_TAKEN_BACK,
+    DISK_MISSING,
+    DISK_IN_USE,
+    DISK_SYSTEM,
+    DISK_NO_RIGHTS,
+    DISK_LOCKED,
+    DISK_TABLE,
+    DISK_UNSUPPORTED,
+    DISK_TOO_SMALL,
+    DISK_SECTOR,
+    DISK_CHANGED,
+    DISK_VOLUME_LIVE,
 ];
 
 /// Whether a code is about the programs around a backup.

@@ -11,15 +11,20 @@
 //!
 //! The partition table itself is read by `hangar_backup_disk`, which the server uses too.
 
+#[cfg(test)]
 use std::io;
 
-use hangar_backup_disk::{Kind, Layout, LayoutError, ReadAt};
+use hangar_backup_disk::{Kind, Layout};
+#[cfg(test)]
+use hangar_backup_disk::{LayoutError, ReadAt};
 
 use crate::image::{Blocks, SourceError};
 
 /// A source of blocks as the reader of the partition table wants it.
+#[cfg(test)]
 struct Table<'a>(&'a mut dyn Blocks);
 
+#[cfg(test)]
 impl ReadAt for Table<'_> {
     fn len(&self) -> u64 {
         self.0.len()
@@ -31,6 +36,7 @@ impl ReadAt for Table<'_> {
 }
 
 /// The partition table of a source, or `None` for one that has none, see [`Layout::read`].
+#[cfg(test)]
 pub fn read_layout(disk: &mut dyn Blocks) -> Result<Option<Layout>, LayoutError> {
     Layout::read(&mut Table(disk))
 }

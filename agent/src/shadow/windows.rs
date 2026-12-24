@@ -292,12 +292,48 @@ impl Snapshot {
         if wanted.is_empty() {
             return Err(ShadowError::NoVolume);
         }
+        Self::try_set(api, &wanted, halted)
+    }
+
+    /// One set of exactly these volumes (`\\?\Volume{...}\`), for the image of a disk, with the
+    /// device of each in the same order. A volume that cannot have a shadow copy fails the set.
+    pub fn of_volumes(
+        names: &[String],
+        halted: &dyn Fn() -> bool,
+    ) -> Result<(Self, Vec<String>), ShadowError> {
+        let api = api()?;
+        // The name stands where the files' walk keeps the mount point.
+        let wanted: Vec<(String, String)> = names
+            .iter()
+            .map(|name| (name.clone(), name.clone()))
+            .collect();
+        if wanted.is_empty() {
+            return Err(ShadowError::NoVolume);
+        }
+        let snapshot = Self::try_set(api, &wanted, halted)?;
+        let devices = names
+            .iter()
+            .map(|name| {
+                let name = name.to_lowercase();
+                let volume = snapshot.volumes.iter().find(|volume| volume.root == name);
+                volume.map(|volume| volume.device.clone())
+            })
+            .collect::<Option<Vec<_>>>()
+            .ok_or(ShadowError::NoVolume)?;
+        Ok((snapshot, devices))
+    }
+
+    fn try_set(
+        api: &Api,
+        wanted: &[(String, String)],
+        halted: &dyn Fn() -> bool,
+    ) -> Result<Self, ShadowError> {
         // The service makes one set at a time, for the whole system. When another program is at it
         // (a backup, a second run) the set is dropped and made again after a pause.
         let deadline = Instant::now() + CREATE_LIMIT;
         let mut attempt = 1;
         loop {
-            match Self::make(api, &wanted, halted, deadline) {
+            match Self::make(api, wanted, halted, deadline) {
                 Err(error) if attempt < ATTEMPTS && retry(&error) => {
                     pause(halted, deadline)?;
                     attempt += 1;

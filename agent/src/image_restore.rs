@@ -9,7 +9,9 @@
 //! folder is held open and every name is used inside it, so no link put there meanwhile leads
 //! elsewhere.
 //!
-//! A device is refused for now: ADR 0005 lists what writing to one needs.
+//! A device named by its path is refused. A whole disk is written only when the order names it by
+//! its identity: [`crate::disks`] then finds and locks it, and [`crate::disks::write`] writes and
+//! checks it, without a file beside it.
 //!
 //! The parts of an image are written one after the other from the start of the target. Where each
 //! one belongs on a disk is for the slice that keeps the partition table.
@@ -21,7 +23,9 @@ use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use bytes::Bytes;
 use hangar_backup_protocol::agent::{CommandResult, ImageRestoreOrder, RestoreCount};
+use hangar_backup_protocol::disk::DiskId;
 use hangar_backup_protocol::image::{
     total_blocks, total_bytes, validate_image_path, Block, ImagePage, ImagePart, IMAGE_BLOCK_BYTES,
 };
@@ -29,6 +33,8 @@ use tokio::runtime::Handle;
 
 use crate::api::{Api, ApiError};
 use crate::control::Control;
+use crate::disks::write::{self, Pages, WriteError};
+use crate::disks::{self, DiskError};
 use crate::fetch::{FetchError, Fetcher};
 use crate::image::{is_being_read, is_device_path, locate};
 use crate::place::{self, Dir, Key, Kind, PlaceError};
@@ -79,6 +85,30 @@ enum End {
     ReadBack { at: u64, error: io::Error },
     #[error("the target does not hold what the backup does: block {block} differs")]
     Differs { block: u64 },
+    #[error("{0}")]
+    Disk(#[from] DiskError),
+    #[error("the disk holds {have} bytes and the image needs {need}")]
+    TooSmall { have: u64, need: u64 },
+    #[error("the disk has sectors of another size than the disk of the image")]
+    Sector,
+    #[error("{0}")]
+    Writing(WriteError),
+}
+
+impl From<WriteError> for End {
+    fn from(error: WriteError) -> Self {
+        match error {
+            WriteError::Fetch(error) => error.into(),
+            WriteError::List => Self::List,
+            WriteError::Stopped(error) => Self::Api(error),
+            WriteError::Write { at, error } => Self::Write { at, error },
+            WriteError::ReadBack { at, error } => Self::ReadBack { at, error },
+            WriteError::Differs { block } => Self::Differs { block },
+            WriteError::TooSmall { have, need } => Self::TooSmall { have, need },
+            WriteError::Sector { .. } => Self::Sector,
+            other => Self::Writing(other),
+        }
+    }
 }
 
 impl From<FetchError> for End {
@@ -99,10 +129,6 @@ pub async fn execute(
     control: Arc<Control>,
     places: place::Places,
 ) -> Result<Option<CommandResult>, ApiError> {
-    // Never the path alone: it may name another disk than the one that was chosen.
-    if order.disk.is_some() {
-        return Ok(Some(no_disks()));
-    }
     let source = Source {
         api: api.clone(),
         control,
@@ -111,7 +137,11 @@ pub async fn execute(
     };
     let writer = tokio::task::spawn_blocking(move || {
         let budget = place::Budget::keeping_out(&places);
-        Restorer::new(&order, source, budget).run()
+        match order.disk {
+            // Never the path alone: it may name another disk than the one that was chosen.
+            Some(ref id) => write_disk(&order, id, source),
+            None => Restorer::new(&order, source, budget).run(),
+        }
     });
     let Ok(end) = writer.await else {
         let text = "The thread that writes the image failed.";
@@ -135,12 +165,6 @@ pub async fn execute(
     }
 }
 
-/// What an order about a whole disk is answered with while the agent cannot work on one.
-pub fn no_disks() -> CommandResult {
-    let text = "This agent cannot work on whole disks yet.";
-    Said::about(reason::AGENT_FAILED, text, text).failed()
-}
-
 fn not_restored(end: &End) -> Said {
     let text = format!("The image was not restored: {end}.");
     match end {
@@ -161,6 +185,9 @@ fn not_restored(end: &End) -> Said {
         End::Target(TargetError::Place(error)) if error.is_full() => {
             Said::new(reason::DISK_FULL, text)
         }
+        End::Disk(error) => error.said(text),
+        End::TooSmall { .. } => Said::new(reason::DISK_TOO_SMALL, text),
+        End::Sector => Said::new(reason::DISK_SECTOR, text),
         _ => Said::about(reason::IMAGE_TARGET, end.to_string(), text),
     }
 }
@@ -176,6 +203,130 @@ struct Source {
 struct Done {
     parts: u64,
     bytes: u64,
+}
+
+/// The pages and chunks of an order, as the writer of disks asks for them.
+struct Downloads {
+    source: Source,
+    fetcher: Fetcher,
+    /// The page the fetcher is at, and the next chunk of it that comes without starting over.
+    at: Option<(u32, usize)>,
+}
+
+impl Pages for Downloads {
+    fn page(&mut self, number: u32) -> Result<ImagePage, FetchError> {
+        let Source {
+            api,
+            control,
+            handle,
+            command,
+        } = &self.source;
+        let asked = handle.block_on(api.restore_image_page(*command, number, control));
+        Ok(asked?)
+    }
+
+    fn chunk(&mut self, page: &ImagePage, index: usize) -> Result<Bytes, FetchError> {
+        let refs = page.chunk_refs();
+        let count = refs.len();
+        let forwards = self
+            .at
+            .is_some_and(|(at, next)| at == page.page && index >= next);
+        if !forwards {
+            self.fetcher.turn_to(page.page, refs);
+        }
+        self.at = Some((page.page, index + 1));
+        self.fetcher.get(index..count)
+    }
+}
+
+/// Writes the image onto the disk the admin chose by its identity.
+fn write_disk(order: &ImageRestoreOrder, id: &DiskId, source: Source) -> Result<Done, End> {
+    if !order.overwrite {
+        return Err(TargetError::Exists.into());
+    }
+    // Found, checked and locked before anything else is asked.
+    let mut disk = disks::open_target(id, &[])?;
+    let fetcher = Fetcher::new(
+        source.api.clone(),
+        source.control.clone(),
+        source.handle.clone(),
+        source.command,
+    );
+    let mut pages = Downloads {
+        source,
+        fetcher,
+        at: None,
+    };
+    let plan = write::prepare(&mut pages, disk.len(), disk.sector())?;
+    let Source {
+        api,
+        control,
+        handle,
+        command,
+    } = &pages.source;
+    let (api, control, handle, command) = (api.clone(), control.clone(), handle.clone(), *command);
+    let mut reporter = Reporter::new(api, control, handle, command);
+    write::write(&mut pages, disk.as_mut(), &plan, 0, &mut |step| {
+        reporter.report(step.bytes)
+    })?;
+    Ok(Done {
+        parts: 1,
+        bytes: plan.bytes,
+    })
+}
+
+/// Tells the server how far a restore is, now and then. An answer of 409 ends the restore.
+struct Reporter {
+    api: Api,
+    control: Arc<Control>,
+    handle: Handle,
+    command: i64,
+    last: Instant,
+    reporting: bool,
+}
+
+impl Reporter {
+    fn new(api: Api, control: Arc<Control>, handle: Handle, command: i64) -> Self {
+        Self {
+            api,
+            control,
+            handle,
+            command,
+            last: Instant::now(),
+            reporting: true,
+        }
+    }
+
+    /// Also the place where a restore that is to stop is stopped.
+    fn report(&mut self, bytes: u64) -> Result<(), ApiError> {
+        if let Some(reason) = self.control.halted() {
+            return Err(ApiError::Halted(reason));
+        }
+        if !self.reporting || self.last.elapsed() < REPORT_EVERY {
+            return Ok(());
+        }
+        self.last = Instant::now();
+        let count = RestoreCount {
+            files: 0,
+            bytes,
+            kept: 0,
+            failed: 0,
+        };
+        let told = self
+            .api
+            .restore_progress(self.command, &count, &self.control);
+        match self.handle.block_on(told) {
+            Ok(()) => Ok(()),
+            Err(error @ ApiError::Halted(_)) => Err(error),
+            Err(error) if error.status() == Some(409) => Err(error),
+            // A server without the route; the progress is a courtesy.
+            Err(error) if matches!(error.status(), Some(404 | 405)) => {
+                self.reporting = false;
+                Ok(())
+            }
+            Err(_) => Ok(()),
+        }
+    }
 }
 
 /// The target of an image: a file, written beside its place as a file of its own and moved there
@@ -358,13 +509,18 @@ struct Restorer {
     source: Source,
     fetcher: Fetcher,
     written: u64,
-    last_report: Instant,
-    reporting: bool,
+    reporter: Reporter,
 }
 
 impl Restorer {
     fn new(order: &ImageRestoreOrder, source: Source, budget: place::Budget) -> Self {
         let fetcher = Fetcher::new(
+            source.api.clone(),
+            source.control.clone(),
+            source.handle.clone(),
+            source.command,
+        );
+        let reporter = Reporter::new(
             source.api.clone(),
             source.control.clone(),
             source.handle.clone(),
@@ -376,8 +532,7 @@ impl Restorer {
             source,
             fetcher,
             written: 0,
-            last_report: Instant::now(),
-            reporting: true,
+            reporter,
         }
     }
 
@@ -523,35 +678,8 @@ impl Restorer {
         })
     }
 
-    /// Tells the server how far the restore is, now and then. An answer of 409 ends the restore.
     fn report(&mut self) -> Result<(), End> {
-        if !self.reporting || self.last_report.elapsed() < REPORT_EVERY {
-            return Ok(());
-        }
-        self.last_report = Instant::now();
-        let Source {
-            api,
-            control,
-            handle,
-            command,
-        } = &self.source;
-        let count = RestoreCount {
-            files: 0,
-            bytes: self.written,
-            kept: 0,
-            failed: 0,
-        };
-        match handle.block_on(api.restore_progress(*command, &count, control)) {
-            Ok(()) => Ok(()),
-            Err(error @ ApiError::Halted(_)) => Err(error.into()),
-            Err(error) if error.status() == Some(409) => Err(error.into()),
-            // A server without the route; the progress is a courtesy.
-            Err(error) if matches!(error.status(), Some(404 | 405)) => {
-                self.reporting = false;
-                Ok(())
-            }
-            Err(_) => Ok(()),
-        }
+        Ok(self.reporter.report(self.written)?)
     }
 }
 
