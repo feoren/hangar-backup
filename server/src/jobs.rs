@@ -114,6 +114,8 @@ pub enum JobsError {
     RequestUsed,
     #[error("too many restores already wait for this device")]
     TooMany,
+    #[error("too many restores in an hour")]
+    TooOften { seconds: u64 },
     #[error("the command is answered or withdrawn")]
     Over,
     #[error("a backup of this job is being restored")]

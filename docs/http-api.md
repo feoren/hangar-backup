@@ -18,9 +18,10 @@ answer is 429 with `Retry-After`. Only the right password or setup code clears a
 every right password the browser also gets the cookie `hangar_backup_browser`, named
 `__Secure-hangar_backup_browser` over HTTPS (`Path=/api/v1`, `HttpOnly`, `SameSite=Strict`,
 `Secure` over HTTPS, 400 days): a random id signed by the server
-together with the password. With it, its attempts count on their own, 10 in 10 minutes; they also count
-for everywhere, but neither the address nor everywhere blocks it, so whoever guesses from the same
-address (behind Docker Desktop every client has one) cannot keep the admin out. Of several such
+together with the password. With it, its attempts count on their own, 10 in 10 minutes, and 200 for all such
+browsers of one person together; they count neither for the address nor for everywhere, and neither blocks
+them, so whoever guesses from the same address (behind Docker Desktop every client has one) cannot keep the
+admin out, nor can a member with many browsers. Of several such
 cookies the first 4 are looked at, and the first valid one counts; over HTTPS then also the first 4
 without the prefix, which a browser still has from an earlier version. A new password makes every earlier one worthless;
 the browser that set it gets a new one.
@@ -124,7 +125,7 @@ session the answer is 401. A session ends 24 hours after its last use and 30 day
 | ✓ `GET /health` | the protocol, no sign-in |
 | ✓ `GET /session` | `SessionInfo`, no sign-in; the server's version, `role` and `name` only with one; `recovery_key_saved` is always false for a member |
 | ✓ `POST /setup`, `POST /login`, `POST /logout` | `SetupRequest`, `SignInRequest`, none; signing in is 401 `code_needed` or `code` with the second factor on, see below |
-| ✓ `POST /password` | `PasswordChange`; ends the other sessions of the same person, and with the admin's the open invites for devices. 401 `code_needed` or `code` with the second factor on |
+| ✓ `POST /password` | `PasswordChange`; ends the other sessions of the same person, and with the admin's the open invites for devices and members. 401 `code_needed` or `code` with the second factor on |
 | ✓ `POST /recovery-key`, `POST /recovery-key/saved` | `LoginRequest`, `RecoveryKey`, 401 `code_needed` or `code` with the second factor on; none |
 | ✓ `GET /overview` | `Overview`; what the store takes on the disk is measured in the background; `sweep_blocked` is set while the server cannot delete anything, with the damaged snapshot when deleting that one helps; `retention_held` while old backups stay until `POST /retention/resume` |
 | ✓ `GET /statistics?days=&offset_minutes=` | `DayFigures` per day and device, at most 366 days; the days are those of a clock so many minutes ahead of UTC |
@@ -182,7 +183,7 @@ session the answer is 401. A session ends 24 hours after its last use and 30 day
 | ✓ `POST /members/{id}/invite` | none, `MemberInvite`: a new password; the old one, the second factor and all sessions end at once; one that is locked stays so, and joins only once unlocked |
 | ✓ `PUT /members/{id}/locked`, `DELETE /members/{id}/second-factor` | `MemberLock`, none; locking ends the sessions |
 | ✓ `POST /join` | `JoinRequest`, no session needed; signs in. 403 `invite` for a code that is unknown, used or too old, 422 `password_length`; counts like a sign-in |
-| ✓ `GET /activity?before=&limit=` | `Activity`, newest first, 50 by default and 200 at most; failed sign-ins and downloads of the same backup once an hour for each person, at most the newest 5000 entries of each |
+| ✓ `GET /activity?before=&limit=` | `Activity`, newest first, 50 by default and 200 at most; failed sign-ins, and downloads from the backups of one device, once an hour for each person; what else a member does again within an hour is counted in `count` of the one entry; of the admin at most the newest 5000 entries of each deed |
 | ✓ `POST /devices/{id}/hooks` | `{}`, `HookList`; 409 `unsupported`, 504 `silent`. The agent answers the command `list_hooks` with `browsed`: first the folder, then the programs that may start now; names that are none are left out |
 
 **Members.** `POST /login` takes `SignInRequest`. The session says who is signed in (`SessionInfo.role`, `name`). Every route
@@ -193,11 +194,12 @@ is closed to members with 403 `admin_only`, before anything of the request is lo
 `GET /restores/{id}`, `GET /commands/{id}` and `POST /commands/{id}/cancel`. A device that is not given to the member, and all that belongs to it,
 is 404 like one that does not exist, and no count, size, name or hint of it is in any answer. In `Overview` only `snapshots`, `source_bytes`,
 `waiting`, `running`, `latest` and `history` of their devices are filled in. Of jobs they do not see the names of programs. Restores and commands are only those they
-ordered themselves. A member restores to the original place of the device the backup is from, or with `keep` or `keep_both` into a folder in or below a
-path of a job with files on a device given to them, else 422 `target`; the order says `no_links`, and a device whose
+ordered themselves. A member restores to the original place of the device the backup is from, or with `keep` or `keep_both` into a folder of the same device in or below a
+path of one of its jobs with files, else 422 `target`, also for another device given to them; the order says `no_links`, and a device whose
 agent does not know that is 409 `unsupported`. Their rights are looked at again when the device takes the order: one that has lost them is `cancelled`.
 `GET /runs` with a `device_id` or `job_id` of others is an empty list, as with one that does not exist. The same order counts once for each person, and
-a member has at most 10 open for a device, then 409 `too_many_restores`. A download, a preview and a ZIP end before the next piece once the session
+a member has at most 10 open for a device, then 409 `too_many_restores`, and gives at most 30 new ones in an hour for all devices, also those withdrawn since, then 429
+`too_many_restores` with `Retry-After`. A download, a preview and a ZIP end before the next piece once the session
 or the device is gone, so at most the few pieces read ahead still come.
 
 **Lock period.** While it is on, no backup is deleted before it is so many days old: by hand it is 409
@@ -210,7 +212,7 @@ The event `lock_lowering` tells that a shorter period was asked for, and that it
 the clock of the server jumped by more than a day while it ran.
 
 **Second factor.** The admin and every member have one of their own. While it is on, `POST /login`, `/password`, `/recovery-key` and `/second-factor/disable` take the optional
-field `code`: from the app, or a recovery code. `POST /second-factor/confirm` ends every other session of that person, and with the admin's every open invite for a device.
+field `code`: from the app, or a recovery code. `POST /second-factor/confirm` ends every other session of that person, and with the admin's every open invite for a device or a member.
 `POST /login` answers 401 `code_needed` when the password is right and the code is missing: that
 neither clears the count of wrong attempts nor gives the browser its cookie. Wrong codes, 401 `code`, count like wrong
 passwords, and only a right one clears the count, never the password alone. A code works once, a recovery code too.

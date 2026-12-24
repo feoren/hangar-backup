@@ -53,6 +53,17 @@ impl ApiError {
         }
     }
 
+    fn too_often(seconds: u64, error: &dyn std::fmt::Display) -> Self {
+        Self {
+            retry_after: Some(seconds),
+            ..Self::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "too_many_restores",
+                error.to_string(),
+            )
+        }
+    }
+
     /// Too many at once; the client may ask again after `seconds`.
     pub fn busy(seconds: u64) -> Self {
         Self {
@@ -261,6 +272,7 @@ impl From<JobsError> for ApiError {
             JobsError::Unsupported => (StatusCode::CONFLICT, "unsupported"),
             JobsError::Copy => (StatusCode::UNPROCESSABLE_ENTITY, "copy"),
             JobsError::TooMany => (StatusCode::CONFLICT, "too_many_restores"),
+            JobsError::TooOften { seconds } => return Self::too_often(*seconds, &error),
             JobsError::Handed => (StatusCode::CONFLICT, "handed_out"),
             JobsError::Over => (StatusCode::CONFLICT, "over"),
             JobsError::Restoring => (StatusCode::CONFLICT, "restoring"),

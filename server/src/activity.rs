@@ -8,16 +8,19 @@ use crate::names::{name, parse};
 use crate::person::Person;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
-/// What can be repeated without end is noted once in this time.
+/// What a member or a stranger can repeat without end is noted once in this time. In
+/// [`ACTIVITY_DAYS`] that is at most 4320 entries of one deed about one device, so no other entry has
+/// to go for them.
 const REPEAT_MS: i64 = 60 * 60 * 1000;
-/// Of one person; the oldest go first, so nobody pushes the entries of others out or fills the
-/// disk.
-const MAX_PER_PERSON: i64 = 5000;
+/// Of the admin and one deed; the oldest go first.
+const MAX_PER_DEED: i64 = 5000;
 const DEFAULT_LISTED: u32 = 50;
 const MAX_LISTED: u32 = 200;
 
 /// Writes an entry. `about` is the name of the device, job or member it was done to, never of a
 /// file; `count` how many, for deleted backups.
+///
+/// What a member does again within [`REPEAT_MS`] is counted in the entry that is there.
 pub async fn note(
     connection: &mut SqliteConnection,
     who: Person,
@@ -27,6 +30,26 @@ pub async fn note(
     now_ms: i64,
 ) -> Result<(), sqlx::Error> {
     let role = name(who.role())?;
+    if let Person::Member(member) = who {
+        let again = sqlx::query(
+            "UPDATE activity SET count = COALESCE(count, 1) + 1 WHERE id =
+               (SELECT id FROM activity
+                WHERE role = ? AND member_id = ? AND deed = ? AND at_ms > ? AND at_ms <= ?
+                  AND about IS ?
+                ORDER BY id DESC LIMIT 1)",
+        )
+        .bind(&role)
+        .bind(member)
+        .bind(name(deed)?)
+        .bind(now_ms - REPEAT_MS)
+        .bind(now_ms)
+        .bind(about)
+        .execute(&mut *connection)
+        .await?;
+        if again.rows_affected() > 0 {
+            return Ok(());
+        }
+    }
     sqlx::query(
         "INSERT INTO activity (at_ms, role, member_id, member, deed, about, count)
          VALUES (?1, ?2, ?3, (SELECT name FROM members WHERE id = ?3), ?4, ?5, ?6)",
@@ -39,16 +62,18 @@ pub async fn note(
     .bind(count.map(|count| i64::try_from(count).unwrap_or(i64::MAX)))
     .execute(&mut *connection)
     .await?;
-    sqlx::query(
-        "DELETE FROM activity WHERE role = ?1 AND member_id IS ?2 AND id <=
-           (SELECT id FROM activity WHERE role = ?1 AND member_id IS ?2
-            ORDER BY id DESC LIMIT 1 OFFSET ?3)",
-    )
-    .bind(&role)
-    .bind(who.member_id())
-    .bind(MAX_PER_PERSON)
-    .execute(connection)
-    .await?;
+    if who == Person::Admin {
+        sqlx::query(
+            "DELETE FROM activity WHERE role = ?1 AND member_id IS NULL AND deed = ?2 AND id <=
+               (SELECT id FROM activity WHERE role = ?1 AND member_id IS NULL AND deed = ?2
+                ORDER BY id DESC LIMIT 1 OFFSET ?3)",
+        )
+        .bind(&role)
+        .bind(name(deed)?)
+        .bind(MAX_PER_DEED)
+        .execute(connection)
+        .await?;
+    }
     Ok(())
 }
 
@@ -115,34 +140,20 @@ impl ActivityLog {
     /// Something of a backup was sent to a browser. An entry that cannot be written is no reason to
     /// refuse the download.
     pub async fn downloaded(&self, who: Person, snapshot: i64, now_ms: i64) {
-        let about = "SELECT devices.name FROM runs JOIN devices ON devices.id = device_id
-                     WHERE runs.id = ?";
+        let (role, member, deed) = (who.role(), who.member_id(), Deed::Downloaded);
         let noted = async {
-            if self
-                .is_noted(
-                    who.role(),
-                    who.member_id(),
-                    Deed::Downloaded,
-                    now_ms,
-                    Some(snapshot),
-                )
-                .await?
-            {
+            let device: Option<(i64, String)> = sqlx::query_as(
+                "SELECT devices.id, devices.name FROM runs JOIN devices ON devices.id = device_id
+                 WHERE runs.id = ?",
+            )
+            .bind(snapshot)
+            .fetch_optional(&self.pool)
+            .await?;
+            let (device, about) = device.unzip();
+            if self.is_noted(role, member, deed, now_ms, device).await? {
                 return Ok(());
             }
-            let about: Option<String> = sqlx::query_scalar(about)
-                .bind(snapshot)
-                .fetch_optional(&self.pool)
-                .await?;
-            self.once(
-                who.role(),
-                who.member_id(),
-                Deed::Downloaded,
-                about,
-                Some(snapshot),
-                now_ms,
-            )
-            .await
+            self.once(role, member, deed, about, device, now_ms).await
         };
         if let Err(error) = noted.await {
             eprintln!("error: noting a download: {error}");

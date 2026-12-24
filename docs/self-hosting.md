@@ -339,7 +339,9 @@ with the server stopped again: `docker compose run --rm server discard-manifest 
 
 If you put an older copy of the database back instead, do it while the server is stopped, and delete
 `hangar-backup.db-wal` and `hangar-backup.db-shm` beside it first: they belong to the newer one. Check
-right after the start what each job keeps: the copy may hold older rules.
+right after the start what each job keeps: the copy may hold older rules. It also brings back members
+that were removed, locked or lost a computer since, with the passwords of that time: look through the
+members before you let anybody in.
 
 The lock period and the computers whose access you took away are kept twice: in the database and in
 the file `safeguards` beside it. Where the two differ, the longer period counts, a shorter one that
@@ -393,15 +395,19 @@ session (as the one to `__Host-` cookies does); then sign in again.
 
 The admin signs in without a name, or as `admin`. Members have a name and a password of their own, which
 they set through an invite that works once within 24 hours. They see only the computers you gave them,
-restore from and to those, and change nothing else. A second factor belongs to one person; when a
+restore each backup to the computer it is from, and change nothing else. A second factor belongs to one person; when a
 member has lost the phone and the recovery codes, you can take it away. What everybody did is listed
-for 180 days, without the names of files.
+for 180 days, without the names of files. What a member repeats within an hour is one entry.
+
+Locking or removing a member ends their sessions at once, and no computer begins a restore they
+ordered any more. One that already runs goes on to its end.
 
 After 10 wrong passwords from one address the server takes no more from it for up to 10 minutes.
 Behind Docker Desktop or a proxy without `X-Forwarded-For` all clients look like one address. A
 browser that has signed in before keeps a count of its own, so somebody else guessing does not lock
 the admin out of a browser they used before. After 200 wrong passwords in 10 minutes from all
-addresses together, only such browsers are let in until the time is over. A new password makes the
+addresses together, only such browsers are let in until the time is over. All such browsers of one
+person together have 200 as well, and use up nobody else's. A new password makes the
 server forget every browser that person used. A member who signs in does not take back the wrong
 passwords counted for the address, so nobody buys guesses at the admin's password that way.
 
@@ -419,8 +425,14 @@ docker compose run --rm server reset-password
 docker compose up -d
 ```
 
-This also switches the admin's second factor off. Members keep their passwords and stay signed in. A
-member who forgot the password gets a new invite from the admin.
+This also switches the admin's second factor off and ends the open invites, for computers and for
+members. Members keep their passwords and stay signed in. A member who forgot the password gets a new
+invite from the admin.
+
+If you suspect that somebody else knew the admin's password, change it, which ends the other sessions
+and the open invites too, and then look through the members and their computers: lock or remove whom
+you do not know, and give a new invite to whoever might have been given a password by somebody else.
+Look through the list of computers as well.
 
 ## Running it without Docker
 

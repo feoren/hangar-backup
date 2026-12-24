@@ -1,6 +1,7 @@
 //! Members: the way in, the end of a session, and what the admin reads about it.
 
 use std::path::Path;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hangar_backup_protocol::people::{Deed, ACTIVITY_DAYS};
@@ -8,13 +9,15 @@ use hangar_backup_server::admin::AdminError;
 use hangar_backup_server::person::Person;
 use hangar_backup_server::store::KEY_FILE;
 use serde_json::{json, Value};
+use tokio::task::JoinSet;
 
 mod common;
 use common::backups::{add_job, connect, DATABASE};
 use common::people::{app_code, known_browser, now_ms, MEMBER_PASSWORD};
 use common::*;
 
-const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+const HOUR_MS: i64 = 60 * 60 * 1000;
+const DAY_MS: i64 = 24 * HOUR_MS;
 
 async fn sessions_of(server: &Server, member: i64) -> i64 {
     sqlx::query_scalar("SELECT COUNT(*) FROM sessions WHERE member_id = ?")
@@ -426,6 +429,85 @@ async fn everybody_has_a_second_factor_of_their_own() {
 }
 
 #[tokio::test]
+async fn a_member_locks_only_themselves_out_with_their_browsers() {
+    let server = Server::start("browsers-of-a-member").await;
+    let admin = server.set_up().await;
+    server.member(&admin, "Anna", &[]).await;
+    let mut browsers = Vec::new();
+    for _ in 0..21 {
+        browsers.push(known_browser(
+            &server.sign_in("Anna", MEMBER_PASSWORD).await,
+        ));
+    }
+    let sign_in = async |browser: &str, password: &str| {
+        let body = json!({ "name": "Anna", "password": password });
+        server.post("/login", browser, body).await.status
+    };
+    for browser in &browsers[..20] {
+        for _ in 0..10 {
+            assert_eq!(sign_in(browser, "wrong password").await, 403);
+        }
+        assert_eq!(sign_in(browser, MEMBER_PASSWORD).await, 429);
+    }
+    assert_eq!(server.log_in(PASSWORD).await.status, 204, "a new browser");
+    // More browsers are not more guesses.
+    assert_eq!(sign_in(&browsers[20], MEMBER_PASSWORD).await, 429);
+    server.stop().await;
+}
+
+/// One password is checked at a time: many sign-ins of one person wait for each other, not the
+/// others for all of them.
+#[tokio::test]
+async fn many_sign_ins_of_a_member_hold_up_nobody_else() {
+    let server = Arc::new(Server::start("many-sign-ins").await);
+    let admin = server.set_up().await;
+    server.member(&admin, "Anna", &[]).await;
+    let mut hers = JoinSet::new();
+    for _ in 0..40 {
+        let server = server.clone();
+        hers.spawn(async move {
+            let token = log_in_past_limits(&server, Some("Anna"), MEMBER_PASSWORD).await;
+            token.unwrap();
+        });
+    }
+    // Until all of them wait.
+    hers.join_next().await.unwrap().unwrap();
+    log_in_past_limits(&server, None, PASSWORD).await.unwrap();
+    let mut before = 1;
+    while hers.try_join_next().is_some() {
+        before += 1;
+    }
+    assert!(before < 10, "{before} came first");
+    hers.join_all().await;
+    let server = Arc::try_unwrap(server).ok().expect("nobody has it");
+    server.stop().await;
+}
+
+/// Whoever had the admin's password may have made one, also for a member.
+#[tokio::test]
+async fn a_new_start_for_the_admin_ends_the_open_invites_of_members() {
+    let server = Server::start("invites-end").await;
+    let admin = server.set_up().await;
+    let (_, code) = server.add_member(&admin, "Anna", &[]).await;
+    let body = json!({ "old": PASSWORD, "new": PASSWORD });
+    let changed = server.post("/password", &admin, body).await;
+    assert_eq!(changed.status, 204, "{}", changed.text);
+    assert_eq!(server.join(&code, MEMBER_PASSWORD).await.status, 403);
+
+    let (_, code) = server.add_member(&admin, "Bert", &[]).await;
+    server.turn_on(&admin, PASSWORD).await;
+    assert_eq!(server.join(&code, MEMBER_PASSWORD).await.status, 403);
+
+    let (id, code) = server.add_member(&admin, "Cleo", &[]).await;
+    server.app.admin.forget_password().await.unwrap();
+    assert_eq!(server.join(&code, MEMBER_PASSWORD).await.status, 403);
+    let invite = server.app.members.invite(id, now_ms()).await.unwrap();
+    let joined = server.join(&invite.code, MEMBER_PASSWORD).await;
+    assert_eq!(joined.status, 204, "a new one works");
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn whoever_resets_the_admins_password_leaves_the_members_alone() {
     let server = Server::start("reset-and-members").await;
     let admin = server.set_up().await;
@@ -565,29 +647,40 @@ async fn the_list_of_what_happened_stays_bounded() {
     let pool = server.app.store.pool();
     let now = now_ms();
     let mut tx = pool.begin().await.unwrap();
-    let mut write = async |who, at| {
-        let deed = Deed::PasswordChanged;
+    let mut write = async |who, deed, at| {
         hangar_backup_server::activity::note(&mut tx, who, deed, None, None, at)
             .await
             .unwrap();
     };
-    write(Person::Admin, now - ACTIVITY_DAYS * DAY_MS).await;
-    write(Person::Admin, now - ACTIVITY_DAYS * DAY_MS + 1).await;
+    let old = now - ACTIVITY_DAYS * DAY_MS;
+    write(Person::Admin, Deed::SignedIn, old).await;
+    write(Person::Admin, Deed::SignedIn, old + 1).await;
+    // What a member does again within an hour is counted in one entry, later it is another.
     for _ in 0..5_010 {
-        write(Person::Member(7), now).await;
+        write(Person::Member(7), Deed::PasswordChanged, now).await;
+    }
+    write(Person::Member(7), Deed::PasswordChanged, now + HOUR_MS).await;
+    for _ in 0..5_010 {
+        write(Person::Admin, Deed::PasswordChanged, now).await;
     }
     tx.commit().await.unwrap();
-    let count = async |member: Option<i64>| -> i64 {
-        sqlx::query_scalar("SELECT COUNT(*) FROM activity WHERE member_id IS ?")
-            .bind(member)
+    let told: Vec<Option<i64>> =
+        sqlx::query_scalar("SELECT count FROM activity WHERE member_id = 7 ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(told, [Some(5_010), None]);
+    let count = async |deed: &str| -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM activity WHERE member_id IS NULL AND deed = ?")
+            .bind(deed)
             .fetch_one(&pool)
             .await
             .unwrap()
     };
-    assert_eq!(count(Some(7)).await, 5_000);
-    assert_eq!(count(None).await, 2, "one person pushes nobody else out");
+    assert_eq!(count("password_changed").await, 5_000);
+    assert_eq!(count("signed_in").await, 2, "one deed pushes no other out");
     server.app.activity.tidy(now).await.unwrap();
-    assert_eq!(count(None).await, 1);
+    assert_eq!(count("signed_in").await, 1);
     let most = server.app.activity.list(None, Some(9_999)).await.unwrap();
     assert_eq!(most.len(), 200);
     assert_eq!(

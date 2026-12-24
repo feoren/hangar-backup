@@ -15,9 +15,10 @@ Only the latest release receives security fixes.
 
 - Backups are encrypted on the way and on the server's disk. A stolen backup disk is useless
   without the key, which lives in a volume of its own.
-- A member sees and restores only the backups of the devices the admin gave to them, onto those
-  devices only, and there only to the original place or, without overwriting anything, into folders
-  a job backs up. Locking or removing a member, or a new invite, ends their sessions at once.
+- A member sees and restores only the backups of the devices the admin gave to them, each only onto
+  the device it is from, and there only to the original place or, without overwriting anything, into
+  folders a job backs up. Locking or removing a member, or a new invite, ends their sessions at once. A
+  restore the device has already begun goes on.
 - The server holds that key: its admin, and anyone who takes over the running server, can read
   the backups.
 - A device reaches only its own jobs and backups, and cannot delete any. Nor can it make the
