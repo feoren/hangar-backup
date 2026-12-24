@@ -59,6 +59,8 @@ export const es: Sentences = {
   ended_early:
     "La restauración terminó antes de recuperarlo todo. Iníciala otra vez para el resto.",
   disk_full: "La unidad está llena. Libera espacio e inténtalo de nuevo.",
+  server_disk_full:
+    "El disco del servidor está lleno. Libera espacio allí, por ejemplo borrando copias antiguas, y vuelve a hacer la copia.",
   backup_damaged: "Esta parte de la copia está dañada en el servidor. Recupérala de otra copia.",
   not_in_backup: "Esto no está en la copia. Mira en una anterior.",
   in_the_way: "En este lugar ya hay otra cosa. Muévela o restaura en otra carpeta.",

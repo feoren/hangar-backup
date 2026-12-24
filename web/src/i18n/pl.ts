@@ -889,6 +889,8 @@ export const pl: Messages = {
   "state.held": "Czeka",
   "state.postponed": "Odłożono",
   "health.paused": "Wstrzymane: {names}",
+  "health.disk_full":
+    "Dysk serwera jest pełny, więc nowe kopie nie są zapisywane. Usuń stare kopie albo zwolnij miejsce w inny sposób.",
   "health.why.paused": "Komputer jest wstrzymany i od ponad doby brakuje zaplanowanej kopii.",
   "health.why.quota": "Osiągnięto limit miejsca tego komputera.",
   quota: "Miejsce na serwerze",

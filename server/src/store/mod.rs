@@ -11,6 +11,7 @@
 //! snapshot is complete once its pages are: nothing is deleted while a run is running.
 
 mod adopt;
+mod ballast;
 mod browse;
 mod check;
 mod compare;
@@ -46,7 +47,7 @@ mod versions;
 mod walk;
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::{fs, io};
@@ -59,6 +60,7 @@ use zeroize::Zeroizing;
 
 use crate::clock::now_ms;
 pub use adopt::Rebuilt;
+pub use ballast::BALLAST_BYTES;
 pub use browse::{Found, Search, SEARCH_PAGES};
 pub use check::{Damage, ListKind};
 pub use compare::Difference;
@@ -134,6 +136,9 @@ pub struct Store {
     /// Backups whose comparison waits because the disk did not read.
     compare_later: std::sync::Mutex<HashMap<i64, compare::PutOff>>,
     reserve: u64,
+    data: PathBuf,
+    /// How much room is kept back for a full disk, see [`ballast`]. 0: none is made.
+    ballast: u64,
     /// Keep a second server out of both folders. The system lets go of them when the process
     /// ends.
     locks: Arc<[fs::File; 2]>,
@@ -170,6 +175,8 @@ impl Store {
             Objects::remove_half_written(root).map_err(folder_error(root))?;
         }
         manifest::remove_half_written(&manifests).map_err(folder_error(&manifests))?;
+        // Before the database, which cannot be opened on a disk with no byte left.
+        release_ballast_of(data, BALLAST_BYTES);
         let db = Db::open(&database).await?;
         let key_id = db.key_id().await?;
         let key = match (&key_id, MasterKey::load(config)?) {
@@ -216,6 +223,8 @@ impl Store {
             counted_up_to: std::sync::Mutex::default(),
             compare_later: std::sync::Mutex::default(),
             reserve: DISK_RESERVE,
+            data: data.to_owned(),
+            ballast: 0,
             gate: Arc::default(),
             names: Arc::default(),
             waiting_runs: Arc::default(),
@@ -282,6 +291,36 @@ impl Store {
         self.reserve = bytes;
     }
 
+    /// Keeps this much room back for a full disk, [`BALLAST_BYTES`] in the server. Made by
+    /// [`Store::keep_ballast`].
+    pub fn set_ballast(&mut self, bytes: u64) {
+        self.ballast = bytes;
+    }
+
+    /// Frees the room that was kept back, if the disk has next to none left: then the database
+    /// can write again, so that the admin can sign in and delete.
+    pub fn release_ballast(&self) {
+        release_ballast_of(&self.data, self.ballast);
+    }
+
+    /// Makes the room again that was freed, once the disk can spare it.
+    pub async fn keep_ballast(&self) {
+        let (data, size) = (self.data.clone(), self.ballast);
+        let kept = blocking(move || ballast::keep(&data, size).map_err(folder_error(&data)));
+        if let Err(error) = kept.await {
+            eprintln!("warning: no room is kept back for a full disk: {error}");
+        }
+    }
+
+    /// What a backup has to leave free. Room that was freed for the database and for deleting is
+    /// not there for backups either.
+    fn backup_reserve(&self) -> u64 {
+        match self.ballast > 0 && !ballast::is_there(&self.data) {
+            true => self.reserve.saturating_add(self.ballast),
+            false => self.reserve,
+        }
+    }
+
     /// The clock of the lock period, for whoever deletes backups with their job or device.
     pub fn lock_clock(&self) -> Arc<LockClock> {
         self.lock_clock.clone()
@@ -290,11 +329,24 @@ impl Store {
     /// Forgets a snapshot; the run stays in the history. Its space comes back with the next
     /// [`Store::sweep`]. Not while a device restores from it.
     pub async fn delete_snapshot(&self, snapshot: i64) -> Result<(), StoreError> {
+        self.release_ballast();
         let mut tx = self.db.pool.begin_with("BEGIN IMMEDIATE").await?;
         forget_snapshot(&mut tx, &self.lock_clock, snapshot).await?;
         note_deleted(&mut tx, &[snapshot]).await?;
         tx.commit().await?;
         Ok(())
+    }
+}
+
+fn release_ballast_of(data: &Path, size: u64) {
+    match ballast::release(data, size) {
+        Ok(false) => {}
+        Ok(true) => eprintln!(
+            "error: the disk of the backups is full; the room the server had kept back is free \
+             now, so that you can sign in and delete backups. Nothing new is stored until there \
+             is more room."
+        ),
+        Err(error) => eprintln!("warning: the room kept back cannot be freed: {error}"),
     }
 }
 

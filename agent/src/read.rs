@@ -129,6 +129,11 @@ pub trait Open {
     fn numbers(&self, _file: &File, _meta: &Metadata) -> Numbers {
         Numbers::Lasting
     }
+
+    /// Whether the change time of an opened file can be relied on, see [`Within`].
+    fn keeps_change_time(&self, _file: &File, _meta: &Metadata) -> bool {
+        true
+    }
 }
 
 impl Open for Within {
@@ -138,6 +143,10 @@ impl Open for Within {
 
     fn numbers(&self, file: &File, meta: &Metadata) -> Numbers {
         self.numbers_of(file, meta)
+    }
+
+    fn keeps_change_time(&self, file: &File, meta: &Metadata) -> bool {
+        self.keeps_change_time_of(file, meta)
     }
 }
 
@@ -326,6 +335,7 @@ fn attempt_once(
         || after.len() != size
         || after.modified().ok() != before.modified().ok()
         || changed::of_file(&file, &after) != changed_ns;
+    let changed_ns = changed_ns.filter(|_| within.keeps_change_time(&file, &before));
     Ok(FileRead {
         size: total,
         chunks,

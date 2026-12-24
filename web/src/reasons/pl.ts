@@ -58,6 +58,8 @@ export const pl: Sentences = {
   ended_early:
     "Przywracanie skończyło się, zanim wszystko wróciło. Uruchom je ponownie dla reszty.",
   disk_full: "Dysk jest pełny. Zwolnij miejsce i spróbuj ponownie.",
+  server_disk_full:
+    "Dysk serwera jest pełny. Zwolnij na nim miejsce, na przykład usuwając stare kopie, i utwórz kopię jeszcze raz.",
   backup_damaged: "Ta część kopii jest uszkodzona na serwerze. Weź ją z innej kopii.",
   not_in_backup: "Tego nie ma w kopii. Zajrzyj do wcześniejszej.",
   in_the_way: "W tym miejscu jest już coś innego. Przenieś to albo przywróć do innego folderu.",

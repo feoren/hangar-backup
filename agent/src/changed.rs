@@ -1,15 +1,13 @@
 //! When a file last changed in any way. Programs can give a file its old modification time back,
 //! and some do (containers of encrypted disks, for one); the time the system keeps for itself still
-//! tells.
+//! tells. Not every file system keeps one, and then the file has to be read: Windows says so here,
+//! elsewhere [`crate::within`] does.
 
 use std::fs::{File, Metadata};
 use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::read::modified_ns;
-
-/// Nanoseconds since 1970, and the modification time where the file system knows no better. `None`
-/// when it cannot be told: the file has to be read.
+/// Nanoseconds since 1970. `None` when it cannot be told: the file has to be read.
 pub fn of_file(file: &File, meta: &Metadata) -> Option<i64> {
     #[cfg(unix)]
     {
@@ -18,7 +16,8 @@ pub fn of_file(file: &File, meta: &Metadata) -> Option<i64> {
     }
     #[cfg(windows)]
     {
-        windows::change_time(file, meta)
+        let _ = meta;
+        windows::change_time(file)
     }
 }
 
@@ -31,7 +30,8 @@ pub fn of_path(path: &Path, meta: &Metadata) -> Option<i64> {
     }
     #[cfg(windows)]
     {
-        windows::change_time(&windows::open(path).ok()?, meta)
+        let _ = meta;
+        windows::change_time(&windows::open(path).ok()?)
     }
 }
 
@@ -49,25 +49,24 @@ pub fn settled(changed: i64, opened: SystemTime, settle: Duration) -> bool {
 fn of_meta(meta: &Metadata) -> Option<i64> {
     use std::os::unix::fs::MetadataExt;
     match (meta.ctime(), meta.ctime_nsec()) {
-        (0, 0) => Some(modified_ns(meta)),
+        (0, 0) => None,
         (seconds, nanos) => seconds.checked_mul(1_000_000_000)?.checked_add(nanos),
     }
 }
 
 #[cfg(windows)]
 mod windows {
-    use std::fs::{File, Metadata, OpenOptions};
+    use std::fs::{File, OpenOptions};
     use std::io;
     use std::os::windows::fs::OpenOptionsExt as _;
     use std::os::windows::io::AsRawHandle as _;
     use std::path::Path;
 
     use windows_sys::Win32::Storage::FileSystem::{
-        FileBasicInfo, GetFileInformationByHandleEx, FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES,
+        FileBasicInfo, FileRemoteProtocolInfo, GetFileInformationByHandleEx,
+        GetVolumeInformationByHandleW, FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_REMOTE_PROTOCOL_INFO,
     };
-
-    use super::modified_ns;
 
     /// 1970 in steps of 100 nanoseconds since 1601.
     const UNIX_EPOCH: i64 = 116_444_736_000_000_000;
@@ -80,7 +79,54 @@ mod windows {
             .open(path)
     }
 
-    pub fn change_time(file: &File, meta: &Metadata) -> Option<i64> {
+    /// Only NTFS and ReFS on this computer keep a change time worth trusting: FAT and exFAT have
+    /// none of their own, and a network share says what the server behind it likes.
+    fn keeps_its_own(file: &File) -> bool {
+        let mut name = [0_u16; 16];
+        // SAFETY: the handle is open for as long as `file` lives, the name is written into a
+        // buffer of the length that is given, and nothing else is asked for.
+        let named = unsafe {
+            GetVolumeInformationByHandleW(
+                file.as_raw_handle(),
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                name.as_mut_ptr(),
+                name.len() as u32,
+            )
+        };
+        let length = name
+            .iter()
+            .position(|unit| *unit == 0)
+            .unwrap_or(name.len());
+        let name = String::from_utf16_lossy(&name[..length]);
+        if named == 0 || !trusted(&name) {
+            return false;
+        }
+        let mut remote = FILE_REMOTE_PROTOCOL_INFO::default();
+        // SAFETY: as above; `remote` is the structure this class fills, with its size. The call
+        // fails for a file that is not on a share.
+        let shared = unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FileRemoteProtocolInfo,
+                (&raw mut remote).cast(),
+                size_of::<FILE_REMOTE_PROTOCOL_INFO>() as u32,
+            )
+        };
+        shared == 0
+    }
+
+    pub(super) fn trusted(file_system: &str) -> bool {
+        matches!(file_system, "NTFS" | "ReFS")
+    }
+
+    pub fn change_time(file: &File) -> Option<i64> {
+        if !keeps_its_own(file) {
+            return None;
+        }
         let mut info = FILE_BASIC_INFO::default();
         // SAFETY: the handle is open for as long as `file` lives, and `info` is the structure this
         // class fills, with its size.
@@ -93,9 +139,7 @@ mod windows {
             )
         };
         match (read, info.ChangeTime) {
-            (0, _) => None,
-            // FAT has none.
-            (_, 0) => Some(modified_ns(meta)),
+            (0, _) | (_, 0) => None,
             (_, time) => time.checked_sub(UNIX_EPOCH)?.checked_mul(100),
         }
     }
@@ -116,6 +160,17 @@ mod tests {
         assert!(!settled(950 * second));
         assert!(!settled(1_000 * second));
         assert!(!settled(2_000 * second), "a clock that is ahead");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn only_ntfs_and_refs_keep_a_change_time_of_their_own() {
+        for name in ["NTFS", "ReFS"] {
+            assert!(windows::trusted(name), "{name}");
+        }
+        for name in ["FAT", "FAT32", "exFAT", "UDF", "CDFS", ""] {
+            assert!(!windows::trusted(name), "{name}");
+        }
     }
 
     #[test]

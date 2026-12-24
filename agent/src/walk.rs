@@ -482,7 +482,11 @@ impl<'a, S: Sink> Walker<'a, S> {
             }
         }
         self.shared.set_current(path);
-        let same = |entry: &Entry| unchanged(entry, system, meta);
+        let within = self.within.as_ref();
+        let same = |entry: &Entry| {
+            unchanged(entry, system, meta)
+                && within.is_some_and(|within| within.keeps_change_time_at(system, meta))
+        };
         if let Some(earlier) = self.earlier.find(path, same)? {
             let (modified, changed) = (earlier.modified_ns, earlier.changed_ns);
             self.entry(path, earlier.kind, modified, changed, Attrs::of(meta))?;
@@ -636,7 +640,8 @@ fn in_use() -> std::io::Error {
     std::io::Error::from_raw_os_error(32)
 }
 
-/// Whether the file at `system` is still as `entry` says, as far as size and times tell.
+/// Whether the file at `system` is still as `entry` says, as far as size and times tell. The
+/// caller has to know that the change time there can be relied on at all.
 fn unchanged(entry: &Entry, system: &Path, meta: &Metadata) -> bool {
     let size = match &entry.kind {
         EntryKind::File { size, .. } => *size,

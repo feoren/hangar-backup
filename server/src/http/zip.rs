@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::task::{ready, Context, Poll};
 
 use axum::body::{Body, Bytes, HttpBody};
-use axum::http::{header, HeaderValue};
+use axum::http::{header, HeaderValue, StatusCode, Version};
 use axum::response::Response;
 use hangar_backup_protocol::{fold_case, Entry, EntryKind};
 use hyper::body::Frame;
@@ -41,6 +41,25 @@ pub struct Order {
     pub folder: Option<String>,
     /// Of the reader's clock, for programs that only know local time.
     pub offset_minutes: i32,
+}
+
+/// An answer without a length is whole only with its last chunk, which HTTP/1.0 does not have:
+/// there the end of the connection is the end of the answer, so a download the server breaks off
+/// would look like a whole one. Resetting the connection instead would not reach past a proxy,
+/// so such a request gets no archive at all. nginx asks like this unless told otherwise.
+pub fn needs_chunks(version: Version) -> ApiResult<()> {
+    if version >= Version::HTTP_11 {
+        return Ok(());
+    }
+    eprintln!(
+        "error: a ZIP was asked for with HTTP/1.0 and refused; behind nginx set \
+         `proxy_http_version 1.1;`"
+    );
+    Err(ApiError::new(
+        StatusCode::HTTP_VERSION_NOT_SUPPORTED,
+        "http_version",
+        "this download needs HTTP/1.1; behind nginx set `proxy_http_version 1.1;`",
+    ))
 }
 
 /// Damage at the beginning is an error, further on the download breaks off.

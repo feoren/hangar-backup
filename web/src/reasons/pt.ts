@@ -56,6 +56,8 @@ export const pt: Sentences = {
     "Um restauro anterior ainda espera por um ficheiro que outro programa está a usar. Fecha esse programa.",
   ended_early: "O restauro terminou antes de tudo voltar. Inicia-o outra vez para o resto.",
   disk_full: "A unidade está cheia. Liberta espaço e tenta de novo.",
+  server_disk_full:
+    "O disco do servidor está cheio. Liberta espaço lá, por exemplo eliminando cópias antigas, e volta a fazer a cópia.",
   backup_damaged: "Esta parte da cópia está danificada no servidor. Vai buscá-la a outra cópia.",
   not_in_backup: "Isto não está na cópia. Procura numa anterior.",
   in_the_way: "Neste lugar já está outra coisa. Move-a ou restaura para outra pasta.",

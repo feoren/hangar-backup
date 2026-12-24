@@ -918,6 +918,8 @@ export const fr: Messages = {
   "state.held": "En attente",
   "state.postponed": "Reportée",
   "health.paused": "En pause : {names}",
+  "health.disk_full":
+    "Le disque du serveur est plein, les nouvelles sauvegardes ne sont pas enregistrées. Supprime d'anciennes sauvegardes ou libère de la place autrement.",
   "health.why.paused":
     "L'ordinateur est en pause et une sauvegarde planifiée manque depuis plus d'un jour.",
   "health.why.quota": "La limite d'espace de l'ordinateur est atteinte.",

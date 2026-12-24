@@ -902,6 +902,8 @@ export const ja: Messages = {
   "state.held": "待機中",
   "state.postponed": "延期",
   "health.paused": "一時停止中: {names}",
+  "health.disk_full":
+    "サーバーのディスクがいっぱいのため、新しいバックアップは保存されません。古いバックアップを削除するか、別の方法で空きを作ってください。",
   "health.why.paused":
     "コンピューターが一時停止中で、予定されたバックアップが 1 日以上ありません。",
   "health.why.quota": "コンピューターの容量の上限に達しました。",

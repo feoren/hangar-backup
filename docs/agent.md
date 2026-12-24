@@ -9,6 +9,13 @@ shows. To add a computer the easy way, choose **Add computer** in the web interf
 - A full backup reads every file. Incremental and differential ones go by size and times, which a
   few programs on Windows do not change when they write, so make a full one from time to time. Each
   job makes either incremental or differential ones between the full ones, as chosen when it is made.
+- That needs a time of its own for the last change, which no program can put back. Where there is
+  none to rely on, **every file is read by every backup**, so such drives take much longer; only
+  what is new is uploaded. That is so for FAT and exFAT (most USB sticks and memory cards), for
+  network shares (SMB), for FUSE mounts (sshfs, rclone, ntfs-3g) and for the Windows drives inside
+  WSL. It goes by the list of those that have one: NTFS and ReFS on local drives under Windows;
+  ext2 to ext4, XFS, Btrfs, ZFS, F2FS, bcachefs, HFS+, the kernel's NTFS driver, tmpfs, overlayfs
+  and NFS under Linux; APFS, HFS+, ZFS and NFS under macOS.
 - Installed as a service, the agent backs up the files of every user, also when nobody is signed in.
   Run by hand, it backs up what your user may read.
 - Pipes, sockets and devices are left out, on Linux also `/proc`, `/sys`, `/dev` and `/run`.

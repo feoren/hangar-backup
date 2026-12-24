@@ -62,6 +62,8 @@ export const de: Sentences = {
   ended_early:
     "Die Wiederherstellung endete, bevor alles zurück war. Starte sie für den Rest noch einmal.",
   disk_full: "Das Laufwerk ist voll. Schaffe Platz und versuche es noch einmal.",
+  server_disk_full:
+    "Die Festplatte des Servers ist voll. Schaffe dort Platz, zum Beispiel durch Löschen alter Backups, und sichere noch einmal.",
   backup_damaged:
     "Dieser Teil des Backups ist auf dem Server beschädigt. Nimm ihn aus einem anderen Backup.",
   not_in_backup: "Das ist nicht im Backup. Sieh in einem früheren nach.",

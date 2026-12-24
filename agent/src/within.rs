@@ -11,6 +11,8 @@ use std::fs::{File, Metadata};
 use std::io;
 use std::path::{Component, Path, PathBuf};
 
+#[cfg(unix)]
+use crate::numbers::ChangeTime;
 use crate::numbers::{self, Known, Numbers};
 use crate::read::Failure;
 
@@ -23,6 +25,8 @@ pub struct Within {
     place: system::Place,
     /// The file systems met on the way, by device.
     known: Known,
+    #[cfg(unix)]
+    times: Known<ChangeTime>,
 }
 
 /// What a folder holds. With an error it is not everything.
@@ -35,7 +39,41 @@ impl Within {
             root: root.to_owned(),
             place: system::Place::new(root)?,
             known: Known::default(),
+            #[cfg(unix)]
+            times: Known::default(),
         })
+    }
+
+    /// Whether the change time of the entry at `path` (whose `meta` came from [`Within::look`])
+    /// can be relied on. Asked once per device. Windows says so with each time it gives.
+    pub fn keeps_change_time_at(&self, path: &Path, meta: &Metadata) -> bool {
+        #[cfg(unix)]
+        {
+            let ask = || match self.below(path) {
+                Ok(below) => self.place.change_time(path, &below),
+                Err(_) => ChangeTime::Borrowed,
+            };
+            self.times.of(numbers::device(meta), ask) == ChangeTime::Own
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (path, meta);
+            true
+        }
+    }
+
+    /// As [`Within::keeps_change_time_at`], for a file that is open.
+    pub fn keeps_change_time_of(&self, file: &File, meta: &Metadata) -> bool {
+        #[cfg(unix)]
+        {
+            let ask = || ChangeTime::of_fd(file);
+            self.times.of(numbers::device(meta), ask) == ChangeTime::Own
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = (file, meta);
+            true
+        }
     }
 
     /// What the file system of the entry at `path` (whose `meta` came from [`Within::look`])
@@ -131,7 +169,7 @@ mod system {
     use rustix::io::Errno;
 
     use super::{stack, Names, MAX_LINKS};
-    use crate::numbers::Numbers;
+    use crate::numbers::{ChangeTime, Numbers};
     use crate::read::Failure;
     #[cfg(any(not(target_os = "linux"), test))]
     use crate::read::{file_id, id_of};
@@ -196,6 +234,22 @@ mod system {
             let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
             let entry = fs::openat(&*folder, name, flags, Mode::empty()).map_err(failure)?;
             Ok(File::from(entry).metadata()?)
+        }
+
+        /// As [`Place::numbers`], for the change time.
+        #[cfg(target_os = "linux")]
+        pub fn change_time(&self, _path: &Path, below: &[&OsStr]) -> ChangeTime {
+            let Ok((folder, name)) = self.folder(below) else {
+                return ChangeTime::Borrowed;
+            };
+            let flags = OFlags::PATH | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+            let entry = fs::openat(&*folder, name, flags, Mode::empty());
+            entry.map_or(ChangeTime::Borrowed, ChangeTime::of_fd)
+        }
+
+        #[cfg(not(target_os = "linux"))]
+        pub fn change_time(&self, path: &Path, _below: &[&OsStr]) -> ChangeTime {
+            ChangeTime::of_path(path)
         }
 
         /// The file system that holds the entry, asked through a handle on it.

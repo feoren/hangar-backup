@@ -84,6 +84,17 @@ addresses as such: the `::ffff:` form is refused. Also keep the port to the prox
 `HANGAR_BACKUP_HOST_BIND=127.0.0.1`: through Docker's port mapping every client may arrive from
 Docker's own gateway address.
 
+**The proxy must speak HTTP/1.1 with the server.** nginx before 1.29.7 uses HTTP/1.0 unless told
+otherwise:
+
+```nginx
+proxy_http_version 1.1;
+```
+
+A folder is downloaded as a ZIP that is made while it is sent, so its length is not known before.
+Over HTTP/1.0 a download that breaks off would look like a whole one, so the server refuses it with
+505 `http_version`. Caddy and Traefik need no setting.
+
 Allow request bodies of a few megabytes and requests of up to 10 minutes on the proxy: an agent
 sends chunks of about 4 MiB at most, which takes time on a slow line, and a device's request for
 work is held open for 25 seconds.
@@ -116,6 +127,15 @@ read everything.
 On a NAS both are often folders instead of volumes, for example
 `/volume1/docker/hangar-backup/data:/data` in `docker-compose.yml`. The server runs as user and group
 65532, which must own them: `sudo chown 65532:65532 <folder>` for each while they are still empty.
+
+## When the disk is full
+
+Backups stop while 1 GiB is still free. Should other programs fill the rest, the server also holds
+32 MiB back in the file `reserve.bin` in `/data`: with no byte left its database could not even be
+opened. It deletes the file then, so that you can sign in, see what happened and delete backups
+(the lock period still holds), and makes it again once 64 MiB are free. The log says when it was
+freed. It holds nothing, so leave it out of copies you make of the volume yourself; the second copy
+does not take it.
 
 ## A second copy
 

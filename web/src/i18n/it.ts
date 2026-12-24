@@ -899,6 +899,8 @@ export const it: Messages = {
   "state.held": "In attesa",
   "state.postponed": "Rimandato",
   "health.paused": "In pausa: {names}",
+  "health.disk_full":
+    "Il disco del server è pieno e i nuovi backup non vengono salvati. Elimina vecchi backup o libera spazio in altro modo.",
   "health.why.paused": "Il computer è in pausa e manca un backup pianificato da più di un giorno.",
   "health.why.quota": "Il limite di spazio del computer è raggiunto.",
   quota: "Spazio sul server",

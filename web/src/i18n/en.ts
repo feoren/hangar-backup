@@ -883,6 +883,8 @@ export const en = {
   "state.held": "Waits",
   "state.postponed": "Postponed",
   "health.paused": "Paused: {names}",
+  "health.disk_full":
+    "The server's disk is full, so new backups are not stored. Delete old backups or make room in another way.",
   "health.why.paused":
     "Its computer is paused, and a planned backup has been missing for over a day.",
   "health.why.quota": "The storage limit of its computer is reached.",

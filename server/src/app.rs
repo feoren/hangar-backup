@@ -362,6 +362,7 @@ impl App {
             .await
             .is_err()
         {
+            self.store.release_ballast();
             if let Err(error) = self.store.keep_lock_clock(now_ms()).await {
                 eprintln!("error: saving the clock of the lock period: {error}");
             }
@@ -371,6 +372,7 @@ impl App {
                 () = self.clean() => {}
                 _ = stopped.wait_for(|stop| *stop) => return,
             }
+            self.store.keep_ballast().await;
         }
     }
 

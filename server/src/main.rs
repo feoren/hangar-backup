@@ -8,7 +8,7 @@ use hangar_backup_server::admin::Admin;
 use hangar_backup_server::app::App;
 use hangar_backup_server::config::Config;
 use hangar_backup_server::copy::SecondCopy;
-use hangar_backup_server::store::Store;
+use hangar_backup_server::store::{Store, BALLAST_BYTES};
 use hangar_backup_server::tls::Identity;
 use hangar_backup_server::{serve, VERSION};
 use rustls::pki_types::ServerName;
@@ -40,7 +40,9 @@ async fn open_store(config: &Config) -> anyhow::Result<Store> {
 #[tokio::main]
 async fn run() -> anyhow::Result<()> {
     let config = Config::from_env()?;
-    let store = open_store(&config).await?;
+    let mut store = open_store(&config).await?;
+    store.set_ballast(BALLAST_BYTES);
+    store.keep_ballast().await;
     let copy = config.copy_folder()?;
     let identity = match config.tls {
         true => Some(Identity::load_or_make(&config.config)?),

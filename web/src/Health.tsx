@@ -10,6 +10,8 @@ import { shownState } from "./RunParts";
 import { text } from "./text";
 
 const DAY_MS = 86_400_000;
+/** The server stops backing up when less than this is free on its disk. */
+const DISK_RESERVE = 1024 ** 3;
 
 /** The last time before `beforeMs` that a schedule names, by this clock. */
 function lastDue(schedules: Schedule[], beforeMs: number): number | null {
@@ -140,6 +142,9 @@ export function Health({ jobs, devices, overview, damage, untrusted, nowMs }: Ev
           <p className="muted">
             {text("health.paused", { names: paused.map(({ name }) => name).join(", ") })}
           </p>
+        )}
+        {manage && overview.freeBytes !== null && overview.freeBytes < DISK_RESERVE && (
+          <p role="alert">{text("health.disk_full")}</p>
         )}
         {damage.parts > 0 && (
           <p>

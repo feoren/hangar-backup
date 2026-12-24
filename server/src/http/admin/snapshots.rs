@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{StatusCode, Version};
 use axum::response::Response;
 use axum::Json;
 use hangar_backup_protocol::admin::{
@@ -253,10 +253,12 @@ pub(super) struct ZipQuery {
 
 pub(super) async fn zip(
     session: Session,
+    version: Version,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     query: Result<Query<ZipQuery>, QueryRejection>,
 ) -> ApiResult<Response> {
+    archive::needs_chunks(version)?;
     let (snapshot, Query(query)) = (path?.0, query?);
     let reading = Reading { session, snapshot };
     // Said here: further on a backup that is not theirs would be one that is no longer theirs.

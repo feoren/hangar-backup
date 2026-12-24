@@ -78,6 +78,8 @@ pub const DRIVE_MISSING: &str = "drive_missing";
 pub const HOOK_AFTER_OWED: &str = "hook_after_owed";
 /// The drive is full.
 pub const DISK_FULL: &str = "disk_full";
+/// The disk of the server is full, so nothing more could be stored there.
+pub const SERVER_DISK_FULL: &str = "server_disk_full";
 /// A part of the backup on the server is damaged.
 pub const BACKUP_DAMAGED: &str = "backup_damaged";
 /// The backup does not hold this.
@@ -180,6 +182,7 @@ pub const REASONS: &[&str] = &[
     DRIVE_MISSING,
     HOOK_AFTER_OWED,
     DISK_FULL,
+    SERVER_DISK_FULL,
     BACKUP_DAMAGED,
     NOT_IN_BACKUP,
     IN_THE_WAY,
