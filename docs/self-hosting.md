@@ -14,10 +14,10 @@ loss. The short version is in the [README](../README.md#get-started).
   and listing the second copy need the most: reckon with 300 MB and 100 MB more for each million
   chunks. 1 GiB is enough for about 7 million chunks, `2g` for about 15 million. A chunk is about
   1 MiB of a large file on average, and every small file is one of its own. To count them, with
-  `$DATA` from [Backing up the server](#backing-up-the-server):
+  `$DATA` and `$ALPINE` from [Backing up the server](#backing-up-the-server):
 
   ```sh
-  docker run --rm -v "$DATA":/data:ro alpine:3 sh -c 'find /data/chunks -type f | wc -l'
+  docker run --rm --network none -v "$DATA":/data:ro "$ALPINE" sh -c 'find /data/chunks -type f | wc -l'
   ```
 
 ## Install
@@ -38,6 +38,13 @@ loss. The short version is in the [README](../README.md#get-started).
    certificate itself. Compare the fingerprint the browser shows with the one in the log, then enter
    the setup code and choose the admin password.
 5. Save the recovery key the web interface shows (see [The two volumes](#the-two-volumes)).
+
+To check that the image you run was built from the source code of this repository, with the
+[GitHub CLI](https://cli.github.com), signed in:
+
+```sh
+gh attestation verify oci://ghcr.io/feoren/hangar-backup-server:<version> -R feoren/hangar-backup
+```
 
 ## Settings
 
@@ -71,8 +78,8 @@ The server refuses to start with `HANGAR_BACKUP_TLS=off` without `HANGAR_BACKUP_
 because passwords and backups would then cross the network unencrypted. The address must begin with
 `https://`: only then do the cookies get `Secure` and their protecting prefixes. In the container this holds
 also with `HANGAR_BACKUP_HOST_BIND=127.0.0.1`: the server itself always listens on every interface
-of the container. The proxy must append the client's address to `X-Forwarded-For`; the server uses
-it to slow down password guessing. It believes the header only from the addresses in
+of the container. The proxy must put the client's address, as it sees it, last into
+`X-Forwarded-For`; the server reads only that last one and uses it to slow down password guessing. It believes the header only from the addresses in
 `HANGAR_BACKUP_TRUSTED_PROXIES`, a list of networks such as `172.16.0.0/12, 192.168.1.10`, or `none`.
 The default, loopback, `10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` and `fc00::/7`, covers a
 proxy on the same machine or in Docker's networks. Anybody else in those networks who reaches the
@@ -84,20 +91,65 @@ addresses as such: the `::ffff:` form is refused. Also keep the port to the prox
 `HANGAR_BACKUP_HOST_BIND=127.0.0.1`: through Docker's port mapping every client may arrive from
 Docker's own gateway address.
 
-**The proxy must speak HTTP/1.1 with the server.** nginx before 1.29.7 uses HTTP/1.0 unless told
-otherwise:
+**The proxy must speak HTTP/1.1 with the server.** A folder is downloaded as a ZIP that is made
+while it is sent, so its length is not known before. Over HTTP/1.0 a download that breaks off would
+look like a whole one, so the server refuses it with 505 `http_version`.
+
+It must also let a request of 64 MiB through, the largest list a device sends, and give a request up
+to 10 minutes: uploads take time on a slow line, and a device's request for work is held open for 25
+seconds.
+
+**nginx** (the certificate's paths are those of certbot):
 
 ```nginx
-proxy_http_version 1.1;
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name backup.example.org;
+    ssl_certificate     /etc/letsencrypt/live/backup.example.org/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/backup.example.org/privkey.pem;
+
+    # A device's lists are up to 64 MiB; without this nginx takes 1 MiB.
+    client_max_body_size 65m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8480;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        # Only the address nginx saw itself. What a client writes there is dropped.
+        proxy_set_header X-Forwarded-For $remote_addr;
+        # Nothing of a backup or a restore waits in a file on the proxy.
+        proxy_request_buffering off;
+        proxy_max_temp_file_size 0;
+        client_body_timeout 10m;
+        proxy_send_timeout 10m;
+        proxy_read_timeout 10m;
+        send_timeout 10m;
+    }
+}
 ```
 
-A folder is downloaded as a ZIP that is made while it is sent, so its length is not known before.
-Over HTTP/1.0 a download that breaks off would look like a whole one, so the server refuses it with
-505 `http_version`. Caddy and Traefik need no setting.
+`proxy_http_version` is needed before nginx 1.29.7, which otherwise uses HTTP/1.0.
+`X-Forwarded-For` is overwritten, not appended to with `$proxy_add_x_forwarded_for`: appending works
+too, as the server reads the last address, but passes on what a client made up. With another proxy
+or a CDN in front of nginx, `$remote_addr` is that one's address; then let nginx's
+[realip module](https://nginx.org/en/docs/http/ngx_http_realip_module.html) take the client's from
+it.
 
-Allow request bodies of a few megabytes and requests of up to 10 minutes on the proxy: an agent
-sends chunks of about 4 MiB at most, which takes time on a slow line, and a device's request for
-work is held open for 25 seconds.
+**Caddy** needs only this; it drops the `X-Forwarded-For` of a client and sets its own:
+
+```caddyfile
+backup.example.org {
+    reverse_proxy 127.0.0.1:8480
+}
+```
+
+**Traefik** also sets the header itself unless you told it to trust others, but gives a request only
+60 seconds to arrive. Raise that on the entry point of the server, in its static configuration:
+
+```sh
+--entrypoints.websecure.transport.respondingTimeouts.readTimeout=600s
+```
 
 ## A host name of its own
 
@@ -188,16 +240,62 @@ empty folder.
 - The files in the copy are not read again by the check of the store. Once in a while, set up a server
   from it as in [Restoring from the second copy](#restoring-from-the-second-copy) and restore a file.
 
+### A copy that survives the server
+
+Whoever takes over the server has its key to the copy and can delete and overwrite what lies there. A
+folder offers no protection against that, unless you unplug the disk. A bucket does, when it **keeps
+old versions** and the server's key **cannot delete them**:
+
+1. Turn versioning on for a bucket of its own.
+2. Give the server a key with exactly this policy (written for a bucket `backups`):
+
+   ```json
+   {
+     "Version": "2012-10-17",
+     "Statement": [
+       { "Effect": "Allow", "Action": ["s3:ListBucket"], "Resource": ["arn:aws:s3:::backups"] },
+       {
+         "Effect": "Allow",
+         "Action": ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"],
+         "Resource": ["arn:aws:s3:::backups/*"]
+       },
+       { "Effect": "Deny", "Action": ["s3:DeleteObjectVersion"], "Resource": ["arn:aws:s3:::backups/*"] }
+     ]
+   }
+   ```
+
+   Keep the `Deny`: some storages, such as MinIO, otherwise let `s3:DeleteObject` delete versions too.
+3. With your own account, never the server's key, add a lifecycle rule that removes old versions
+   after some time, say 90 days, and the delete markers left over. **This is the time you have to
+   notice an attack.**
+4. Set no default retention of Object Lock: S3 then asks for a checksum header with every upload,
+   which the server does not send.
+5. Check it: with the server's key, try to delete an old version of an object. The storage must
+   refuse.
+
+This was tried with MinIO. Not every provider can give a key these rights and no more; a key that
+may "read and write" often may delete versions as well.
+
+**To restore after an attack**, first withdraw the server's key. Then, with your own account and
+[rclone](https://rclone.org), fetch the copy as it was at a time before the attack (UTC):
+
+```sh
+rclone copy --s3-version-at "2026-12-01T00:00:00Z" <remote>:<bucket>/<subfolder> ./copy
+```
+
+and go on as in [Restoring from the second copy](#restoring-from-the-second-copy).
+
 ## Backing up the server
 
 Save the recovery key first (see [The two volumes](#the-two-volumes)). Then say where the server keeps
-its files. The commands from here on use these two names; set them again in every new terminal.
+its files. The commands from here on use these three names; set them again in every new terminal.
 
 With the volumes of `docker-compose.yml` as it is:
 
 ```sh
 DATA=hangar-backup_backup-data
 CONFIG=hangar-backup_backup-config
+ALPINE=alpine@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e
 ```
 
 With folders of your own instead, as on many a NAS, the full paths from the left side of `volumes`:
@@ -207,28 +305,34 @@ DATA=/volume1/docker/hangar-backup/data
 CONFIG=/volume1/docker/hangar-backup/config
 ```
 
+`ALPINE` is the small image that does the copying, named by its content; set it in this case too.
+
 Volume names carry the Compose project name `hangar-backup`; `docker volume ls` shows them. A name that
 is wrong makes a new, empty volume without a warning, so look at the size of the archives afterwards.
 
 Copy both with the server stopped, so that the database is not written to meanwhile. Run this in the
-folder of `docker-compose.yml`; the archives land there too:
+folder of `docker-compose.yml`; the archives land in its folder `backup`, which only you may open:
 
 ```sh
+mkdir -p backup && chmod 700 backup
 docker compose stop server
-docker run --rm -v "$DATA":/data:ro -v "$PWD":/out alpine:3 \
-  tar -C /data -czf /out/hangar-backup-data.tar.gz .
-docker run --rm -v "$CONFIG":/config:ro -v "$PWD":/out alpine:3 \
-  tar -C /config --exclude=./master.key -czf /out/hangar-backup-config.tar.gz .
+docker run --rm --network none -v "$DATA":/data:ro -v "$PWD/backup":/out "$ALPINE" \
+  sh -c 'umask 077 && tar -C /data -czf /out/hangar-backup-data.tar.gz .'
+docker run --rm --network none -v "$CONFIG":/config:ro -v "$PWD/backup":/out "$ALPINE" \
+  sh -c 'umask 077 && tar -C /config --exclude=./master.key -czf /out/hangar-backup-config.tar.gz .'
 docker compose start server
 ```
+
+On Linux the archives belong to root and only root can read them: copy them elsewhere with `sudo`.
 
 With a [second copy](#a-second-copy) the backups are safe already, and the archive of `/config`, which
 is small, is enough. The archive of `/data` then only adds the database, so the password and settings.
 
-In Windows PowerShell write `$DATA = "hangar-backup_backup-data"`, `"${DATA}:/data:ro"` and
-`"${PWD}:/out"`, and put each command on one line. In Git Bash on Windows run
+In Windows PowerShell write `$DATA = "hangar-backup_backup-data"` (`$CONFIG` and `$ALPINE` alike),
+`"${DATA}:/data:ro"` and `"${PWD}/backup:/out"`, make the folder with `mkdir backup` somewhere only
+your account reaches, and put each command on one line. In Git Bash on Windows run
 `export MSYS_NO_PATHCONV=1` first, or Git Bash turns `/out` and `/data` into Windows paths, and use
-`"$(pwd -W)":/out`.
+`"$(pwd -W)/backup":/out`.
 
 - `hangar-backup-data.tar.gz` holds the backups, the database and the manifests; the backups
   cannot be read without `master.key`.
@@ -248,7 +352,7 @@ On a new machine, or after the volumes were lost. The volumes must be new and em
 into the volumes of a server that still holds other backups. Set `DATA` and `CONFIG` as in
 [Backing up the server](#backing-up-the-server) first.
 
-1. Put `docker-compose.yml` and `.env` in place, put the archives beside them, and create the
+1. Put `docker-compose.yml` and `.env` in place, the archives into a folder `backup` beside them, and create the
    container and its empty volumes without starting it:
 
    ```sh
@@ -259,15 +363,15 @@ into the volumes of a server that still holds other backups. Set `DATA` and `CON
    own need it from you:
 
    ```sh
-   docker run --rm -v "$DATA":/data -v "$CONFIG":/config alpine:3 chown 65532:65532 /data /config
+   docker run --rm --network none -v "$DATA":/data -v "$CONFIG":/config "$ALPINE" chown 65532:65532 /data /config
    ```
 
 2. Unpack the copy of `/data`, and the copy of `/config` if there is one:
 
    ```sh
-   docker run --rm -v "$DATA":/data -v "$PWD":/in:ro alpine:3 \
+   docker run --rm --network none -v "$DATA":/data -v "$PWD/backup":/in:ro "$ALPINE" \
      tar -C /data -xzf /in/hangar-backup-data.tar.gz
-   docker run --rm -v "$CONFIG":/config -v "$PWD":/in:ro alpine:3 \
+   docker run --rm --network none -v "$CONFIG":/config -v "$PWD/backup":/in:ro "$ALPINE" \
      tar -C /config -xzf /in/hangar-backup-config.tar.gz
    ```
 
@@ -278,7 +382,7 @@ into the volumes of a server that still holds other backups. Set `DATA` and `CON
    the shell's history and the list of processes:
 
    ```sh
-   docker run --rm -i -v "$CONFIG":/config alpine:3 \
+   docker run --rm -i --network none -v "$CONFIG":/config "$ALPINE" \
      sh -c 'umask 077 && head -n 1 > /config/master.key && chown 65532:65532 /config/master.key'
    ```
 
@@ -320,7 +424,7 @@ any more. Do this before the new server is started for the first time.
 
    ```sh
    COPY=/mnt/usb/hangar-backup-copy
-   docker run --rm -v "$DATA":/data -v "$COPY":/copy:ro alpine:3 \
+   docker run --rm --network none -v "$DATA":/data -v "$COPY":/copy:ro "$ALPINE" \
      sh -c 'cp -R /copy/chunks /copy/pages /copy/manifests /data/ && chown -R 65532:65532 /data'
    ```
 
@@ -415,6 +519,9 @@ docker compose up -d
 The server updates its database on the first start of a new version. Back it up first; an older
 version does not start on a database a newer one has changed. An update may end every
 session (as the one to `__Host-` cookies does); then sign in again.
+
+**To hear of security fixes**, choose on GitHub **Watch → Custom → Releases** and **Security
+alerts**: a fix comes as a release, and only the latest release gets fixes.
 
 ## Signing in
 

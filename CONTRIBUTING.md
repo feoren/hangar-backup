@@ -40,6 +40,8 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 python -B -m unittest discover tools
+cargo deny check                          # advisories and licenses, deny.toml
+(cd web && pnpm audit --prod)             # advisories of what browsers get
 ```
 
 A change to the server should also pass `docker build -f server/Dockerfile .` After a change of the
@@ -60,13 +62,13 @@ cargo run -p hangar-backup-protocol --example sign-release -- public-key   # the
 cargo run -p hangar-backup-protocol --example sign-release -- X.Y.Z <programs>...
 ```
 
-For releases from `.github/workflows/release.yml`, put the public half into the repository variable
-`HANGAR_BACKUP_UPDATE_KEY` and the private one into the secret `HANGAR_BACKUP_SIGNING_KEY` of the
-environment `release-signing`, not of the repository: limit that environment to tags `v*` and require
-your approval, or everybody who can push a branch can read the key. The agents are then built with
-the public key and every program gets a `<name>.sig`. Without the variable a release is built as
-before, and its agents do not update themselves; the same goes for a pre-release such as
-`v0.3.0-rc1`.
+For releases from `.github/workflows/release.yml`, do [Setting up the repository](#setting-up-the-repository)
+in that order. The agents are then built with the public key and every program gets a `<name>.sig`,
+made by `tools/packages/sign_release.sh` with the OpenSSL of the runner: the private key meets no
+program that was built in the release. A version X.Y.Z without the variable
+`HANGAR_BACKUP_UPDATE_KEY` does not release, unless the variable `HANGAR_BACKUP_ALLOW_NO_UPDATES` is
+`true`; its agents then do not update themselves, and the release text says so. A pre-release such as
+`v0.3.0-rc1` is never signed for updates.
 
 - **Spare key:** make a second key before the first signed release, keep it offline, and put both
   public halves into the variable, separated by a comma. When the first key is lost or stolen, the
@@ -74,6 +76,32 @@ before, and its agents do not update themselves; the same goes for a pre-release
   agents that are out have to be installed again.
 - **One build per version:** a version that was signed is never built again. When a release fails
   after signing, the next try gets a new number.
+- **What stops a release at the start:** a tag whose commit is not on `main`, a version that has a
+  release or an image already, and a rescue stick whose Debian (`SNAPSHOT`) is more than 30 days
+  old. After a failure before the image was pushed, the tag can be set again, within the rule above.
+
+### Setting up the repository
+
+Only the owner can do this, on GitHub, once, before the first release. An environment that a workflow
+names and nobody made is created empty and **without any protection**, so make them first.
+
+1. **Settings → Environments → New environment**, for each of these: `release-publish`,
+   `release-signing` (updates), and, for what you switch on, `release-signing-gpg`,
+   `release-signing-apple`, `release-signing-signpath`. In each: tick **Required reviewers** and name
+   yourself (leave **Prevent self-review** off), under **Deployment branches and tags** choose
+   **Selected branches and tags** and add the **tag** rule `v*`, and untick **Allow administrators to
+   bypass configured protection rules**.
+2. In `release-signing` add the **environment secret** `HANGAR_BACKUP_SIGNING_KEY`, the private half
+   of the first key. Never a repository secret: everybody who can push a branch could read it.
+3. **Settings → Secrets and variables → Actions → Variables:** `HANGAR_BACKUP_UPDATE_KEY` = the public
+   halves of the first and the spare key, separated by a comma. The spare key itself stays offline.
+4. **Settings → Rules → Rulesets → New tag ruleset:** target tags `v*`; restrict creations, updates
+   and deletions; bypass list: repository admin.
+5. **New branch ruleset:** target the default branch; restrict deletions, block force pushes.
+6. **Settings → General → Releases:** enable release immutability.
+7. **Settings → Actions → General:** require actions to be pinned to a full-length commit SHA.
+
+A release asks for an approval for each signing job, one for the image and one for the release.
 
 ## Signing the programs and packages
 
@@ -81,8 +109,9 @@ What users are told is in [docs/code-signing.md](docs/code-signing.md); mark it 
 starts.
 
 Independent of the update key above. Each of the three is switched on by a repository **variable**;
-its **secrets** belong in the environment `release-signing` (tags `v*` only, your approval required),
-never in the repository. Without the variable the release goes on and file names and release text say
+its **secrets** belong in its own environment, `release-signing-gpg`, `release-signing-apple` or
+`release-signing-signpath` ([Setting up the repository](#setting-up-the-repository)), never in the
+repository. Without the variable the release goes on and file names and release text say
 "unsigned". With the variable and a missing secret the release fails instead of shipping unsigned.
 Each switched-on job asks for one approval. The jobs that are not switched on run in the environment
 `release-unsigned`, which GitHub creates on first use and which holds nothing.

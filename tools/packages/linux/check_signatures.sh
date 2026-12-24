@@ -10,7 +10,7 @@ key=$(cd "$(dirname "$2")" && pwd)/$(basename "$2")
 host_path() { if command -v cygpath >/dev/null; then cygpath -w "$1"; else echo "$1"; fi; }
 mounts=(-v "$(host_path "$packages"):/packages:ro" -v "$(host_path "$key"):/key.asc:ro")
 
-docker run --rm "${mounts[@]}" fedora:43 bash -euc '
+docker run --rm "${mounts[@]}" fedora:43@sha256:f01112b9a1f1d0504ad962d9adfa401425033f8ab067e0a821904ebdde5b8ca5 bash -euc '
     rpm --import /key.asc
     for package in /packages/*.rpm; do
         checked=$(rpm -Kv "$package")
@@ -18,7 +18,7 @@ docker run --rm "${mounts[@]}" fedora:43 bash -euc '
         echo "ok  signature of $(basename "$package")"
     done'
 
-docker run --rm "${mounts[@]}" debian:13 bash -euc '
+docker run --rm "${mounts[@]}" debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c bash -euc '
     apt-get update -qq && apt-get install -y -qq gpg binutils >/dev/null
     gpg --quiet --import /key.asc
     for package in /packages/*.deb; do
