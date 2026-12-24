@@ -539,7 +539,7 @@ async fn a_whole_disk_is_one_disk_for_the_whole_life_of_its_job() {
     let refused = order("/dev/sdc", "", true).await;
     assert!(matches!(refused, Err(JobsError::Target)));
     let ordered = order("/dev/sdc", "S2", true).await.unwrap();
-    let Opened::Image(opened) = app.commands.opened(device, ordered.id).await.unwrap() else {
+    let Opened::Image(opened) = app.commands.opened(device, ordered.id, &[]).await.unwrap() else {
         panic!("not an image order");
     };
     assert_eq!(opened.disk, Some(disk("S2")));
@@ -602,7 +602,11 @@ async fn an_image_goes_only_where_the_admin_said_and_never_over_a_source_that_is
     let other = order(snapshot, request("/tmp/b.img")).await.unwrap();
     assert_ne!(first.id, other.id);
     // The agent can read it, and only as what it is.
-    let opened = app.commands.opened(job.device, first.id).await.unwrap();
+    let opened = app
+        .commands
+        .opened(job.device, first.id, &[])
+        .await
+        .unwrap();
     let Opened::Image(opened) = opened else {
         panic!("not an image order");
     };

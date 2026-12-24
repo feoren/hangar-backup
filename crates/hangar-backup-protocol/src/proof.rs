@@ -6,6 +6,9 @@
 //! number, and the server computes the same from what it stored. The id of a chunk is no help with it.
 //!
 //! It is one value for the whole file: which part was wrong is never told.
+//!
+//! With the right one comes a [`ReadTicket`], and only with that is the file given out: whoever has
+//! the same key cannot wait until the device has shown a file and read it then.
 
 use std::fmt;
 
@@ -46,7 +49,14 @@ pub struct ProofAnswer {
     pub state: ProofState,
     /// Whether the trial has its files. No further one is taken.
     pub enough: bool,
+    /// Only beside [`ProofState::Proven`]: what the file is read with, in [`READ_TICKETS_HEADER`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ticket: Option<ReadTicket>,
 }
+
+/// Goes with every request for the list or a chunk of a trial: the tickets of its files with a comma
+/// between them.
+pub const READ_TICKETS_HEADER: &str = "hangar-backup-read-tickets";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -126,19 +136,64 @@ macro_rules! thirty_two_bytes {
 pub struct Nonce([u8; 32]);
 thirty_two_bytes!(Nonce);
 
-/// What only somebody with the content can compute. Compared in the same time whatever it holds.
+/// Compared in the same time whatever it holds.
+macro_rules! compared_whole {
+    ($name:ident) => {
+        impl PartialEq for $name {
+            fn eq(&self, other: &Self) -> bool {
+                let pairs = self.0.iter().zip(&other.0);
+                pairs.fold(0, |differ, (a, b)| differ | (a ^ b)) == 0
+            }
+        }
+
+        impl Eq for $name {}
+    };
+}
+
+/// What only somebody with the content can compute.
 #[derive(Debug, Clone, Copy)]
 pub struct Proof([u8; 32]);
 thirty_two_bytes!(Proof);
+compared_whole!(Proof);
 
-impl PartialEq for Proof {
-    fn eq(&self, other: &Self) -> bool {
-        let pairs = self.0.iter().zip(&other.0);
-        pairs.fold(0, |differ, (a, b)| differ | (a ^ b)) == 0
+/// Reads one file of one trial. A secret: whoever has it and the key of the device gets the file in
+/// plain, so it does not show in what is printed.
+#[derive(Clone, Copy)]
+pub struct ReadTicket([u8; 32]);
+thirty_two_bytes!(ReadTicket);
+compared_whole!(ReadTicket);
+
+impl fmt::Debug for ReadTicket {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ReadTicket")
     }
 }
 
-impl Eq for Proof {}
+impl ReadTicket {
+    /// The value of [`READ_TICKETS_HEADER`].
+    pub fn join(tickets: &[Self]) -> String {
+        struct Joined<'a>(&'a [ReadTicket]);
+        impl fmt::Display for Joined<'_> {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                for (at, ticket) in self.0.iter().enumerate() {
+                    if at > 0 {
+                        f.write_str(",")?;
+                    }
+                    hex::write(f, &ticket.0)?;
+                }
+                Ok(())
+            }
+        }
+        Joined(tickets).to_string()
+    }
+
+    /// The other way round. What is no ticket opens nothing, and more than a trial has files are not
+    /// looked at.
+    pub fn split(value: &str) -> Vec<Self> {
+        let texts = value.split(',').take(crate::ease::MAX_TRIAL_FILES);
+        texts.filter_map(hex::parse).map(Self).collect()
+    }
+}
 
 /// Computes a [`Proof`], piece by piece.
 #[derive(Clone)]
@@ -250,6 +305,31 @@ mod tests {
         assert_eq!(serde_json::from_str::<FileProof>(&text).unwrap(), proof);
         let short = text.replace(&"ab".repeat(32), "ab");
         assert!(serde_json::from_str::<FileProof>(&short).is_err());
+    }
+
+    #[test]
+    fn tickets_go_in_one_header_and_are_not_printed() {
+        let all: Vec<ReadTicket> = (1..=3).map(|byte| ReadTicket([byte; 32])).collect();
+        let value = ReadTicket::join(&all);
+        assert_eq!(value.len(), 3 * 64 + 2);
+        assert_eq!(ReadTicket::split(&value), all);
+        assert_eq!(ReadTicket::split(&format!("x,{value}")), all);
+        assert!(ReadTicket::split("").is_empty());
+        assert_eq!(
+            ReadTicket::split(&ReadTicket::join(&[all[0]; 99])).len(),
+            MAX_TRIAL_FILES
+        );
+        assert!(!format!("{all:?}").contains("01"), "{all:?}");
+        assert!(all[0] != all[1]);
+
+        let answer = ProofAnswer {
+            state: ProofState::Refused,
+            enough: false,
+            ticket: None,
+        };
+        let text = serde_json::to_string(&answer).unwrap();
+        assert_eq!(text, r#"{"state":"refused","enough":false}"#);
+        assert_eq!(serde_json::from_str::<ProofAnswer>(&text).unwrap(), answer);
     }
 
     #[test]

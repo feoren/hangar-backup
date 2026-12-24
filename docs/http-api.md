@@ -41,7 +41,7 @@ needs no token. Another version gets 426, an unknown token 401. A device reaches
 | ✓ `GET /poll?revision=&agent_version=&working=&features=&target=` | `PollResponse`, held open for up to 25 s; a new poll ends the device's earlier one. `working` lists the commands the agent is busy with, separated by commas: they are not handed out again and stay open. `features` names what this agent can do that older ones cannot, separated by commas (`AGENT_FEATURES`; the server knows `keep_both`, `image`, `hooks`, `limits`, `trial_proof`, `moved`, `folders`, `drives`, `pause`, `wake`, `update` and `disks`); the server keeps the ones it knows and offers nothing the agent did not name: an order for "keep both" to an agent that does not name `keep_both` (one that went back to an older version), and an order to write an image back to one that does not name `image`, is not handed out but ended as failed; jobs with an image are left out of the `config` of an agent without `image`, those with hooks of one without `hooks`, those of a whole disk of one without `disks`; a job with `on_connect` goes to one without `drives` as if it had none, so its schedule goes on; and a change of its features gives it the jobs it was not given and the `limits` of the device |
 | ✓ `POST /commands/{id}/result` | `CommandResult`; the first one counts, 422 `answer` when it is not one to this command. `done` to a backup says that it begins now: 409 `over` when the order was withdrawn, and the backup must not begin |
 | ✓ `POST /commands/{id}/progress` | `RestoreCount`: what the open restore has written, left alone and failed until now, every few seconds. 204; 409 `over` once the command is answered or withdrawn, which ends the restore at once. Not kept on disk, and an agent whose server has no such route goes on without |
-| ✓ `GET /commands/{id}/entries?page=` | `EntryPageResponse`: what an open restore needs of the file list, from this page on; 410 when the page is damaged. For a trial only the files the device has proven, all on page 0, 409 `over` before the first |
+| ✓ `GET /commands/{id}/entries?page=` | `EntryPageResponse`: what an open restore needs of the file list, from this page on; 410 when the page is damaged. For a trial only the files whose tickets are in the header `hangar-backup-read-tickets`, all on page 0, 409 `over` without one; the chunks of a trial and its `progress` take the header as well |
 | ✓ `GET /commands/{id}/proof`, `POST /commands/{id}/proof` | `ProofRequest`: the files of an open trial in the order to try them in, with their size, and a random number, the same for one order however often it is asked; `FileProof`, `ProofAnswer`, see **Trials** below. 403 `not_included` for a file the order does not name, 409 `over` when the order is, or when the server has started since `GET` |
 | ✓ `GET /commands/{id}/chunks/{chunk}?page=` | plain chunk bytes, only of a file the restore needs on this page; 410 when they are damaged or gone |
 | ✓ `POST /runs` | `StartRun`, `StartedRun` with what the run builds upon: the last snapshot of the job, for a differential one the last full one; without any it is a full run. A run of a job with an image is always a full one with nothing to build upon or go on with: it reads the whole source again. A kind the job's method does not allow becomes the one it does. A run of the job that is still running has died with an earlier agent and fails. 409 `cancelled` when `after` names a run the admin wanted to end, 409 `paused` while the backups of the device are paused, which leaves no run, 409 `restoring_files` while the files the job was moved with come back, 429 `too_many_runs` with `Retry-After` after 120 runs of the device within an hour and 10 more for each of its jobs |
@@ -78,8 +78,8 @@ The agent keeps the schedules of its jobs itself, by the clock of the device, an
 with the trigger `schedule`; `manual` is an order of the admin, `local` a start by somebody at the
 device. The server looks every half minute for what `Retention` no longer keeps and deletes
 it, so a lower number takes effect right after it was saved. The space comes back with a sweep. One goes on
-beside running backups: a run keeps what it has sent, asked for or builds upon, and nothing else. Only a run that
-builds upon a backup that was deleted meanwhile holds it up. A run that sends no data and asks for none for 6 hours is ended with the
+beside running backups: a run keeps what it has sent, asked for or builds upon, and nothing else, also a backup that
+was deleted meanwhile, whose space then comes back after the run. A run that sends no data and asks for none for 6 hours is ended with the
 reason `stalled`, whatever signs of life its device gives; reading a large file asks all the time, and a run that waits for the end of a pause is
 not meant. With `keep_last` and `keep_days` a snapshot stays when one of them keeps it; the days count back
 from the newest snapshot. After a break more than a day longer than `keep_days` what was there before it stays for 14 days more, so that
@@ -342,9 +342,12 @@ at most 200 pages are looked at; when no other file with content is among them, 
 The key of a device alone gets nothing in plain with it. The order names up to 15 files. For each the agent reads its
 original, which must have the size in the backup, and sends HMAC-SHA-256 with the random number as the key over
 `hangar-backup file proof 1\n`, the length of the path (8 bytes, big endian), the path, the size (8 bytes, big endian)
-and the content. The server computes the same from what it stored: `proven` opens this file for the trial, `refused` is
+and the content. The server computes the same from what it stored: `proven` opens this file for the trial, with the `ticket` beside it, `refused` is
 final for the order, whatever is sent later, `checking` asks for the same request again while a large file is being read.
-`enough` ends it. It is one value for the whole file, so nobody learns which part was wrong, and the ids of the chunks do not
+`enough` ends it. The `ticket` is random, 64 hex digits, one for each file, and comes only as the answer to the right
+proof, also when it is sent again: to a wrong one for a file that is proven already the answer is `refused`. The files are read
+with the header `hangar-backup-read-tickets`, their tickets with a comma between them. So whoever has only the key of the device
+cannot read along what the device has shown. It is one value for the whole file, so nobody learns which part was wrong, and the ids of the chunks do not
 help. A file that is gone, locked, only in the cloud or changed since is passed over. A damaged chunk the server meets
 here makes the trial fail (`failed`, reason `backup_damaged`). When no file is proven nothing was tried: `failed` 0 with
 the reason `trial_unproven`, whatever the device says. If that lasts, look at the computer: it is also what a program
@@ -417,12 +420,13 @@ one in the web interface: the later one counts. `backup_overdue` goes on countin
 answer under `/agent/v1` has a `Date` header, by which the agent knows the clock of the server.
 
 **Limit of a computer.** `Quota.used_bytes` is what the chunks of its backups take on the disk; what two computers share
-counts for both. It is measured in the background when the backups of the computer changed, less often the longer that
+counts for both. Each chunk counts for at least 4 KiB, since no file takes less. Before 0.2.0 it was only its bytes, so the
+number of a computer with very many tiny files can grow with the first measurement after the update. It is measured in the background when the backups of the computer changed, less often the longer that
 takes, at the latest after 6 hours. An older measurement still counts while all backups it saw are there; once one of
 them is deleted, backups may begin until it is measured anew. At or above the limit `POST /agent/v1/runs` gives 409
 `quota` and leaves one failed run with the reason `quota`, for the schedule once per time it names: another one by
 itself follows after half the shortest time between two of them at the earliest (12 hours without a schedule). What running and broken backups
-send counts as well until it is measured. A backup that goes beyond the limit by more than 5 % is ended there: 409
+send counts as well until it is measured, also what a broken one sent and one that still runs has asked for since. A backup that goes beyond the limit by more than 5 % is ended there: 409
 `quota` for the chunk or page, reason `quota_reached`. It keeps no list that a later run could go on with, and the next sweep
 takes what it sent, so it holds no room for days. `quota_near` is told from 80 % on, and again only after it was below 75 %; settings
 saved before there was such an event do not have it until the admin turns it on. Nothing is ever deleted for

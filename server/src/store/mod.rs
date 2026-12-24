@@ -7,8 +7,9 @@
 //! A run that breaks off leaves the pages it has sent: the next one of its job goes on with them,
 //! so the sweep spares them until that one is done or they are too old.
 //!
-//! A run only names chunks its device has sent itself, at some time, and that are there. So a
-//! snapshot is complete once its pages are: nothing is deleted while a run is running.
+//! A run only names chunks its device has sent itself, at some time, and that are there. A sweep
+//! may delete beside it: what a run counts on is held until its pages name it ([`held`]). So a
+//! snapshot is complete once its pages are.
 
 mod adopt;
 mod ballast;
@@ -43,6 +44,7 @@ mod seal;
 mod seek;
 mod short_names;
 mod sweep;
+mod tally;
 mod turns;
 mod usage;
 mod versions;
@@ -242,7 +244,7 @@ impl Store {
             Err(error @ (StoreError::ManifestDamaged(_) | StoreError::Conflict(_))) => {
                 eprintln!("error: no space comes back until this is solved: {error}");
             }
-            adopted => adopted?,
+            adopted => drop(adopted?),
         }
         // After that, so that it also reaches a device that was just taken in.
         let clock_ms = store.lock_clock.now_ms();

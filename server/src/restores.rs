@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use hangar_backup_protocol::admin::RestoreProgress;
 use hangar_backup_protocol::agent::{select, EntryPageResponse, RestoreCount, RestoreOrder};
 use hangar_backup_protocol::image::ImagePage;
+use hangar_backup_protocol::proof::ReadTicket;
 use hangar_backup_protocol::{compare_paths, ChunkId, Entry, EntryKind};
 
 use crate::commands::{Commands, Opened, COMMAND_LIFE_MS};
@@ -79,8 +80,9 @@ impl Restores {
         device: i64,
         command: i64,
         page: u32,
+        tickets: &[ReadTicket],
     ) -> Result<EntryPageResponse, RestoreError> {
-        let order = match commands.opened(device, command).await? {
+        let order = match commands.opened(device, command, tickets).await? {
             Opened::Files(order) => order,
             // All on one page: they are few, and only what was proven of the list goes out.
             Opened::Trial(mut entries) => {
@@ -167,6 +169,7 @@ impl Restores {
     }
 
     /// A chunk that the order needs for a file on `page`.
+    #[allow(clippy::too_many_arguments)]
     pub async fn chunk(
         &self,
         store: &Store,
@@ -175,9 +178,10 @@ impl Restores {
         command: i64,
         page: u32,
         id: ChunkId,
+        tickets: &[ReadTicket],
     ) -> Result<Vec<u8>, RestoreError> {
         // Asked every time: an answered or withdrawn order ends the access at once.
-        let opened = commands.opened(device, command).await?;
+        let opened = commands.opened(device, command, tickets).await?;
         // Not remembered: with every file that is proven there are more.
         if let Opened::Trial(entries) = &opened {
             if !chunks_of_files(entries).contains(&id) {

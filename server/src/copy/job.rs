@@ -271,11 +271,11 @@ impl Job<'_> {
         let before = now - i64::from(keep_days) * DAY_MS;
         let mut pace = Pace::quick(store, self.stopping.subscribe());
         loop {
-            let (over, waiting) = store.gone_manifests(before).await?;
+            let (over, _) = store.gone_manifests(before).await?;
             if over.is_empty() && !self.copy.state().await?.cleaning {
                 return Ok(());
             }
-            let Some((unneeded, more)) = self.unneeded(waiting, &mut pace).await? else {
+            let Some((unneeded, more)) = self.unneeded(&over, before, &mut pace).await? else {
                 return Ok(());
             };
             // A disk that was pulled out meanwhile looks like one without the manifests asked for.
@@ -307,17 +307,26 @@ impl Job<'_> {
     }
 
     /// What the copy has and nobody needs, lists before chunks, and whether there is more of it.
-    /// `waiting` are the backups that only the copy still has. `None` when the server stops. The
-    /// names of everything that is needed are in memory only in here, not while files are deleted.
+    /// `over` are the backups that go in the copy as well; all others that only the copy still has
+    /// are needed. `None` when the server stops. The names of everything that is needed are in memory
+    /// only in here, not while files are deleted.
     async fn unneeded(
         &self,
-        waiting: Vec<i64>,
+        over: &[i64],
+        before_ms: i64,
         pace: &mut Pace<'_>,
     ) -> Result<Option<(Unneeded, bool)>, Failure> {
         let (store, place) = (self.store, self.place);
         let _alone = store.all_names().await;
+        #[cfg(feature = "faults")]
+        store.reach(crate::store::faults::Point::CopyCleans).await?;
+        // The backups here first: one that is deleted in between is on both lists. The other way
+        // round it would be on none, and the copy would lose it days before its time.
         let mut lists: Vec<_> = store.named_lists().await?;
-        for snapshot in waiting {
+        store.note_gone_manifests(now_ms()).await?;
+        let (old, waiting) = store.gone_manifests(before_ms).await?;
+        let only_there = old.into_iter().chain(waiting);
+        for snapshot in only_there.filter(|snapshot| !over.contains(snapshot)) {
             let sealed = place
                 .get(&path_of_manifest(snapshot), MAX_MANIFEST_BYTES)
                 .await?;

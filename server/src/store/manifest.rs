@@ -101,6 +101,11 @@ impl Manifests {
         })
     }
 
+    #[cfg(feature = "faults")]
+    pub(super) fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn path(&self, snapshot: i64) -> PathBuf {
         self.root.join(file_name(snapshot))
     }

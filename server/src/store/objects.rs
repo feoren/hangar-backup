@@ -267,7 +267,8 @@ impl Objects {
 
     /// Stores `plain`, whose id must be `id`. On success it is on the disk for good. An object
     /// that is there but damaged is replaced, and so is every one the sender sends for the
-    /// [`Sent::First`] time. Nothing new is stored unless `reserve` bytes stay free.
+    /// [`Sent::First`] time. Nothing new is stored unless `reserve` bytes stay free, and room for
+    /// many more files ([`files::has_room_for_files`]).
     pub fn put(
         &self,
         id: &ChunkId,
@@ -348,7 +349,8 @@ impl Objects {
         reserve: u64,
     ) -> Result<(), ObjectError> {
         if fs4::available_space(&self.root)? < reserve.saturating_add(sealed.len() as u64)
-            || !files::has_room_for_files(&self.root)?
+            // Without a reserve it is what must still fit on a full disk.
+            || (reserve > 0 && !files::has_room_for_files(&self.root)?)
         {
             return Err(ObjectError::Full(reserve));
         }
@@ -450,7 +452,7 @@ impl Objects {
     /// the file is gone. Stops early, with `false`, once `stop` says so.
     pub fn remove_where<G>(
         &self,
-        may_go: impl Fn(&ObjectName) -> Option<G>,
+        mut may_go: impl FnMut(&ObjectName, &fs::DirEntry) -> Option<G>,
         stop: impl Fn() -> bool,
         mut gone: impl FnMut(&ObjectName),
     ) -> Result<(Removed, bool), ObjectError> {
@@ -460,7 +462,7 @@ impl Objects {
             if stop() {
                 return ControlFlow::Break(());
             }
-            let Some(_guard) = may_go(&name) else {
+            let Some(_guard) = may_go(&name, entry) else {
                 return ControlFlow::Continue(());
             };
             let delete = || {
@@ -769,11 +771,11 @@ mod tests {
         let foreign = objects.root.join("00").join("notes.txt");
         fs::write(&foreign, b"x").unwrap();
         let (removed, complete) = objects
-            .remove_where(|name| (*name != kept).then_some(()), || true, |_| {})
+            .remove_where(|name, _| (*name != kept).then_some(()), || true, |_| {})
             .unwrap();
         assert_eq!((removed.objects, complete), (0, false), "stopped at once");
         let (removed, complete) = objects
-            .remove_where(|name| (*name != kept).then_some(()), || false, |_| {})
+            .remove_where(|name, _| (*name != kept).then_some(()), || false, |_| {})
             .unwrap();
         assert_eq!((removed.objects, complete), (1, true));
         assert!(removed.bytes > 0);

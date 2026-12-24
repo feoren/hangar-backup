@@ -73,15 +73,23 @@ pub fn is_full(error: &io::Error) -> bool {
 const FILES_RESERVE: u64 = 10_000;
 
 /// Whether the file system can take many more files. Those without a fixed number always can.
-#[cfg(unix)]
 pub fn has_room_for_files(folder: &Path) -> io::Result<bool> {
+    #[cfg(feature = "faults")]
+    if super::faults::lacks_files(folder) {
+        return Ok(false);
+    }
+    can_make_files(folder)
+}
+
+#[cfg(unix)]
+fn can_make_files(folder: &Path) -> io::Result<bool> {
     let disk = rustix::fs::statvfs(folder)?;
     Ok(is_room_for_files(disk.f_files, disk.f_favail))
 }
 
 /// NTFS makes the entries of its files as it needs them.
 #[cfg(not(unix))]
-pub fn has_room_for_files(_: &Path) -> io::Result<bool> {
+fn can_make_files(_: &Path) -> io::Result<bool> {
     Ok(true)
 }
 

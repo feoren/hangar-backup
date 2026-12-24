@@ -32,8 +32,11 @@ const HOUR_MS: i64 = 60 * 60 * 1000;
 pub struct PageInUse {
     pub device: i64,
     pub run: i64,
-    /// Of a snapshot, or of a run that may become one. The others broke off.
+    /// Of a snapshot, or of a run that may become one. The others broke off, or were deleted while a
+    /// running one builds upon them.
     pub is_needed: bool,
+    /// Of a snapshot.
+    pub is_backup: bool,
     pub object: ObjectName,
 }
 
@@ -372,7 +375,7 @@ impl Db {
     }
 
     /// How many pages an earlier run has and where this one is, for a running run that builds upon
-    /// it. None at all when the snapshot was deleted meanwhile.
+    /// it. The list of a snapshot that is deleted meanwhile stays until then.
     pub async fn earlier_page(
         &self,
         of: RunOf,
@@ -403,17 +406,18 @@ impl Db {
         Ok(runs.into_iter().map(of).collect())
     }
 
-    /// Whether a run that is running builds upon one whose file list is gone. Its device may have
-    /// read a part of that list and go by it.
-    pub async fn any_without_base(&self) -> Result<bool, StoreError> {
-        Ok(sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM runs AS own WHERE own.state = 'running' AND (
-               EXISTS (SELECT 1 FROM runs WHERE id = own.baseline AND has_snapshot = 0)
-               OR (own.resumes IS NOT NULL
-                   AND NOT EXISTS (SELECT 1 FROM run_pages WHERE run_id = own.resumes))))",
+    /// Forgets the lists of deleted snapshots that no running run builds upon any more, see
+    /// [`forget_snapshot`].
+    pub async fn drop_bases(&self) -> Result<(), StoreError> {
+        sqlx::query(
+            "DELETE FROM run_pages WHERE run_id IN
+               (SELECT id FROM runs WHERE has_snapshot = 0 AND state IN ('succeeded', 'warnings'))
+             AND run_id NOT IN
+               (SELECT baseline FROM runs WHERE state = 'running' AND baseline IS NOT NULL)",
         )
-        .fetch_one(&self.pool)
-        .await?)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
     }
 
     pub async fn devices(&self) -> Result<Vec<i64>, StoreError> {
@@ -600,11 +604,50 @@ impl Db {
         forget_cancelled(&mut tx, &[of.run]).await?;
         // The manifest first: were the server to end in between, the next start takes the snapshot
         // in. The other way round there would be one that only the database knows.
-        if let Some(manifest) = manifest::describe(&mut tx, of.run).await? {
+        let Some(manifest) = manifest::describe(&mut tx, of.run).await? else {
+            tx.commit().await?;
+            return Ok(());
+        };
+        let written = {
             let manifests = manifests.clone();
-            blocking(move || manifests.write(&manifest)).await?;
+            blocking(move || manifests.write(&manifest)).await
+        };
+        #[cfg(feature = "faults")]
+        let written = match written {
+            Ok(()) => super::faults::reach(manifests.root(), super::faults::Point::Written).await,
+            failed => failed,
+        };
+        let ended = match written {
+            Ok(()) => tx.commit().await.map_err(StoreError::from),
+            Err(error) => {
+                tx.rollback().await?;
+                Err(error)
+            }
+        };
+        if ended.is_err() {
+            if let Err(error) = self.take_back(of.run, manifests).await {
+                eprintln!("error: the manifest of run {} stays: {error}", of.run);
+            }
         }
-        tx.commit().await?;
+        ended
+    }
+
+    /// Removes the manifest of a run whose end the database did not take. Its device hears that it
+    /// failed; later the backup would come back by itself, and with it a device that was removed.
+    async fn take_back(&self, run: i64, manifests: &Arc<Manifests>) -> Result<(), StoreError> {
+        // Nobody can end it as long as this lasts.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let is_there: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM runs WHERE id = ? AND has_snapshot = 1)",
+        )
+        .bind(run)
+        .fetch_one(&mut *tx)
+        .await?;
+        if !is_there {
+            let manifests = manifests.clone();
+            blocking(move || manifests.remove(&[run])).await?;
+        }
+        tx.rollback().await?;
         Ok(())
     }
 
@@ -648,18 +691,19 @@ impl Db {
             return Err(StoreError::PagesMissing(snapshot));
         }
         // With a single MAX() SQLite takes the other columns from the row that has it.
-        let rows: Vec<(i64, i64, bool, Vec<u8>)> = sqlx::query_as(
-            "SELECT device_id, run_id, MAX(has_snapshot OR state = 'running'), object
+        let rows: Vec<(i64, i64, i64, Vec<u8>)> = sqlx::query_as(
+            "SELECT device_id, run_id, MAX(iif(has_snapshot, 2, state = 'running')), object
              FROM run_pages JOIN runs ON runs.id = run_id
              GROUP BY device_id, object ORDER BY device_id",
         )
         .fetch_all(&self.pool)
         .await?;
-        let page = |(device, run, is_needed, object)| {
+        let page = |(device, run, weight, object)| {
             Ok(PageInUse {
                 device,
                 run,
-                is_needed,
+                is_needed: weight > 0,
+                is_backup: weight == 2,
                 object: object_name(object)?,
             })
         };
@@ -912,10 +956,15 @@ pub(super) async fn forget_snapshot(
         .bind(run)
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM run_pages WHERE run_id = ?")
-        .bind(run)
-        .execute(&mut *tx)
-        .await?;
+    // A running run may have taken files over from its list and goes by it until it ends. After that
+    // `Db::drop_bases` forgets it.
+    sqlx::query(
+        "DELETE FROM run_pages WHERE run_id = ?1
+         AND NOT EXISTS (SELECT 1 FROM runs WHERE state = 'running' AND baseline = ?1)",
+    )
+    .bind(run)
+    .execute(&mut *tx)
+    .await?;
     Ok(())
 }
 

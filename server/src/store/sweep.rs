@@ -1,8 +1,10 @@
 //! The sweep: marks what the snapshots name and deletes the rest.
 
 use std::collections::HashSet;
+use std::fs::DirEntry;
 use std::sync::atomic::Ordering;
 
+use super::tally::Tally;
 use super::{blocking, Removed, Store, StoreError};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -16,9 +18,6 @@ pub enum Sweep {
     Done(Swept),
     /// A run wanted to start, or the server stops. The next sweep goes on.
     Interrupted(Swept),
-    /// Nothing was looked at: a running backup builds upon one that was deleted meanwhile, so nobody
-    /// knows what it still needs.
-    BackupRunning,
     /// Nothing was looked at: the second copy has the names of all its files in memory.
     CopyRunning,
 }
@@ -26,9 +25,11 @@ pub enum Sweep {
 impl Store {
     /// Deletes the chunks and pages that neither a snapshot names nor a run that broke off and may
     /// go on. Backups that run go on beside it, see [`super::held`]; one that wants to start stops
-    /// it. A device also forgets that it sent what it has no backup of: else the answer to "is
-    /// it there?" would tell whether another device has the same. If the file list of a single snapshot cannot be read or does not fit its manifest,
-    /// nothing is deleted: what it names is unknown.
+    /// it. A device also forgets that it sent what it has no backup of: else the answer to "is it
+    /// there?" would tell whether another device has the same.
+    ///
+    /// If the file list of a single snapshot cannot be read or does not fit its manifest, nothing is
+    /// deleted: what it names is unknown.
     pub async fn sweep(&self) -> Result<Sweep, StoreError> {
         let Ok(names) = self.names.clone().try_lock_owned() else {
             return Ok(Sweep::CopyRunning);
@@ -37,23 +38,40 @@ impl Store {
         self.release_ballast();
         // The database may be an older copy that does not know every snapshot. So what only a
         // manifest tells is taken in first, and nothing is deleted as long as one does not fit.
+        self.db.drop_bases().await?;
         let gone = self.unswept().await?;
         self.drop_gone().await?;
         self.adopt_unknown().await?;
+        #[cfg(feature = "faults")]
+        self.reach(super::faults::Point::Adopted).await?;
         // Asked before what is running: what these left behind is held by nobody.
         let loose = self.loose_runs().await?;
-        let sweeping = self.held.sweep(&self.db.all_running().await?);
-        let pages = self.db.pages_in_use().await?;
-        if self.db.any_without_base().await? {
-            return Ok(Sweep::BackupRunning);
-        }
+        let running = self.db.all_running().await?;
+        let sweeping = self.held.sweep(&running);
+        // A run whose manifest was written, but whose end the database did not take, may have been
+        // running before and be over now: its pages are only in the manifest then. Whoever runs
+        // when nothing is left to take in had all its pages in the list read before that.
+        let pages = loop {
+            let pages = self.db.pages_in_use().await?;
+            if self.adopt_unknown().await? == 0 {
+                break pages;
+            }
+        };
+        let limited = self.limited_devices().await?;
+        let mut tally = Tally::new(&limited, &running, &pages);
         if !self.check_manifests().await? {
             return Ok(Sweep::Interrupted(Swept::default()));
         }
         let mut pages_in_use = HashSet::new();
         let mut chunks_in_use = HashSet::new();
+        // Those the pages are of, too: one that was removed since they were read is no longer in the
+        // database, and its pages would end the list for every device after it.
+        let mut devices = self.db.devices().await?;
+        devices.extend(pages.iter().map(|page| page.device));
+        devices.sort_unstable();
+        devices.dedup();
         let mut pages = pages.into_iter().peekable();
-        for device in self.db.devices().await? {
+        for device in devices {
             let mut own = HashSet::new();
             while let Some(page) = pages.next_if(|page| page.device == device) {
                 if self.waiting_runs.load(Ordering::SeqCst) > 0 {
@@ -67,17 +85,22 @@ impl Store {
                 };
                 // The blocks of an image count like the chunks of files: whatever a page names
                 // stays.
-                own.extend(
-                    listing
-                        .refs()
-                        .iter()
-                        .map(|chunk| self.chunks.name_of(&chunk.id).short()),
-                );
+                let refs = listing.refs();
+                let named = refs
+                    .iter()
+                    .map(|chunk| self.chunks.name_of(&chunk.id).short());
+                let named: Vec<u128> = named.collect();
+                tally.list(&page, named.iter().copied());
+                own.extend(named);
             }
             if !self.forget_unnamed(device, &own).await? {
                 return Ok(Sweep::Interrupted(Swept::default()));
             }
             chunks_in_use.extend(own);
+        }
+        // What is not read is not known to be in use. Whatever leads here, nothing goes.
+        if let Some(page) = pages.next() {
+            return Err(StoreError::PagesMissing(page.run));
         }
         for report in self.db.reports_in_use().await? {
             pages_in_use.insert(report.short());
@@ -89,7 +112,7 @@ impl Store {
         // Before anything goes: whoever misses an object and then sees the old number knows that no
         // sweep took it.
         self.deletions.fetch_add(1, Ordering::SeqCst);
-        let (sweep, chunks_gone, held) = blocking(move || {
+        let (sweep, chunks_gone, tally, held) = blocking(move || {
             // Moved in: were this request dropped, the deleting would go on, and no run may start
             // before it ended, not even in another server.
             let held = (gate, locks, names, sweeping);
@@ -97,24 +120,31 @@ impl Store {
             let mut swept = Swept::default();
             let mut gone = Vec::new();
             let mut complete;
-            let may_go = |name: u128, in_use: &HashSet<u128>| match in_use.contains(&name) {
-                true => None,
-                false => running.release(name),
+            let mut may_go = |name: u128, file: &DirEntry, in_use: &HashSet<u128>| {
+                let bytes = || file.metadata().map_or(0, |meta| meta.len());
+                tally.see(name, &running, bytes);
+                match in_use.contains(&name) {
+                    true => None,
+                    false => running.release(name),
+                }
             };
             (swept.chunks, complete) = chunks.remove_where(
-                |name| may_go(name.short(), &chunks_in_use),
+                |name, file| may_go(name.short(), file, &chunks_in_use),
                 stop,
                 |name| gone.push(name.short()),
             )?;
             if complete {
-                (swept.pages, complete) =
-                    pages.remove_where(|name| may_go(name.short(), &pages_in_use), stop, |_| {})?;
+                (swept.pages, complete) = pages.remove_where(
+                    |name, file| may_go(name.short(), file, &pages_in_use),
+                    stop,
+                    |_| {},
+                )?;
             }
             let sweep = match complete {
                 true => Sweep::Done(swept),
                 false => Sweep::Interrupted(swept),
             };
-            Ok((sweep, gone, held))
+            Ok((sweep, gone, tally, held))
         })
         .await?;
         // Still held: a run that starts now would send chunks this is about to forget. One that runs
@@ -122,7 +152,7 @@ impl Store {
         let kept = |chunk: u128| self.held.holds_any(chunk);
         self.db.forget_chunks(&chunks_gone, kept).await?;
         if matches!(sweep, Sweep::Done(_)) {
-            self.note_swept(&gone, &loose).await?;
+            self.note_swept(&gone, &loose, tally).await?;
         }
         drop(held);
         Ok(sweep)

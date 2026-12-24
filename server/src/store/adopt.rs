@@ -44,15 +44,19 @@ pub struct Rebuilt {
     pub lock_days: Option<u16>,
 }
 
+/// Runs that left nothing behind but what the next sweep deletes.
+pub(super) struct Loose(pub(super) Vec<i64>);
+
 impl Store {
     /// Takes in what only manifests know. Before anything else at the start: a new run must not get
     /// the number of a snapshot this database has not heard of. What cannot be taken in stays where
-    /// it is and keeps the sweep from deleting anything.
-    pub(super) async fn adopt_unknown(&self) -> Result<(), StoreError> {
+    /// it is and keeps the sweep from deleting anything. Says how many it took in.
+    pub(super) async fn adopt_unknown(&self) -> Result<usize, StoreError> {
         let manifests = self.manifests.clone();
         let there = blocking(move || manifests.ids()).await?;
         let accounted = self.db.accounted().await?;
         let mut problem = None;
+        let mut count = 0;
         // The newest first: its name and settings of device and job are the latest.
         for &id in there.iter().rev().filter(|id| !accounted.contains(id)) {
             let manifests = self.manifests.clone();
@@ -61,7 +65,10 @@ impl Store {
                 None => Err(StoreError::ManifestDamaged(id)),
             };
             match adopted {
-                Ok(()) => eprintln!("the database did not know backup {id}; it is listed again"),
+                Ok(()) => {
+                    eprintln!("the database did not know backup {id}; it is listed again");
+                    count += 1;
+                }
                 Err(error @ (StoreError::ManifestDamaged(_) | StoreError::Conflict(_))) => {
                     problem = Some(error);
                 }
@@ -71,12 +78,14 @@ impl Store {
         if let Some(last) = there.last() {
             self.db.skip_run_ids(*last).await?;
         }
-        problem.map_or(Ok(()), Err)
+        problem.map_or(Ok(count), Err)
     }
 
-    /// Removes the manifests of deleted snapshots, also one that somebody put back. Needs no sweep:
-    /// as long as a backup runs a removed device would otherwise come back with a lost database.
+    /// Removes the manifests of deleted snapshots, also one that somebody put back, and the lists of
+    /// those that a run needed until now. Needs no sweep: as long as a backup runs a removed device
+    /// would otherwise come back with a lost database.
     pub async fn drop_gone(&self) -> Result<(), StoreError> {
+        self.db.drop_bases().await?;
         let manifests = self.manifests.clone();
         let there = blocking(move || manifests.ids()).await?;
         let gone: Vec<i64> = sqlx::query_scalar("SELECT run_id FROM gone_snapshots")
@@ -90,11 +99,14 @@ impl Store {
         blocking(move || manifests.remove(&gone)).await
     }
 
-    /// The deleted snapshots whose space has not come back yet. And the runs that left something
+    /// The deleted snapshots whose space has not come back yet, but for those a running backup still
+    /// builds upon: a sweep would do nothing for them. And the runs that left something
     /// behind on a device with a limit, since that counts until it is swept.
     pub async fn unswept(&self) -> Result<Vec<i64>, StoreError> {
         Ok(sqlx::query_scalar(
             "SELECT run_id FROM gone_snapshots WHERE swept = 0
+               AND NOT EXISTS (SELECT 1 FROM run_pages
+                               WHERE run_pages.run_id = gone_snapshots.run_id)
              UNION SELECT run_id FROM fresh_bytes JOIN runs ON runs.id = run_id
                JOIN devices ON devices.id = fresh_bytes.device_id
              WHERE quota_bytes IS NOT NULL AND bytes > 0 AND state <> 'running'
@@ -106,36 +118,13 @@ impl Store {
     }
 
     /// The runs that are over and have nothing in the store any more once a sweep is through.
-    pub(super) async fn loose_runs(&self) -> Result<Vec<i64>, StoreError> {
-        Ok(sqlx::query_scalar(
+    pub(super) async fn loose_runs(&self) -> Result<Loose, StoreError> {
+        let runs = sqlx::query_scalar(
             "SELECT run_id FROM fresh_bytes JOIN runs ON runs.id = run_id
              WHERE state <> 'running' AND has_snapshot = 0
                AND NOT EXISTS (SELECT 1 FROM run_pages WHERE run_pages.run_id = runs.id)",
-        )
-        .fetch_all(&self.db.pool)
-        .await?)
-    }
-
-    pub(super) async fn note_swept(
-        &self,
-        snapshots: &[i64],
-        loose: &[i64],
-    ) -> Result<(), StoreError> {
-        let mut tx = self.db.pool.begin_with("BEGIN IMMEDIATE").await?;
-        for snapshot in snapshots {
-            sqlx::query("UPDATE gone_snapshots SET swept = 1 WHERE run_id = ?")
-                .bind(snapshot)
-                .execute(&mut *tx)
-                .await?;
-        }
-        for run in loose {
-            sqlx::query("DELETE FROM fresh_bytes WHERE run_id = ?")
-                .bind(run)
-                .execute(&mut *tx)
-                .await?;
-        }
-        tx.commit().await?;
-        Ok(())
+        );
+        Ok(Loose(runs.fetch_all(&self.db.pool).await?))
     }
 
     /// Gives up a snapshot whose manifest cannot be taken in, so the sweep can go on. What only that

@@ -10,6 +10,7 @@ use hangar_backup_protocol::watch::{CopyError, CopySettings, CopyStatus};
 use hangar_backup_protocol::RunState;
 use hangar_backup_server::app::App;
 use hangar_backup_server::copy::CopyingError;
+use hangar_backup_server::store::faults::{hold_up, Point};
 use hangar_backup_server::store::{NewRun, Store, Sweep};
 use serde_json::{json, Value};
 
@@ -441,6 +442,39 @@ async fn what_is_deleted_here_goes_later_there() {
     assert_eq!(copied_files(&folders), own_files(&folders));
     let contents = read_back(&app.store, ids[2]).await;
     assert_eq!(contents, [&b"both"[..], b"only third"]);
+}
+
+/// Deleted here while the copy looks for what nobody needs: its days there have only begun.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_is_deleted_beside_the_cleaning_stays_in_the_copy() {
+    let (folders, app) = with_folder("copy-delete-beside").await;
+    prepare(&app).await.unwrap();
+    let job = add_job(&app.store, 1).await;
+    let old = back_up(&app.store, job, &[b"old"]).await;
+    let beside = back_up(&app.store, job, &[b"beside"]).await;
+    copy(&app).await;
+    let all = copied_files(&folders);
+    app.store.delete_snapshot(old).await.unwrap();
+    look(&app).await;
+    copy(&app).await;
+    days_later(&app).await;
+
+    let mut held = hold_up(&folders.data(), Point::CopyCleans);
+    let cleaning = tokio::spawn({
+        let app = app.clone();
+        async move { look(&app).await.error }
+    });
+    held.reached().await;
+    app.store.delete_snapshot(beside).await.unwrap();
+    held.go_on(false);
+    assert_eq!(cleaning.await.unwrap(), None);
+    let left = copied_files(&folders);
+    assert_eq!(
+        all.len() - left.len(),
+        3,
+        "manifest, list and chunk of the old one"
+    );
+    assert!(left.contains(&format!("manifests/{beside}.manifest")));
 }
 
 /// Only so many names of files to delete are in memory at once.

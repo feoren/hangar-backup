@@ -455,12 +455,15 @@ async fn the_use_is_what_the_chunks_take_on_the_disk_each_once() {
     assert_eq!(used(&app).await.0, 0);
     assert!(app.store.unmeasured().await.unwrap().is_empty());
 
-    let (one, two) = (vec![7; 5000], vec![8; 9000]);
+    let (one, mut two) = (vec![7; 5000], vec![0; 9000]);
+    getrandom::fill(&mut two).unwrap();
     back_up(&app.store, job, &[&one, &two, &one]).await;
     back_up(&app.store, job, &[&one]).await;
     let on_disk = |folders: &Folders| -> i64 {
         let files = folders.files("chunks");
         let sizes = files.iter().map(|file| file.metadata().unwrap().len());
+        // As many blocks as the smallest file takes.
+        let sizes = sizes.map(|bytes| bytes.max(4096));
         i64::try_from(sizes.sum::<u64>()).unwrap()
     };
     measure(&app).await;

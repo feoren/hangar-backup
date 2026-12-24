@@ -28,6 +28,7 @@ use hangar_backup_protocol::copy::{copy_suffix, is_copy_label, is_copy_suffix};
 use hangar_backup_protocol::disk::DiskList;
 use hangar_backup_protocol::image::validate_image_path;
 use hangar_backup_protocol::people::Deed;
+use hangar_backup_protocol::proof::ReadTicket;
 use hangar_backup_protocol::{
     is_hook_name, reason, rest_below, validate_path, BackupKind, Entry, JobSettings, Reason,
     RunState, MAX_PATH_BYTES,
@@ -93,7 +94,7 @@ macro_rules! is_own {
 pub enum Opened {
     Files(RestoreOrder),
     Image(ImageRestoreOrder),
-    /// A trial: these files and nothing else, which the device has shown to have.
+    /// A trial: these files and nothing else, which whoever asks has shown to have.
     Trial(Vec<Entry>),
 }
 
@@ -926,7 +927,7 @@ impl Commands {
 
     /// The restore a device was asked for, until it has answered: what it may read of a snapshot.
     pub async fn restore(&self, device: i64, command: i64) -> Result<RestoreOrder, JobsError> {
-        match self.opened(device, command).await? {
+        match self.opened(device, command, &[]).await? {
             Opened::Files(order) => Ok(order),
             Opened::Image(_) | Opened::Trial(_) => Err(JobsError::Over),
         }
@@ -938,19 +939,25 @@ impl Commands {
         device: i64,
         command: i64,
     ) -> Result<ImageRestoreOrder, JobsError> {
-        match self.opened(device, command).await? {
+        match self.opened(device, command, &[]).await? {
             Opened::Image(order) => Ok(order),
             Opened::Files(_) | Opened::Trial(_) => Err(JobsError::Over),
         }
     }
 
-    /// Whichever restore the device was asked for with this command, until it has answered.
-    pub async fn opened(&self, device: i64, command: i64) -> Result<Opened, JobsError> {
+    /// Whichever restore the device was asked for with this command, until it has answered. `tickets`
+    /// are those of the files of a trial.
+    pub async fn opened(
+        &self,
+        device: i64,
+        command: i64,
+        tickets: &[ReadTicket],
+    ) -> Result<Opened, JobsError> {
         match self.open_action(device, command).await? {
             Action::Restore(order) => Ok(Opened::Files(order)),
             Action::RestoreImage(order) => Ok(Opened::Image(order)),
             // The key of the device alone opens nothing: see `proofs`.
-            Action::TryRestore { .. } => match self.proofs.proven(command) {
+            Action::TryRestore { .. } => match self.proofs.proven(command, tickets) {
                 files if files.is_empty() => Err(JobsError::Over),
                 files => Ok(Opened::Trial(files)),
             },
