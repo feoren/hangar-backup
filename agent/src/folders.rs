@@ -109,8 +109,10 @@ fn of(user: &User) -> Vec<KnownFolder> {
 
 #[cfg(test)]
 mod tests {
+    use hangar_backup_protocol::pattern::Excludes;
+
     use super::*;
-    use crate::exclude::Excludes;
+    use crate::device::platform;
     use crate::testutil::TempDir;
 
     fn user(home: &Path) -> User {
@@ -207,7 +209,7 @@ mod tests {
         let browser = dir.path().join(system::BROWSERS[0]);
         std::fs::create_dir_all(&browser).unwrap();
         let found = of(&user(dir.path()));
-        let excludes = Excludes::new(&found[0].exclude).unwrap();
+        let excludes = Excludes::new(&found[0].exclude, platform());
         let hit = |path: String| excludes.matches(paths::file_name(&path), &path);
         let root = &found[0].path;
         assert!(hit(format!("{root}/Cache")));

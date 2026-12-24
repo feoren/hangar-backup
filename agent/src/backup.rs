@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use hangar_backup_protocol::agent::{FinishRun, Progress, StartRun};
 use hangar_backup_protocol::ease::PausedBy;
+use hangar_backup_protocol::pattern::Excludes;
 use hangar_backup_protocol::{
     reason, BackupKind, Job, Reason, RunState, RunStats, Trigger, MAX_MESSAGE_CHARS,
 };
@@ -18,9 +19,9 @@ use tokio::sync::{mpsc, Semaphore};
 use crate::api::{Api, ApiError};
 use crate::connected;
 use crate::control::{Control, Halt};
+use crate::device::platform;
 use crate::drives;
 use crate::earlier::{Earlier, Failure, Remote};
-use crate::exclude::{ExcludeError, Excludes};
 use crate::hooks::{self, HookError};
 use crate::image::{self, ReadError, Reading, Source};
 use crate::log::log;
@@ -34,8 +35,6 @@ use crate::walk::{Stopped, Summary, Walker};
 pub enum RunError {
     #[error("{0}")]
     Api(#[from] ApiError),
-    #[error("{0}")]
-    Excludes(#[from] ExcludeError),
     /// Worth another try once the server answers again: what it has got need not be sent, and mostly
     /// not even be read, a second time.
     #[error("the run broke off: {error}")]
@@ -305,17 +304,7 @@ pub async fn execute(
         }
         paths = sorted.walk;
     }
-    let excludes = match Excludes::new(&job.settings.excludes) {
-        Ok(excludes) => excludes,
-        Err(error) => {
-            let end = End::failed(Said::new(
-                reason::PATTERN_UNUSABLE,
-                "A pattern of the job is not usable.",
-            ));
-            let _ = send(&end, Some(timing.final_limit), last_word.clone()).await;
-            return Err(error.into());
-        }
-    };
+    let excludes = Excludes::new(&job.settings.excludes, platform());
     let mut progress = tokio::spawn(report(
         api.clone(),
         run_id,

@@ -12,6 +12,7 @@ mod hex;
 pub mod image;
 mod invite;
 mod job;
+pub mod pattern;
 pub mod people;
 pub mod reason;
 mod setup;

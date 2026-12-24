@@ -10,6 +10,7 @@ use hangar_backup_protocol::ease::{
     Drive, FolderKind, HiddenSuggestions, KnownFolder, SuggestedDrive, SuggestedFolder,
     Suggestions, BROWSER_CACHES,
 };
+use hangar_backup_protocol::pattern::{split_path, Excludes, Name};
 use hangar_backup_protocol::{fold_case, validate_path, JobSettings};
 use serde::{Deserialize, Serialize};
 
@@ -331,24 +332,7 @@ fn same(path: &str, platform: Platform) -> String {
 struct Covering {
     platform: Platform,
     paths: Vec<Vec<Name>>,
-    excludes: Vec<Pattern>,
-}
-
-/// A name of a path, or of a pattern, by the rules of the platform.
-type Name = Vec<char>;
-
-/// Read as the agent does, see its `exclude.rs`.
-enum Pattern {
-    /// Without a slash: a file or folder at any depth.
-    Anywhere(Name),
-    /// With one: the whole path.
-    Whole(Vec<Step>),
-}
-
-enum Step {
-    /// `**` alone between two slashes: any number of folders, also none.
-    Folders,
-    Name(Name),
+    excludes: Excludes,
 }
 
 impl Covering {
@@ -356,20 +340,19 @@ impl Covering {
     fn of(job: &JobSettings, platform: Platform) -> Option<Self> {
         (job.enabled && job.image.is_none()).then(|| Self {
             platform,
-            paths: job.paths.iter().map(|path| names(path, platform)).collect(),
-            excludes: job
-                .excludes
+            paths: job
+                .paths
                 .iter()
-                .filter(|pattern| !pattern.is_empty())
-                .map(|pattern| Pattern::new(pattern, platform))
+                .map(|path| split_path(path, platform))
                 .collect(),
+            excludes: Excludes::new(&job.excludes, platform),
         })
     }
 
     /// Whether one of the paths is the folder or lies above it, and neither the folder nor all that
     /// is in it is left out.
     fn covers(&self, folder: &str) -> bool {
-        let mut folder = names(folder, self.platform);
+        let mut folder = split_path(folder, self.platform);
         let below: Vec<usize> = self
             .paths
             .iter()
@@ -381,118 +364,8 @@ impl Covering {
         }
         folder.push(ANY_NAME.to_vec());
         // The agent goes down from the path of the job, which can be left out as well.
-        let left_out = |from: usize| {
-            self.excludes
-                .iter()
-                .any(|pattern| pattern.takes_one(&folder, from))
-        };
+        let left_out = |from: usize| self.excludes.match_from(&folder, from);
         !below.into_iter().all(left_out)
-    }
-}
-
-fn names(path: &str, platform: Platform) -> Vec<Name> {
-    same(path.trim_end_matches('/'), platform)
-        .split('/')
-        .map(|name| name.chars().collect())
-        .collect()
-}
-
-impl Pattern {
-    fn new(pattern: &str, platform: Platform) -> Self {
-        let pattern = match platform {
-            Platform::Windows => same(&pattern.replace('\\', "/"), platform),
-            Platform::Macos | Platform::Linux => pattern.to_owned(),
-        };
-        if !pattern.contains('/') {
-            return Self::Anywhere(pattern.chars().collect());
-        }
-        let mut parts: Vec<Step> = pattern
-            .split('/')
-            .map(|part| {
-                if part.len() >= 2 && part.bytes().all(|byte| byte == b'*') {
-                    Step::Folders
-                } else {
-                    Step::Name(part.chars().collect())
-                }
-            })
-            .collect();
-        // At the end it is everything in the folder, and not the folder.
-        if matches!(parts.last(), Some(Step::Folders)) {
-            parts.insert(parts.len() - 1, Step::Name(vec!['*']));
-        }
-        Self::Whole(parts)
-    }
-
-    /// Whether it takes the path of the first `from` of these names, or one that goes on from there.
-    fn takes_one(&self, names: &[Name], from: usize) -> bool {
-        match self {
-            Self::Anywhere(pattern) => names[from.saturating_sub(1)..]
-                .iter()
-                .any(|name| name_fits(pattern, name)),
-            Self::Whole(parts) => takes_beginning(parts, names, from),
-        }
-    }
-}
-
-/// Goes over the names once, with every place in the pattern they can have led to so far: looking at
-/// each of the paths by itself would take the square of their number.
-fn takes_beginning(parts: &[Step], names: &[Name], from: usize) -> bool {
-    // `**` can stand for no folder.
-    let go_on = |at: &mut [bool]| {
-        for (index, part) in parts.iter().enumerate() {
-            at[index + 1] |= at[index] && matches!(part, Step::Folders);
-        }
-    };
-    let (mut at, mut next) = (vec![false; parts.len() + 1], vec![false; parts.len() + 1]);
-    at[0] = true;
-    go_on(&mut at);
-    for (index, name) in names.iter().enumerate() {
-        next.fill(false);
-        for (place, part) in parts.iter().enumerate().filter(|(place, _)| at[*place]) {
-            match part {
-                Step::Folders => next[place] = true,
-                Step::Name(pattern) => next[place + 1] |= name_fits(pattern, name),
-            }
-        }
-        go_on(&mut next);
-        std::mem::swap(&mut at, &mut next);
-        if index + 1 >= from && at[parts.len()] {
-            return true;
-        }
-        if !at.contains(&true) {
-            return false;
-        }
-    }
-    false
-}
-
-/// Whether a pattern takes all of a name. Never goes back further than to the last `*`, so no pattern
-/// takes long.
-fn name_fits(pattern: &[char], name: &[char]) -> bool {
-    let (mut at, mut read) = (0, 0);
-    let mut last_any = None;
-    loop {
-        let sign = pattern.get(at);
-        if sign == Some(&'*') {
-            at += 1;
-            if at == pattern.len() {
-                return true;
-            }
-            last_any = Some((at, read));
-            continue;
-        }
-        let Some(letter) = name.get(read) else {
-            return sign.is_none();
-        };
-        if sign.is_some_and(|sign| *sign == '?' || sign == letter) {
-            (at, read) = (at + 1, read + 1);
-            continue;
-        }
-        let Some((behind, from)) = &mut last_any else {
-            return false;
-        };
-        *from += 1;
-        (at, read) = (*behind, *from);
     }
 }
 
@@ -501,59 +374,6 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
-
-    fn left_out(pattern: &str, path: &str, platform: Platform) -> bool {
-        let names = names(path, platform);
-        !pattern.is_empty() && Pattern::new(pattern, platform).takes_one(&names, names.len())
-    }
-
-    /// The cases of the agent's `exclude.rs` and more: both have to read a pattern alike.
-    #[test]
-    fn patterns_mean_what_they_mean_to_the_agent() {
-        for (pattern, path, out) in [
-            ("node_modules", "/a/b/node_modules", true),
-            ("node_modules", "/a/node_modules2", false),
-            ("*.tmp", "/a/x.tmp", true),
-            ("*.tmp", "/a/x.tmp.txt", false),
-            ("~?", "/a/~1", true),
-            ("~?", "/a/~12", false),
-            ("/home/me/cache/*", "/home/me/cache/x", true),
-            ("/home/me/cache/*", "/home/me/cache/x/y", false),
-            ("/home/me/cache/*", "/home/me/cache", false),
-            ("/data/**/old", "/data/old", true),
-            ("/data/**/old", "/data/a/b/old", true),
-            ("/data/**/old", "/data/a/b/older", false),
-            ("**/build", "/x/y/build", true),
-            ("**/build", "/build", true),
-            ("/a/**", "/a", false),
-            ("/a/**", "/a/b/c", true),
-            ("a[1].txt", "/d/a[1].txt", true),
-            ("a[1].txt", "/d/a1.txt", false),
-            ("a**b", "/d/aXXb", true),
-            ("a**b", "/x/a/b", false),
-            ("back\\slash", "/d/back\\slash", true),
-            ("Cache", "/a/cache", false),
-            ("", "/", false),
-        ] {
-            assert_eq!(
-                left_out(pattern, path, Platform::Linux),
-                out,
-                "{pattern} {path}"
-            );
-        }
-        assert!(left_out(
-            r"C:\Users\*\Cache",
-            "C:/users/me/cache",
-            Platform::Windows
-        ));
-        // Nobody waits for a pattern somebody made to be slow.
-        let slow = "a*".repeat(400) + "b";
-        assert!(!left_out(
-            &slow,
-            &format!("/{}", "a".repeat(20_000)),
-            Platform::Linux
-        ));
-    }
 
     fn job<T: Serialize>(paths: &[&str], excludes: &[T]) -> JobSettings {
         let job = serde_json::json!({
