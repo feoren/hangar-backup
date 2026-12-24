@@ -128,7 +128,7 @@ fn failed(error: impl std::fmt::Display) -> Refused {
 }
 
 /// `X.Y.Z` as numbers; `None` for anything else.
-fn numbers(version: &str) -> Option<[u32; 3]> {
+pub(crate) fn numbers(version: &str) -> Option<[u32; 3]> {
     let mut parts = version.split('.').map(|part| {
         let digits = !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit());
         digits.then(|| part.parse().ok()).flatten()
