@@ -95,6 +95,9 @@ pub struct Device {
     /// Whether the agent can back up and write back images (ADR 0005). Known after its first
     /// poll; the server refuses both for a device that cannot.
     pub can_image: bool,
+    /// Whether it lists its disks and finds the one of a job by its serial number and size.
+    #[serde(default)]
+    pub can_disks: bool,
     /// Whether the agent runs programs around a backup, and whether it keeps to limits (ADR 0006).
     #[serde(default)]
     pub can_hooks: bool,
@@ -341,6 +344,9 @@ pub struct Restore {
     /// How far a restore that runs has come; `None` while it waits, once it is over, and for an
     /// agent that does not tell.
     pub progress: Option<RestoreProgress>,
+    /// Whether a boot stick wrote it, which nobody ordered here and which tells no progress.
+    #[serde(default)]
+    pub rescue: bool,
 }
 
 /// What a running restore has done so far. The files that count are those written, left alone

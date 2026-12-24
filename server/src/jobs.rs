@@ -9,6 +9,7 @@ use hangar_backup_protocol::admin::{
 use hangar_backup_protocol::agent::{
     AgentConfig, Command, FEATURE_DISKS, FEATURE_DRIVES, FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_WAKE,
 };
+use hangar_backup_protocol::disk::DiskId;
 use hangar_backup_protocol::ease::HeldJob;
 use hangar_backup_protocol::people::Deed;
 use hangar_backup_protocol::watch::{JobStorage, StorageDay, StorageFigures};
@@ -282,6 +283,10 @@ impl Jobs {
         if before.image.is_some() != settings.image.is_some() {
             return Err(JobsError::Content);
         }
+        // Backups of one disk do not go on with another one. Where it is may change.
+        if disk_of(&before) != disk_of(settings) {
+            return Err(JobsError::Content);
+        }
         if settings.enabled && is_being_filled(&mut tx, id).await? {
             return Err(JobsError::RestoringFiles);
         }
@@ -402,6 +407,10 @@ impl Jobs {
             // Older agents would not read a job with an image, and then no poll at all.
             if !has_feature(features, FEATURE_IMAGE) {
                 jobs.retain(|job| job.settings.image.is_none());
+            }
+            // It would take whatever disk is at the path by now.
+            if !has_feature(features, FEATURE_DISKS) {
+                jobs.retain(|job| disk_of(&job.settings).is_none());
             }
             if !has_feature(features, FEATURE_HOOKS) {
                 jobs.retain(|job| job.settings.hooks.is_none());
@@ -813,6 +822,11 @@ pub async fn is_being_filled(
     .await
 }
 
+/// The one disk a job is about, by what the disk itself says.
+pub(crate) fn disk_of(settings: &JobSettings) -> Option<&DiskId> {
+    settings.image.as_ref()?.disk.as_ref()
+}
+
 /// An agent that does not know images or programs around a backup could not read the job, and one
 /// that does not know drives would never begin it.
 pub async fn check_features(
@@ -827,13 +841,7 @@ pub async fn check_features(
     let features = features.ok_or(JobsError::Unknown)?;
     let needs = [
         (settings.image.is_some(), FEATURE_IMAGE),
-        (
-            settings
-                .image
-                .as_ref()
-                .is_some_and(|image| image.disk.is_some()),
-            FEATURE_DISKS,
-        ),
+        (disk_of(settings).is_some(), FEATURE_DISKS),
         (settings.hooks.is_some(), FEATURE_HOOKS),
         (settings.on_connect.is_some(), FEATURE_DRIVES),
     ];

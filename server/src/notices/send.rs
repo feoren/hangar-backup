@@ -144,6 +144,7 @@ pub(super) fn is_urgent(event: NoticeEvent) -> bool {
             | NoticeEvent::LockLowering
             | NoticeEvent::LockRaised
             | NoticeEvent::ClockJumped
+            | NoticeEvent::RescueCode
     )
 }
 

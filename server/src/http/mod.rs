@@ -7,6 +7,7 @@ mod download;
 mod error;
 mod preview;
 mod reading;
+mod rescue;
 mod setup;
 mod zip;
 
@@ -36,6 +37,7 @@ const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 pub fn router(app: Arc<App>) -> Router {
     let api = Router::new()
         .nest("/api/v1", admin::router(&app))
+        .nest("/api/v1/rescue", rescue::router(&app))
         .nest("/agent/v1", agent::router(&app))
         .layer(from_fn(|request, next| {
             deadline(REQUEST_TIMEOUT, request, next)
@@ -43,6 +45,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(
             Router::new()
                 .nest("/agent/v1", agent::uploads(&app))
+                .nest("/api/v1/rescue", rescue::reading(&app))
                 .layer(from_fn_with_state(app.clone(), upload_deadline)),
         )
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))

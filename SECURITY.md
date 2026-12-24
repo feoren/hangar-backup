@@ -37,6 +37,12 @@ Only the latest release receives security fixes.
   newer versions in their original place. On Linux and macOS a folder that was there keeps its owner
   and permissions unless it belongs to the same user as in the backup. Give a device only to people
   who may change its files.
+- A boot stick gets in with a rescue code, which the admin makes with the password and the second
+  factor. It works once, within an hour, and opens a session of 24 hours that only reads, and only
+  the images of the one computer. The server keeps hashes of both, slows guessing down as at the
+  sign-in, lists every use and sends a notice of each code. A new code, a new password, the web
+  interface or deleting the computer ends the session at once. The limit: whoever has the code
+  first, or the running stick, can read these images in full, with every file in them.
 - The admin, and anyone who takes over the running server, can write files to every connected device
   through a restore, with the rights of the agent. That can be enough to run a program there. Only
   the agent's own folders are closed to restores.

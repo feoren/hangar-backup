@@ -38,8 +38,10 @@ pub enum NoticeEvent {
     /// The clock of the server jumped by more than a day. The lock period does not go by it, the
     /// times of the backups do.
     ClockJumped,
+    /// Somebody made a rescue code: whoever has it can read every image of the computer. It has no end.
+    RescueCode,
     /// The last word to a channel before it is taken out or changed, and to all when nothing is told
-    /// of the lock period any more. Always sent and never one of [`NoticeSettings::events`].
+    /// of the lock period or of rescue codes any more. Always sent and never one of [`NoticeSettings::events`].
     NoticesChanged,
     /// The report of the week. Set with [`NoticeSettings::weekly`] and never one of
     /// [`NoticeSettings::events`].

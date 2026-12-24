@@ -123,6 +123,16 @@ pub enum Deed {
     LockLoweringWithdrawn,
     /// The settings of the notices.
     NoticesChanged,
+    /// A rescue code for the images of a device was made.
+    RescueCode,
+    /// A boot stick used the code.
+    RescueSession,
+    /// It began to read an image.
+    RescueRead,
+    RescueRestored,
+    RescueFailed,
+    /// The code and the access of the stick were taken back.
+    RescueEnded,
 }
 
 /// One of the answer to `GET /activity?before=&limit=`, newest first; kept for [`ACTIVITY_DAYS`].

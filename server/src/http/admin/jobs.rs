@@ -197,6 +197,10 @@ pub(super) async fn cancel_command(
     let cancelled = app.commands.cancel_of(session.person(), id, now_ms());
     cancelled.await?;
     app.restores.forget_command(id);
+    // A stick would go on with its next request.
+    if let Some(device) = app.commands.device_of_stick(id).await? {
+        app.rescue.end(&app.commands, device, now_ms()).await?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

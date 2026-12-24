@@ -39,7 +39,7 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const DEFAULT_OVERDUE_DAYS: u32 = 5;
 /// All that can be chosen: the weekly report has a setting of its own, and the last word to a channel
 /// is always sent.
-const EVENTS: [NoticeEvent; 12] = [
+const EVENTS: [NoticeEvent; 13] = [
     NoticeEvent::BackupFailed,
     NoticeEvent::BackupGaps,
     NoticeEvent::BackupOverdue,
@@ -52,15 +52,21 @@ const EVENTS: [NoticeEvent; 12] = [
     NoticeEvent::LockLowering,
     NoticeEvent::LockRaised,
     NoticeEvent::ClockJumped,
+    NoticeEvent::RescueCode,
 ];
 /// Those that settings from before them cannot name. They are on until somebody saves the settings
-/// without them, which this key in `meta` tells.
-const NEWER: [NoticeEvent; 3] = [
-    NoticeEvent::LockLowering,
-    NoticeEvent::LockRaised,
-    NoticeEvent::ClockJumped,
+/// without them, which the key in `meta` tells.
+const NEWER: [(&str, &[NoticeEvent]); 2] = [
+    (
+        "notices_know_lock",
+        &[
+            NoticeEvent::LockLowering,
+            NoticeEvent::LockRaised,
+            NoticeEvent::ClockJumped,
+        ],
+    ),
+    ("notices_know_rescue", &[NoticeEvent::RescueCode]),
 ];
-const KNOWS_NEWER: &str = "notices_know_lock";
 
 #[derive(Debug, thiserror::Error)]
 pub enum NoticeError {
@@ -143,12 +149,15 @@ impl Notices {
             .map(Zeroizing::new)
             .and_then(|plain| serde_json::from_slice(&plain).ok())
             .ok_or(NoticeError::Unreadable)?;
-        let knows: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM meta WHERE key = ?)")
-            .bind(KNOWS_NEWER)
-            .fetch_one(connection)
-            .await?;
-        if !knows {
-            settings.events.extend(NEWER);
+        for (key, newer) in NEWER {
+            let knows: bool =
+                sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM meta WHERE key = ?)")
+                    .bind(key)
+                    .fetch_one(&mut *connection)
+                    .await?;
+            if !knows {
+                settings.events.extend(newer);
+            }
         }
         Ok(settings)
     }
@@ -181,10 +190,12 @@ impl Notices {
             .bind(sealed)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("INSERT OR IGNORE INTO meta (key, value) VALUES (?, x'01')")
-            .bind(KNOWS_NEWER)
-            .execute(&mut *tx)
-            .await?;
+        for (key, _) in NEWER {
+            sqlx::query("INSERT OR IGNORE INTO meta (key, value) VALUES (?, x'01')")
+                .bind(key)
+                .execute(&mut *tx)
+                .await?;
+        }
         if settings.weekly != before.weekly {
             weekly::plan(&mut tx, now_ms).await?;
         }

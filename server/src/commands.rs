@@ -2,9 +2,12 @@
 //! the database.
 
 mod moving;
+mod rescue;
 mod suggestions;
 pub(crate) mod trials;
 mod updates;
+
+pub(crate) use rescue::note_stick;
 
 use std::collections::BTreeMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -19,6 +22,7 @@ use hangar_backup_protocol::agent::{
     MAX_BROWSE_ENTRIES, MAX_RESTORE_PATHS,
 };
 use hangar_backup_protocol::copy::{copy_suffix, is_copy_label, is_copy_suffix};
+use hangar_backup_protocol::disk::DiskList;
 use hangar_backup_protocol::image::validate_image_path;
 use hangar_backup_protocol::people::Deed;
 use hangar_backup_protocol::{
@@ -33,7 +37,7 @@ use tokio::sync::oneshot;
 use crate::activity::{device_name, note};
 use crate::clock::now_ms;
 use crate::devices::{has_feature, is_paused};
-use crate::jobs::{current, is_being_filled, require_access, JobsError};
+use crate::jobs::{current, disk_of, is_being_filled, require_access, JobsError};
 use crate::names::{from_json, parse, to_json};
 use crate::person::{in_scope, Person};
 use crate::store::{is_over_quota, shortened, sound, Report, Seal};
@@ -111,6 +115,8 @@ enum Question {
     Folder(Option<String>),
     /// The programs in its hook folder.
     Hooks,
+    /// Its disks and their partitions.
+    Disks,
     /// The usual folders and the drives, in the form of its platform.
     Folders(Platform),
 }
@@ -120,6 +126,7 @@ impl Question {
         match self {
             Self::Folder(path) => Action::Browse { path: path.clone() },
             Self::Hooks => Action::ListHooks,
+            Self::Disks => Action::ListDisks,
             Self::Folders(_) => Action::ListFolders,
         }
     }
@@ -154,6 +161,7 @@ struct RestoreRow {
     device_name: String,
     created_ms: i64,
     result: Option<Vec<u8>>,
+    rescue: bool,
 }
 
 /// What a sealed text in the database is. Part of the encryption, so none can take the place of
@@ -408,7 +416,7 @@ impl Commands {
         // by what the name leads to; this is for the names alone, and on Windows letters and
         // slashes do not tell names apart.
         let sources: Vec<String> = sqlx::query_scalar(
-            "SELECT json_extract(settings, '$.image.source')
+            "SELECT settings
              FROM runs JOIN jobs ON jobs.id = job_id
              WHERE runs.device_id = ? AND state = 'running'
                AND json_type(settings, '$.image') IS NOT NULL",
@@ -422,8 +430,14 @@ impl Commands {
             false => path.to_owned(),
         };
         let wanted = same(&request.target);
-        if sources.iter().any(|source| same(source) == wanted) {
-            return Err(JobsError::InUse);
+        for settings in &sources {
+            let settings: JobSettings = from_json(settings)?;
+            // A disk can have another name by now, and is still the same one.
+            let same_disk = request.disk.is_some() && disk_of(&settings) == request.disk.as_ref();
+            let source = settings.image.map(|image| same(&image.source));
+            if same_disk || source.as_ref() == Some(&wanted) {
+                return Err(JobsError::InUse);
+            }
         }
         let action = Action::RestoreImage(ImageRestoreOrder {
             snapshot_id: snapshot,
@@ -463,15 +477,28 @@ impl Commands {
 
     /// Asks a device which programs lie in its hook folder, as [`Commands::order_browse`].
     pub async fn order_hooks(&self, device: i64, now_ms: i64) -> Result<Browsing<'_>, JobsError> {
+        self.require_feature(device, FEATURE_HOOKS).await?;
+        Ok(self.ask(device, Question::Hooks, now_ms))
+    }
+
+    /// Asks a device for its disks, as [`Commands::order_browse`].
+    pub async fn order_disks(&self, device: i64, now_ms: i64) -> Result<Browsing<'_>, JobsError> {
+        let mut connection = self.pool.acquire().await?;
+        require_access(&mut connection, device).await?;
+        drop(connection);
+        self.require_feature(device, FEATURE_DISKS).await?;
+        Ok(self.ask(device, Question::Disks, now_ms))
+    }
+
+    async fn require_feature(&self, device: i64, feature: &str) -> Result<(), JobsError> {
         let features: Option<String> =
             sqlx::query_scalar("SELECT features FROM devices WHERE id = ?")
                 .bind(device)
                 .fetch_optional(&self.pool)
                 .await?;
-        if !has_feature(&features.ok_or(JobsError::Unknown)?, FEATURE_HOOKS) {
-            return Err(JobsError::Unsupported);
-        }
-        Ok(self.ask(device, Question::Hooks, now_ms))
+        has_feature(&features.ok_or(JobsError::Unknown)?, feature)
+            .then_some(())
+            .ok_or(JobsError::Unsupported)
     }
 
     fn ask(&self, device: i64, question: Question, now_ms: i64) -> Browsing<'_> {
@@ -513,6 +540,13 @@ impl Commands {
             }
             (Question::Folders(platform), CommandResult::Folders { folders, drives }) => {
                 suggestions::sound(*platform, folders, drives)
+            }
+            (Question::Disks, CommandResult::Disks { disks }) => {
+                let list = DiskList { disks };
+                if !list.is_valid() {
+                    return Err(JobsError::Answer);
+                }
+                CommandResult::Disks { disks: list.disks }
             }
             (_, result @ CommandResult::Failed { .. }) => result,
             _ => return Err(JobsError::Answer),
@@ -577,7 +611,8 @@ impl Commands {
     ) -> Result<Vec<Restore>, JobsError> {
         let rows: Vec<RestoreRow> = sqlx::query_as(concat!(
             "SELECT commands.id, snapshot_id, json_extract(settings, '$.name') AS job_name,
-                    started_ms, commands.device_id, devices.name AS device_name, created_ms, result
+                    started_ms, commands.device_id, devices.name AS device_name, created_ms, result,
+                    rescue_session IS NOT NULL AS rescue
              FROM commands JOIN runs ON runs.id = snapshot_id JOIN jobs ON jobs.id = job_id
                JOIN devices ON devices.id = commands.device_id
              WHERE trial = 0 AND (?1 IS NULL OR commands.id = ?1) AND ",
@@ -615,6 +650,7 @@ impl Commands {
                     kept,
                     // The caller adds what a restore that runs has said.
                     progress: None,
+                    rescue: row.rescue,
                 }
             })
             .collect())
@@ -708,7 +744,7 @@ impl Commands {
     ) -> Result<Vec<Ordered>, JobsError> {
         let rows: Vec<(i64, Vec<u8>, Option<i64>)> = sqlx::query_as(
             "SELECT id, action, ordered_by FROM commands
-             WHERE device_id = ? AND result IS NULL ORDER BY id",
+             WHERE device_id = ? AND result IS NULL AND rescue_session IS NULL ORDER BY id",
         )
         .bind(device)
         .fetch_all(connection)
@@ -857,7 +893,8 @@ impl Commands {
     pub async fn sign(&self, device: i64, working: &[i64], now_ms: i64) -> Result<(), JobsError> {
         for id in working {
             sqlx::query(
-                "UPDATE commands SET sign_ms = ? WHERE id = ? AND device_id = ? AND result IS NULL",
+                "UPDATE commands SET sign_ms = ? WHERE id = ? AND device_id = ? AND result IS NULL
+                   AND rescue_session IS NULL",
             )
             .bind(now_ms)
             .bind(id)
@@ -891,7 +928,8 @@ impl Commands {
     /// Whichever restore the device was asked for with this command, until it has answered.
     pub async fn opened(&self, device: i64, command: i64) -> Result<Opened, JobsError> {
         let action: Option<Vec<u8>> = sqlx::query_scalar(
-            "SELECT action FROM commands WHERE id = ? AND device_id = ? AND result IS NULL",
+            "SELECT action FROM commands WHERE id = ? AND device_id = ? AND result IS NULL
+               AND rescue_session IS NULL",
         )
         .bind(command)
         .bind(device)
@@ -1051,7 +1089,8 @@ impl Commands {
             return self.answer_browse(device, command, result);
         }
         let row: Option<(Vec<u8>, bool)> = sqlx::query_as(
-            "SELECT action, result IS NOT NULL FROM commands WHERE id = ? AND device_id = ?",
+            "SELECT action, result IS NOT NULL FROM commands
+             WHERE id = ? AND device_id = ? AND rescue_session IS NULL",
         )
         .bind(command)
         .bind(device)

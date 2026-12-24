@@ -16,7 +16,7 @@ use super::trials::newest;
 use super::{is_path_of, Commands, Part};
 use crate::devices::has_feature;
 use crate::jobs::{
-    check_features, current, insert, raise_revision, require_access, switch_on, JobsError,
+    check_features, current, disk_of, insert, raise_revision, require_access, switch_on, JobsError,
 };
 use crate::names::parse;
 use crate::person::Person;
@@ -189,7 +189,8 @@ impl Commands {
                 }
             }
             let wanted = settings.enabled;
-            settings.enabled = wanted && snapshot.is_none();
+            // The disk it names is one of the old computer. Turned on once that is in the new one.
+            settings.enabled = wanted && snapshot.is_none() && disk_of(&settings).is_none();
             let id = insert(&mut tx, request.to_device, &settings, now_ms).await?;
             answer.jobs.push(id);
             let Some(snapshot_id) = snapshot else {
