@@ -13,6 +13,7 @@ pub struct Words {
 pub struct Texts {
     pub device: &'static str,
     pub job: &'static str,
+    pub member: &'static str,
     pub trial: &'static str,
     pub trial_text: &'static str,
     failed: Words,
@@ -34,6 +35,12 @@ pub struct Texts {
     /// A rescue code was made.
     code: Words,
     used: Words,
+    /// Codes behind a right password.
+    guessed: Words,
+    joined: Words,
+    deleted: Words,
+    /// The second copy.
+    weakened: Words,
     silenced: Words,
     /// Instead of the hint when a job is overdue because its device is paused.
     pub paused: &'static str,
@@ -87,6 +94,10 @@ impl Texts {
             NoticeEvent::LockRaised => &self.raised,
             NoticeEvent::RescueCode => &self.code,
             NoticeEvent::RescueUsed => &self.used,
+            NoticeEvent::PasswordKnown => &self.guessed,
+            NoticeEvent::MemberAdded => &self.joined,
+            NoticeEvent::BackupsDeleted => &self.deleted,
+            NoticeEvent::CopyWeakened => &self.weakened,
             NoticeEvent::NoticesChanged => &self.silenced,
             NoticeEvent::TrialFailed if milder => &self.untried,
             NoticeEvent::TrialFailed => &self.tried,
@@ -112,6 +123,7 @@ static LANGUAGES: [(&str, Texts); 12] = [
 const EN: Texts = Texts {
     device: "Computer",
     job: "Backup job",
+    member: "User",
     trial: "Test notice",
     trial_text: "Notices from your Hangar Backup server arrive here.",
     failed: Words {
@@ -194,10 +206,30 @@ const EN: Texts = Texts {
         over: "The rescue stick's access has ended",
         hint: "From now on it can read every image of the computer, for 7 days at most. If it reads nothing for 24 hours, its access ends. Its address is under “Activity” in the web interface. If that was not you, change your password: that ends the access at once.",
     },
+    guessed: Words {
+        wrong: "Somebody knows a password and guesses the code of the second step",
+        over: "The password is known to nobody else any more",
+        hint: "The password was right, several codes after it were wrong. If that was not you, set a new password now. Further attempts have to wait longer and longer.",
+    },
+    joined: Words {
+        wrong: "A user was added or invited again",
+        over: "The user was removed",
+        hint: "Whoever has the invite link can see the computers shared with this user. If that was not you, remove the user under “Users” and change your password.",
+    },
+    deleted: Words {
+        wrong: "Backups were deleted in the web interface",
+        over: "The backups are there again",
+        hint: "If that was not you, change your password and look at “Activity” to see what else happened. The second copy keeps deleted backups for the days set there.",
+    },
+    weakened: Words {
+        wrong: "The protection by the second copy was reduced",
+        over: "The second copy protects as before",
+        hint: "It got another place, was turned off, or keeps deleted backups for fewer days. Fewer days hold only once the days of before are over. If that was not you, set it back in the settings of the web interface and change your password.",
+    },
     silenced: Words {
         wrong: "The settings of the notices were changed",
         over: "The settings of the notices stay as they are",
-        hint: "This channel may get no more notices, or none about the lock period and codes for the rescue stick. If that was not you, check the notices and the lock period in the settings of the web interface and change your password.",
+        hint: "This channel may get no more notices, or only some of them. If that was not you, check the notices and the lock period in the settings of the web interface and change your password.",
     },
     paused: "The backups of this computer are paused. Until you go on with them in the web interface or at the computer, there will be no new one.",
     report: ReportWords {
@@ -222,6 +254,7 @@ const EN: Texts = Texts {
 const DE: Texts = Texts {
     device: "Computer",
     job: "Backup-Auftrag",
+    member: "Benutzer",
     trial: "Testnachricht",
     trial_text: "Hier kommen die Nachrichten deines Hangar-Backup-Servers an.",
     failed: Words {
@@ -304,10 +337,30 @@ const DE: Texts = Texts {
         over: "Der Zugang des Boot-Sticks ist beendet",
         hint: "Er kann ab jetzt alle Abbilder des Computers lesen, höchstens 7 Tage lang. Liest er 24 Stunden lang nichts, endet sein Zugang. Seine Adresse steht in der Weboberfläche im Protokoll. Warst du das nicht, ändere dein Passwort: Das beendet den Zugang sofort.",
     },
+    guessed: Words {
+        wrong: "Jemand kennt ein Passwort und rät den Code des zweiten Schritts",
+        over: "Das Passwort kennt sonst niemand mehr",
+        hint: "Das Passwort war richtig, mehrere Codes danach waren falsch. Warst du das nicht, lege jetzt ein neues Passwort fest. Weitere Versuche müssen immer länger warten.",
+    },
+    joined: Words {
+        wrong: "Ein Benutzer wurde hinzugefügt oder neu eingeladen",
+        over: "Der Benutzer wurde entfernt",
+        hint: "Wer den Einladungslink hat, sieht die Computer, die für diesen Benutzer freigegeben sind. Warst du das nicht, entferne ihn unter „Benutzer“ und ändere dein Passwort.",
+    },
+    deleted: Words {
+        wrong: "In der Weboberfläche wurden Backups gelöscht",
+        over: "Die Backups sind wieder da",
+        hint: "Warst du das nicht, ändere dein Passwort und sieh unter „Aktivität“ nach, was noch passiert ist. Die zweite Kopie behält gelöschte Backups so viele Tage, wie dort eingestellt ist.",
+    },
+    weakened: Words {
+        wrong: "Der Schutz durch die zweite Kopie wurde verringert",
+        over: "Die zweite Kopie schützt wie zuvor",
+        hint: "Sie hat ein anderes Ziel, ist abgeschaltet oder behält gelöschte Backups weniger Tage. Weniger Tage gelten erst, wenn die bisherigen vorbei sind. Warst du das nicht, stelle es in den Einstellungen der Weboberfläche zurück und ändere dein Passwort.",
+    },
     silenced: Words {
         wrong: "Die Einstellungen der Benachrichtigungen wurden geändert",
         over: "Die Einstellungen der Benachrichtigungen bleiben, wie sie sind",
-        hint: "Hier kommen vielleicht keine Benachrichtigungen mehr an, oder keine zur Schutzfrist und zu Codes für den Boot-Stick. Warst du das nicht, prüfe Benachrichtigungen und Schutzfrist in den Einstellungen der Weboberfläche und ändere dein Passwort.",
+        hint: "Hier kommen vielleicht keine Benachrichtigungen mehr an, oder nur noch ein Teil davon. Warst du das nicht, prüfe Benachrichtigungen und Schutzfrist in den Einstellungen der Weboberfläche und ändere dein Passwort.",
     },
     paused: "Die Backups dieses Computers sind pausiert. Bis du sie in der Weboberfläche oder am Computer fortsetzt, kommt kein neues dazu.",
     report: ReportWords {
@@ -332,6 +385,7 @@ const DE: Texts = Texts {
 const EL: Texts = Texts {
     device: "Υπολογιστής",
     job: "Εργασία",
+    member: "Χρήστης",
     trial: "Δοκιμαστική ειδοποίηση",
     trial_text: "Εδώ φτάνουν οι ειδοποιήσεις του διακομιστή Hangar Backup σου.",
     failed: Words {
@@ -414,10 +468,30 @@ const EL: Texts = Texts {
         over: "Η πρόσβαση του USB διάσωσης τελείωσε",
         hint: "Από τώρα μπορεί να διαβάζει όλα τα είδωλα του υπολογιστή, το πολύ για 7 ημέρες. Αν δεν διαβάσει τίποτα για 24 ώρες, η πρόσβασή του τελειώνει. Η διεύθυνσή του φαίνεται στο Ημερολόγιο της διεπαφής ιστού. Αν δεν ήσουν εσύ, άλλαξε τον κωδικό πρόσβασής σου: αυτό τερματίζει την πρόσβαση αμέσως.",
     },
+    guessed: Words {
+        wrong: "Κάποιος ξέρει έναν κωδικό πρόσβασης και μαντεύει τον κωδικό του δεύτερου βήματος",
+        over: "Κανείς άλλος δεν ξέρει πια τον κωδικό πρόσβασης",
+        hint: "Ο κωδικός πρόσβασης ήταν σωστός, αρκετοί κωδικοί μετά ήταν λάθος. Αν δεν ήσουν εσύ, όρισε τώρα νέο κωδικό πρόσβασης. Οι επόμενες προσπάθειες πρέπει να περιμένουν όλο και περισσότερο.",
+    },
+    joined: Words {
+        wrong: "Προστέθηκε ή προσκλήθηκε ξανά ένας χρήστης",
+        over: "Ο χρήστης αφαιρέθηκε",
+        hint: "Όποιος έχει τον σύνδεσμο της πρόσκλησης βλέπει τους υπολογιστές που είναι κοινόχρηστοι με αυτόν τον χρήστη. Αν δεν ήσουν εσύ, αφαίρεσε τον χρήστη και άλλαξε τον κωδικό πρόσβασής σου.",
+    },
+    deleted: Words {
+        wrong: "Διαγράφηκαν αντίγραφα στη διεπαφή ιστού",
+        over: "Τα αντίγραφα υπάρχουν ξανά",
+        hint: "Αν δεν ήσουν εσύ, άλλαξε τον κωδικό πρόσβασής σου και δες στη διεπαφή ιστού τι άλλο έγινε. Το δεύτερο αντίγραφο κρατά τα διαγραμμένα για όσες ημέρες έχουν οριστεί εκεί.",
+    },
+    weakened: Words {
+        wrong: "Η προστασία από το δεύτερο αντίγραφο μειώθηκε",
+        over: "Το δεύτερο αντίγραφο προστατεύει όπως πριν",
+        hint: "Έχει άλλη θέση, απενεργοποιήθηκε ή κρατά τα διαγραμμένα αντίγραφα για λιγότερες ημέρες. Οι λιγότερες ημέρες ισχύουν μόνο αφού περάσουν οι προηγούμενες. Αν δεν ήσουν εσύ, επανάφερέ το στις ρυθμίσεις της διεπαφής ιστού και άλλαξε τον κωδικό πρόσβασής σου.",
+    },
     silenced: Words {
         wrong: "Οι ρυθμίσεις των ειδοποιήσεων άλλαξαν",
         over: "Οι ρυθμίσεις των ειδοποιήσεων μένουν όπως είναι",
-        hint: "Ίσως εδώ δεν φτάνουν πια ειδοποιήσεις, ή καμία για την περίοδο προστασίας και τους κωδικούς για το USB διάσωσης. Αν δεν ήσουν εσύ, έλεγξε τις ειδοποιήσεις και την περίοδο προστασίας στις ρυθμίσεις της διεπαφής ιστού και άλλαξε τον κωδικό σου.",
+        hint: "Ίσως εδώ δεν φτάνουν πια ειδοποιήσεις, ή φτάνουν μόνο μερικές. Αν δεν ήσουν εσύ, έλεγξε τις ειδοποιήσεις και την περίοδο προστασίας στις ρυθμίσεις της διεπαφής ιστού και άλλαξε τον κωδικό σου.",
     },
     paused: "Τα αντίγραφα αυτού του υπολογιστή είναι σε παύση. Μέχρι να τα συνεχίσεις στο περιβάλλον ιστού ή στον υπολογιστή, δεν θα υπάρξει νέο.",
     report: ReportWords {
@@ -442,6 +516,7 @@ const EL: Texts = Texts {
 const ES: Texts = Texts {
     device: "Equipo",
     job: "Tarea",
+    member: "Usuario",
     trial: "Aviso de prueba",
     trial_text: "Aquí llegan los avisos de tu servidor Hangar Backup.",
     failed: Words {
@@ -524,10 +599,30 @@ const ES: Texts = Texts {
         over: "El acceso del USB de arranque ha terminado",
         hint: "Desde ahora puede leer todas las imágenes del equipo, durante 7 días como máximo. Si no lee nada en 24 horas, su acceso termina. Su dirección aparece en el Registro de actividad de la interfaz web. Si no has sido tú, cambia tu contraseña: eso termina el acceso de inmediato.",
     },
+    guessed: Words {
+        wrong: "Alguien conoce una contraseña y prueba códigos del segundo paso",
+        over: "Nadie más conoce ya la contraseña",
+        hint: "La contraseña era correcta y varios códigos después eran erróneos. Si no has sido tú, pon ahora una contraseña nueva. Los siguientes intentos tienen que esperar cada vez más.",
+    },
+    joined: Words {
+        wrong: "Se ha añadido o invitado de nuevo a un usuario",
+        over: "Se ha eliminado el usuario",
+        hint: "Quien tenga el enlace de invitación ve los equipos compartidos con este usuario. Si no has sido tú, elimina el usuario y cambia tu contraseña.",
+    },
+    deleted: Words {
+        wrong: "Se han eliminado copias en la interfaz web",
+        over: "Las copias vuelven a estar ahí",
+        hint: "Si no has sido tú, cambia tu contraseña y mira en la interfaz web qué más ha pasado. La segunda copia conserva lo eliminado los días indicados allí.",
+    },
+    weakened: Words {
+        wrong: "Se ha reducido la protección de la segunda copia",
+        over: "La segunda copia protege como antes",
+        hint: "Tiene otro destino, está desactivada o conserva lo eliminado menos días. Los días más cortos solo valen cuando hayan pasado los anteriores. Si no has sido tú, restáuralo en los ajustes de la interfaz web y cambia tu contraseña.",
+    },
     silenced: Words {
         wrong: "Se han cambiado los ajustes de los avisos",
         over: "Los ajustes de los avisos siguen igual",
-        hint: "Puede que aquí ya no lleguen avisos, o ninguno sobre el periodo de bloqueo y los códigos para el USB de arranque. Si no has sido tú, comprueba los avisos y el periodo de bloqueo en los ajustes de la interfaz web y cambia tu contraseña.",
+        hint: "Puede que aquí ya no lleguen avisos, o solo algunos. Si no has sido tú, comprueba los avisos y el periodo de bloqueo en los ajustes de la interfaz web y cambia tu contraseña.",
     },
     paused: "Las copias de este equipo están en pausa. Hasta que las reanudes en la interfaz web o en el equipo, no habrá ninguna nueva.",
     report: ReportWords {
@@ -552,6 +647,7 @@ const ES: Texts = Texts {
 const FR: Texts = Texts {
     device: "Ordinateur",
     job: "Tâche",
+    member: "Utilisateur",
     trial: "Notification de test",
     trial_text: "Les notifications de ton serveur Hangar Backup arrivent ici.",
     failed: Words {
@@ -634,10 +730,30 @@ const FR: Texts = Texts {
         over: "L'accès de la clé de secours est terminé",
         hint: "Elle peut désormais lire toutes les images de l'ordinateur, pendant 7 jours au plus. Si elle ne lit rien pendant 24 heures, son accès prend fin. Son adresse figure dans le Journal de l'interface web. Si ce n'était pas toi, change ton mot de passe : cela met fin à l'accès tout de suite.",
     },
+    guessed: Words {
+        wrong: "Quelqu'un connaît un mot de passe et devine le code de la deuxième étape",
+        over: "Plus personne d'autre ne connaît le mot de passe",
+        hint: "Le mot de passe était bon, plusieurs codes ensuite étaient faux. Si ce n'était pas toi, choisis tout de suite un nouveau mot de passe. Les essais suivants doivent attendre de plus en plus longtemps.",
+    },
+    joined: Words {
+        wrong: "Un utilisateur a été ajouté ou invité à nouveau",
+        over: "L'utilisateur a été supprimé",
+        hint: "Toute personne qui a le lien d'invitation voit les ordinateurs partagés avec cet utilisateur. Si ce n'était pas toi, supprime l'utilisateur et change ton mot de passe.",
+    },
+    deleted: Words {
+        wrong: "Des sauvegardes ont été supprimées dans l'interface web",
+        over: "Les sauvegardes sont de retour",
+        hint: "Si ce n'était pas toi, change ton mot de passe et regarde dans l'interface web ce qui s'est passé d'autre. La deuxième copie garde ce qui a été supprimé pendant le nombre de jours réglé.",
+    },
+    weakened: Words {
+        wrong: "La protection par la deuxième copie a été réduite",
+        over: "La deuxième copie protège comme avant",
+        hint: "Elle a une autre destination, est désactivée ou garde ce qui a été supprimé moins de jours. La durée plus courte ne vaut qu'une fois la précédente écoulée. Si ce n'était pas toi, rétablis-la dans les paramètres de l'interface web et change ton mot de passe.",
+    },
     silenced: Words {
         wrong: "Les réglages des notifications ont été modifiés",
         over: "Les réglages des notifications restent tels quels",
-        hint: "Il se peut qu'aucune notification n'arrive plus ici, ou aucune sur le délai de protection et les codes pour la clé de secours. Si ce n'était pas toi, vérifie les notifications et le délai de protection dans les paramètres de l'interface web et change ton mot de passe.",
+        hint: "Il se peut qu'aucune notification n'arrive plus ici, ou seulement une partie. Si ce n'était pas toi, vérifie les notifications et le délai de protection dans les paramètres de l'interface web et change ton mot de passe.",
     },
     paused: "Les sauvegardes de cet ordinateur sont en pause. Tant que tu ne les reprends pas dans l'interface web ou sur l'ordinateur, il n'y en aura pas de nouvelle.",
     report: ReportWords {
@@ -662,6 +778,7 @@ const FR: Texts = Texts {
 const IT: Texts = Texts {
     device: "Computer",
     job: "Attività",
+    member: "Utente",
     trial: "Notifica di prova",
     trial_text: "Qui arrivano le notifiche del tuo server Hangar Backup.",
     failed: Words {
@@ -744,10 +861,30 @@ const IT: Texts = Texts {
         over: "L'accesso della chiavetta di avvio è terminato",
         hint: "Da ora può leggere tutte le immagini del computer, per 7 giorni al massimo. Se non legge nulla per 24 ore, il suo accesso termina. Il suo indirizzo è nel Registro attività dell'interfaccia web. Se non sei stato tu, cambia la password: l'accesso termina subito.",
     },
+    guessed: Words {
+        wrong: "Qualcuno conosce una password e prova a indovinare il codice del secondo passaggio",
+        over: "Nessun altro conosce più la password",
+        hint: "La password era giusta, diversi codici dopo erano sbagliati. Se non sei stato tu, imposta subito una nuova password. I tentativi successivi devono aspettare sempre di più.",
+    },
+    joined: Words {
+        wrong: "Un utente è stato aggiunto o invitato di nuovo",
+        over: "L'utente è stato rimosso",
+        hint: "Chi ha il link di invito vede i computer condivisi con questo utente. Se non sei stato tu, rimuovi l'utente e cambia la password.",
+    },
+    deleted: Words {
+        wrong: "Sono stati eliminati dei backup nell'interfaccia web",
+        over: "I backup ci sono di nuovo",
+        hint: "Se non sei stato tu, cambia la password e guarda nell'interfaccia web che cos'altro è successo. La seconda copia conserva ciò che è stato eliminato per i giorni impostati.",
+    },
+    weakened: Words {
+        wrong: "La protezione della seconda copia è stata ridotta",
+        over: "La seconda copia protegge come prima",
+        hint: "Ha un'altra destinazione, è disattivata o conserva ciò che è stato eliminato per meno giorni. I giorni ridotti valgono solo quando sono passati quelli di prima. Se non sei stato tu, ripristinala nelle impostazioni dell'interfaccia web e cambia la password.",
+    },
     silenced: Words {
         wrong: "Le impostazioni delle notifiche sono state modificate",
         over: "Le impostazioni delle notifiche restano come sono",
-        hint: "Forse qui non arriveranno più notifiche, o nessuna sul periodo di protezione e sui codici per la chiavetta di avvio. Se non sei stato tu, controlla le notifiche e il periodo di protezione nelle impostazioni dell'interfaccia web e cambia la password.",
+        hint: "Forse qui non arriveranno più notifiche, o solo una parte. Se non sei stato tu, controlla le notifiche e il periodo di protezione nelle impostazioni dell'interfaccia web e cambia la password.",
     },
     paused: "I backup di questo computer sono in pausa. Finché non li riprendi nell'interfaccia web o sul computer, non ce ne saranno di nuovi.",
     report: ReportWords {
@@ -772,6 +909,7 @@ const IT: Texts = Texts {
 const JA: Texts = Texts {
     device: "コンピューター",
     job: "ジョブ",
+    member: "ユーザー",
     trial: "テスト通知",
     trial_text: "Hangar Backup サーバーからの通知はここに届きます。",
     failed: Words {
@@ -854,10 +992,30 @@ const JA: Texts = Texts {
         over: "起動用 USB のアクセスは終了しました",
         hint: "これから最長 7 日間、そのコンピューターのすべてのイメージを読み取れます。24 時間何も読み取らないと、アクセスは終了します。アクセス元のアドレスは Web 画面の「操作記録」に表示されます。心当たりがない場合は、パスワードを変更してください。アクセスはすぐに終了します。",
     },
+    guessed: Words {
+        wrong: "誰かがパスワードを知っていて、2 段階目のコードを推測しています",
+        over: "パスワードを知る人はほかにいなくなりました",
+        hint: "パスワードは正しく、その後のコードが何度も間違っていました。心当たりがない場合は、すぐに新しいパスワードを設定してください。以後の試行は待ち時間がどんどん長くなります。",
+    },
+    joined: Words {
+        wrong: "ユーザーが追加されたか、もう一度招待されました",
+        over: "ユーザーが削除されました",
+        hint: "招待リンクを持つ人は、このユーザーと共有しているコンピューターを見られます。心当たりがない場合は、そのユーザーを削除し、パスワードを変更してください。",
+    },
+    deleted: Words {
+        wrong: "Web 画面でバックアップが削除されました",
+        over: "バックアップが元に戻りました",
+        hint: "心当たりがない場合は、パスワードを変更し、ほかに何が行われたかを Web 画面で確認してください。2 つ目のコピーは、設定した日数の間、削除されたバックアップを残します。",
+    },
+    weakened: Words {
+        wrong: "2 つ目のコピーによる保護が弱められました",
+        over: "2 つ目のコピーは以前と同じように保護しています",
+        hint: "保存先が変わったか、オフになったか、削除されたバックアップを残す日数が短くなりました。短い日数は、これまでの日数が過ぎてから有効になります。心当たりがない場合は、Web 画面の設定で元に戻し、パスワードを変更してください。",
+    },
     silenced: Words {
         wrong: "通知の設定が変更されました",
         over: "通知の設定はそのままです",
-        hint: "ここには今後通知が届かないか、削除禁止期間や起動用 USB のコードについての通知が届かない可能性があります。心当たりがない場合は、Web 画面の設定で通知と削除禁止期間を確認し、パスワードを変更してください。",
+        hint: "ここには今後通知が届かないか、一部しか届かない可能性があります。心当たりがない場合は、Web 画面の設定で通知と削除禁止期間を確認し、パスワードを変更してください。",
     },
     paused: "このコンピューターのバックアップは一時停止中です。Web 画面またはコンピューターで再開するまで、新しいバックアップは作成されません。",
     report: ReportWords {
@@ -882,6 +1040,7 @@ const JA: Texts = Texts {
 const PL: Texts = Texts {
     device: "Komputer",
     job: "Zadanie",
+    member: "Użytkownik",
     trial: "Powiadomienie testowe",
     trial_text: "Tutaj przychodzą powiadomienia z twojego serwera Hangar Backup.",
     failed: Words {
@@ -964,10 +1123,30 @@ const PL: Texts = Texts {
         over: "Dostęp pendrive'a ratunkowego się zakończył",
         hint: "Od teraz może odczytywać wszystkie obrazy komputera, najwyżej przez 7 dni. Jeśli przez 24 godziny niczego nie odczyta, jego dostęp się skończy. Jego adres jest widoczny w Dzienniku w interfejsie WWW. Jeśli to nie ty, zmień hasło: to od razu kończy dostęp.",
     },
+    guessed: Words {
+        wrong: "Ktoś zna hasło i zgaduje kod drugiego kroku",
+        over: "Nikt inny nie zna już hasła",
+        hint: "Hasło było prawidłowe, kilka kodów po nim było błędnych. Jeśli to nie ty, ustaw teraz nowe hasło. Kolejne próby muszą czekać coraz dłużej.",
+    },
+    joined: Words {
+        wrong: "Dodano użytkownika lub zaproszono go ponownie",
+        over: "Usunięto użytkownika",
+        hint: "Kto ma link z zaproszeniem, widzi komputery udostępnione temu użytkownikowi. Jeśli to nie ty, usuń użytkownika i zmień hasło.",
+    },
+    deleted: Words {
+        wrong: "Usunięto kopie w interfejsie WWW",
+        over: "Kopie znów są dostępne",
+        hint: "Jeśli to nie ty, zmień hasło i sprawdź w interfejsie WWW, co jeszcze się stało. Druga kopia zachowuje usunięte dane przez ustawioną tam liczbę dni.",
+    },
+    weakened: Words {
+        wrong: "Osłabiono ochronę przez drugą kopię",
+        over: "Druga kopia chroni jak wcześniej",
+        hint: "Ma inne miejsce, jest wyłączona albo zachowuje usunięte kopie przez mniej dni. Mniejsza liczba dni obowiązuje dopiero po upływie dotychczasowej. Jeśli to nie ty, przywróć ją w ustawieniach interfejsu WWW i zmień hasło.",
+    },
     silenced: Words {
         wrong: "Zmieniono ustawienia powiadomień",
         over: "Ustawienia powiadomień pozostają bez zmian",
-        hint: "Możliwe, że nie będą tu już przychodzić powiadomienia albo żadne o okresie ochronnym i kodach dla pendrive'a ratunkowego. Jeśli to nie ty, sprawdź powiadomienia i okres ochronny w ustawieniach interfejsu WWW i zmień hasło.",
+        hint: "Możliwe, że nie będą tu już przychodzić powiadomienia albo tylko część z nich. Jeśli to nie ty, sprawdź powiadomienia i okres ochronny w ustawieniach interfejsu WWW i zmień hasło.",
     },
     paused: "Kopie tego komputera są wstrzymane. Dopóki nie wznowisz ich w interfejsie albo na komputerze, nie będzie nowej.",
     report: ReportWords {
@@ -992,6 +1171,7 @@ const PL: Texts = Texts {
 const PT: Texts = Texts {
     device: "Computador",
     job: "Tarefa",
+    member: "Utilizador",
     trial: "Notificação de teste",
     trial_text: "As notificações do teu servidor Hangar Backup chegam aqui.",
     failed: Words {
@@ -1074,10 +1254,30 @@ const PT: Texts = Texts {
         over: "O acesso da pen de arranque terminou",
         hint: "A partir de agora pode ler todas as imagens do computador, durante 7 dias no máximo. Se não ler nada durante 24 horas, o acesso dela termina. O endereço dela está no Registo de atividade da interface web. Se não foste tu, muda a tua palavra-passe: isso termina o acesso de imediato.",
     },
+    guessed: Words {
+        wrong: "Alguém sabe uma palavra-passe e tenta adivinhar o código do segundo passo",
+        over: "Mais ninguém sabe a palavra-passe",
+        hint: "A palavra-passe estava certa, vários códigos depois estavam errados. Se não foste tu, define já uma nova palavra-passe. As tentativas seguintes têm de esperar cada vez mais.",
+    },
+    joined: Words {
+        wrong: "Um utilizador foi adicionado ou convidado de novo",
+        over: "O utilizador foi removido",
+        hint: "Quem tiver a ligação do convite vê os computadores partilhados com este utilizador. Se não foste tu, remove o utilizador e muda a tua palavra-passe.",
+    },
+    deleted: Words {
+        wrong: "Foram eliminadas cópias na interface web",
+        over: "As cópias estão de volta",
+        hint: "Se não foste tu, muda a tua palavra-passe e vê na interface web o que mais aconteceu. A segunda cópia guarda o que foi eliminado durante os dias lá definidos.",
+    },
+    weakened: Words {
+        wrong: "A proteção da segunda cópia foi reduzida",
+        over: "A segunda cópia protege como antes",
+        hint: "Tem outro destino, está desligada ou guarda o que foi eliminado durante menos dias. Os dias mais curtos só contam depois de passarem os anteriores. Se não foste tu, repõe-na nas definições da interface web e muda a tua palavra-passe.",
+    },
     silenced: Words {
         wrong: "As definições das notificações foram alteradas",
         over: "As definições das notificações ficam como estão",
-        hint: "Talvez deixem de chegar aqui notificações, ou as do período de proteção e dos códigos para a pen de arranque. Se não foste tu, verifica as notificações e o período de proteção nas definições da interface web e muda a tua palavra-passe.",
+        hint: "Talvez deixem de chegar aqui notificações, ou cheguem só algumas. Se não foste tu, verifica as notificações e o período de proteção nas definições da interface web e muda a tua palavra-passe.",
     },
     paused: "As cópias deste computador estão em pausa. Até as retomares na interface web ou no computador, não haverá nenhuma nova.",
     report: ReportWords {
@@ -1102,6 +1302,7 @@ const PT: Texts = Texts {
 const RU: Texts = Texts {
     device: "Компьютер",
     job: "Задание",
+    member: "Пользователь",
     trial: "Пробное уведомление",
     trial_text: "Сюда приходят уведомления твоего сервера Hangar Backup.",
     failed: Words {
@@ -1184,10 +1385,30 @@ const RU: Texts = Texts {
         over: "Доступ загрузочной флешки завершён",
         hint: "С этого момента она может читать все образы компьютера, но не дольше 7 дней. Если она 24 часа ничего не читает, её доступ заканчивается. Её адрес указан в журнале действий в веб-интерфейсе. Если это был не ты, смени пароль: доступ сразу прекратится.",
     },
+    guessed: Words {
+        wrong: "Кто-то знает пароль и подбирает код второго шага",
+        over: "Пароль больше никто не знает",
+        hint: "Пароль был верным, а несколько кодов после него неверными. Если это был не ты, сразу задай новый пароль. Следующие попытки должны ждать всё дольше.",
+    },
+    joined: Words {
+        wrong: "Пользователь добавлен или приглашён заново",
+        over: "Пользователь удалён",
+        hint: "У кого есть ссылка из приглашения, тот видит компьютеры, доступные этому пользователю. Если это был не ты, удали пользователя и смени пароль.",
+    },
+    deleted: Words {
+        wrong: "В веб-интерфейсе удалены копии",
+        over: "Копии снова на месте",
+        hint: "Если это был не ты, смени пароль и посмотри в веб-интерфейсе, что ещё произошло. Вторая копия хранит удалённое столько дней, сколько там задано.",
+    },
+    weakened: Words {
+        wrong: "Защита второй копией ослаблена",
+        over: "Вторая копия защищает как раньше",
+        hint: "У неё другое место, она выключена или хранит удалённое меньше дней. Меньший срок начнёт действовать, только когда пройдёт прежний. Если это был не ты, верни всё в настройках веб-интерфейса и смени пароль.",
+    },
     silenced: Words {
         wrong: "Настройки уведомлений изменены",
         over: "Настройки уведомлений остаются прежними",
-        hint: "Возможно, сюда больше не будут приходить уведомления или уведомления о сроке защиты и кодах для загрузочной флешки. Если это был не ты, проверь уведомления и срок защиты в настройках веб-интерфейса и смени пароль.",
+        hint: "Возможно, сюда больше не будут приходить уведомления или будет приходить только часть. Если это был не ты, проверь уведомления и срок защиты в настройках веб-интерфейса и смени пароль.",
     },
     paused: "Копирование этого компьютера приостановлено. Пока ты не продолжишь его в веб-интерфейсе или на компьютере, новых копий не будет.",
     report: ReportWords {
@@ -1212,6 +1433,7 @@ const RU: Texts = Texts {
 const TR: Texts = Texts {
     device: "Bilgisayar",
     job: "Görev",
+    member: "Kullanıcı",
     trial: "Deneme bildirimi",
     trial_text: "Hangar Backup sunucunun bildirimleri buraya gelir.",
     failed: Words {
@@ -1294,10 +1516,30 @@ const TR: Texts = Texts {
         over: "Kurtarma belleğinin erişimi sona erdi",
         hint: "Artık bilgisayarın tüm kalıplarını en fazla 7 gün boyunca okuyabilir. 24 saat boyunca hiçbir şey okumazsa erişimi sona erer. Adresi web arayüzündeki etkinlik kaydında görünür. Bunu sen yapmadıysan parolanı değiştir: erişim hemen sona erer.",
     },
+    guessed: Words {
+        wrong: "Biri bir parolayı biliyor ve ikinci adımın kodunu tahmin ediyor",
+        over: "Parolayı artık başka kimse bilmiyor",
+        hint: "Parola doğruydu, ardından gelen birkaç kod yanlıştı. Bunu sen yapmadıysan hemen yeni bir parola belirle. Sonraki denemeler giderek daha uzun beklemek zorunda.",
+    },
+    joined: Words {
+        wrong: "Bir kullanıcı eklendi veya yeniden davet edildi",
+        over: "Kullanıcı kaldırıldı",
+        hint: "Davet bağlantısına sahip olan herkes bu kullanıcıyla paylaşılan bilgisayarları görür. Bunu sen yapmadıysan kullanıcıyı kaldır ve parolanı değiştir.",
+    },
+    deleted: Words {
+        wrong: "Web arayüzünde yedekler silindi",
+        over: "Yedekler yeniden yerinde",
+        hint: "Bunu sen yapmadıysan parolanı değiştir ve başka neler olduğuna web arayüzünde bak. İkinci kopya, silinenleri orada ayarlanan gün sayısı kadar saklar.",
+    },
+    weakened: Words {
+        wrong: "İkinci kopyanın sağladığı koruma azaltıldı",
+        over: "İkinci kopya önceki gibi koruyor",
+        hint: "Yeri değişti, kapatıldı veya silinen yedekleri daha az gün saklıyor. Daha kısa süre ancak önceki süre dolunca geçerli olur. Bunu sen yapmadıysan web arayüzündeki ayarlardan geri al ve parolanı değiştir.",
+    },
     silenced: Words {
         wrong: "Bildirim ayarları değiştirildi",
         over: "Bildirim ayarları olduğu gibi kalıyor",
-        hint: "Buraya artık bildirim gelmeyebilir ya da koruma süresi ve kurtarma belleği kodlarıyla ilgili olanlar gelmeyebilir. Bunu sen yapmadıysan web arayüzündeki ayarlardan bildirimleri ve koruma süresini kontrol et ve parolanı değiştir.",
+        hint: "Buraya artık bildirim gelmeyebilir ya da yalnızca bir kısmı gelebilir. Bunu sen yapmadıysan web arayüzündeki ayarlardan bildirimleri ve koruma süresini kontrol et ve parolanı değiştir.",
     },
     paused: "Bu bilgisayarın yedeklemeleri duraklatıldı. Web arayüzünde ya da bilgisayarda devam ettirene kadar yeni yedek olmayacak.",
     report: ReportWords {
@@ -1322,6 +1564,7 @@ const TR: Texts = Texts {
 const ZH: Texts = Texts {
     device: "电脑",
     job: "任务",
+    member: "用户",
     trial: "测试通知",
     trial_text: "你的 Hangar Backup 服务器的通知会发送到这里。",
     failed: Words {
@@ -1404,10 +1647,30 @@ const ZH: Texts = Texts {
         over: "启动 U 盘的访问已结束",
         hint: "从现在起，它可以读取该电脑的所有映像，最长 7 天。如果 24 小时内没有读取任何内容，其访问权限就会终止。其地址可在网页界面的“活动记录”中查看。如果不是你本人操作，请更改密码：访问会立即终止。",
     },
+    guessed: Words {
+        wrong: "有人知道密码，并在猜测第二步的代码",
+        over: "已没有其他人知道密码",
+        hint: "密码正确，但随后多次输入了错误的代码。如果不是你本人操作，请立即设置新密码。之后的尝试需要等待越来越长的时间。",
+    },
+    joined: Words {
+        wrong: "添加或重新邀请了一个用户",
+        over: "该用户已被移除",
+        hint: "拥有邀请链接的人可以看到与该用户共享的电脑。如果不是你本人操作，请移除该用户并更改密码。",
+    },
+    deleted: Words {
+        wrong: "在网页界面中删除了备份",
+        over: "备份已恢复",
+        hint: "如果不是你本人操作，请更改密码，并在网页界面中查看还发生了什么。第二份副本会按设定的天数保留已删除的备份。",
+    },
+    weakened: Words {
+        wrong: "第二份副本的保护已减弱",
+        over: "第二份副本的保护与之前相同",
+        hint: "它更换了位置、被关闭，或保留已删除备份的天数变少。较短的天数要等之前的天数过去后才生效。如果不是你本人操作，请在网页界面的设置中改回，并更改密码。",
+    },
     silenced: Words {
         wrong: "通知设置已更改",
         over: "通知设置保持不变",
-        hint: "此渠道今后可能不再收到通知，或不再收到有关锁定期和启动 U 盘代码的通知。如果不是你本人操作，请在网页界面的设置中检查通知和锁定期，并更改密码。",
+        hint: "此渠道今后可能不再收到通知，或只收到其中一部分。如果不是你本人操作，请在网页界面的设置中检查通知和锁定期，并更改密码。",
     },
     paused: "这台电脑的备份已暂停。在网页界面或电脑上继续之前，不会有新的备份。",
     report: ReportWords {
@@ -1454,6 +1717,10 @@ mod tests {
                 &texts.raised,
                 &texts.code,
                 &texts.used,
+                &texts.guessed,
+                &texts.joined,
+                &texts.deleted,
+                &texts.weakened,
                 &texts.silenced,
             ];
             for (index, words) in kinds.iter().enumerate() {
@@ -1464,6 +1731,7 @@ mod tests {
             let own = [
                 texts.device,
                 texts.job,
+                texts.member,
                 texts.trial,
                 texts.trial_text,
                 texts.paused,

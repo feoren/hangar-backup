@@ -7,6 +7,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use hangar_backup_protocol::{ChunkId, ChunkRef, Entry, EntryKind, RunState};
+use hangar_backup_server::person::Person;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -323,17 +324,18 @@ async fn damage_and_a_deleted_backup_break_the_download_off() {
 async fn only_a_few_are_made_at_once() {
     let test = "zip-busy";
     let setup = Setup::new(test, vec![home()], &[]).await;
-    let places = setup.server.app.zip_downloads.clone();
-    let held = places.clone().try_acquire_many_owned(2).unwrap();
+    let zips = &setup.server.app.zips;
+    let held = [1, 2].map(|_| zips.try_take(Person::Admin, 1).unwrap());
     let busy = setup.get("").await;
     assert_eq!((busy.status, busy.code()), (503, "busy"));
     assert!(busy.header("retry-after").is_some());
     drop(held);
     assert_eq!(read(&setup.save(test, "").await, None).len(), 2);
-    let free = places.acquire_many(2);
-    let wait = std::time::Duration::from_secs(5);
-    let free = tokio::time::timeout(wait, free).await.expect("given back");
-    drop(free);
+    let begin = std::time::Instant::now();
+    while zips.free() < 2 {
+        assert!(begin.elapsed() < std::time::Duration::from_secs(5));
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
     setup.server.stop().await;
 }
 
@@ -522,12 +524,11 @@ async fn head_tells_what_a_download_would_say() {
         rows.fetch_one(&app.store.pool()).await.unwrap()
     };
     let before = count().await;
-    let places = app.zip_downloads.clone();
-    let one = places.clone().try_acquire_owned().unwrap();
+    let one = app.zips.try_take(Person::Admin, 1).unwrap();
     for route in ["zip", sound, "zip"] {
         assert_eq!(ask("HEAD", route).await.status, 200);
     }
-    let other = places.try_acquire_owned().unwrap();
+    let other = app.zips.try_take(Person::Admin, 1).unwrap();
     assert_eq!(count().await, before, "nothing was downloaded");
     assert_eq!(both("zip").await, 503);
     drop((one, other));

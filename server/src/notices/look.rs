@@ -8,6 +8,8 @@ use hmac::{Hmac, KeyInit as _, Mac as _};
 use serde_json::json;
 use sha2::Sha256;
 
+use super::former::put;
+use super::news::{is_told, untold};
 use super::send::is_urgent;
 use super::weekly::Figures;
 use super::{Disk, NoticeError, Notices, DAY_MS};
@@ -76,6 +78,7 @@ pub(super) struct Notice {
     pub(super) over: bool,
     pub(super) device: Option<String>,
     pub(super) job: Option<String>,
+    pub(super) member: Option<String>,
     pub(super) at_ms: i64,
     /// How long a job that is overdue may go without a backup.
     pub(super) days: Option<i64>,
@@ -338,6 +341,14 @@ impl Notices {
                 .await?;
             }
         }
+        for news in untold(&mut tx).await? {
+            if !settings.events.contains(&news.event) {
+                continue;
+            }
+            for channel in &settings.channels {
+                put(&mut tx, &self.channel_id(channel), &news, None, now_ms).await?;
+            }
+        }
         // Its job or device is gone, or the limit of the device, or it was told and has no end.
         for (event, subject) in known.into_keys() {
             forget(&mut tx, event, subject).await?;
@@ -395,7 +406,7 @@ async fn once_is_told(tx: &mut sqlx::SqliteConnection) -> Result<(), sqlx::Error
     ] {
         sqlx::query(told).execute(&mut *tx).await?;
     }
-    Ok(())
+    is_told(tx).await
 }
 
 /// The devices, with their names, for which a rescue code was made or used that nobody was told of.

@@ -16,21 +16,25 @@ mod place;
 mod s3;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{MutexGuard, PoisonError};
+use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
+use hangar_backup_protocol::people::Deed;
 use hangar_backup_protocol::watch::{
-    CheckProgress, CopyError, CopySettings, CopyStatus, CopyTarget, SECRET_KEPT,
+    CheckProgress, CopyError, CopyLowering, CopySettings, CopyStatus, CopyTarget, SECRET_KEPT,
 };
 use sqlx::SqlitePool;
 use tokio::sync::{watch, Mutex, Notify};
 use zeroize::Zeroizing;
 
+use crate::activity::note;
 use crate::clock::now_ms;
+use crate::confirmed::Asked;
 use crate::names::{name, parse};
 use crate::outgoing::Outgoing;
+use crate::person::Person;
 use crate::store::copying::CopyFolder;
-use crate::store::{ObjectKind, Seal, SealError, Store, StoreError};
+use crate::store::{LockClock, ObjectKind, Seal, SealError, Store, StoreError};
 pub use failure::Failure;
 use job::Job;
 pub use job::Source;
@@ -58,6 +62,9 @@ pub enum CopyingError {
     /// Only what is wrong, never the value.
     #[error("the place of the second copy is not valid: {0}")]
     Target(&'static str),
+    /// A session alone does not take away what the copy still has.
+    #[error("another place, none, and fewer days need the password")]
+    Unconfirmed,
     #[error("the second copy is being made")]
     Running,
     #[error("the copy of another server is already there")]
@@ -82,6 +89,23 @@ struct State {
     cleaning: bool,
     complete_ms: Option<i64>,
     error: Option<String>,
+    /// So many days still hold, up to that time of the clock of the lock period.
+    kept_days: Option<u32>,
+    kept_until_ms: Option<i64>,
+}
+
+impl State {
+    /// The days of before, while they still hold.
+    fn kept(&self, clock_ms: i64) -> Option<(u32, i64)> {
+        self.kept_days
+            .zip(self.kept_until_ms)
+            .filter(|(_, until_ms)| *until_ms > clock_ms)
+    }
+
+    fn days(&self, settings: &CopySettings, clock_ms: i64) -> u32 {
+        let kept = self.kept(clock_ms).map_or(0, |(days, _)| days);
+        settings.keep_deleted_days.max(kept)
+    }
 }
 
 /// When a failed copy is tried again.
@@ -105,6 +129,9 @@ pub struct SecondCopy {
     changed: watch::Sender<()>,
     /// Held by whoever writes to the copy.
     turn: Mutex<()>,
+    /// Held by whoever changes the settings.
+    saving: Mutex<()>,
+    lock_clock: Arc<LockClock>,
     /// So many files are found to delete before the first of them go.
     at_once: usize,
 }
@@ -129,6 +156,8 @@ impl SecondCopy {
             retry: std::sync::Mutex::default(),
             changed: watch::Sender::new(()),
             turn: Mutex::default(),
+            saving: Mutex::default(),
+            lock_clock: store.lock_clock(),
             at_once: AT_ONCE,
         }
     }
@@ -148,26 +177,33 @@ impl SecondCopy {
 
     /// With the secret, for the server itself.
     async fn stored(&self) -> Result<CopySettings, CopyingError> {
+        Ok(self.saved().await?.unwrap_or(CopySettings {
+            target: None,
+            keep_deleted_days: DEFAULT_KEEP_DAYS,
+        }))
+    }
+
+    /// `None` before anybody saved some.
+    async fn saved(&self) -> Result<Option<CopySettings>, CopyingError> {
         let sealed: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM meta WHERE key = ?")
             .bind(SETTINGS_KEY)
             .fetch_optional(&self.pool)
             .await?;
         let Some(sealed) = sealed else {
-            return Ok(CopySettings {
-                target: None,
-                keep_deleted_days: DEFAULT_KEEP_DAYS,
-            });
+            return Ok(None);
         };
         self.seal
             .open(PURPOSE.as_bytes(), &sealed, MAX_SETTINGS_BYTES)
             .map(Zeroizing::new)
             .and_then(|plain| serde_json::from_slice(&plain).ok())
+            .map(Some)
             .ok_or(CopyingError::Unreadable)
     }
 
     async fn state(&self) -> Result<State, sqlx::Error> {
         sqlx::query_as(
-            "SELECT copy_id, listed_ms, unsure, cleaning, complete_ms, error FROM copy_state",
+            "SELECT copy_id, listed_ms, unsure, cleaning, complete_ms, error,
+                    kept_days, kept_until_ms FROM copy_state",
         )
         .fetch_one(&self.pool)
         .await
@@ -185,9 +221,16 @@ impl SecondCopy {
         }
         let state = self.state().await?;
         let running = *self.running();
+        let kept = state.kept(self.lock_clock.now_ms());
+        let kept = kept.filter(|(days, _)| *days > settings.keep_deleted_days);
+        let lowering = kept.and_then(|(days, until_ms)| {
+            let from = self.lock_clock.until(Some(until_ms))?;
+            Some(CopyLowering { days, from })
+        });
         Ok(CopyStatus {
             looking: settings.target.is_some() && state.listed_ms.is_none(),
             settings,
+            lowering,
             folder_available: self.folder.is_some(),
             running,
             complete_at: state.complete_ms.map(|ms| ms / 1000),
@@ -196,8 +239,32 @@ impl SecondCopy {
         })
     }
 
-    pub async fn save(&self, mut new: CopySettings) -> Result<(), CopyingError> {
-        let old = self.stored().await?;
+    /// For how many days what was deleted stays in the copy at this time of the clock of the lock
+    /// period.
+    pub async fn days_in_force(&self, clock_ms: i64) -> Result<u32, CopyingError> {
+        let settings = self.stored().await?;
+        Ok(self.state().await?.days(&settings, clock_ms))
+    }
+
+    /// For whoever answers for it, not for a request: see [`SecondCopy::save_asked`].
+    pub async fn save(&self, new: CopySettings) -> Result<(), CopyingError> {
+        self.save_asked(new, Asked::Trusted).await
+    }
+
+    /// Fewer days hold only once those of before have passed: whoever deletes backups and takes over
+    /// a session of the admin cannot have the copy forget them, too, before somebody sees it.
+    pub async fn save_asked(
+        &self,
+        mut new: CopySettings,
+        asked: Asked<'_>,
+    ) -> Result<(), CopyingError> {
+        let _saving = self.saving.lock().await;
+        let saved = self.saved().await?;
+        let is_first = saved.is_none();
+        let old = saved.unwrap_or(CopySettings {
+            target: None,
+            keep_deleted_days: DEFAULT_KEEP_DAYS,
+        });
         if new.keep_deleted_days > MAX_KEEP_DAYS {
             return Err(CopyingError::Target("the days"));
         }
@@ -243,13 +310,45 @@ impl SecondCopy {
             }
         }
         let moved = place_of(&old.target) != place_of(&new.target);
+        let shorter = !is_first && new.keep_deleted_days < old.keep_deleted_days;
+        let weaker = shorter || (moved && old.target.is_some());
+        if weaker && matches!(asked, Asked::Session) {
+            return Err(CopyingError::Unconfirmed);
+        }
+        let changed = old != new;
         let plain = serde_json::to_vec(&new).map(Zeroizing::new);
         let plain = plain.map_err(|_| CopyingError::Unreadable)?;
         let sealed = self.seal.seal(PURPOSE.as_bytes(), &plain)?;
         // Ends a copy that is running, and waits until it has.
         self.changed.send_replace(());
         let _turn = self.turn.lock().await;
+        let state = self.state().await?;
+        let clock_ms = self.lock_clock.now_ms();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if weaker && !asked.is_enough(&mut tx).await? {
+            return Err(CopyingError::Unconfirmed);
+        }
+        if shorter {
+            let passed = clock_ms + i64::from(old.keep_deleted_days) * DAY_MS;
+            let (days, until_ms) = match state.kept(clock_ms) {
+                Some((days, until_ms)) if days > old.keep_deleted_days => {
+                    (days, until_ms.max(passed))
+                }
+                _ => (old.keep_deleted_days, passed),
+            };
+            sqlx::query("UPDATE copy_state SET kept_days = ?, kept_until_ms = ?")
+                .bind(days)
+                .bind(until_ms)
+                .execute(&mut *tx)
+                .await?;
+        }
+        if changed {
+            let deed = match weaker {
+                true => Deed::CopyWeakened,
+                false => Deed::CopyChanged,
+            };
+            note(&mut tx, Person::Admin, deed, None, None, now_ms()).await?;
+        }
         sqlx::query("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)")
             .bind(SETTINGS_KEY)
             .bind(sealed)
@@ -388,7 +487,8 @@ impl SecondCopy {
                 place: &place,
                 stopping,
             };
-            job.run(settings.keep_deleted_days).await
+            job.run(state.days(&settings, self.lock_clock.now_ms()))
+                .await
         };
         let result = tokio::select! {
             result = work => result,
@@ -448,7 +548,8 @@ impl SecondCopy {
             return Ok(true);
         }
         store.note_gone_manifests(now).await?;
-        let before = now - i64::from(settings.keep_deleted_days) * DAY_MS;
+        let days = state.days(settings, self.lock_clock.now_ms());
+        let before = now - i64::from(days) * DAY_MS;
         Ok(!store.gone_manifests(before).await?.0.is_empty())
     }
 }

@@ -2,6 +2,8 @@
 //! that looks like the whole file: also when the server stops, and also behind a proxy that asks
 //! with HTTP/1.0, as nginx does unless told otherwise.
 
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use hangar_backup_protocol::RunState;
@@ -26,16 +28,27 @@ fn content(seed: u32) -> Vec<u8> {
         .collect()
 }
 
-/// A server without TLS, as behind a reverse proxy, with a snapshot of `FILES` files.
-async fn setup(test: &str) -> (Server, String, i64) {
+/// A server without TLS, as behind a reverse proxy, with a snapshot of `FILES` files. Also the one in
+/// the middle, as it lies in the store.
+async fn setup(test: &str) -> (Server, String, i64, PathBuf) {
     let server = Server::start_in(&root(test), false, Duration::from_millis(50)).await;
     let cookie = server.set_up().await;
     let store = &server.app.store;
     let run = start(store, add_job(store, 1).await).await;
+    let chunks = common::folder_of(test).join("data/chunks");
+    let mut before = BTreeMap::new();
+    let mut middle = None;
     let mut entries = home();
     for index in 0..FILES {
         let bytes = content(index);
+        if index == FILES / 2 {
+            before = tree(&chunks);
+        }
         put(store, run, &bytes).await.unwrap();
+        if index == FILES / 2 {
+            let mut names = tree(&chunks).into_keys();
+            middle = names.find(|name| !before.contains_key(name));
+        }
         entries.push(file(&format!("/home/me/{index:03}"), &[&bytes]));
     }
     store.put_page(run, 0, entries).await.unwrap();
@@ -43,7 +56,7 @@ async fn setup(test: &str) -> (Server, String, i64) {
         .finish_run(run, end(RunState::Succeeded, 1))
         .await
         .unwrap();
-    (server, cookie, run.run)
+    (server, cookie, run.run, chunks.join(middle.unwrap()))
 }
 
 async fn ask(server: &Server, version: &str, path: &str, cookie: &str) -> TcpStream {
@@ -85,21 +98,15 @@ async fn read_around(
     (answer, quietly)
 }
 
-/// Damages one stored file in the middle of the backup.
-fn damage_one(test: &str) {
-    let chunks = common::folder_of(test).join("data/chunks");
-    let files = tree(&chunks);
-    let name = files.keys().nth(files.len() / 2).unwrap();
-    let path = chunks.join(name);
-    let length = files[name].len();
-    std::fs::write(path, vec![0x5a; length]).unwrap();
+fn damage(stored: &Path) {
+    let length = std::fs::read(stored).unwrap().len();
+    std::fs::write(stored, vec![0x5a; length]).unwrap();
 }
 
 #[tokio::test]
 async fn a_zip_the_server_cannot_finish_does_not_end_like_a_whole_one() {
-    let test = "cut-zip-1-1";
-    let (server, cookie, snapshot) = setup(test).await;
-    damage_one(test);
+    let (server, cookie, snapshot, middle) = setup("cut-zip-1-1").await;
+    damage(&middle);
     let path = format!("/snapshots/{snapshot}/zip");
     let stream = ask(&server, "1.1", &path, &cookie).await;
     let (answer, quietly) = read_around(stream, async {}).await;
@@ -112,12 +119,11 @@ async fn a_zip_the_server_cannot_finish_does_not_end_like_a_whole_one() {
 /// still comes.
 #[tokio::test]
 async fn a_zip_is_refused_over_http_1_0_and_says_what_to_set() {
-    let test = "cut-zip-1-0";
-    let (server, cookie, snapshot) = setup(test).await;
+    let (server, cookie, snapshot, middle) = setup("cut-zip-1-0").await;
     let zip = format!("/snapshots/{snapshot}/zip");
     for damaged in [false, true] {
         if damaged {
-            damage_one(test);
+            damage(&middle);
         }
         let mut answer = Vec::new();
         let mut stream = ask(&server, "1.0", &zip, &cookie).await;
@@ -139,7 +145,7 @@ async fn a_zip_is_refused_over_http_1_0_and_says_what_to_set() {
 async fn a_zip_and_a_file_cut_by_a_stopping_server_do_not_look_whole() {
     for name in ["zip", "file?path=/home/me/000"] {
         let test = format!("cut-stop-{}", &name[..3]);
-        let (server, cookie, snapshot) = setup(&test).await;
+        let (server, cookie, snapshot, _) = setup(&test).await;
         let path = format!("/snapshots/{snapshot}/{name}");
         let stream = ask(&server, "1.1", &path, &cookie).await;
         let (stop, running) = (server.stop, server.running);

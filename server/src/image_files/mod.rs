@@ -35,10 +35,13 @@ use self::volume::Volume;
 use crate::app::App;
 use crate::store::StoreError;
 
-/// Folders being listed at the same time; more wait. Each takes up to 16 MiB for blocks.
-const MAX_QUESTIONS: usize = 2;
-/// Files sent at the same time; more get 503. ZIPs share the places of the other ZIPs.
+/// Folders being listed at the same time; more wait. The largest ones take 110 MiB.
+const MAX_QUESTIONS: usize = 1;
+/// Files sent at the same time; more get 503.
 const MAX_DOWNLOADS: usize = 4;
+/// ZIPs share the places of the other ZIPs, but only one of them is of an image: with the largest
+/// folders it takes 150 MiB.
+const MAX_ZIPS: usize = 1;
 /// How long finding something may take, well within the time a request has.
 const PATIENCE: Duration = Duration::from_secs(30);
 /// Folders within folders.
@@ -82,8 +85,9 @@ fn why(reason: &ImageUnreadable) -> &'static str {
 
 /// Limits what reading images takes of the server.
 pub struct Places {
-    questions: Arc<Semaphore>,
+    pub questions: Arc<Semaphore>,
     pub downloads: Arc<Semaphore>,
+    pub zips: Arc<Semaphore>,
     /// How often a long download asks whether whoever reads it still may.
     pub check_every: Duration,
     /// For one entry of a ZIP, without the content of a file.
@@ -95,6 +99,7 @@ impl Default for Places {
         Self {
             questions: Arc::new(Semaphore::new(MAX_QUESTIONS)),
             downloads: Arc::new(Semaphore::new(MAX_DOWNLOADS)),
+            zips: Arc::new(Semaphore::new(MAX_ZIPS)),
             check_every: Duration::from_secs(3),
             patience: PATIENCE,
         }

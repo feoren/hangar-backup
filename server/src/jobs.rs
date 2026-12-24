@@ -13,7 +13,9 @@ use hangar_backup_protocol::disk::DiskId;
 use hangar_backup_protocol::ease::HeldJob;
 use hangar_backup_protocol::people::Deed;
 use hangar_backup_protocol::watch::{JobStorage, StorageDay, StorageFigures};
-use hangar_backup_protocol::{reason, BackupKind, Job, JobError, JobSettings, Reason, Trigger};
+use hangar_backup_protocol::{
+    reason, BackupKind, Job, JobError, JobSettings, Reason, Retention, Trigger,
+};
 use sqlx::SqlitePool;
 
 use crate::activity::note;
@@ -195,6 +197,17 @@ struct ConfigRow {
     pause: PauseRow,
 }
 
+/// Whether a rule deletes a backup that the one before it kept. A backup stays that any of its parts
+/// keeps, and without any every one stays.
+fn keeps_less(before: &Retention, after: &Retention) -> bool {
+    let is_none = |rule: &Retention| rule.keep_last.is_none() && rule.keep_days.is_none();
+    let less = |before: Option<u32>, after: Option<u32>| before > after;
+    !is_none(after)
+        && (is_none(before)
+            || less(before.keep_last, after.keep_last)
+            || less(before.keep_days, after.keep_days))
+}
+
 impl Jobs {
     pub fn new(pool: SqlitePool, lock_clock: Arc<LockClock>) -> Self {
         Self { pool, lock_clock }
@@ -259,9 +272,18 @@ impl Jobs {
     /// The kind a run gets when the agent asks for `asked`. Another one only where the job's method
     /// does not allow it: the agent may still know the job from before it had one. Refusing would
     /// cost a backup.
-    pub async fn kind_of_run(&self, id: i64, asked: BackupKind) -> Result<BackupKind, JobsError> {
+    pub async fn kind_of_run(
+        &self,
+        device: i64,
+        id: i64,
+        asked: BackupKind,
+    ) -> Result<BackupKind, JobsError> {
         let mut connection = self.pool.acquire().await?;
-        let settings = current(&mut connection, id).await?.1;
+        let (owner, settings) = current(&mut connection, id).await?;
+        // That of another device looks like none.
+        if owner != device {
+            return Err(JobsError::Unknown);
+        }
         // Every run of an image reads the whole source.
         if settings.image.is_some() {
             return Ok(BackupKind::Full);
@@ -319,6 +341,18 @@ impl Jobs {
                 .bind(id)
                 .execute(&mut *tx)
                 .await?;
+        }
+        for (deed, happened) in [
+            (
+                Deed::RetentionShortened,
+                keeps_less(&before.retention, &settings.retention),
+            ),
+            (Deed::JobOff, before.enabled && !settings.enabled),
+        ] {
+            if happened {
+                let about = Some(&*settings.name);
+                note(&mut tx, Person::Admin, deed, about, None, now_ms()).await?;
+            }
         }
         raise_revision(&mut tx, device).await?;
         tx.commit().await?;

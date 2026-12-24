@@ -29,12 +29,13 @@ use tokio::time::Instant;
 
 use super::error::{bad_request, ApiError, ApiResult};
 use super::{Body, Client};
-use crate::app::App;
+use crate::app::{App, PAGE_ROOM};
 use crate::attempts::Guesser;
 use crate::clock::now_ms;
 use crate::commands::Opened;
 use crate::devices::DeviceError;
-use crate::limits::{Pace, LARGE_BODY_BYTES};
+use crate::limits::Pace;
+use crate::room::bytes_with;
 use crate::store::{NewRun, RunOf};
 
 /// The device a request comes from. Only [`require_token`] makes one.
@@ -239,7 +240,7 @@ async fn restore_entries(
     query: Result<Query<PageQuery>, QueryRejection>,
 ) -> ApiResult<Response> {
     let (id, page) = (path?.0, query?.0.page);
-    let place = app.bodies.place(device.0).await.ok_or_else(stopping)?;
+    let place = room(&app, device.0, PAGE_ROOM).await?;
     let answer = app
         .restores
         .entries(&app.store, &app.commands, device.0, id, page);
@@ -258,7 +259,7 @@ async fn earlier_files(
         device: device.0,
         run,
     };
-    let place = app.bodies.place(device.0).await.ok_or_else(stopping)?;
+    let place = room(&app, device.0, PAGE_ROOM).await?;
     let (entries, next_page) = app.store.earlier_files(of, earlier, page).await?;
     let answer = EntryPageResponse {
         page,
@@ -276,7 +277,7 @@ async fn restore_image_page(
     query: Result<Query<PageQuery>, QueryRejection>,
 ) -> ApiResult<Response> {
     let (id, page) = (path?.0, query?.0.page);
-    let place = app.bodies.place(device.0).await.ok_or_else(stopping)?;
+    let place = room(&app, device.0, PAGE_ROOM).await?;
     let answer = app
         .restores
         .image_page(&app.store, &app.commands, device.0, id, page);
@@ -310,7 +311,7 @@ pub(super) fn held(
 ) -> AnswerBody {
     let time = app.paces.answer_time(bytes.len() as u64);
     AnswerBody::new(Held {
-        rest: held_bytes(bytes, place),
+        rest: bytes_with(bytes, place),
         until: Instant::now() + time,
         reader,
     })
@@ -327,17 +328,6 @@ fn reader(app: &App, device: DeviceId) -> Reader {
         id: device.0,
         gone: app.gone.subscribe(),
     }
-}
-
-/// The bytes and the place in one: the place goes once the last piece of them is gone.
-fn held_bytes(bytes: Vec<u8>, place: impl Send + 'static) -> Bytes {
-    struct Owner<P>(Vec<u8>, #[allow(dead_code)] P);
-    impl<P> AsRef<[u8]> for Owner<P> {
-        fn as_ref(&self) -> &[u8] {
-            &self.0
-        }
-    }
-    Bytes::from_owner(Owner(bytes, place))
 }
 
 struct Held {
@@ -385,7 +375,7 @@ async fn restore_chunk(
     query: Result<Query<PageQuery>, QueryRejection>,
 ) -> ApiResult<AnswerBody> {
     let ((id, chunk), page) = (path?.0, query?.0.page);
-    let place = app.bodies.place(device.0).await.ok_or_else(stopping)?;
+    let place = room(&app, device.0, u64::from(MAX_CHUNK_BYTES)).await?;
     let answer = app
         .restores
         .chunk(&app.store, &app.commands, device.0, id, page, chunk);
@@ -400,7 +390,10 @@ async fn start_run(
     let new = NewRun {
         device: device.0,
         job: request.job_id,
-        kind: app.jobs.kind_of_run(request.job_id, request.kind).await?,
+        kind: app
+            .jobs
+            .kind_of_run(device.0, request.job_id, request.kind)
+            .await?,
         trigger: request.trigger,
     };
     Ok(Json(app.store.start_run(new, request.after).await?))
@@ -544,6 +537,12 @@ pub(super) fn stopping() -> ApiError {
     )
 }
 
+/// Waits for room in memory for the bytes of a device.
+pub(super) async fn room(app: &App, device: i64, bytes: u64) -> ApiResult<impl Send + use<>> {
+    let place = app.bodies.place(device, bytes).await;
+    place.ok_or_else(stopping)
+}
+
 /// Reads a body once there is a place for it in memory. The place is kept until the caller drops
 /// it. A device that sends slower than the pace loses it: large bodies have to come faster, as
 /// there is only one place for them.
@@ -563,19 +562,12 @@ async fn upload(
     if length > limit as u64 {
         return Err(bad_request(StatusCode::PAYLOAD_TOO_LARGE));
     }
-    let place = app.bodies.place(device.0).await.ok_or_else(stopping)?;
-    let large = match length > LARGE_BODY_BYTES {
-        true => {
-            let large = app.bodies.large.clone().acquire_owned().await;
-            Some(large.map_err(|_| stopping())?)
-        }
-        false => None,
-    };
+    let place = room(app, device.0, length).await?;
     let pace = Pace::new(app.paces.patience, app.paces.upload_rate(length));
     // At most `limit`, checked above.
     let length = usize::try_from(length).unwrap_or(limit);
     let bytes = read_body(request.into_body(), length, pace).await?;
-    Ok((bytes, (place, large)))
+    Ok((bytes, place))
 }
 
 /// The body, which must be `length` bytes long and come at the pace.
@@ -641,7 +633,7 @@ mod tests {
     #[test]
     fn an_answer_keeps_its_place_until_its_last_part_is_gone() {
         let place = Arc::new(());
-        let mut answer = held_bytes(vec![1, 2, 3], place.clone());
+        let mut answer = bytes_with(vec![1, 2, 3], place.clone());
         let sending = answer.split_to(2);
         drop(answer);
         assert_eq!((&sending[..], Arc::strong_count(&place)), (&[1, 2][..], 2));

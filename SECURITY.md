@@ -49,6 +49,10 @@ Only the latest release receives security fixes.
 - The admin, and anyone who takes over the running server, can write files to every connected device
   through a restore, with the rights of the agent. That can be enough to run a program there. Only
   the agent's own folders are closed to restores.
+- A session of the admin alone, without the password and the second factor, adds no member, gives
+  nobody more computers, does not weaken the second copy and does not silence a channel of the
+  notices. It can delete backups the lock period does not hold; the activity and a notice say so, and
+  the second copy keeps them for its days.
 - While the lock period is on, nobody can delete a backup before its time through the web interface,
   the API or a rule, not even the admin. A shorter period waits until the present one has passed; a
   longer one holds at once and needs the password and the second factor again. A notice tells of

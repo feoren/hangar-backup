@@ -178,6 +178,7 @@ impl Notices {
             over: false,
             device: None,
             job: None,
+            member: None,
             at_ms: now_ms,
             days: None,
             trial: true,

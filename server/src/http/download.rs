@@ -3,28 +3,57 @@
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{ready, Context, Poll};
+use std::time::Duration;
 
 use axum::body::{Body, Bytes, HttpBody};
 use axum::http::{header, HeaderValue};
 use axum::response::Response;
 use hangar_backup_protocol::{ChunkRef, Entry, EntryKind};
 use hyper::body::{Frame, SizeHint};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Semaphore};
 
+use super::error::{ApiError, ApiResult};
 use super::reading::Reading;
 use crate::app::App;
 use crate::archive::misleads;
+use crate::person::Person;
+use crate::room::{bytes_with, Place};
 use crate::store::{ObjectError, StoreError};
 
-/// Chunks read ahead of the browser.
-pub(super) const AHEAD: usize = 2;
+/// Asks a browser that finds every place taken to come again.
+pub(super) const BUSY_SECONDS: u64 = 30;
+/// So long a download waits for one before: somebody who saves many files at once, or looks through
+/// pictures, must not hear of the limit.
+const PATIENCE: Duration = Duration::from_secs(3);
+/// Chunks read ahead of the browser, as far as the room of the download holds them.
+const CHUNKS_AHEAD: usize = 8;
+/// Goes out at once, whatever the size of a chunk.
+const PIECE: usize = 64 * 1024;
+const KIB: usize = 1024;
 
 pub(super) type Piece = Result<Bytes, StoreError>;
 
 pub(super) struct Download {
-    pub(super) pieces: mpsc::Receiver<Piece>,
+    pieces: mpsc::Receiver<Piece>,
+    /// Of the last piece, what did not go out yet.
+    rest: Bytes,
     /// Bytes still to come. The browser knows the size, so one that ends early is no success.
-    pub(super) left: u64,
+    left: u64,
+}
+
+impl Download {
+    pub(super) fn new(pieces: mpsc::Receiver<Piece>, bytes: u64) -> Self {
+        Self {
+            pieces,
+            rest: Bytes::new(),
+            left: bytes,
+        }
+    }
+}
+
+/// What goes out next of `rest`.
+pub(super) fn next_of(rest: &mut Bytes) -> Bytes {
+    rest.split_to(rest.len().min(PIECE))
 }
 
 impl HttpBody for Download {
@@ -35,15 +64,17 @@ impl HttpBody for Download {
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, StoreError>>> {
-        Poll::Ready(match ready!(self.pieces.poll_recv(context)) {
-            Some(Ok(bytes)) => {
-                self.left = self.left.saturating_sub(bytes.len() as u64);
-                Some(Ok(Frame::data(bytes)))
+        while self.rest.is_empty() {
+            match ready!(self.pieces.poll_recv(context)) {
+                Some(Ok(bytes)) => self.rest = bytes,
+                Some(Err(error)) => return Poll::Ready(Some(Err(error))),
+                None if self.left > 0 => return Poll::Ready(Some(Err(StoreError::Stopping))),
+                None => return Poll::Ready(None),
             }
-            Some(Err(error)) => Some(Err(error)),
-            None if self.left > 0 => Some(Err(StoreError::Stopping)),
-            None => None,
-        })
+        }
+        let next = next_of(&mut self.rest);
+        self.left = self.left.saturating_sub(next.len() as u64);
+        Poll::Ready(Some(Ok(Frame::data(next))))
     }
 
     fn is_end_stream(&self) -> bool {
@@ -55,28 +86,72 @@ impl HttpBody for Download {
     }
 }
 
-pub(super) async fn piece(app: &App, chunk: ChunkRef) -> Piece {
+pub(super) async fn piece(app: &App, chunk: ChunkRef) -> Result<Vec<u8>, StoreError> {
     let bytes = app.store.chunk(chunk.id).await?;
     // The size was promised from the list.
     if bytes.len() != chunk.len as usize {
         return Err(StoreError::Object(ObjectError::Mismatch));
     }
-    Ok(bytes.into())
+    Ok(bytes)
+}
+
+/// The largest chunk, in bytes. Never 0.
+fn largest(chunks: &[ChunkRef]) -> usize {
+    let most = chunks.iter().map(|chunk| chunk.len as usize).max();
+    most.unwrap_or(0).max(1)
+}
+
+/// In KiB, for one chunk in memory, the list of them all and `more` bytes. A list that is larger
+/// than the share of a member is cut to it, or nobody could ever read the file.
+fn room_of(app: &App, chunks: &[ChunkRef], more: usize) -> u32 {
+    let bytes = largest(chunks) + size_of_val(chunks) + more;
+    let units = bytes.div_ceil(KIB).min(app.downloads.most());
+    u32::try_from(units).unwrap_or(u32::MAX)
+}
+
+/// Room in memory for reading a file, which its last byte gives back.
+pub(super) async fn room(
+    app: &App,
+    person: Person,
+    chunks: &[ChunkRef],
+    more: usize,
+) -> ApiResult<Place> {
+    let units = room_of(app, chunks, more);
+    let place = app.downloads.take(person, units, PATIENCE).await;
+    place.ok_or_else(|| ApiError::busy(BUSY_SECONDS))
+}
+
+/// The same answer for HEAD, without taking any.
+pub(super) fn has_room(
+    app: &App,
+    person: Person,
+    chunks: &[ChunkRef],
+    more: usize,
+) -> ApiResult<()> {
+    match app.downloads.has(person, room_of(app, chunks, more)) {
+        true => Ok(()),
+        false => Err(ApiError::busy(BUSY_SECONDS)),
+    }
 }
 
 /// The whole file. Damage in its first chunk is an error, further on the download breaks off, also
 /// when whoever reads it may no longer.
-pub async fn answer(app: Arc<App>, reading: Reading, entry: Entry) -> Result<Response, StoreError> {
-    let mut response = stream(app, reading, entry.kind).await?;
+pub async fn answer(app: Arc<App>, reading: Reading, entry: Entry) -> ApiResult<Response> {
+    let EntryKind::File { size, chunks } = entry.kind else {
+        return Err(StoreError::NotListed.into());
+    };
+    let place = room(&app, reading.session.person(), &chunks, 0).await?;
+    let mut response = stream(app, reading, size, chunks, place).await?;
     set_headers(&mut response, &entry.path);
     Ok(response)
 }
 
 /// What [`answer`] would say before the content, with the same reasons to refuse it.
-pub async fn head(app: &App, entry: &Entry) -> Result<Response, StoreError> {
+pub async fn head(app: &App, reading: Reading, entry: &Entry) -> ApiResult<Response> {
     let EntryKind::File { size, chunks } = &entry.kind else {
-        return Err(StoreError::NotListed);
+        return Err(StoreError::NotListed.into());
     };
+    has_room(app, reading.session.person(), chunks, 0)?;
     if let Some(chunk) = chunks.first() {
         piece(app, *chunk).await?;
     }
@@ -86,10 +161,7 @@ pub async fn head(app: &App, entry: &Entry) -> Result<Response, StoreError> {
 /// The answer to HEAD for a file, whose content nobody takes.
 pub(super) fn head_of(path: &str, bytes: u64) -> Response {
     let (_, pieces) = mpsc::channel(1);
-    let mut response = Response::new(Body::new(Download {
-        pieces,
-        left: bytes,
-    }));
+    let mut response = Response::new(Body::new(Download::new(pieces, bytes)));
     set_headers(&mut response, path);
     response
 }
@@ -113,21 +185,28 @@ pub(super) fn set_headers(response: &mut Response, path: &str) {
     headers.insert(header::CONTENT_DISPOSITION, attachment(path));
 }
 
-/// The content of a file, without a word about how to take it.
+/// The content of a file, without a word about how to take it. Never more of it is in memory than
+/// its largest chunk has, which is what `place` stands for: the next one is read when it fits.
 pub(super) async fn stream(
     app: Arc<App>,
     reading: Reading,
-    kind: EntryKind,
+    size: u64,
+    chunks: Vec<ChunkRef>,
+    place: Place,
 ) -> Result<Response, StoreError> {
-    let EntryKind::File { size, chunks } = kind else {
-        return Err(StoreError::NotListed);
-    };
+    let window = Arc::new(Semaphore::new(largest(&chunks)));
+    // With the last byte the client takes, or with the last chunk that is read, whichever is later.
+    let place = Arc::new(place);
     let mut chunks = chunks.into_iter();
     let first = match chunks.next() {
-        Some(chunk) => Some(piece(&app, chunk).await?),
+        Some(chunk) => {
+            let fits = window.clone().acquire_many_owned(chunk.len).await;
+            let fits = fits.map_err(|_| StoreError::Stopping)?;
+            Some(bytes_with(piece(&app, chunk).await?, (fits, place.clone())))
+        }
         None => None,
     };
-    let (sender, pieces) = mpsc::channel(AHEAD);
+    let (sender, pieces) = mpsc::channel(CHUNKS_AHEAD);
     tokio::spawn(async move {
         if let Some(first) = first {
             if sender.send(Ok(first)).await.is_err() {
@@ -135,10 +214,17 @@ pub(super) async fn stream(
             }
         }
         for chunk in chunks {
+            let fits = tokio::select! {
+                fits = window.clone().acquire_many_owned(chunk.len) => fits,
+                // What waits to go out is gone with the browser.
+                () = sender.closed() => return,
+            };
+            let Ok(fits) = fits else { return };
             let piece = match reading.go_on(&app).await {
                 Ok(()) => piece(&app, chunk).await,
                 Err(error) => Err(error),
             };
+            let piece = piece.map(|piece| bytes_with(piece, (fits, place.clone())));
             if let Err(error) = &piece {
                 eprintln!("error: a download breaks off: {error}");
             }
@@ -149,7 +235,7 @@ pub(super) async fn stream(
             }
         }
     });
-    Ok(Response::new(Body::new(Download { pieces, left: size })))
+    Ok(Response::new(Body::new(Download::new(pieces, size))))
 }
 
 /// To be saved.

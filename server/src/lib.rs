@@ -26,11 +26,13 @@ mod names;
 pub mod notices;
 pub mod outgoing;
 mod pace;
+mod passwords;
 pub mod person;
 mod preview;
 pub mod proxies;
 pub mod rescue;
 pub mod restores;
+pub mod room;
 pub mod second_factor;
 mod secret;
 pub mod serve;
@@ -43,3 +45,4 @@ mod web;
 mod place;
 
 pub use hangar_backup_protocol::VERSION;
+mod wrong_codes;

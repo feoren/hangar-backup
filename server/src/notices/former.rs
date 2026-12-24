@@ -9,6 +9,7 @@ use sqlx::SqliteConnection;
 use zeroize::Zeroizing;
 
 use super::look::untold_sticks;
+use super::news::{self, News};
 use super::{NoticeError, Notices, MAX_SETTINGS_BYTES};
 use crate::names::name;
 
@@ -18,11 +19,15 @@ const CONTEXT: &[u8] = b"notices/former";
 /// that adds one: dropping one instead would be a way to make the server silent.
 const MAX_FORMER: i64 = 20;
 /// What nobody turns off without a word.
-const GUARDED: [NoticeEvent; 4] = [
+const GUARDED: [NoticeEvent; 8] = [
     NoticeEvent::LockRaised,
     NoticeEvent::LockLowering,
     NoticeEvent::RescueCode,
     NoticeEvent::RescueUsed,
+    NoticeEvent::PasswordKnown,
+    NoticeEvent::MemberAdded,
+    NoticeEvent::BackupsDeleted,
+    NoticeEvent::CopyWeakened,
 ];
 
 impl Notices {
@@ -49,12 +54,16 @@ impl Notices {
             (NoticeEvent::LockLowering, lowering),
         ] {
             if waits {
-                untold.push((event, None));
+                untold.push(News::new(event));
             }
         }
         for (event, _, device) in untold_sticks(&mut *tx).await? {
-            untold.push((event, Some(device)));
+            untold.push(News {
+                device: Some(device),
+                ..News::new(event)
+            });
         }
+        untold.extend(news::untold(&mut *tx).await?);
         let mut leaves = false;
         for channel in &old.channels {
             let stays = new.channels.contains(channel);
@@ -73,13 +82,13 @@ impl Notices {
                 keep_waiting(&mut *tx, &id, former, other_key).await?;
             }
             let former = former.as_deref();
-            for (event, device) in &untold {
-                if old.events.contains(event) && (!stays || is_off(event)) {
-                    put(&mut *tx, &id, *event, device.as_deref(), former, now_ms).await?;
+            for news in &untold {
+                if old.events.contains(&news.event) && (!stays || is_off(&news.event)) {
+                    put(&mut *tx, &id, news, former, now_ms).await?;
                 }
             }
-            let last = NoticeEvent::NoticesChanged;
-            put(&mut *tx, &id, last, None, former, now_ms).await?;
+            let last = News::new(NoticeEvent::NoticesChanged);
+            put(&mut *tx, &id, &last, former, now_ms).await?;
         }
         if leaves {
             let kept: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT former) FROM notice_outbox")
@@ -121,11 +130,14 @@ async fn keep_waiting(
     let keep = match other_key {
         true => {
             "INSERT INTO notice_outbox
-               (channel, event, over, device_name, created_ms, next_ms, tries, former)
-             SELECT channel, event, over, device_name, created_ms, next_ms, tries, ?2
+               (channel, event, over, device_name, job_name, member_name, created_ms, next_ms,
+                tries, former)
+             SELECT channel, event, over, device_name, job_name, member_name, created_ms, next_ms,
+                tries, ?2
              FROM notice_outbox
              WHERE channel = ?1 AND former IS NULL
                AND event IN ('lock_raised', 'lock_lowering', 'rescue_code', 'rescue_used',
+                             'password_known', 'member_added', 'backups_deleted', 'copy_weakened',
                              'notices_changed')
              ORDER BY id"
         }
@@ -133,6 +145,7 @@ async fn keep_waiting(
             "UPDATE notice_outbox SET former = ?2
              WHERE channel = ?1 AND former IS NULL
                AND event IN ('lock_raised', 'lock_lowering', 'rescue_code', 'rescue_used',
+                             'password_known', 'member_added', 'backups_deleted', 'copy_weakened',
                              'notices_changed')"
         }
     };
@@ -144,21 +157,23 @@ async fn keep_waiting(
     Ok(())
 }
 
-async fn put(
+pub(super) async fn put(
     tx: &mut SqliteConnection,
     channel: &[u8],
-    event: NoticeEvent,
-    device: Option<&str>,
+    news: &News,
     former: Option<&[u8]>,
     now_ms: i64,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "INSERT INTO notice_outbox (channel, event, over, device_name, created_ms, next_ms, former)
-         VALUES (?1, ?2, 0, ?3, ?4, ?4, ?5)",
+        "INSERT INTO notice_outbox
+           (channel, event, over, device_name, job_name, member_name, created_ms, next_ms, former)
+         VALUES (?1, ?2, 0, ?3, ?4, ?5, ?6, ?6, ?7)",
     )
     .bind(channel)
-    .bind(name(event)?)
-    .bind(device)
+    .bind(name(news.event)?)
+    .bind(&news.device)
+    .bind(&news.job)
+    .bind(&news.member)
     .bind(now_ms)
     .bind(former)
     .execute(tx)

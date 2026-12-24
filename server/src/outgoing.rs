@@ -6,7 +6,7 @@
 //! not cross the internet readable.
 
 use std::io;
-use std::net::{IpAddr, Ipv6Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -177,11 +177,35 @@ enum Reach {
 /// The one such address that looks like one of the own network.
 const AWS_METADATA: Ipv6Addr = Ipv6Addr::new(0xfd00, 0xec2, 0, 0, 0, 0, 0, 0x254);
 
+/// The IPv4 address behind one of NAT64 (RFC 6052): a gateway in the own network leads there.
+fn behind_nat64(ip: Ipv6Addr) -> Option<Ipv4Addr> {
+    let [0x64, 0xff9b, 0, 0, 0, 0, high, low] = ip.segments() else {
+        return None;
+    };
+    let ([a, b], [c, d]) = (high.to_be_bytes(), low.to_be_bytes());
+    Some(Ipv4Addr::new(a, b, c, d))
+}
+
+/// Between a provider and its customers (RFC 6598), and what Tailscale gives its devices: nobody on
+/// the internet has one.
+fn is_shared(ip: Ipv4Addr) -> bool {
+    let [first, second, ..] = ip.octets();
+    first == 100 && (64..128).contains(&second)
+}
+
 fn reach(address: IpAddr) -> Reach {
-    let (own, never) = match address.to_canonical() {
+    let address = match address.to_canonical() {
+        IpAddr::V6(ip) => behind_nat64(ip).map_or(IpAddr::V6(ip), IpAddr::V4),
+        address => address,
+    };
+    let (own, never) = match address {
         IpAddr::V4(ip) => (
-            ip.is_private() || ip.is_loopback(),
-            ip.is_link_local() || ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast(),
+            ip.is_private() || ip.is_loopback() || is_shared(ip),
+            ip.is_link_local()
+                // "This network": to some systems it is the machine itself.
+                || ip.octets()[0] == 0
+                || ip.is_multicast()
+                || ip.is_broadcast(),
         ),
         IpAddr::V6(ip) => (
             ip.is_unique_local() || ip.is_loopback(),
@@ -396,6 +420,18 @@ mod tests {
             ("fe80::1", Reach::Never),
             ("fd00:ec2::254", Reach::Never),
             ("0.0.0.0", Reach::Never),
+            ("0.1.2.3", Reach::Never),
+            // Tailscale, and not one more than its range.
+            ("100.64.0.1", Reach::OwnNetwork),
+            ("100.127.255.254", Reach::OwnNetwork),
+            ("100.63.255.255", Reach::Internet),
+            ("100.128.0.1", Reach::Internet),
+            ("::ffff:100.64.0.1", Reach::OwnNetwork),
+            ("64:ff9b::192.168.1.2", Reach::OwnNetwork),
+            ("64:ff9b::127.0.0.1", Reach::OwnNetwork),
+            ("64:ff9b::169.254.169.254", Reach::Never),
+            ("64:ff9b::0.0.0.0", Reach::Never),
+            ("64:ff9b::1.1.1.1", Reach::Internet),
         ] {
             assert_eq!(reach(address.parse().unwrap()), expected, "{address}");
         }

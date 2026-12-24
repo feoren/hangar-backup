@@ -22,10 +22,12 @@ use crate::browsers::KnownBrowsers;
 use crate::clock::now_ms;
 use crate::confirmed::Confirmed;
 use crate::members::name_key;
+use crate::passwords::is_common;
 use crate::person::Person;
 use crate::second_factor::{self, FactorError, SecondFactors};
 use crate::secret::{self, NoRandomness};
 use crate::store::Store;
+use crate::wrong_codes::{self, Line};
 
 pub const MIN_PASSWORD_CHARS: usize = 10;
 const MAX_PASSWORD_BYTES: usize = 1000;
@@ -48,6 +50,8 @@ pub enum AdminError {
     Invite,
     #[error("the password must have at least {MIN_PASSWORD_CHARS} characters")]
     PasswordLength,
+    #[error("this password is one of the first anybody would try")]
+    PasswordCommon,
     #[error("this server is already set up")]
     AlreadySetUp,
     #[error("this server is not set up yet")]
@@ -99,6 +103,8 @@ pub struct Claim {
     who: Option<Person>,
     password_hash: Option<Vec<u8>>,
     line: LineKey,
+    /// See [`Admin::known_browser`].
+    from_known: bool,
 }
 
 /// The hash of what somebody calls themselves, so that a long name takes no memory. Of the name and
@@ -170,6 +176,7 @@ impl Admin {
             who: id.map(Person::Member),
             password_hash: password_hash.flatten(),
             line,
+            from_known: false,
         })
     }
 
@@ -191,6 +198,7 @@ impl Admin {
                 .fetch_optional(&self.pool)
                 .await?,
             line: secret::hash(&format!("{who:?}")),
+            from_known: false,
         })
     }
 
@@ -214,6 +222,7 @@ impl Admin {
         if !matches {
             return Err(AdminError::WrongCode);
         }
+        check_new(&password, None)?;
         let hash = self.hash(password).await?;
         let inserted = sqlx::query(
             "INSERT INTO meta (key, value) VALUES ('admin_password', ?) ON CONFLICT DO NOTHING",
@@ -239,17 +248,15 @@ impl Admin {
         check_length(&password)?;
         let code_hash = secret::hash(code.trim());
         // Asked first, so a wrong code costs no hashing.
-        let open: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM members
-             WHERE invite_hash = ? AND invite_expires_ms > ? AND locked = 0)",
+        let name: Option<String> = sqlx::query_scalar(
+            "SELECT name FROM members
+             WHERE invite_hash = ? AND invite_expires_ms > ? AND locked = 0",
         )
         .bind(code_hash.as_slice())
         .bind(now_ms)
-        .fetch_one(&self.pool)
+        .fetch_optional(&self.pool)
         .await?;
-        if !open {
-            return Err(AdminError::Invite);
-        }
+        check_new(&password, Some(&name.ok_or(AdminError::Invite)?))?;
         let hash = self.hash(password).await?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let id: Option<i64> = sqlx::query_scalar(
@@ -289,8 +296,12 @@ impl Admin {
         code: Option<&str>,
         now_ms: i64,
     ) -> Result<(Person, Vec<u8>, bool), AdminError> {
+        let known = claim.from_known;
         let (who, hash) = self.check_password(claim, password).await?;
-        let proven = self.factors.check(who, code, now_ms).await?;
+        let proven = self
+            .factors
+            .check(Line { who, known }, code, now_ms)
+            .await?;
         Ok((who, hash, proven))
     }
 
@@ -334,15 +345,25 @@ impl Admin {
         now_ms: i64,
     ) -> Result<SecondFactorSecret, AdminError> {
         let (who, _) = self.check_password(claim, password).await?;
-        let member: Option<String> = sqlx::query_scalar("SELECT name FROM members WHERE id = ?")
-            .bind(who.member_id())
-            .fetch_optional(&self.pool)
-            .await?;
+        let member = self.name(who).await?;
         let secret = self.factors.begin(who, now_ms).await?;
         Ok(SecondFactorSecret {
             uri: second_factor::uri(&secret, member.as_deref()),
             secret: secret.to_string(),
         })
+    }
+
+    /// `None` for the admin.
+    async fn name(&self, who: Person) -> Result<Option<String>, AdminError> {
+        Ok(sqlx::query_scalar("SELECT name FROM members WHERE id = ?")
+            .bind(who.member_id())
+            .fetch_optional(&self.pool)
+            .await?)
+    }
+
+    /// Notes each right password that no right code followed for some time.
+    pub async fn note_abandoned(&self, now_ms: i64) -> Result<(), AdminError> {
+        Ok(wrong_codes::note_abandoned(&self.pool, now_ms).await?)
     }
 
     /// The recovery codes, this one time.
@@ -450,14 +471,14 @@ impl Admin {
     pub async fn change_password(
         &self,
         session: Session,
+        claim: Claim,
         old: Zeroizing<String>,
         new: Zeroizing<String>,
         code: Option<&str>,
         now_ms: i64,
     ) -> Result<(), AdminError> {
-        // First: a password that is too short costs no code.
-        check_length(&new)?;
-        let claim = self.claim_of(session.person).await?;
+        // First: a password that is no good costs no code.
+        check_new(&new, self.name(session.person).await?.as_deref())?;
         let confirmed = self
             .confirm_again(session, claim, old, code, now_ms)
             .await?;
@@ -487,6 +508,7 @@ impl Admin {
         self.factors
             .end_others(&mut tx, who, &session.token_hash, now_ms)
             .await?;
+        wrong_codes::forget(&mut tx, who).await?;
         note(&mut tx, who, Deed::PasswordChanged, None, None, now_ms).await?;
         tx.commit().await?;
         Ok(())
@@ -537,12 +559,15 @@ impl Admin {
 
     /// The browser the first of these cookies names that was signed for the password this person has
     /// now. Another site can set a cookie of the same name that comes first; it must not hide the
-    /// real one. A cookie one person got never counts for another.
-    pub fn known_browser(&self, claim: &Claim, cookies: &[&str]) -> Option<BrowserId> {
+    /// real one. A cookie one person got never counts for another. The claim remembers whether there was
+    /// one: wrong codes from there are counted apart.
+    pub fn known_browser(&self, claim: &mut Claim, cookies: &[&str]) -> Option<BrowserId> {
         let hash = claim.password_hash.as_ref()?;
-        cookies
+        let known = cookies
             .iter()
-            .find_map(|cookie| self.browsers.check(cookie, hash))
+            .find_map(|cookie| self.browsers.check(cookie, hash));
+        claim.from_known = known.is_some();
+        known
     }
 
     /// Whose password it is, and the stored hash it fits. Without a password there is still one to
@@ -556,6 +581,7 @@ impl Admin {
             who,
             password_hash,
             line,
+            ..
         } = claim;
         if who == Some(Person::Admin) && password_hash.is_none() {
             return Err(AdminError::NotSetUp);
@@ -631,6 +657,15 @@ fn check_length(password: &str) -> Result<(), AdminError> {
     (long_enough && password.len() <= MAX_PASSWORD_BYTES)
         .then_some(())
         .ok_or(AdminError::PasswordLength)
+}
+
+/// `name`: of a member.
+fn check_new(password: &str, name: Option<&str>) -> Result<(), AdminError> {
+    check_length(password)?;
+    match is_common(password, name) {
+        true => Err(AdminError::PasswordCommon),
+        false => Ok(()),
+    }
 }
 
 /// Starts a session, unless the password changed since `password_hash` was read, the member was

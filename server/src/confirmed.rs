@@ -15,6 +15,30 @@ pub struct Confirmed {
     pub(crate) proven: bool,
 }
 
+/// What stands behind a request for something that takes protection away.
+#[derive(Clone, Copy)]
+pub enum Asked<'a> {
+    /// The server itself, which answers for it. Never a request.
+    Trusted,
+    /// A session alone.
+    Session,
+    Confirmed(&'a Confirmed),
+}
+
+impl Asked<'_> {
+    /// Asked in the transaction that does it, see [`Confirmed`].
+    pub(crate) async fn is_enough(
+        self,
+        connection: &mut SqliteConnection,
+    ) -> Result<bool, sqlx::Error> {
+        match self {
+            Self::Trusted => Ok(true),
+            Self::Session => Ok(false),
+            Self::Confirmed(confirmed) => confirmed.holds(connection).await,
+        }
+    }
+}
+
 impl Confirmed {
     /// Whether it still counts. Asked in the transaction that does what was confirmed: checking a
     /// password takes long, and in the meantime somebody may have changed it, turned the second

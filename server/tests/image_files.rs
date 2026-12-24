@@ -7,6 +7,7 @@ use std::process::Command;
 use std::time::{Duration, Instant};
 
 use hangar_backup_protocol::ChunkId;
+use hangar_backup_server::person::Person;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -324,9 +325,7 @@ async fn damage_in_the_store_breaks_a_download_off() {
     // Every place is free again, once the threads are through.
     let app = &setup.server.app;
     let begin = std::time::Instant::now();
-    while app.image_files.downloads.available_permits() < 4
-        || app.zip_downloads.available_permits() < 2
-    {
+    while app.image_files.downloads.available_permits() < 4 || app.zips.free() < 2 {
         assert!(begin.elapsed() < std::time::Duration::from_secs(30));
         tokio::time::sleep(std::time::Duration::from_millis(10)).await;
     }
@@ -495,7 +494,6 @@ async fn ends(test: &str, how: Ending) -> Duration {
     .await;
     // Takes minutes when nothing ends it.
     let (setup, _) = Setup::on(server, test, &slow(20_000)).await;
-    let places = setup.server.app.zip_downloads.clone();
     let route = format!(
         "/snapshots/{}/image/zip?partition=0&path={SLOW}",
         setup.snapshot
@@ -506,7 +504,7 @@ async fn ends(test: &str, how: Ending) -> Duration {
         tokio::pin!(request);
         let early = tokio::time::timeout(Duration::from_secs(3), &mut request).await;
         assert!(early.is_err(), "it is not slow enough to see anything");
-        assert_eq!(places.available_permits(), 1);
+        assert_eq!(app.zips.free(), 1);
         match how {
             Ending::ClientLeaves => Instant::now(),
             Ending::SignOut => {
@@ -528,7 +526,7 @@ async fn ends(test: &str, how: Ending) -> Duration {
             }
         }
     };
-    while places.available_permits() < 2 {
+    while app.zips.free() < 2 {
         assert!(begin.elapsed() < Duration::from_secs(30), "it goes on");
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -656,11 +654,11 @@ async fn head_tells_what_a_download_would_say() {
     };
     let before = count().await;
     let files = app.image_files.downloads.clone();
-    let zips = app.zip_downloads.clone();
+    let zips = &app.zips;
     // No place is taken: with one left many may ask at once.
     let taken = (
         files.clone().try_acquire_many_owned(3),
-        zips.clone().try_acquire_owned(),
+        zips.try_take(Person::Admin, 1),
     );
     let (file, zip) = ("file?partition=1&path=/streams.txt", "zip?partition=1");
     let all = tokio::join!(
@@ -675,8 +673,8 @@ async fn head_tells_what_a_download_would_say() {
         assert_eq!(answer.status, 200);
         assert!(answer.bytes.is_empty());
     }
-    let rest = (files.try_acquire_owned(), zips.try_acquire_owned());
-    assert!(rest.0.is_ok() && rest.1.is_ok());
+    let rest = (files.try_acquire_owned(), zips.try_take(Person::Admin, 1));
+    assert!(rest.0.is_ok() && rest.1.is_some());
     for route in [file, zip] {
         let answer = head(route).await;
         assert_eq!(

@@ -60,6 +60,7 @@ struct Waiting {
     over: bool,
     device_name: Option<String>,
     job_name: Option<String>,
+    member_name: Option<String>,
     created_ms: i64,
     days: Option<i64>,
     tries: i64,
@@ -146,6 +147,10 @@ pub(super) fn is_urgent(event: NoticeEvent) -> bool {
             | NoticeEvent::ClockJumped
             | NoticeEvent::RescueCode
             | NoticeEvent::RescueUsed
+            | NoticeEvent::PasswordKnown
+            | NoticeEvent::MemberAdded
+            | NoticeEvent::BackupsDeleted
+            | NoticeEvent::CopyWeakened
     )
 }
 
@@ -167,6 +172,7 @@ async fn deliver_queue(
             over: row.over,
             device: row.device_name,
             job: row.job_name,
+            member: row.member_name,
             at_ms: row.created_ms,
             days: row.days,
             trial: false,
@@ -249,6 +255,7 @@ pub(super) fn written(
     };
     line(texts.device, &notice.device);
     line(texts.job, &notice.job);
+    line(texts.member, &notice.member);
     if !notice.over {
         let hint = if notice.paused {
             texts.paused
@@ -315,6 +322,7 @@ pub(super) async fn send(
                 text: escaped(&text),
                 device_name: notice.device.clone(),
                 job_name: notice.job.clone(),
+                member_name: notice.member.clone(),
                 at: notice.at_ms / 1000,
                 over: notice.over,
                 trial: notice.trial,

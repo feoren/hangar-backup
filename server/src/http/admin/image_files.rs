@@ -14,23 +14,24 @@ use axum::Json;
 use hangar_backup_protocol::disk::{ImageEntries, ImagePartitions, ImageUnreadable};
 use serde::Deserialize;
 use tokio::runtime::Handle;
-use tokio::sync::{mpsc, oneshot, OwnedSemaphorePermit};
+use tokio::sync::{mpsc, oneshot};
 
 use super::snapshots::note_download;
 use crate::admin::{AdminSession, Session};
 use crate::app::App;
 use crate::archive::{self, Item};
-use crate::http::download::{head_of as head_of_file, set_headers, Download, AHEAD};
+use crate::http::download::{head_of as head_of_file, set_headers, Download, BUSY_SECONDS};
 use crate::http::error::{ApiError, ApiResult};
 use crate::http::reading::Reading;
 use crate::http::zip::{
-    has_place, head_of as head_of_zip, needs_chunks, response as zip_response, Names, Notes, Piece,
-    BUSY_SECONDS, MAX_OFFSET_MINUTES, PIECE as SMALL,
+    has_place, head_of as head_of_zip, needs_chunks, place as place_of_zip,
+    response as zip_response, Names, Notes, Piece, AHEAD, MAX_OFFSET_MINUTES, PIECE as SMALL,
 };
 use crate::image_files::{
     self as images, Content, Disk, Failure, Files, Found, ImageFileError, Name, NodeKind, Watch,
     MAX_DEPTH,
 };
+use crate::room::bytes_with;
 use crate::store::StoreError;
 
 /// Of a file, read and sent at once.
@@ -186,19 +187,19 @@ pub(super) async fn file(
     let place = places
         .try_acquire_owned()
         .map_err(|_| ApiError::busy(BUSY_SECONDS))?;
+    // Finding it reads the names of whole folders, like a question.
+    let opening = app.image_files.questions.clone().acquire_owned().await;
     let reading = Reading { session, snapshot };
     let (sender, pieces) = mpsc::channel(AHEAD);
     let (begin, answer) = oneshot::channel();
+    let begin = (begin, opening);
     let (owned, runtime) = (app.clone(), Handle::current());
     tokio::task::spawn_blocking(move || {
-        let _place = place;
-        send_file(&owned, &runtime, reading, &query, begin, &sender);
+        let place = Arc::new(place);
+        send_file(&owned, &runtime, reading, &query, begin, &sender, &place);
     });
     let (name, bytes) = begun(answer.await)?;
-    let mut response = Response::new(Body::new(Download {
-        pieces,
-        left: bytes,
-    }));
+    let mut response = Response::new(Body::new(Download::new(pieces, bytes)));
     set_headers(&mut response, &name);
     note_download(&app, reading).await;
     Ok(response)
@@ -232,13 +233,15 @@ impl BegunFile {
     }
 }
 
-fn send_file(
+/// `place` goes along with every piece until the client has it.
+fn send_file<P: Send + Sync + 'static>(
     app: &Arc<App>,
     runtime: &Handle,
     reading: Reading,
     query: &FileQuery,
-    begin: Begun<(String, u64)>,
+    (begin, opening): (Begun<(String, u64)>, impl Send),
     sender: &mpsc::Sender<Result<Bytes, StoreError>>,
+    place: &Arc<P>,
 ) {
     let open = || {
         let pieces = sender.clone();
@@ -258,10 +261,10 @@ fn send_file(
             return;
         }
     };
+    drop(opening);
     let mut at = first.len() as u64;
-    if begin.send(Ok((name, content.bytes))).is_err()
-        || sender.blocking_send(Ok(first.into())).is_err()
-    {
+    let first = bytes_with(first, place.clone());
+    if begin.send(Ok((name, content.bytes))).is_err() || sender.blocking_send(Ok(first)).is_err() {
         return;
     }
     while at < content.bytes {
@@ -273,7 +276,8 @@ fn send_file(
         at += piece.as_ref().map_or(0, |piece| piece.len() as u64);
         let last = piece.is_err();
         // Fails once the browser is gone.
-        if sender.blocking_send(piece.map(Bytes::from)).is_err() || last {
+        let piece = piece.map(|piece| bytes_with(piece, place.clone()));
+        if sender.blocking_send(piece).is_err() || last {
             return;
         }
     }
@@ -300,21 +304,24 @@ pub(super) async fn zip(
     let (snapshot, Query(query)) = (path?.0, query?);
     images::check(&app, snapshot).await?;
     if method == Method::HEAD {
-        has_place(&app)?;
+        has_place(&app, session.person())?;
+        if app.image_files.zips.available_permits() == 0 {
+            return Err(ApiError::busy(BUSY_SECONDS));
+        }
         let name = images::ask(&app, snapshot, move |disk| {
             BegunZip::open(disk, &query, snapshot).map(|zip| zip.name)
         });
         return Ok(head_of_zip(&name.await?));
     }
-    let places = app.zip_downloads.clone();
-    let place = places
-        .try_acquire_owned()
-        .map_err(|_| ApiError::busy(BUSY_SECONDS))?;
+    let own = app.image_files.zips.clone().try_acquire_owned();
+    let own = own.map_err(|_| ApiError::busy(BUSY_SECONDS))?;
+    let place = (own, place_of_zip(&app, session.person())?);
     let reading = Reading { session, snapshot };
     let (sender, pieces) = mpsc::channel(AHEAD);
     let (begin, answer) = oneshot::channel();
     let (owned, runtime) = (app.clone(), Handle::current());
     tokio::task::spawn_blocking(move || {
+        let place = Arc::new(place);
         send_zip(&owned, runtime, reading, &query, begin, &sender, place);
     });
     let name = begun(answer.await)?;
@@ -381,14 +388,14 @@ impl BegunZip {
     }
 }
 
-fn send_zip(
+fn send_zip<P: Send + Sync + 'static>(
     app: &Arc<App>,
     runtime: Handle,
     reading: Reading,
     query: &ZipQuery,
     begin: Begun<String>,
     sender: &mpsc::Sender<Piece>,
-    _place: OwnedSemaphorePermit,
+    place: Arc<P>,
 ) {
     let open = || {
         let pieces = sender.clone();
@@ -413,6 +420,7 @@ fn send_zip(
     }
     let out = Out {
         app,
+        place,
         runtime,
         reading,
         sender,
@@ -429,6 +437,8 @@ fn send_zip(
 
 struct Out<'a> {
     app: &'a App,
+    /// Goes along with every piece until the client has it.
+    place: Arc<dyn Send + Sync>,
     runtime: Handle,
     reading: Reading,
     sender: &'a mpsc::Sender<Piece>,
@@ -454,7 +464,7 @@ impl Out<'_> {
         }
         self.runtime.block_on(self.reading.go_on(self.app))?;
         self.sender
-            .blocking_send(Piece::Bytes(bytes.into()))
+            .blocking_send(Piece::Bytes(bytes_with(bytes, self.place.clone())))
             .map_err(|_| Stop::Gone)
     }
 }

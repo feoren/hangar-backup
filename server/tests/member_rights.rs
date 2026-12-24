@@ -301,7 +301,7 @@ impl Setup {
     }
 
     async fn give(&self, devices: &[i64]) {
-        let body = json!({ "name": "Anna", "devices": devices });
+        let body = json!({ "name": "Anna", "devices": devices, "password": PASSWORD });
         let path = format!("/members/{}", self.anna_id);
         let answer = self.server.web("PUT", &path, &self.admin, body).await;
         assert_eq!(answer.status, 204);

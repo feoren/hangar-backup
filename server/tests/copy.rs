@@ -427,7 +427,15 @@ async fn what_is_deleted_here_goes_later_there() {
     assert_eq!(all.len() - left.len(), 3, "manifest, list and one chunk");
     assert!(!left.contains(&format!("manifests/{}.manifest", ids[0])));
 
+    // Fewer days hold only after those of before.
     app.copy.save(folder_target(0)).await.unwrap();
+    let status = look(&app).await;
+    assert_eq!((status.error, status.snapshots), (None, 2));
+    assert_eq!(status.lowering.unwrap().days, 30);
+    sqlx::query("UPDATE copy_state SET kept_until_ms = 0")
+        .execute(&app.store.pool())
+        .await
+        .unwrap();
     let status = look(&app).await;
     assert_eq!((status.error, status.snapshots), (None, 1));
     assert_eq!(copied_files(&folders), own_files(&folders));
@@ -1167,7 +1175,8 @@ async fn the_key_of_the_bucket_stays_on_the_server() {
     let answer = web("GET", "/copy", Value::Null).await;
     let nothing = json!({
         "settings": { "target": null, "keep_deleted_days": 30 }, "folder_available": false,
-        "running": null, "complete_at": null, "snapshots": 0, "error": null, "looking": false
+        "running": null, "complete_at": null, "snapshots": 0, "error": null, "looking": false,
+        "lowering": null
     });
     assert_eq!(answer.body, nothing);
     for path in ["/copy/start", "/copy/prepare"] {

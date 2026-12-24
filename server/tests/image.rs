@@ -213,7 +213,7 @@ async fn every_run_of_an_image_reads_everything_whatever_was_asked() {
     assert!(matches!(ordered, Err(JobsError::Method)));
     assert_eq!(
         app.jobs
-            .kind_of_run(job.job, BackupKind::Differential)
+            .kind_of_run(job.device, job.job, BackupKind::Differential)
             .await
             .unwrap(),
         BackupKind::Full

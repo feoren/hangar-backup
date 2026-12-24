@@ -24,6 +24,7 @@ use crate::devices::{DeviceError, Devices};
 use crate::image_files::Places;
 use crate::jobs::{Jobs, JobsError};
 pub use crate::limits::Paces;
+use crate::limits::LARGE_BODY_BYTES;
 use crate::members::Members;
 use crate::notices::{CopyFigure, Disk, Notices};
 use crate::outgoing::Outgoing;
@@ -31,17 +32,30 @@ use crate::person::Person;
 use crate::proxies::TrustedProxies;
 use crate::rescue::Rescue;
 use crate::restores::{RestoreError, Restores};
+use crate::room::Room;
 use crate::store::{RunOf, Store, StoreError, Sweep};
 use crate::tls::Identity;
 
-/// Bodies of chunks and pages in memory, received or sent, at the same time, altogether and per
-/// device.
-const MAX_BODIES: usize = 32;
-const MAX_BODIES_PER_DEVICE: usize = 8;
+/// Memory for the bodies of chunks and pages, received or sent, altogether and for each device, in
+/// KiB: six of the largest chunks for one device. Large bodies have a place of their own instead.
+const BODY_ROOM: usize = 48 * 1024;
+const BODY_ROOM_EACH: usize = 24 * 1024;
+/// What a page takes that is read from the store before anybody knows its size: once as it is and
+/// once as it is sent, both of the usual size.
+pub const PAGE_ROOM: u64 = 8 * 1024 * 1024;
 /// Programs sent at the same time, the installer included; more get 503 (ADR 0004).
 pub const MAX_PROGRAM_DOWNLOADS: usize = 16;
-/// Folders sent as a ZIP at the same time; more get 503 (ADR 0007).
-pub const MAX_ZIP_DOWNLOADS: usize = 2;
+/// Folders sent as a ZIP at the same time; more get 503 (ADR 0007). One of them is the admin's.
+const MAX_ZIPS: usize = 2;
+/// Memory for downloads and previews of files, in KiB. The share of a member holds six files with
+/// the largest chunks and their lists: as many connections as a browser opens to one server.
+const DOWNLOAD_ROOM: usize = 75 * 1024;
+const DOWNLOAD_ROOM_OF_MEMBERS: usize = 2 * DOWNLOAD_ROOM_EACH;
+const DOWNLOAD_ROOM_EACH: usize = 25 * 1024;
+/// Requests that read file lists at the same time: folders, searches, a file to be downloaded.
+const MAX_LISTS: usize = 4;
+const MAX_LISTS_OF_MEMBERS: usize = 3;
+const MAX_LISTS_EACH: usize = 2;
 /// What a run that broke off has sent is kept this long for the next one to go on with.
 const BROKEN_LIFE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
@@ -71,7 +85,11 @@ pub struct App {
     /// One place per program being sent: the route is public, and each holds memory and a file.
     pub program_downloads: Arc<Semaphore>,
     /// One place per folder being sent as a ZIP: each reads the store as fast as it can.
-    pub zip_downloads: Arc<Semaphore>,
+    pub zips: Room,
+    /// In KiB: what downloads and previews of files have in memory until the client took it.
+    pub downloads: Room,
+    /// One place per request that reads file lists, until its answer is made.
+    pub lists: Room,
     /// For reading files out of the images of disks.
     pub image_files: Places,
     /// How long a poll is held open without anything to say.
@@ -240,27 +258,47 @@ impl Sweeps {
 pub struct Bodies {
     all: Arc<Semaphore>,
     /// Pages far above the usual size, one at a time.
-    pub large: Arc<Semaphore>,
-    devices: Mutex<HashMap<i64, Arc<Semaphore>>>,
+    large: Arc<Semaphore>,
+    devices: Mutex<HashMap<i64, OwnBodies>>,
+}
+
+/// Those of one device.
+#[derive(Clone)]
+struct OwnBodies {
+    all: Arc<Semaphore>,
+    /// So that a device has at most one large page in the queue, and the next one is another's.
+    large: Arc<Semaphore>,
 }
 
 impl Bodies {
     fn new() -> Self {
         Self {
-            all: Arc::new(Semaphore::new(MAX_BODIES)),
+            all: Arc::new(Semaphore::new(BODY_ROOM)),
             large: Arc::new(Semaphore::new(1)),
             devices: Mutex::default(),
         }
     }
 
-    /// Waits for a place; first among the device's own, so none waits in front of the others.
-    pub async fn place(&self, device: i64) -> Option<impl Send + use<>> {
+    /// Waits for room for so many bytes; first among the device's own, so none waits in front of
+    /// the others.
+    pub async fn place(&self, device: i64, bytes: u64) -> Option<impl Send + use<>> {
         let own = locked(&self.devices)
             .entry(device)
-            .or_insert_with(|| Arc::new(Semaphore::new(MAX_BODIES_PER_DEVICE)))
+            .or_insert_with(|| OwnBodies {
+                all: Arc::new(Semaphore::new(BODY_ROOM_EACH)),
+                large: Arc::new(Semaphore::new(1)),
+            })
             .clone();
-        let own = own.acquire_owned().await.ok()?;
-        Some((own, self.all.clone().acquire_owned().await.ok()?))
+        let (own, all, units) = match bytes > LARGE_BODY_BYTES {
+            true => (own.large, &self.large, 1),
+            false => (
+                own.all,
+                &self.all,
+                u32::try_from(bytes.div_ceil(1024)).ok()?.max(1),
+            ),
+        };
+        let own = own.acquire_many_owned(units).await.ok()?;
+        Some((own, all.clone().acquire_many_owned(units).await.ok()?))
     }
 }
 
@@ -293,7 +331,9 @@ impl App {
             pin: identity.map(|own| own.pin().to_owned()),
             agents: Agents::new(config.agents.clone()),
             program_downloads: Arc::new(Semaphore::new(MAX_PROGRAM_DOWNLOADS)),
-            zip_downloads: Arc::new(Semaphore::new(MAX_ZIP_DOWNLOADS)),
+            zips: Room::new(MAX_ZIPS, MAX_ZIPS - 1, 1),
+            downloads: Room::new(DOWNLOAD_ROOM, DOWNLOAD_ROOM_OF_MEMBERS, DOWNLOAD_ROOM_EACH),
+            lists: Room::new(MAX_LISTS, MAX_LISTS_OF_MEMBERS, MAX_LISTS_EACH),
             image_files: Places::default(),
             poll_hold: Duration::from_secs(25),
             stopping: watch::Sender::new(false),
@@ -568,6 +608,10 @@ impl App {
             (Ok(free), Ok(total)) => Some(Disk { free, total }),
             _ => None,
         };
+        // First: what it notes may be something to tell.
+        if let Err(error) = self.admin.note_abandoned(now_ms).await {
+            eprintln!("error: noting a sign-in without its code: {error}");
+        }
         if let Err(error) = self.notices.look(disk, now_ms).await {
             eprintln!("error: looking for something to tell: {error}");
         }
@@ -831,9 +875,9 @@ fn locked<T>(map: &Mutex<T>) -> MutexGuard<'_, T> {
 mod tests {
     use super::*;
 
-    async fn has_place(bodies: &Bodies, device: i64) -> Option<impl Send> {
+    async fn has_place(bodies: &Bodies, device: i64, bytes: u64) -> Option<impl Send> {
         let wait = Duration::from_millis(50);
-        tokio::time::timeout(wait, bodies.place(device))
+        tokio::time::timeout(wait, bodies.place(device, bytes))
             .await
             .ok()
             .flatten()
@@ -878,20 +922,31 @@ mod tests {
 
     #[tokio::test]
     async fn no_device_takes_the_places_of_the_others() {
+        const CHUNK: u64 = 4 * 1024 * 1024;
+        let each = BODY_ROOM_EACH as u64 * 1024 / CHUNK;
+        let devices = (BODY_ROOM / BODY_ROOM_EACH) as i64;
         let bodies = Bodies::new();
         let mut held = Vec::new();
-        for _ in 0..MAX_BODIES_PER_DEVICE {
-            held.push(has_place(&bodies, 1).await.unwrap());
+        for _ in 0..each {
+            held.push(has_place(&bodies, 1, CHUNK).await.unwrap());
         }
-        assert!(has_place(&bodies, 1).await.is_none());
-        for device in 2..=4 {
-            for _ in 0..MAX_BODIES_PER_DEVICE {
-                held.push(has_place(&bodies, device).await.unwrap());
+        assert!(has_place(&bodies, 1, 1).await.is_none());
+        for device in 2..=devices {
+            for _ in 0..each {
+                held.push(has_place(&bodies, device, CHUNK).await.unwrap());
             }
         }
-        assert_eq!(held.len(), MAX_BODIES);
-        assert!(has_place(&bodies, 5).await.is_none());
+        assert!(has_place(&bodies, devices + 1, 1).await.is_none());
         held.clear();
-        assert!(has_place(&bodies, 5).await.is_some());
+        assert!(has_place(&bodies, devices + 1, CHUNK).await.is_some());
+    }
+
+    #[tokio::test]
+    async fn a_large_body_takes_no_room_of_the_others() {
+        let bodies = Bodies::new();
+        let large = has_place(&bodies, 1, LARGE_BODY_BYTES + 1).await;
+        assert!(large.is_some());
+        assert!(has_place(&bodies, 2, LARGE_BODY_BYTES + 1).await.is_none());
+        assert!(has_place(&bodies, 1, LARGE_BODY_BYTES).await.is_some());
     }
 }

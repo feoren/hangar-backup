@@ -1,5 +1,6 @@
 //! `/api/v1`: the web interface.
 
+mod confirming;
 mod cookies;
 mod devices;
 mod image_files;
@@ -45,7 +46,7 @@ use sign_in::{
     log_out, recovery_key, recovery_key_saved, second_factor, session, set_up,
 };
 use snapshots::{
-    changes, device_search, file, folder, keep, preview, release, remove_snapshot,
+    changes, device_search, file, folder, in_turn, keep, preview, release, remove_snapshot,
     remove_snapshots, restore, restore_image, search, zip,
 };
 use watch::{
@@ -71,24 +72,27 @@ async fn free_room(State(app): State<Arc<App>>, request: Request, next: Next) ->
 pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
     // For members as well. Each handler passes on the person whose devices count; the test
     // `every_route_is_open_or_closed_to_members` knows every line.
+    let lists = Router::new()
+        .route("/devices/{id}/search", get(device_search))
+        .route("/devices/{id}/versions", get(versions))
+        .route("/snapshots/{id}/entries", get(folder))
+        .route("/snapshots/{id}/search", get(search))
+        .route("/snapshots/{id}/changes", get(changes))
+        .route_layer(from_fn_with_state(app.clone(), in_turn));
     let shared = Router::new()
+        .merge(lists)
         .route("/logout", post(log_out))
         .route("/password", post(change_password))
         .route("/overview", get(overview))
         .route("/devices", get(devices))
         .route("/jobs", get(jobs))
-        .route("/devices/{id}/search", get(device_search))
         .route("/runs", get(runs))
         .route("/runs/{id}", get(run))
         .route("/second-factor", get(second_factor))
         .route("/second-factor/begin", post(begin_second_factor))
         .route("/second-factor/confirm", post(confirm_second_factor))
         .route("/second-factor/disable", post(disable_second_factor))
-        .route("/devices/{id}/versions", get(versions))
-        .route("/snapshots/{id}/entries", get(folder))
-        .route("/snapshots/{id}/search", get(search))
         .route("/snapshots/{id}/file", get(file))
-        .route("/snapshots/{id}/changes", get(changes))
         .route("/snapshots/{id}/preview", get(preview))
         .route("/snapshots/{id}/zip", get(zip))
         .route("/snapshots/{id}/restore", post(restore))
@@ -114,7 +118,10 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/jobs/{id}", put(change_job).delete(remove_job))
         .route("/jobs/{id}/run", post(run_job))
         .route("/jobs/{id}/trial", post(try_job))
-        .route("/jobs/{id}/large", get(large))
+        .route(
+            "/jobs/{id}/large",
+            get(large).route_layer(from_fn_with_state(app.clone(), in_turn)),
+        )
         .route("/trials", get(trials).put(save_trials))
         .route("/devices/{id}/move", post(move_jobs))
         .route("/runs/{id}/cancel", post(cancel_run))

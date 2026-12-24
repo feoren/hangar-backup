@@ -10,17 +10,20 @@
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+use hangar_backup_protocol::people::Deed;
 use hangar_backup_protocol::watch::{
     CheckProgress, CheckResult, CheckSettings, CheckStatus, MAX_DAMAGED_SNAPSHOTS,
 };
 use sqlx::SqlitePool;
 use tokio::sync::{watch, Mutex, Notify};
 
+use crate::activity::note;
 use crate::clock::now_ms;
 use crate::copy::{SecondCopy, Source};
 use crate::names::from_json;
 use crate::outgoing::Outgoing;
 use crate::pace::Pace;
+use crate::person::Person;
 use crate::store::{Damage, ListKind, ObjectKind, ObjectName, Store, StoreError};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -186,10 +189,18 @@ impl Check {
         {
             return Err(CheckError::Days);
         }
-        sqlx::query("UPDATE check_state SET every_days = ?")
-            .bind(settings.every_days)
-            .execute(&self.pool)
-            .await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let changed =
+            sqlx::query("UPDATE check_state SET every_days = ?1 WHERE every_days IS NOT ?1")
+                .bind(settings.every_days)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+        if changed > 0 {
+            let deed = Deed::CheckChanged;
+            note(&mut tx, Person::Admin, deed, None, None, now_ms()).await?;
+        }
+        tx.commit().await?;
         self.wake.notify_one();
         Ok(())
     }
