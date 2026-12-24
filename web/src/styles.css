@@ -4801,3 +4801,213 @@ meter[data-level="full"]::-moz-meter-bar {
     height: 44px;
   }
 }
+
+/* Whole disks: which one to back up or to write, and why one cannot be chosen. */
+.disk-picker {
+  display: grid;
+  gap: 20px;
+  width: 100%;
+}
+
+.disks {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.disks > :is(legend, h3) {
+  padding: 0;
+  margin-bottom: 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.disks > h3 {
+  margin-block: 0;
+}
+
+.disks > ul {
+  display: grid;
+  gap: 8px;
+}
+
+.disk {
+  align-items: start;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+}
+
+.choice.disk {
+  transition:
+    background-color 0.15s,
+    border-color 0.15s;
+}
+
+.choice.disk:hover {
+  background: var(--raised);
+}
+
+.choice.disk:has(input:checked) {
+  background: color-mix(in srgb, var(--accent) 7%, var(--panel));
+  border-color: var(--accent);
+}
+
+.choice.disk:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.choice.disk input:focus-visible {
+  outline: none;
+}
+
+.refused .disk {
+  background: var(--raised);
+  border-style: dashed;
+}
+
+.disk-facts,
+.disk-more {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.disk-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+}
+
+.disk-mark {
+  padding: 1px 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+  background: var(--track);
+  border-radius: 99px;
+}
+
+.disk-refusal {
+  font-size: 14px;
+}
+
+.disk-more small {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.disk-parts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+}
+
+.disk-parts b {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.disk-kept {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.disk-notes {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding-inline-start: 20px;
+  list-style: disc;
+  overflow-wrap: anywhere;
+}
+
+ol.disk-notes {
+  list-style: decimal;
+}
+
+.disk-notes li::marker {
+  color: var(--muted);
+}
+
+/* The one thing nobody may read past. */
+.disk-lost {
+  display: grid;
+  gap: 4px;
+  padding: 14px 16px;
+  background: color-mix(in srgb, var(--error) 10%, var(--panel));
+  border: 1px solid var(--error);
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+}
+
+.image-backup > .entries {
+  width: 100%;
+}
+
+.entry-closed {
+  color: var(--muted);
+}
+
+/* What is typed on another computer: large, in groups, and never cut off. */
+.rescue-typed {
+  display: grid;
+  gap: 16px;
+  width: 100%;
+  margin: 0;
+}
+
+.rescue-typed dt {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.rescue-typed dd {
+  margin: 4px 0 0;
+}
+
+.rescue-typed code {
+  font-family: var(--mono);
+  font-size: 20px;
+  overflow-wrap: anywhere;
+}
+
+.rescue-typed .rescue-code {
+  display: grid;
+  grid-template-columns: repeat(4, max-content);
+  gap: 10px 4px;
+  padding: 16px;
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  background: var(--raised);
+  border-radius: 12px;
+}
+
+.rescue-until {
+  display: grid;
+  gap: 8px;
+}
+
+.rescue-code i {
+  margin-inline-start: 4px;
+  color: var(--muted);
+  font-style: normal;
+  font-weight: 400;
+}
+
+@media (max-width: 520px) {
+  .rescue-typed .rescue-code {
+    grid-template-columns: repeat(2, max-content);
+    font-size: 24px;
+  }
+}

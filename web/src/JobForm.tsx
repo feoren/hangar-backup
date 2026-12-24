@@ -19,8 +19,11 @@ import {
   forgetDraft,
   readDraft,
   writeDraft,
+  type Content,
   type JobDraft,
 } from "./draft";
+import { DiskField } from "./DiskPicker";
+import { diskError, knowsDisks } from "./disks";
 import { FolderPicker } from "./FolderPicker";
 import { HookFields } from "./HookFields";
 import { Icon } from "./Icon";
@@ -199,8 +202,9 @@ function JobFields(props: JobFieldsProps) {
   const [method, setMethod] = useState(first.method);
   const [schedules, setSchedules] = useState(first.schedules);
   const [retention, setRetention] = useState(first.retention);
-  // The source of an image as typed; `null` for a job of files.
+  const [content, setContent] = useState(first.content);
   const [image, setImage] = useState(first.image);
+  const [disk, setDisk] = useState(first.disk);
   const [hooks, setHooks] = useState(first.hooks);
   const [connect, setConnect] = useState(first.connect);
   const [picking, setPicking] = useState(false);
@@ -214,7 +218,9 @@ function JobFields(props: JobFieldsProps) {
     method,
     paths,
     excludes,
+    content,
     image,
+    disk,
     schedules,
     retention,
     hooks,
@@ -255,13 +261,16 @@ function JobFields(props: JobFieldsProps) {
       .map((line) => line.trim())
       .filter(Boolean);
     // An image has no folders and nothing left out: whatever was chosen for files stays behind.
-    const content =
-      image === null
-        ? { paths, excludes: patterns }
-        : { paths: [], excludes: [], image: { source: image.trim() } };
+    const source = disk
+      ? { source: disk.path, disk: disk.id }
+      : image === null
+        ? null
+        : { source: image.trim() };
+    const what =
+      source === null ? { paths, excludes: patterns } : { paths: [], excludes: [], image: source };
     const every = connect === null ? null : hoursOf(connect.hours);
     const drive =
-      image === null && connect !== null && every !== null
+      isFiles && connect !== null && every !== null
         ? { onConnect: { volume: connect.volume, everyHours: every } }
         : {};
     const scripts = hooks.before === null && hooks.after === null ? {} : { hooks };
@@ -272,7 +281,7 @@ function JobFields(props: JobFieldsProps) {
         method,
         schedules,
         retention,
-        ...content,
+        ...what,
         ...scripts,
         ...drive,
       }),
@@ -286,13 +295,21 @@ function JobFields(props: JobFieldsProps) {
       setSuggested(next);
     }
   };
-  const chooseContent = (toImage: boolean) => {
-    if (toImage === (image !== null)) return;
-    setImage(toImage ? "" : null);
-    setSchedules(toImage ? fullOnly(schedules) : withMethod(schedules, method));
+  const isFiles = content === "files";
+  const chooseContent = (next: Content) => {
+    if (next === content) return;
+    setContent(next);
+    setImage(next === "image" ? "" : null);
+    setDisk(null);
+    // Images know full backups only, and get along with each other's times.
+    if (next === "files") setSchedules(withMethod(schedules, method));
+    else if (isFiles) setSchedules(fullOnly(schedules));
   };
-  // A new job of a device whose agent can read images may be one; a job keeps what it is.
-  const canChoose = isNew === true && (device.canImage || image !== null);
+  // Whole disks: offered, or said why not, as soon as the computer has told what it can do.
+  const offersDisks = content === "disk" || (knowsDisks(device) && device.lastSeenAt !== null);
+  const offersImage = content === "image" || device.canImage;
+  // Only a new job can be anything; a job keeps what it is.
+  const canChoose = isNew === true && (offersDisks || offersImage);
   const choose = (picked: string[]) => {
     setPaths(picked);
     setExcludes(excludesFor(excludes, paths, picked, known));
@@ -302,10 +319,14 @@ function JobFields(props: JobFieldsProps) {
   const folders = isNew && device.online ? (known?.folders ?? []) : [];
   const usual = folders.length > 0;
   const own = paths.filter((path) => !folders.some((folder) => folder.path === path));
-  const hoursReady = image !== null || connect === null || hoursOf(connect.hours) !== null;
-  const sourceReady = image !== null && sourceProblem(image.trim(), platform) === null;
+  const hoursReady = !isFiles || connect === null || hoursOf(connect.hours) !== null;
+  const contentReady = {
+    files: paths.length > 0,
+    disk: disk !== null,
+    image: image !== null && sourceProblem(image.trim(), platform) === null,
+  }[content];
   const complete =
-    (image === null ? paths.length > 0 : sourceReady) &&
+    contentReady &&
     name.trim() !== "" &&
     hoursReady &&
     schedules.every(({ weekdays }) => weekdays.length > 0);
@@ -314,8 +335,10 @@ function JobFields(props: JobFieldsProps) {
       ? ("hooks.unsupported" as const)
       : error === "unsupported" && connect !== null
         ? ("limits.unsupported" as const)
-        : error && image !== null
-          ? imageError(error)
+        : error && !isFiles
+          ? content === "disk"
+            ? diskError(error)
+            : imageError(error)
           : null;
 
   return (
@@ -345,27 +368,51 @@ function JobFields(props: JobFieldsProps) {
             <div className="content-choices" role="radiogroup" aria-labelledby="step-what">
               <Choice
                 name="content"
-                checked={image === null}
+                checked={isFiles}
                 choose={() => {
-                  chooseContent(false);
+                  chooseContent("files");
                 }}
                 label={text("job.content.files")}
                 hint={text("job.content.files.hint")}
               />
-              <Choice
-                name="content"
-                checked={image !== null}
-                choose={() => {
-                  chooseContent(true);
-                }}
-                label={text("image")}
-                hint={text("job.content.image.hint")}
-              />
+              {offersDisks && (
+                <Choice
+                  name="content"
+                  checked={content === "disk"}
+                  disabled={!device.canDisks && content !== "disk"}
+                  choose={() => {
+                    chooseContent("disk");
+                  }}
+                  label={text("disk")}
+                  hint={text(device.canDisks ? "job.content.disk.hint" : "disk.needs_update")}
+                />
+              )}
+              {offersImage && (
+                <Choice
+                  name="content"
+                  checked={content === "image"}
+                  choose={() => {
+                    chooseContent("image");
+                  }}
+                  label={text("image")}
+                  hint={text("job.content.image.hint")}
+                />
+              )}
             </div>
           )}
-          {image !== null ? (
+          {content === "disk" ? (
+            <DiskField
+              device={device}
+              disk={disk}
+              fixed={isNew !== true}
+              change={(chosen, model) => {
+                setDisk(chosen);
+                follow(model || imageName(chosen.path));
+              }}
+            />
+          ) : content === "image" ? (
             <SourceField
-              value={image}
+              value={image ?? ""}
               platform={platform}
               change={(typed) => {
                 setImage(typed);
@@ -442,13 +489,13 @@ function JobFields(props: JobFieldsProps) {
             {text("schedule")}
           </h2>
           <PlanFields
-            key={image === null ? "files" : "image"}
+            key={isFiles ? "files" : "image"}
             method={method}
-            fullOnly={image !== null}
+            fullOnly={!isFiles}
             schedules={schedules}
             change={setSchedules}
           />
-          {image === null && (
+          {isFiles && (
             <OnConnectFields
               device={device}
               paths={paths}
@@ -483,10 +530,10 @@ function JobFields(props: JobFieldsProps) {
         <details className="card advanced">
           <summary>
             <span>{text("job.more")}</span>
-            <small>{text(image === null ? "job.more.hint" : "job.more.hint.image")}</small>
+            <small>{text(isFiles ? "job.more.hint" : "job.more.hint.image")}</small>
           </summary>
           <div className="advanced-parts">
-            {image === null && (
+            {isFiles && (
               <MethodFields
                 method={method}
                 fixed={!isNew}
@@ -499,7 +546,7 @@ function JobFields(props: JobFieldsProps) {
               />
             )}
             <RetentionFields retention={retention} change={setRetention} />
-            {image === null && (
+            {isFiles && (
               <div className="field">
                 <label htmlFor="excludes">{text("job.excludes")}</label>
                 <textarea
@@ -535,11 +582,7 @@ function JobFields(props: JobFieldsProps) {
         <div className="actions form-end">
           {!complete && (
             <small className="missing">
-              {text(
-                image === null
-                  ? missing(paths, name, hoursReady)
-                  : missingOfImage(sourceReady, name),
-              )}
+              {text(missing(content, contentReady, name, hoursReady))}
             </small>
           )}
           <button
@@ -577,14 +620,17 @@ function JobFields(props: JobFieldsProps) {
 }
 
 /** What still keeps the job from being saved, next to the button that waits for it. */
-function missing(paths: string[], name: string, hoursReady: boolean) {
-  if (paths.length === 0) return "job.missing.paths" as const;
+function missing(content: Content, contentReady: boolean, name: string, hoursReady: boolean) {
+  if (!contentReady) {
+    return (
+      {
+        files: "job.missing.paths",
+        disk: "job.missing.disk",
+        image: "job.missing.source",
+      } as const
+    )[content];
+  }
   if (!hoursReady) return "connect.missing" as const;
-  return name.trim() === "" ? ("job.missing.name" as const) : ("schedule.no_day" as const);
-}
-
-function missingOfImage(sourceReady: boolean, name: string) {
-  if (!sourceReady) return "job.missing.source" as const;
   return name.trim() === "" ? ("job.missing.name" as const) : ("schedule.no_day" as const);
 }
 
@@ -594,11 +640,11 @@ function missingOfImage(sourceReady: boolean, name: string) {
  */
 function fitting(restored: JobDraft | null, start: JobDraft, isNew: boolean): JobDraft | null {
   if (restored === null || isNew) return restored;
-  if ((restored.image === null) === (start.image === null)) return restored;
-  const { image, paths, excludes } = start;
+  if (restored.content === start.content) return restored;
+  const { content, image, disk, paths, excludes } = start;
   // An image makes full backups only; a job of files can keep any times.
-  const schedules = image === null ? restored.schedules : fullOnly(restored.schedules);
-  return { ...restored, image, paths, excludes, schedules };
+  const schedules = content === "files" ? restored.schedules : fullOnly(restored.schedules);
+  return { ...restored, content, image, disk, paths, excludes, schedules };
 }
 
 /** What is wrong with a source as typed, or `null` when it can be sent. */

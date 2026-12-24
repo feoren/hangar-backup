@@ -1,6 +1,7 @@
 import { useCallback, useState, type SubmitEvent } from "react";
 
 import { fetchDevices, type Answer, type Device, type ErrorCode } from "./api";
+import { isLocalHost } from "./address";
 import { serverNow } from "./calendar";
 import { ago, dateTime } from "./format";
 import { Icon } from "./Icon";
@@ -361,8 +362,6 @@ function Question({ what, member, invited, done, close }: QuestionProps) {
   }
 }
 
-const isLocal = () => /^(localhost|127\..*|\[::1\])$/.test(location.hostname);
-
 interface InvitedProps {
   name: string;
   invite: MemberInvite;
@@ -376,7 +375,7 @@ function Invited({ name, invite, close }: InvitedProps) {
     <Dialog title={text("members.link", { name })}>
       <p>{text("members.link.text", { name })}</p>
       <pre className="command">{address}</pre>
-      {isLocal() && <p className="notice">{text("members.link.local")}</p>}
+      {isLocalHost(location.hostname) && <p className="notice">{text("members.link.local")}</p>}
       <p className="notice">
         {text("members.link.once", { when: dateTime(invite.expiresAt * 1000) })}
       </p>

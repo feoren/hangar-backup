@@ -67,12 +67,15 @@ export function MovePage({ id }: { id: number }) {
   );
 }
 
+const isDisk = (job: Job) => Boolean(job.image?.disk);
+
 /** Why a job cannot come along to that computer. */
 function obstacle(job: Job, target: Device | undefined) {
   if (!target) return null;
   const hooks = job.hooks && (job.hooks.before !== null || job.hooks.after !== null);
   const missing =
     (job.image && !target.canImage) ||
+    (job.image?.disk && !target.canDisks) ||
     (hooks && !target.canHooks) ||
     (job.onConnect && !target.canDrives);
   return missing ? ("limits.unsupported" as const) : null;
@@ -116,7 +119,8 @@ function MoveForm({ old, jobs, known, reload }: MoveFormProps) {
   const [picked, setPicked] = useState<number | null>(null);
   const newest = [...fitting].sort((one, other) => other.enrolledAt - one.enrolledAt)[0];
   const target = fitting.find((device) => device.id === picked) ?? newest;
-  const [left, setLeft] = useState<number[]>([]);
+  // A whole disk stays with the old computer unless somebody says that it moves over as well.
+  const [left, setLeft] = useState(() => jobs.filter(isDisk).map(({ id }) => id));
   const chosen = jobs.filter((job) => !left.includes(job.id) && obstacle(job, target) === null);
   const [restore, setRestore] = useState(true);
   const [adding, setAdding] = useState(false);
@@ -217,9 +221,11 @@ function MoveForm({ old, jobs, known, reload }: MoveFormProps) {
                   hint={
                     blocked !== null
                       ? text(blocked)
-                      : job.image
-                        ? text("move.image")
-                        : job.paths.map((path) => shownPath(path, platform)).join(", ")
+                      : isDisk(job)
+                        ? text("disk.move")
+                        : job.image
+                          ? text("move.image")
+                          : job.paths.map((path) => shownPath(path, platform)).join(", ")
                   }
                   checked={chosen.includes(job)}
                   disabled={blocked !== null}
@@ -349,13 +355,15 @@ function WhatComes({ jobs, restore, backedUp }: WhatComesProps) {
   const lines = [
     ["move.summary.files", jobs.filter(waits)],
     ["move.summary.wait", jobs.filter((job) => job.enabled && waits(job))],
-    ["move.summary.image", jobs.filter((job) => restore && job.image)],
+    ["move.summary.image", jobs.filter((job) => restore && job.image && !isDisk(job))],
     ["move.summary.empty", jobs.filter((job) => restore && !job.image && !backedUp.has(job.id))],
     [
       "move.summary.now",
-      jobs.filter((job) => job.enabled && job.schedules.length > 0 && !waits(job)),
+      jobs.filter((job) => job.enabled && job.schedules.length > 0 && !waits(job) && !isDisk(job)),
     ],
-    ["move.summary.off", jobs.filter((job) => !job.enabled)],
+    // Whatever it was here: the disk it names is one of the old computer.
+    ["move.summary.disk", jobs.filter(isDisk)],
+    ["move.summary.off", jobs.filter((job) => !job.enabled && !isDisk(job))],
   ] as const;
   return lines.map(
     ([key, which]) => which.length > 0 && <li key={key}>{text(key, { jobs: namesOf(which) })}</li>,
@@ -768,9 +776,11 @@ export function MovedPage({ id, jobs, restores }: MovedPageProps) {
               <span className="row-what">
                 <Link to={`/jobs/${String(job.id)}`}>{job.name}</Link>
                 <small>
-                  {job.image
-                    ? plain(job.image.source)
-                    : job.paths.map((path) => shownPath(path, device.platform)).join(", ")}
+                  {job.image?.disk
+                    ? text("disk.of", { size: bytes(job.image.disk.bytes) })
+                    : job.image
+                      ? plain(job.image.source)
+                      : job.paths.map((path) => shownPath(path, device.platform)).join(", ")}
                 </small>
               </span>
               <span className="row-state">

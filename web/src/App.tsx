@@ -13,6 +13,7 @@ import { forgetJoinCode, useJoinCode } from "./join";
 import { LargePage } from "./LargePage";
 import { MovedPage, MovePage } from "./MovePage";
 import { Overview } from "./Overview";
+import { RescuePage } from "./RescuePage";
 import { RestorePage } from "./RestorePage";
 import { rightsOf, RightsContext, useRights } from "./rights";
 import { Link, navigate, parseRoute, useAddress, type Route } from "./router";
@@ -130,7 +131,18 @@ const NAVIGATION: { to: string; icon: IconName; name: MessageKey; pages: Route["
     to: "/",
     icon: "overview",
     name: "nav.overview",
-    pages: ["overview", "device", "new_job", "job", "edit_job", "large", "search", "move", "moved"],
+    pages: [
+      "overview",
+      "device",
+      "new_job",
+      "job",
+      "edit_job",
+      "large",
+      "search",
+      "move",
+      "moved",
+      "rescue",
+    ],
   },
   {
     to: "/runs",
@@ -267,7 +279,9 @@ function Page({ route, session, refresh }: SignedInProps & { route: Route }) {
     case "restore":
       return <RestorePage key={route.id} id={route.id} />;
     case "snapshot":
-      return <SnapshotPage key={route.id} id={route.id} path={route.path} />;
+      return (
+        <SnapshotPage key={route.id} id={route.id} path={route.path} partition={route.partition} />
+      );
     case "versions":
       return (
         <VersionsPage key={`${String(route.id)} ${route.path}`} id={route.id} path={route.path} />
@@ -282,6 +296,8 @@ function Page({ route, session, refresh }: SignedInProps & { route: Route }) {
       );
     case "search":
       return <DeviceSearchPage key={route.id} id={route.id} query={route.query} />;
+    case "rescue":
+      return <RescuePage key={route.id} id={route.id} />;
     case "move":
       return <MovePage key={route.id} id={route.id} />;
     case "moved":

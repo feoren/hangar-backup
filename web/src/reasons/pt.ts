@@ -109,4 +109,25 @@ export const pt: Sentences = {
   "detail.file": "Ficheiro: {detail}",
   "detail.folder": "Pasta: {detail}",
   "detail.script": "Script: {detail}",
+
+  // Whole disks
+  disk_missing: "O disco não está lá ou não se distingue de outro. Liga-o e tenta de novo.",
+  disk_in_use:
+    "O disco está a ser usado. Desmonta-o, fecha os programas que o usam e tenta de novo.",
+  disk_system:
+    "O sistema corre a partir deste disco, por isso não foi escrito. Só a pen de arranque o pode fazer.",
+  disk_no_rights:
+    "O programa no computador não tem permissão para aceder ao disco. Volta a instalá-lo lá como serviço.",
+  disk_locked: "Uma unidade do disco está bloqueada com BitLocker. Desbloqueia-a e tenta de novo.",
+  disk_partition_table: "A tabela de partições do disco está danificada e não se consegue ler.",
+  disk_unsupported: "Este tipo de disco não é suportado.",
+  disk_too_small:
+    "O disco é mais pequeno do que o da cópia. Usa um que seja pelo menos do mesmo tamanho.",
+  disk_sector:
+    "O disco é construído de outra forma do que o da cópia, os seus setores têm outro tamanho. Usa outro.",
+  disk_changed:
+    "Entretanto o disco foi alterado ou usado. Fecha os programas que o usam e tenta de novo.",
+  disk_volume_live:
+    "Esta unidade foi lida enquanto estava a ser usada. Os ficheiros abertos nessa altura podem estar incompletos.",
+  "detail.volume": "Unidade: {detail}",
 };

@@ -95,6 +95,12 @@ export const DEEDS = [
   "lock_raised",
   "lock_lowering",
   "lock_lowering_withdrawn",
+  "rescue_code",
+  "rescue_session",
+  "rescue_read",
+  "rescue_restored",
+  "rescue_failed",
+  "rescue_ended",
 ] as const;
 export type Deed = (typeof DEEDS)[number];
 

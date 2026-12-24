@@ -3,6 +3,7 @@ import { useCallback, useState, type ReactNode } from "react";
 import {
   cancelCommand,
   fetchCommand,
+  fetchJobs,
   fetchRestore,
   fetchRun,
   type Answer,
@@ -21,6 +22,19 @@ import { StateIcon, Warnings } from "./RunParts";
 import { text } from "./text";
 import { ErrorText, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
+
+/** What goes back: the files of a backup, the image of a file, or that of a whole disk. */
+type Restored = "files" | "image" | "disk";
+
+async function fetchRestored(snapshot: number): Promise<Answer<Restored>> {
+  const run = await fetchRun(snapshot);
+  if (!run.ok) return run;
+  if (!run.value.image) return { ok: true, value: "files" };
+  // Only its job knows of the disk.
+  const jobs = await fetchJobs();
+  const job = jobs.ok ? jobs.value.find(({ id }) => id === run.value.jobId) : undefined;
+  return { ok: true, value: job?.image?.disk ? "disk" : "image" };
+}
 
 /** How a restore went. The server keeps the answer for a week. */
 export function RestorePage({ id }: { id: number }) {
@@ -42,15 +56,14 @@ export function RestorePage({ id }: { id: number }) {
   // Whether it writes an image back: that has no files to count, only its size.
   const snapshotId = entry?.snapshotId ?? null;
   const loadImage = useCallback(
-    async (): Promise<Answer<boolean>> =>
+    (): Promise<Answer<Restored>> =>
       snapshotId === null
-        ? { ok: true, value: false }
-        : fetchRun(snapshotId).then((run) =>
-            run.ok ? { ok: true, value: run.value.image === true } : run,
-          ),
+        ? Promise.resolve({ ok: true, value: "files" })
+        : fetchRestored(snapshotId),
     [snapshotId],
   );
-  const { value: image = false } = useLoaded(loadImage, null);
+  const { value: what = "files" } = useLoaded(loadImage, null);
+  const image = what !== "files";
   const cancelling = useSending();
   if (!value) return <Waiting error={error} />;
   const { result } = value;
@@ -65,12 +78,16 @@ export function RestorePage({ id }: { id: number }) {
           {result === null ? (
             <Headline
               state="running"
-              title={text(entry?.progress ? "state.running" : "restore.open")}
+              title={text(entry?.progress || entry?.rescue ? "state.running" : "restore.open")}
             >
-              <p className="muted">{text(image ? "image.running" : "restore.running")}</p>
+              <p className="muted">
+                {text(
+                  entry?.rescue ? "rescue.running" : image ? "image.running" : "restore.running",
+                )}
+              </p>
             </Headline>
           ) : (
-            <Result result={result} image={image} />
+            <Result result={result} what={what} />
           )}
         </div>
         {result === null && entry?.progress && <Progress progress={entry.progress} image={image} />}
@@ -122,6 +139,7 @@ function Context({ entry }: { entry: Restore }) {
     <p className="muted">
       {text("restore.source", { job: entry.jobName, when: dateTime(entry.snapshotAt * 1000) })},{" "}
       {text("restore.on", { device: entry.deviceName })}
+      {entry.rescue && `, ${text("restore.by_stick")}`}
     </p>
   );
 }
@@ -192,14 +210,20 @@ function Headline({ state, title, children }: HeadlineProps) {
 }
 
 /** What went wrong comes first: it is what somebody has to do something about. */
-function Result({ result, image }: { result: CommandResult; image: boolean }) {
+function Result({ result, what }: { result: CommandResult; what: Restored }) {
   switch (result.result) {
     case "done":
       return <Headline state="succeeded" title={text("restore.done")} />;
     case "cancelled":
       return (
         <Headline state="cancelled" title={text("restore.cancelled")}>
-          <p className="muted">{text(image ? "image.cancelled" : "restore.cancelled.hint")}</p>
+          {what === "disk" ? (
+            <p className="notice">{text("disk.partial")}</p>
+          ) : (
+            <p className="muted">
+              {text(what === "image" ? "image.cancelled" : "restore.cancelled.hint")}
+            </p>
+          )}
         </Headline>
       );
     case "failed":
@@ -208,11 +232,18 @@ function Result({ result, image }: { result: CommandResult; image: boolean }) {
           <p className="notice">
             <Why reason={result.reason} message={result.message} />
           </p>
+          {what === "disk" && <p>{text("disk.partial")}</p>}
         </Headline>
       );
     case "restored":
       // The agent read every block back and compared it before it gave the file its name.
-      if (image) return <Headline state="succeeded" title={text("image.restored")} />;
+      if (what !== "files") {
+        return (
+          <Headline state="succeeded" title={text("image.restored")}>
+            {what === "disk" && <p className="muted">{text("disk.restored")}</p>}
+          </Headline>
+        );
+      }
       if (result.failed > 0) {
         return (
           <Headline

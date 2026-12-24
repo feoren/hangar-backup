@@ -109,4 +109,22 @@ export const tr: Sentences = {
   "detail.file": "Dosya: {detail}",
   "detail.folder": "Klasör: {detail}",
   "detail.script": "Betik: {detail}",
+
+  // Whole disks
+  disk_missing: "Disk yok ya da başka birinden ayırt edilemiyor. Bağla ve yeniden dene.",
+  disk_in_use: "Disk şu anda kullanılıyor. Ayır, onu kullanan programları kapat ve yeniden dene.",
+  disk_system:
+    "Sistem bu diskten çalışıyor, bu yüzden yazılmadı. Bunu yalnızca kurtarma belleği yapabilir.",
+  disk_no_rights:
+    "Bilgisayardaki programın diske erişim izni yok. Onu orada yeniden hizmet olarak kur.",
+  disk_locked: "Diskteki bir sürücü BitLocker ile kilitli. Kilidini aç ve yeniden dene.",
+  disk_partition_table: "Diskin bölüm tablosu hasarlı ve okunamıyor.",
+  disk_unsupported: "Bu tür diskler desteklenmiyor.",
+  disk_too_small: "Disk yedektekinden küçük. En az onun kadar büyük bir disk kullan.",
+  disk_sector:
+    "Disk yedektekinden farklı yapıda, sektörlerinin boyutu başka. Başka bir disk kullan.",
+  disk_changed:
+    "Disk bu sırada değişti ya da kullanıldı. Onu kullanan programları kapat ve yeniden dene.",
+  disk_volume_live: "Bu sürücü kullanılırken okundu. O sırada açık olan dosyalar eksik olabilir.",
+  "detail.volume": "Sürücü: {detail}",
 };
