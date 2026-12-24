@@ -97,6 +97,7 @@ struct QuotaRow {
 struct LockRow {
     lowering: bool,
     lowering_told: bool,
+    raise_told: bool,
     /// Within the last day.
     jumped: bool,
     jump_told: bool,
@@ -113,8 +114,8 @@ struct Named {
 impl Notices {
     /// Looks at what is wrong now and puts into the outbox what is new or over.
     pub async fn look(&self, disk: Option<Disk>, now_ms: i64) -> Result<(), NoticeError> {
-        let settings = self.stored().await?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let settings = self.stored_in(&mut tx).await?;
         let known: Vec<(String, Subject, i64, bool)> =
             sqlx::query_as("SELECT event, subject, since_ms, untried FROM troubles")
                 .fetch_all(&mut *tx)
@@ -126,6 +127,8 @@ impl Notices {
             })
             .collect::<Result<_, sqlx::Error>>()?;
         if settings.channels.is_empty() && known.is_empty() {
+            raise_is_told(&mut tx).await?;
+            tx.commit().await?;
             return Ok(());
         }
         let jobs: Vec<JobRow> = sqlx::query_as(concat!(
@@ -215,7 +218,7 @@ impl Notices {
         found.push(((NoticeEvent::CopyFailed, 0), copy));
         found.push(((NoticeEvent::DiskLow, 0), about_disk(disk)));
         let lock: LockRow = sqlx::query_as(
-            "SELECT lowering_from_ms IS NOT NULL AS lowering, lowering_told,
+            "SELECT lowering_from_ms IS NOT NULL AS lowering, lowering_told, raise_told,
                     COALESCE(jumped_ms > clock_ms - ?, 0) AS jumped, jump_told
              FROM lock_state",
         )
@@ -321,6 +324,7 @@ impl Notices {
         for (event, subject) in known.into_keys() {
             forget(&mut tx, event, subject).await?;
         }
+        raise_is_told(&mut tx).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -363,6 +367,14 @@ async fn told_lately(
     told.into_iter()
         .map(|(event, subject)| Ok((parse(&event)?, subject)))
         .collect()
+}
+
+/// Also when nobody wanted to hear of it: a channel that is set up later has nothing to do with it.
+async fn raise_is_told(tx: &mut sqlx::SqliteConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE lock_state SET raise_told = 1 WHERE raise_told = 0")
+        .execute(tx)
+        .await?;
+    Ok(())
 }
 
 async fn forget_time(
@@ -479,12 +491,17 @@ fn about_quota(row: &QuotaRow) -> State {
     }
 }
 
-/// Both begin with [`State::Again`]: another request, or another jump, is news of its own.
-fn about_lock(row: &LockRow) -> [(NoticeEvent, State); 2] {
+/// All begin with [`State::Again`]: another request, or another jump, is news of its own.
+fn about_lock(row: &LockRow) -> [(NoticeEvent, State); 3] {
     let lowering = match (row.lowering, row.lowering_told) {
         (true, false) => State::Again,
         (true, true) => State::Wrong,
         (false, _) => State::Fine,
+    };
+    // Told in one round, and nothing ends it.
+    let raise = match row.raise_told {
+        false => State::Again,
+        true => State::Moot,
     };
     let jump = match (row.jumped, row.jump_told) {
         (true, false) => State::Again,
@@ -494,6 +511,7 @@ fn about_lock(row: &LockRow) -> [(NoticeEvent, State); 2] {
     };
     [
         (NoticeEvent::LockLowering, lowering),
+        (NoticeEvent::LockRaised, raise),
         (NoticeEvent::ClockJumped, jump),
     ]
 }

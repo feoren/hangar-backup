@@ -26,7 +26,7 @@ use windows_sys::Win32::Storage::FileSystem::{
     FILE_DISPOSITION_FLAG_ON_CLOSE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
     FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_DELETE_ON_CLOSE,
     FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    FILE_WRITE_ATTRIBUTES, WIN32_FIND_DATAW,
+    FILE_WRITE_ATTRIBUTES, READ_CONTROL, WIN32_FIND_DATAW,
 };
 
 use super::own::id_of;
@@ -245,36 +245,65 @@ impl Dir {
     }
 
     pub fn look(&self, name: &str) -> io::Result<Option<Found>> {
+        if !self.spent.no_links {
+            return self.look_by_path(name);
+        }
+        match self.look_here(name) {
+            Ok(None) => Ok(None),
+            Ok(Some((found, real))) if self.check(Some(&real)).is_ok() => Ok(Some(found)),
+            // It lies elsewhere, or cannot be asked. Which of the two is said only once this folder
+            // cannot be exchanged any more: the difference would tell what is there.
+            Ok(Some(_)) | Err(_) => {
+                self.guard()?;
+                let Some((found, real)) = self.look_here(name)? else {
+                    return Ok(None);
+                };
+                self.check(Some(&real))?;
+                Ok(Some(found))
+            }
+        }
+    }
+
+    /// Everything from one handle, with where that lies: this folder could be exchanged for a junction
+    /// while nothing is in it, and what is seen behind one is nobody's business.
+    fn look_here(&self, name: &str) -> io::Result<Option<(Found, PathBuf)>> {
+        let open = |access| {
+            OpenOptions::new()
+                .access_mode(access)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(self.path.join(name))
+        };
+        let file = match open(FILE_READ_ATTRIBUTES | READ_CONTROL) {
+            Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+                open(FILE_READ_ATTRIBUTES)
+            }
+            opened => opened,
+        };
+        let file = match file {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        let meta = file.metadata()?;
+        let real = real_path(&file)?;
+        let own = real.file_name().ok_or(io::ErrorKind::InvalidData)?;
+        let own = own.to_string_lossy().into_owned();
+        let kind = kind_of(&meta, true);
+        let exposed = kind == Kind::Folder && real::open_to_all(&file).is_ok_and(|open| open);
+        Ok(Some((found(&meta, kind, own, name, exposed), real)))
+    }
+
+    fn look_by_path(&self, name: &str) -> io::Result<Option<Found>> {
         let path = self.path.join(name);
         let meta = match fs::symlink_metadata(&path) {
             Ok(meta) => meta,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        // Some program behind another kind of reparse point decides what a folder shows. A file is
-        // only ever replaced as a whole, so there it does not matter.
-        let leads_on = self.spent.no_links && meta.is_dir() && is_reparse_point(&meta);
-        let kind = if meta.file_type().is_symlink() || leads_on {
-            Kind::Link
-        } else if meta.is_dir() {
-            Kind::Folder
-        } else if meta.is_file() {
-            Kind::File
-        } else {
-            Kind::Other
-        };
-        let real = real_name(&path)?;
-        Ok(Some(Found {
-            kind,
-            short: !same_name(&real, name),
-            key: real,
-            linked: false,
-            modified_ns: modified_ns(&meta),
-            size: meta.len(),
-            // Who owns it says little here: what counts are access lists.
-            stranger: None,
-            exposed: kind == Kind::Folder && exposed(&path),
-        }))
+        let kind = kind_of(&meta, false);
+        let own = real_name(&path)?;
+        let exposed = kind == Kind::Folder && exposed(&path);
+        Ok(Some(found(&meta, kind, own, name, exposed)))
     }
 
     /// Whose link it is takes more than the standard library, so none is followed. Whoever wants
@@ -455,7 +484,7 @@ impl Dir {
 
     /// Time and attributes of this folder itself, as the last thing: the guard goes before, because
     /// that changes the time too.
-    pub fn finish(&self, entry: &Entry, _handover: Handover) -> io::Result<Lacking> {
+    pub fn finish(&self, entry: &Entry, _handover: Handover, _made: bool) -> io::Result<Lacking> {
         self.release();
         let folder = Self::open_to_change(&self.path)?;
         set_attributes(&folder, entry, 0)?;
@@ -466,6 +495,11 @@ impl Dir {
     /// Unlike on Unix nothing tells. The marker only brings back time and attributes here, which
     /// give nobody any rights.
     pub fn is_unfinished(&self) -> bool {
+        true
+    }
+
+    /// Nothing that a restore gives a folder here lets anybody in.
+    pub fn is_fresh(&self) -> bool {
         true
     }
 
@@ -492,7 +526,12 @@ impl Dir {
         entry: &Entry,
         _handover: Handover,
     ) -> io::Result<Lacking> {
-        set_time(&Self::open_to_change(&self.path.join(name))?, entry)?;
+        let link = Self::open_to_change(&self.path.join(name))?;
+        // Something else may have been put under the name meanwhile.
+        if !link.metadata()?.file_type().is_symlink() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        set_time(&link, entry)?;
         Ok(Lacking::default())
     }
 
@@ -513,6 +552,36 @@ impl Dir {
             set_attributes(file, entry, FILE_ATTRIBUTE_ARCHIVE)?;
         }
         Ok(())
+    }
+}
+
+fn kind_of(meta: &fs::Metadata, no_links: bool) -> Kind {
+    // Some program behind another kind of reparse point decides what a folder shows. A file is only
+    // ever replaced as a whole, so there it does not matter.
+    let leads_on = no_links && meta.is_dir() && is_reparse_point(meta);
+    if meta.file_type().is_symlink() || leads_on {
+        Kind::Link
+    } else if meta.is_dir() {
+        Kind::Folder
+    } else if meta.is_file() {
+        Kind::File
+    } else {
+        Kind::Other
+    }
+}
+
+/// `own` is the name on the disk of what was asked for as `name`.
+fn found(meta: &fs::Metadata, kind: Kind, own: String, name: &str, exposed: bool) -> Found {
+    Found {
+        kind,
+        short: !same_name(&own, name),
+        key: own,
+        linked: false,
+        modified_ns: modified_ns(meta),
+        size: meta.len(),
+        // Who owns it says little here: what counts are access lists.
+        stranger: None,
+        exposed,
     }
 }
 
@@ -951,6 +1020,60 @@ mod tests {
             assert_eq!(dir.open("inside").is_ok(), entered);
             assert_eq!(dir.make("new").is_ok(), entered);
         }
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Whoever gave the order could otherwise ask what lies in a folder that is closed to them.
+    #[test]
+    fn without_links_nothing_is_seen_behind_a_junction() {
+        let root = folders("no-links-look", &["target", "elsewhere/inside"]);
+        fs::write(root.join("elsewhere/kept"), b"x").unwrap();
+        let path = root.join("target");
+        let target = Dir::hold_in(path.clone(), Budget::default().without_links()).unwrap();
+        make_junction(&path, &root.join("elsewhere")).unwrap();
+        for name in ["inside", "kept"] {
+            let seen = target.look(name).map(|found| found.is_some());
+            let error = seen.expect_err(name);
+            let why = error.get_ref().and_then(|inner| inner.downcast_ref());
+            assert_eq!(why, Some(&Unsafe::Exchanged), "{name}");
+        }
+        assert_eq!(names_in(&root.join("elsewhere")).len(), 2);
+        drop(target);
+        fs::remove_dir(&path).unwrap();
+
+        // What is there is seen as without the order, and looking leaves no trace.
+        fs::create_dir_all(path.join("inside")).unwrap();
+        fs::write(path.join("Long name.txt"), b"four").unwrap();
+        let before = fs::metadata(&path).unwrap().modified().unwrap();
+        let plain = Dir::hold(path.clone()).unwrap();
+        let target = Dir::hold_in(path.clone(), Budget::default().without_links()).unwrap();
+        for name in ["inside", "INSIDE", "long name.TXT", "missing"] {
+            let [plain, strict] = [&plain, &target].map(|dir| {
+                let found = dir.look(name).unwrap();
+                found.map(|found| {
+                    let Found {
+                        kind,
+                        key,
+                        linked,
+                        short,
+                        ..
+                    } = found;
+                    (
+                        kind,
+                        key,
+                        linked,
+                        short,
+                        found.modified_ns,
+                        found.size,
+                        found.exposed,
+                    )
+                })
+            });
+            assert_eq!(plain, strict, "{name}");
+        }
+        assert_eq!(names_in(&path).len(), 2, "no guard");
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), before);
+        drop((plain, target));
         fs::remove_dir_all(&root).unwrap();
     }
 

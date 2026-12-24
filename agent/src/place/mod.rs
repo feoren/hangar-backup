@@ -153,6 +153,9 @@ pub struct Lacking {
     pub owner: bool,
     /// The bits that let a program run as its owner or group were left out.
     pub special: bool,
+    /// A folder that was there keeps its owner, permissions and time: it may not be the one that was
+    /// backed up. Only for an order that follows no link.
+    pub rights: bool,
 }
 
 /// Parts of an absolute protocol path: where it starts (`/`, `C:`, `//nas/share`) and the names

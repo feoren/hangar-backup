@@ -334,6 +334,7 @@ impl From<StoreError> for ApiError {
             StoreError::Kept(_) => (StatusCode::CONFLICT, "kept"),
             StoreError::Locked { until, .. } => return Self::locked(*until, &error),
             StoreError::LockDays => (StatusCode::UNPROCESSABLE_ENTITY, "lock"),
+            StoreError::LockUnconfirmed => (StatusCode::FORBIDDEN, "wrong_password"),
             StoreError::NoDevice(_) => (StatusCode::NOT_FOUND, "not_found"),
             StoreError::KeepLabel => (StatusCode::UNPROCESSABLE_ENTITY, "label"),
             StoreError::TooManyIds => (StatusCode::UNPROCESSABLE_ENTITY, "too_many"),

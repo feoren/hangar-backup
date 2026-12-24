@@ -65,6 +65,8 @@ struct Waiting {
     untried: bool,
     paused: bool,
     report: Option<String>,
+    /// The channel, when it is none of the settings any more.
+    former: Option<Vec<u8>>,
 }
 
 impl Notices {
@@ -77,24 +79,34 @@ impl Notices {
             return Ok(());
         }
         let settings = self.stored().await?;
-        let mut queues: HashMap<Vec<u8>, Vec<Waiting>> = HashMap::new();
+        let mut queues: HashMap<_, Vec<Waiting>> = HashMap::new();
         for row in waiting {
-            queues.entry(row.channel.clone()).or_default().push(row);
+            let to = (row.channel.clone(), row.former.clone());
+            queues.entry(to).or_default().push(row);
         }
         let mut sending = JoinSet::new();
-        for (id, queue) in queues {
-            let channel = settings
-                .channels
-                .iter()
-                .find(|channel| self.channel_id(channel) == id);
-            let Some(channel) = channel.cloned() else {
-                sqlx::query("DELETE FROM notice_outbox WHERE channel = ?")
+        for ((id, former), queue) in queues {
+            let mut settings = settings.clone();
+            let channel = match &former {
+                Some(former) => self.opened_former(former).map(|(channel, language)| {
+                    settings.language = language;
+                    channel
+                }),
+                None => settings
+                    .channels
+                    .iter()
+                    .find(|channel| self.channel_id(channel) == id)
+                    .cloned(),
+            };
+            let Some(channel) = channel else {
+                sqlx::query("DELETE FROM notice_outbox WHERE channel = ? AND former IS ?")
                     .bind(id)
+                    .bind(former)
                     .execute(&self.pool)
                     .await?;
                 continue;
             };
-            let (out, settings, pool) = (out.clone(), settings.clone(), self.pool.clone());
+            let (out, pool) = (out.clone(), self.pool.clone());
             sending.spawn(async move {
                 deliver_queue(&out, &pool, &channel, &settings, queue, now_ms).await
             });
@@ -117,6 +129,7 @@ pub(super) fn is_urgent(event: NoticeEvent) -> bool {
         NoticeEvent::MassChange
             | NoticeEvent::StoreDamaged
             | NoticeEvent::LockLowering
+            | NoticeEvent::LockRaised
             | NoticeEvent::ClockJumped
     )
 }

@@ -1,6 +1,7 @@
 //! The lock period: nothing and nobody deletes a backup before its time, whatever the clock of the
 //! system says and whatever happens to the database. And devices whose access was taken away.
 
+use std::collections::HashSet;
 use std::fs;
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,7 +17,7 @@ use sqlx::sqlite::SqlitePool;
 mod common;
 use common::backups::*;
 use common::fakes::Web;
-use common::{enrollment, folder_of, Answer, Server};
+use common::{enrollment, folder_of, Answer, Server, PASSWORD};
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
 /// A test takes less.
@@ -454,7 +455,7 @@ async fn both_events_are_told_at_once_also_with_settings_from_before() {
     let web = Web::start().await;
     let app = app(&folders).await;
     let hook = json!([{ "type": "webhook", "url": web.url("/hook") }]);
-    assert!(app.notices.settings().await.unwrap().events.len() == 11);
+    assert!(app.notices.settings().await.unwrap().events.len() == 12);
     let settings = json!({
         "channels": hook, "events": ["disk_low"], "overdue_days": 5, "language": "de"
     });
@@ -475,6 +476,7 @@ async fn both_events_are_told_at_once_also_with_settings_from_before() {
         [
             NoticeEvent::DiskLow,
             NoticeEvent::LockLowering,
+            NoticeEvent::LockRaised,
             NoticeEvent::ClockJumped
         ]
     );
@@ -491,7 +493,10 @@ async fn both_events_are_told_at_once_also_with_settings_from_before() {
     };
     let one = |event: &str, over| vec![(event.to_owned(), over)];
     app.store.set_lock(Some(30)).await.unwrap();
-    assert!(told(&app).await.is_empty(), "a longer one is no trouble");
+    assert_eq!(told(&app).await, one("lock_raised", false));
+    assert!(told(&app).await.is_empty(), "it does not end with a word");
+    app.store.set_lock(Some(30)).await.unwrap();
+    assert!(told(&app).await.is_empty(), "the same again");
     app.store.set_lock(Some(7)).await.unwrap();
     assert_eq!(told(&app).await, one("lock_lowering", false));
     app.store.set_lock(Some(7)).await.unwrap();
@@ -512,6 +517,116 @@ async fn both_events_are_told_at_once_also_with_settings_from_before() {
     .await;
     assert!(told(&app).await.is_empty(), "it does not end with a word");
     drop(pool);
+    close(app).await;
+}
+
+/// Whoever has the session of the admin for a moment first makes the server silent, and then does
+/// what the notices would have told.
+#[tokio::test]
+async fn a_channel_that_goes_is_told_so_and_gets_what_is_left_about_the_period() {
+    let folders = Folders::new("lock-farewell");
+    let web = Web::start().await;
+    let app = app(&folders).await;
+    let hook = |path: &str| json!({ "type": "webhook", "url": web.url(path) });
+    let settings = |channels: Value, events: Value| {
+        serde_json::from_value::<hangar_backup_protocol::watch::NoticeSettings>(json!({
+            "channels": channels, "events": events, "overdue_days": 5, "language": "en"
+        }))
+        .unwrap()
+    };
+    let events = json!(["lock_lowering", "lock_raised"]);
+    let sent = async || -> Vec<(String, String)> {
+        app.notices.deliver(&app.outgoing, now_ms()).await.unwrap();
+        let got = web.take().into_iter();
+        let mut got: Vec<_> = got
+            .map(|got| (got.path, got.body["event"].as_str().unwrap().to_owned()))
+            .collect();
+        // The channels are sent to side by side; one of them in order.
+        got.sort_by(|one, other| one.0.cmp(&other.0));
+        got
+    };
+    let all = |told: &[(&str, &str)]| -> Vec<(String, String)> {
+        let told = told.iter();
+        told.map(|(path, event)| ((*path).to_owned(), (*event).to_owned()))
+            .collect()
+    };
+    let both = json!([hook("/one"), hook("/two")]);
+    app.notices
+        .save(settings(both.clone(), events.clone()))
+        .await
+        .unwrap();
+    assert!(sent().await.is_empty(), "a new channel is no reason");
+
+    // One notice waits already, and one is not even noted: both still go to the channel that goes.
+    app.store.set_lock(Some(30)).await.unwrap();
+    app.notices.look(None, now_ms()).await.unwrap();
+    app.store.set_lock(Some(7)).await.unwrap();
+    let only = json!([hook("/two")]);
+    app.notices
+        .save(settings(only.clone(), events.clone()))
+        .await
+        .unwrap();
+    assert_eq!(
+        sent().await,
+        all(&[
+            ("/one", "lock_raised"),
+            ("/one", "lock_lowering"),
+            ("/one", "notices_changed"),
+            ("/two", "lock_raised"),
+        ])
+    );
+    app.notices.look(None, now_ms()).await.unwrap();
+    assert_eq!(sent().await, all(&[("/two", "lock_lowering")]));
+
+    // Turned off for a channel that stays.
+    let fewer = json!(["lock_raised", "disk_low"]);
+    app.notices
+        .save(settings(only.clone(), fewer.clone()))
+        .await
+        .unwrap();
+    app.store.set_lock(None).await.unwrap();
+    app.notices.look(None, now_ms()).await.unwrap();
+    assert_eq!(sent().await, all(&[("/two", "notices_changed")]));
+    // The same again, or something else, is no reason.
+    app.notices
+        .save(settings(only, fewer.clone()))
+        .await
+        .unwrap();
+    let mut other = settings(both, fewer.clone());
+    other.language = "de".to_owned();
+    app.notices.save(other).await.unwrap();
+    assert!(sent().await.is_empty());
+
+    // Whoever gave a channel another key wanted it to fail.
+    let ntfy = |token: &str| json!([{ "type": "ntfy", "url": web.url("/ntfy"), "topic": "t", "token": token }]);
+    app.notices
+        .save(settings(ntfy("right"), fewer.clone()))
+        .await
+        .unwrap();
+    app.notices.deliver(&app.outgoing, now_ms()).await.unwrap();
+    assert_eq!(web.take().len(), 2);
+    app.notices
+        .save(settings(ntfy("wrong"), fewer.clone()))
+        .await
+        .unwrap();
+    app.notices.save(settings(json!([]), fewer)).await.unwrap();
+    app.notices.deliver(&app.outgoing, now_ms()).await.unwrap();
+    let with: Vec<_> = web
+        .take()
+        .into_iter()
+        .map(|got| got.authorization)
+        .collect();
+    let with: HashSet<_> = with.into_iter().flatten().collect();
+    let keys = ["Bearer right", "Bearer wrong"].map(str::to_owned);
+    assert_eq!(with, HashSet::from(keys));
+
+    // Tried again as any other, and the channels themselves can only be asked for as they are now.
+    assert!(app.notices.settings().await.unwrap().channels.is_empty());
+    let waiting: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notice_outbox")
+        .fetch_one(&app.store.pool())
+        .await
+        .unwrap();
+    assert_eq!(waiting, 0);
     close(app).await;
 }
 
@@ -569,6 +684,12 @@ impl Setup {
         self.server.web(method, path, &self.cookie, body).await
     }
 
+    /// A longer period needs the password.
+    async fn lock(&self, mut body: Value) -> Answer {
+        body["password"] = json!(PASSWORD);
+        self.web("PUT", "/lock", body).await
+    }
+
     async fn poll(&self) -> Answer {
         let path = "/poll?revision=0&agent_version=0.1.0&features=restore,browse,no_links";
         self.server
@@ -599,7 +720,7 @@ fn assert_locked(answer: &Answer, days: i64) {
 #[tokio::test]
 async fn the_period_is_set_raised_lowered_and_withdrawn() {
     let test = Setup::new("lock-http").await;
-    let lock = async |body: Value| test.web("PUT", "/lock", body).await;
+    let lock = async |body: Value| test.lock(body).await;
     let shown = async || test.web("GET", "/lock", Value::Null).await.body;
     let off = json!({ "days": null, "lowering": null, "locked": 0 });
     assert_eq!(shown().await, off);
@@ -843,7 +964,7 @@ async fn the_list_of_what_happened_tells_of_the_period_and_of_access_taken_away(
     assert_eq!(removed.status, 204, "{}", removed.text);
     // Asking for the same again is nothing new.
     for days in [30, 30, 7, 7, 60, 7] {
-        let answer = test.web("PUT", "/lock", json!({ "days": days })).await;
+        let answer = test.lock(json!({ "days": days })).await;
         assert_eq!(answer.status, 200, "{}", answer.text);
     }
     let access = format!("/devices/{}/access", test.job.device);
@@ -874,5 +995,84 @@ async fn the_list_of_what_happened_tells_of_the_period_and_of_access_taken_away(
             ("device_detached", device),
         ]
     );
+    test.server.stop().await;
+}
+
+/// A longer period cannot be taken back for as long as it is, so a session that somebody left open
+/// is not enough for it.
+#[tokio::test]
+async fn a_longer_period_needs_the_password_and_the_code() {
+    let test = Setup::new("lock-password").await;
+    let ask = async |body: Value| {
+        let answer = test.web("PUT", "/lock", body).await;
+        let code = match answer.status {
+            200 => "",
+            _ => answer.code(),
+        };
+        (answer.status, code.to_owned())
+    };
+    let is = |status: u16, code: &str| (status, code.to_owned());
+    for body in [
+        json!({ "days": 365 }),
+        json!({ "days": 365, "password": "wrong one" }),
+    ] {
+        assert_eq!(ask(body).await, is(403, "wrong_password"));
+    }
+    let shown = test.web("GET", "/lock", Value::Null).await.body;
+    assert_eq!(shown["days"], Value::Null);
+    let right = |days: u16| json!({ "days": days, "password": PASSWORD });
+    assert_eq!(ask(right(30)).await, is(200, ""));
+    assert_eq!(ask(json!({ "days": 31 })).await, is(403, "wrong_password"));
+    // The same, a shorter one and going back to the present one need none.
+    for days in [json!(30), json!(7), json!(30), json!(null), json!(8)] {
+        assert_eq!(ask(json!({ "days": days })).await, is(200, ""), "{days}");
+    }
+
+    // One that came into force meanwhile counts, noted or not.
+    let pool = test.store().pool();
+    asked_earlier(&pool, 31).await;
+    assert_eq!(ask(json!({ "days": 30 })).await, is(403, "wrong_password"));
+
+    // With the second factor its code as well.
+    let (_, codes) = test.server.turn_on(&test.cookie, PASSWORD).await;
+    assert_eq!(ask(right(60)).await, is(401, "code_needed"));
+    let mut wrong = right(60);
+    wrong["code"] = json!("000000");
+    assert_eq!(ask(wrong).await, is(401, "code"));
+    let mut with_code = right(60);
+    with_code["code"] = json!(codes[0]);
+    assert_eq!(ask(with_code).await, is(200, ""));
+
+    // Guessing here is counted as at the sign-in.
+    let mut last = is(200, "");
+    for _ in 0..20 {
+        last = ask(json!({ "days": 365, "password": "a guess" })).await;
+        if last.0 == 429 {
+            break;
+        }
+    }
+    assert_eq!(last.0, 429, "{last:?}");
+    drop(pool);
+    test.server.stop().await;
+}
+
+#[tokio::test]
+async fn the_list_of_what_happened_tells_of_other_notices() {
+    let test = Setup::new("lock-notices-changed").await;
+    let settings =
+        |days: u32| json!({ "channels": [], "events": [], "overdue_days": days, "language": "en" });
+    for days in [5, 5, 6] {
+        let saved = test.web("PUT", "/notices", settings(days)).await;
+        assert_eq!(saved.status, 204, "{}", saved.text);
+    }
+    let found = test.web("GET", "/activity", Value::Null).await.body;
+    let deeds = found.as_array().unwrap().iter();
+    let deeds = deeds.filter(|entry| entry["deed"] == "notices_changed");
+    assert_eq!(deeds.count(), 2, "{found}");
+    for event in ["notices_changed", "weekly"] {
+        let mut wrong = settings(5);
+        wrong["events"] = json!([event]);
+        assert_eq!(test.web("PUT", "/notices", wrong).await.status, 422);
+    }
     test.server.stop().await;
 }

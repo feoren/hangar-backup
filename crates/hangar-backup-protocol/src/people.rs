@@ -121,6 +121,8 @@ pub enum Deed {
     /// Asked for, not yet in force.
     LockLowering,
     LockLoweringWithdrawn,
+    /// The settings of the notices.
+    NoticesChanged,
 }
 
 /// One of the answer to `GET /activity?before=&limit=`, newest first; kept for [`ACTIVITY_DAYS`].
@@ -144,11 +146,17 @@ pub const ACTIVITY_DAYS: i64 = 180;
 pub const MAX_LOCK_DAYS: u16 = 365;
 
 /// `PUT /lock`. No backup is deleted before it is so many days old, by nobody and nothing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// A longer period than the one in force needs the password, and the code when the second factor is
+/// on: it cannot be taken back before its time. Without `Debug`, for the password.
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LockRequest {
     /// `None` turns it off.
     pub days: Option<u16>,
+    #[serde(default)]
+    pub password: Option<String>,
+    #[serde(default)]
+    pub code: Option<String>,
 }
 
 /// Answer to `GET /lock` and `PUT /lock`.

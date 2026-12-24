@@ -446,3 +446,153 @@ async fn nothing_is_written_to_a_share() {
     }
     setup.end().await;
 }
+
+/// Whoever owns a folder can give any folder in it the name of another one, also a folder that is
+/// not theirs. A restore over it must not make it theirs, nor open it to more people.
+#[cfg(unix)]
+mod owners {
+    use std::os::unix::fs::{chown, MetadataExt as _, PermissionsExt as _};
+
+    use super::*;
+
+    const MEMBER: u32 = 54_321;
+    const OTHER: u32 = 54_322;
+
+    fn owned(path: &str, uid: u32, mode: u32) -> Entry {
+        let mut entry = folder(path);
+        (entry.uid, entry.gid, entry.mode) = (Some(uid), Some(uid), Some(mode));
+        entry
+    }
+
+    fn make(path: &Path, uid: Option<u32>, mode: u32) {
+        fs::create_dir(path).unwrap();
+        fs::set_permissions(path, fs::Permissions::from_mode(mode)).unwrap();
+        if let Some(uid) = uid {
+            chown(path, Some(uid), Some(uid)).unwrap();
+        }
+    }
+
+    /// Owner, group and permissions.
+    fn rights(path: &Path) -> (u32, u32, u32) {
+        let meta = fs::metadata(path).unwrap();
+        (meta.uid(), meta.gid(), meta.mode() & 0o7777)
+    }
+
+    fn is_named(done: &Done, path: &str) -> bool {
+        let named = done.warnings.iter().filter(|warning| warning.path == path);
+        let codes = named.filter_map(|warning| warning.reason.as_ref());
+        let mut codes = codes.map(|reason| reason.code.as_str());
+        codes.any(|code| code == reason::ATTRIBUTES_NOT_SET)
+    }
+
+    async fn restored(setup: &mut Setup, list: Vec<Entry>) -> Done {
+        let paths = [list[0].path.clone()];
+        let order = setup.order(&paths, RestoreTarget::Original, true, vec![list]);
+        setup.done(order).await
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_folder_that_was_not_the_one_backed_up_keeps_its_permissions() {
+        let mut setup = Setup::new("no-links-foreign").await;
+        let root = setup.dir.path().to_owned();
+        make(&root.join("foreign"), None, 0o700);
+        make(&root.join("own"), None, 0o755);
+        let (foreign, own) = (setup.dir.protocol("foreign"), setup.dir.protocol("own"));
+        let (uid, gid, _) = rights(&root.join("own"));
+
+        let list = vec![owned(&foreign, uid + 1, 0o755)];
+        let done = restored(&mut setup, list).await;
+        assert_eq!(rights(&root.join("foreign")), (uid, gid, 0o700));
+        assert!(is_named(&done, &foreign), "{:?}", done.warnings);
+
+        // The same for one that is whose it was.
+        let mut entry = owned(&own, uid, 0o700);
+        entry.gid = Some(gid);
+        let done = restored(&mut setup, vec![entry.clone()]).await;
+        assert_eq!(rights(&root.join("own")), (uid, gid, 0o700));
+        assert!(done.warnings.is_empty(), "{:?}", done.warnings);
+        let time = fs::metadata(root.join("own")).unwrap().modified().unwrap();
+        let time = time.duration_since(std::time::UNIX_EPOCH).unwrap();
+        assert_eq!(time.as_nanos(), entry.modified_ns as u128);
+        setup.end().await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs root"]
+    async fn a_folder_of_somebody_else_is_not_given_away() {
+        let mut setup = Setup::new("no-links-given").await;
+        let home = setup.dir.path().join("home");
+        make(&home, Some(MEMBER), 0o755);
+        make(&home.join("secret"), Some(0), 0o700);
+        make(&home.join("others"), Some(OTHER), 0o700);
+        make(&home.join("was-root"), Some(0), 0o700);
+        make(&home.join("own"), Some(MEMBER), 0o755);
+        fs::write(home.join("secret/key"), b"key").unwrap();
+        let path = |name: &str| setup.dir.protocol(&format!("home/{name}"));
+        let list = vec![
+            owned(&setup.dir.protocol("home"), MEMBER, 0o755),
+            // It was somebody else's in the backup as well, but may not be the same one.
+            owned(&path("others"), OTHER, 0o755),
+            owned(&path("own"), MEMBER, 0o700),
+            owned(&path("secret"), MEMBER, 0o755),
+            owned(&path("was-root"), 0, 0o755),
+        ];
+        let done = restored(&mut setup, list).await;
+        assert_eq!(rights(&home.join("secret")), (0, 0, 0o700));
+        assert_eq!(rights(&home.join("others")), (OTHER, OTHER, 0o700));
+        assert_eq!(rights(&home.join("was-root")), (0, 0, 0o700));
+        assert_eq!(rights(&home.join("own")), (MEMBER, MEMBER, 0o700));
+        for (name, named) in [
+            ("secret", true),
+            ("others", true),
+            ("was-root", true),
+            ("own", false),
+        ] {
+            let path = setup.dir.protocol(&format!("home/{name}"));
+            assert_eq!(is_named(&done, &path), named, "{name}: {:?}", done.warnings);
+        }
+
+        // What is not there comes back as it was, whoever it belonged to.
+        fs::remove_dir_all(home.join("own")).unwrap();
+        fs::remove_dir_all(home.join("others")).unwrap();
+        let path = |name: &str| setup.dir.protocol(&format!("home/{name}"));
+        let mut inside = file(&setup.mock, &path("own/file"));
+        (inside.uid, inside.gid) = (Some(MEMBER), Some(MEMBER));
+        let list = vec![
+            owned(&setup.dir.protocol("home"), MEMBER, 0o755),
+            owned(&path("others"), OTHER, 0o750),
+            owned(&path("own"), MEMBER, 0o750),
+            inside,
+        ];
+        let done = restored(&mut setup, list).await;
+        assert!(done.warnings.is_empty(), "{:?}", done.warnings);
+        assert_eq!(rights(&home.join("others")), (OTHER, OTHER, 0o750));
+        assert_eq!(rights(&home.join("own")), (MEMBER, MEMBER, 0o750));
+        assert_eq!(rights(&home.join("own/file")), (MEMBER, MEMBER, 0o755));
+        setup.end().await;
+    }
+
+    /// What somebody else gives another name as well, as a hard link, is replaced by name and stays
+    /// what it was.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_file_with_another_name_is_not_changed() {
+        let mut setup = Setup::new("no-links-hard-link").await;
+        let root = setup.dir.path().to_owned();
+        make(&root.join("docs"), None, 0o755);
+        fs::write(root.join("precious"), b"precious").unwrap();
+        fs::hard_link(root.join("precious"), root.join("docs/one")).unwrap();
+        let before = fs::metadata(root.join("precious")).unwrap();
+        let (docs, one) = (setup.dir.protocol("docs"), setup.dir.protocol("docs/one"));
+        let list = vec![folder(&docs), file(&setup.mock, &one)];
+        let done = restored(&mut setup, list).await;
+        assert_eq!((done.files, done.failed), (1, 0), "{:?}", done.warnings);
+        assert_eq!(fs::read(root.join("docs/one")).unwrap(), b"evil");
+        assert_eq!(fs::read(root.join("precious")).unwrap(), b"precious");
+        let after = fs::metadata(root.join("precious")).unwrap();
+        assert_eq!(
+            (after.mode(), after.uid(), after.mtime_nsec()),
+            (before.mode(), before.uid(), before.mtime_nsec())
+        );
+        setup.end().await;
+    }
+}

@@ -58,6 +58,8 @@ pub enum StoreError {
     },
     #[error("a lock period has 1 to 365 days")]
     LockDays,
+    #[error("a longer lock period needs the password")]
+    LockUnconfirmed,
     #[error("there is no device {0}")]
     NoDevice(i64),
     #[error("the reason to keep a snapshot has 1 to 100 characters")]

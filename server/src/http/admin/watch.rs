@@ -4,18 +4,22 @@ use std::sync::Arc;
 
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use hangar_backup_protocol::people::{LockRequest, LockStatus};
 use hangar_backup_protocol::watch::{
     CheckSettings, CheckStatus, CopySettings, CopyStatus, NoticeSettings, NoticeTest,
 };
 
-use crate::admin::AdminSession;
+use zeroize::Zeroizing;
+
+use super::sign_in::confirm_again;
+use crate::admin::{AdminError, AdminSession};
 use crate::app::App;
 use crate::clock::now_ms;
 use crate::http::error::ApiResult;
-use crate::http::Body;
+use crate::http::{Body, Client};
+use crate::store::StoreError;
 
 pub(super) async fn notices(
     _: AdminSession,
@@ -127,8 +131,18 @@ pub(super) async fn lock(
 pub(super) async fn set_lock(
     _: AdminSession,
     State(app): State<Arc<App>>,
+    client: Client,
+    headers: HeaderMap,
     Body(request): Body<LockRequest>,
 ) -> ApiResult<Json<LockStatus>> {
+    let password = request.password.map(Zeroizing::new);
+    match app.store.set_lock_unconfirmed(request.days).await {
+        Err(StoreError::LockUnconfirmed) => {}
+        answer => return Ok(Json(answer?)),
+    }
+    // Nobody guessed anything, so this is not counted.
+    let password = password.ok_or(AdminError::WrongPassword)?;
+    confirm_again(&app, client, &headers, password, request.code.as_deref()).await?;
     Ok(Json(app.store.set_lock(request.days).await?))
 }
 

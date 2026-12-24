@@ -34,6 +34,9 @@ impl Notices {
         if new.events.contains(&NoticeEvent::Weekly) {
             return invalid("the weekly report is no event, it has a setting of its own");
         }
+        if new.events.contains(&NoticeEvent::NoticesChanged) {
+            return invalid("the last word to a channel is always sent");
+        }
         if !new.weekly.as_ref().is_none_or(is_plan) {
             return invalid("the time of the weekly report");
         }

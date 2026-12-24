@@ -30,6 +30,8 @@ pub struct Texts {
     quota: Words,
     lowering: Words,
     jumped: Words,
+    raised: Words,
+    silenced: Words,
     /// Instead of the hint when a job is overdue because its device is paused.
     pub paused: &'static str,
     pub report: ReportWords,
@@ -79,6 +81,8 @@ impl Texts {
             NoticeEvent::QuotaNear | NoticeEvent::Weekly => &self.quota,
             NoticeEvent::LockLowering => &self.lowering,
             NoticeEvent::ClockJumped => &self.jumped,
+            NoticeEvent::LockRaised => &self.raised,
+            NoticeEvent::NoticesChanged => &self.silenced,
             NoticeEvent::TrialFailed if milder => &self.untried,
             NoticeEvent::TrialFailed => &self.tried,
         }
@@ -170,6 +174,16 @@ const EN: Texts = Texts {
         over: "The clock of the server runs evenly again",
         hint: "Check the date and time of the server. The lock period does not go by that clock, but schedules and the times of the backups do.",
     },
+    raised: Words {
+        wrong: "Somebody made the lock period for the backups longer",
+        over: "The longer lock period is in force",
+        hint: "If that was not you, change your password. The longer period holds at once: until it is over, nobody can delete a backup earlier, not even you.",
+    },
+    silenced: Words {
+        wrong: "The settings of the notices were changed",
+        over: "The settings of the notices stay as they are",
+        hint: "This channel may get no more notices, or none about the lock period. If that was not you, check the notices and the lock period in the settings of the web interface and change your password.",
+    },
     paused: "The backups of this computer are paused. Until you go on with them in the web interface or at the computer, there will be no new one.",
     report: ReportWords {
         title: "Weekly backup report",
@@ -259,6 +273,16 @@ const DE: Texts = Texts {
         wrong: "Die Uhr des Servers ist um mehr als einen Tag gesprungen",
         over: "Die Uhr des Servers läuft wieder gleichmäßig",
         hint: "Prüfe Datum und Uhrzeit des Servers. Die Schutzfrist richtet sich nicht nach dieser Uhr, Zeitpläne und die Zeiten der Backups aber schon.",
+    },
+    raised: Words {
+        wrong: "Jemand hat die Schutzfrist für die Backups verlängert",
+        over: "Die längere Schutzfrist gilt",
+        hint: "Warst du das nicht, ändere dein Passwort. Die längere Frist gilt sofort: Bis sie um ist, kann niemand ein Backup früher löschen, auch du nicht.",
+    },
+    silenced: Words {
+        wrong: "Die Einstellungen der Benachrichtigungen wurden geändert",
+        over: "Die Einstellungen der Benachrichtigungen bleiben, wie sie sind",
+        hint: "Hier kommen vielleicht keine Benachrichtigungen mehr an, oder keine zur Schutzfrist. Warst du das nicht, prüfe Benachrichtigungen und Schutzfrist in den Einstellungen der Weboberfläche und ändere dein Passwort.",
     },
     paused: "Die Backups dieses Computers sind pausiert. Bis du sie in der Weboberfläche oder am Computer fortsetzt, kommt kein neues dazu.",
     report: ReportWords {
@@ -350,6 +374,16 @@ const EL: Texts = Texts {
         over: "Το ρολόι του διακομιστή λειτουργεί ξανά ομαλά",
         hint: "Έλεγξε την ημερομηνία και την ώρα του διακομιστή. Η περίοδος προστασίας δεν εξαρτάται από αυτό το ρολόι, τα προγράμματα και οι ώρες των αντιγράφων όμως ναι.",
     },
+    raised: Words {
+        wrong: "Κάποιος μεγάλωσε την περίοδο προστασίας για τα αντίγραφα",
+        over: "Η μεγαλύτερη περίοδος προστασίας ισχύει",
+        hint: "Αν δεν ήσουν εσύ, άλλαξε τον κωδικό σου. Η μεγαλύτερη περίοδος ισχύει αμέσως: μέχρι να λήξει, κανείς δεν μπορεί να διαγράψει αντίγραφο νωρίτερα, ούτε εσύ.",
+    },
+    silenced: Words {
+        wrong: "Οι ρυθμίσεις των ειδοποιήσεων άλλαξαν",
+        over: "Οι ρυθμίσεις των ειδοποιήσεων μένουν όπως είναι",
+        hint: "Ίσως εδώ δεν φτάνουν πια ειδοποιήσεις, ή καμία για την περίοδο προστασίας. Αν δεν ήσουν εσύ, έλεγξε τις ειδοποιήσεις και την περίοδο προστασίας στις ρυθμίσεις της διεπαφής ιστού και άλλαξε τον κωδικό σου.",
+    },
     paused: "Τα αντίγραφα αυτού του υπολογιστή είναι σε παύση. Μέχρι να τα συνεχίσεις στο περιβάλλον ιστού ή στον υπολογιστή, δεν θα υπάρξει νέο.",
     report: ReportWords {
         title: "Εβδομαδιαία αναφορά αντιγράφων",
@@ -439,6 +473,16 @@ const ES: Texts = Texts {
         wrong: "El reloj del servidor ha saltado más de un día",
         over: "El reloj del servidor vuelve a funcionar con regularidad",
         hint: "Comprueba la fecha y la hora del servidor. El periodo de protección no depende de ese reloj, pero las programaciones y las horas de las copias sí.",
+    },
+    raised: Words {
+        wrong: "Alguien ha alargado el periodo de protección de las copias",
+        over: "El periodo de protección más largo ya se aplica",
+        hint: "Si no has sido tú, cambia tu contraseña. El periodo más largo se aplica de inmediato: hasta que termine, nadie puede eliminar una copia antes, tampoco tú.",
+    },
+    silenced: Words {
+        wrong: "Se han cambiado los ajustes de los avisos",
+        over: "Los ajustes de los avisos siguen igual",
+        hint: "Puede que aquí ya no lleguen avisos, o ninguno sobre el periodo de protección. Si no has sido tú, comprueba los avisos y el periodo de protección en los ajustes de la interfaz web y cambia tu contraseña.",
     },
     paused: "Las copias de este equipo están en pausa. Hasta que las reanudes en la interfaz web o en el equipo, no habrá ninguna nueva.",
     report: ReportWords {
@@ -530,6 +574,16 @@ const FR: Texts = Texts {
         over: "L'horloge du serveur avance de nouveau régulièrement",
         hint: "Vérifie la date et l'heure du serveur. La période de protection ne dépend pas de cette horloge, mais les planifications et les heures des sauvegardes, si.",
     },
+    raised: Words {
+        wrong: "Quelqu'un a allongé la période de protection des sauvegardes",
+        over: "La période de protection plus longue est en vigueur",
+        hint: "Si ce n'était pas toi, change ton mot de passe. La période plus longue s'applique tout de suite : tant qu'elle n'est pas écoulée, personne ne peut supprimer une sauvegarde plus tôt, pas même toi.",
+    },
+    silenced: Words {
+        wrong: "Les réglages des notifications ont été modifiés",
+        over: "Les réglages des notifications restent tels quels",
+        hint: "Il se peut qu'aucune notification n'arrive plus ici, ou aucune sur la période de protection. Si ce n'était pas toi, vérifie les notifications et la période de protection dans les réglages de l'interface web et change ton mot de passe.",
+    },
     paused: "Les sauvegardes de cet ordinateur sont en pause. Tant que tu ne les reprends pas dans l'interface web ou sur l'ordinateur, il n'y en aura pas de nouvelle.",
     report: ReportWords {
         title: "Rapport hebdomadaire des sauvegardes",
@@ -619,6 +673,16 @@ const IT: Texts = Texts {
         wrong: "L'orologio del server è saltato di più di un giorno",
         over: "L'orologio del server procede di nuovo regolarmente",
         hint: "Controlla data e ora del server. Il periodo di protezione non dipende da questo orologio, le pianificazioni e gli orari dei backup invece sì.",
+    },
+    raised: Words {
+        wrong: "Qualcuno ha allungato il periodo di protezione dei backup",
+        over: "Il periodo di protezione più lungo è in vigore",
+        hint: "Se non sei stato tu, cambia la password. Il periodo più lungo vale subito: finché non è trascorso, nessuno può eliminare un backup prima, nemmeno tu.",
+    },
+    silenced: Words {
+        wrong: "Le impostazioni delle notifiche sono state modificate",
+        over: "Le impostazioni delle notifiche restano come sono",
+        hint: "Forse qui non arriveranno più notifiche, o nessuna sul periodo di protezione. Se non sei stato tu, controlla le notifiche e il periodo di protezione nelle impostazioni dell'interfaccia web e cambia la password.",
     },
     paused: "I backup di questo computer sono in pausa. Finché non li riprendi nell'interfaccia web o sul computer, non ce ne saranno di nuovi.",
     report: ReportWords {
@@ -710,6 +774,16 @@ const JA: Texts = Texts {
         over: "サーバーの時計は再び正常に進んでいます",
         hint: "サーバーの日付と時刻を確認してください。保護期間はこの時計に左右されませんが、スケジュールとバックアップの時刻は左右されます。",
     },
+    raised: Words {
+        wrong: "バックアップの保護期間が延長されました",
+        over: "延長された保護期間が有効です",
+        hint: "心当たりがない場合は、パスワードを変更してください。延長された期間はすぐに有効になります。その期間が過ぎるまで、あなたも含めて誰もバックアップを早く削除できません。",
+    },
+    silenced: Words {
+        wrong: "通知の設定が変更されました",
+        over: "通知の設定はそのままです",
+        hint: "ここには今後通知が届かないか、保護期間についての通知が届かない可能性があります。心当たりがない場合は、Web 画面の設定で通知と保護期間を確認し、パスワードを変更してください。",
+    },
     paused: "このコンピューターのバックアップは一時停止中です。Web 画面またはコンピューターで再開するまで、新しいバックアップは作成されません。",
     report: ReportWords {
         title: "バックアップの週間レポート",
@@ -799,6 +873,16 @@ const PL: Texts = Texts {
         wrong: "Zegar serwera przeskoczył o ponad dobę",
         over: "Zegar serwera znów chodzi równo",
         hint: "Sprawdź datę i godzinę serwera. Okres ochrony nie zależy od tego zegara, ale harmonogramy i czasy kopii tak.",
+    },
+    raised: Words {
+        wrong: "Ktoś wydłużył okres ochrony kopii",
+        over: "Dłuższy okres ochrony obowiązuje",
+        hint: "Jeśli to nie ty, zmień hasło. Dłuższy okres obowiązuje od razu: dopóki nie minie, nikt nie może usunąć kopii wcześniej, nawet ty.",
+    },
+    silenced: Words {
+        wrong: "Zmieniono ustawienia powiadomień",
+        over: "Ustawienia powiadomień pozostają bez zmian",
+        hint: "Możliwe, że nie będą tu już przychodzić powiadomienia albo żadne o okresie ochrony. Jeśli to nie ty, sprawdź powiadomienia i okres ochrony w ustawieniach interfejsu WWW i zmień hasło.",
     },
     paused: "Kopie tego komputera są wstrzymane. Dopóki nie wznowisz ich w interfejsie albo na komputerze, nie będzie nowej.",
     report: ReportWords {
@@ -890,6 +974,16 @@ const PT: Texts = Texts {
         over: "O relógio do servidor volta a andar de forma regular",
         hint: "Verifica a data e a hora do servidor. O período de proteção não depende desse relógio, mas os horários e as horas das cópias sim.",
     },
+    raised: Words {
+        wrong: "Alguém prolongou o período de proteção das cópias",
+        over: "O período de proteção mais longo está em vigor",
+        hint: "Se não foste tu, muda a tua palavra-passe. O período mais longo aplica-se de imediato: até terminar, ninguém pode eliminar uma cópia mais cedo, nem tu.",
+    },
+    silenced: Words {
+        wrong: "As definições das notificações foram alteradas",
+        over: "As definições das notificações ficam como estão",
+        hint: "Talvez deixem de chegar aqui notificações, ou as do período de proteção. Se não foste tu, verifica as notificações e o período de proteção nas definições da interface web e muda a tua palavra-passe.",
+    },
     paused: "As cópias deste computador estão em pausa. Até as retomares na interface web ou no computador, não haverá nenhuma nova.",
     report: ReportWords {
         title: "Relatório semanal das cópias",
@@ -979,6 +1073,16 @@ const RU: Texts = Texts {
         wrong: "Часы сервера сдвинулись больше чем на сутки",
         over: "Часы сервера снова идут ровно",
         hint: "Проверь дату и время на сервере. Срок защиты не зависит от этих часов, а расписания и время копий зависят.",
+    },
+    raised: Words {
+        wrong: "Кто-то увеличил срок защиты копий",
+        over: "Более длинный срок защиты действует",
+        hint: "Если это был не ты, смени пароль. Более длинный срок действует сразу: пока он не истечёт, никто не может удалить копию раньше, даже ты.",
+    },
+    silenced: Words {
+        wrong: "Настройки уведомлений изменены",
+        over: "Настройки уведомлений остаются прежними",
+        hint: "Возможно, сюда больше не будут приходить уведомления или уведомления о сроке защиты. Если это был не ты, проверь уведомления и срок защиты в настройках веб-интерфейса и смени пароль.",
     },
     paused: "Копирование этого компьютера приостановлено. Пока ты не продолжишь его в веб-интерфейсе или на компьютере, новых копий не будет.",
     report: ReportWords {
@@ -1070,6 +1174,16 @@ const TR: Texts = Texts {
         over: "Sunucunun saati yeniden düzgün ilerliyor",
         hint: "Sunucunun tarihini ve saatini kontrol et. Koruma süresi bu saate bağlı değil, ama zamanlamalar ve yedeklerin saatleri bağlı.",
     },
+    raised: Words {
+        wrong: "Biri yedeklerin koruma süresini uzattı",
+        over: "Daha uzun koruma süresi yürürlükte",
+        hint: "Bunu sen yapmadıysan parolanı değiştir. Daha uzun süre hemen geçerli olur: dolana kadar hiç kimse, sen bile, bir yedeği daha erken silemez.",
+    },
+    silenced: Words {
+        wrong: "Bildirim ayarları değiştirildi",
+        over: "Bildirim ayarları olduğu gibi kalıyor",
+        hint: "Buraya artık bildirim gelmeyebilir ya da koruma süresiyle ilgili olanlar gelmeyebilir. Bunu sen yapmadıysan web arayüzündeki ayarlardan bildirimleri ve koruma süresini kontrol et ve parolanı değiştir.",
+    },
     paused: "Bu bilgisayarın yedeklemeleri duraklatıldı. Web arayüzünde ya da bilgisayarda devam ettirene kadar yeni yedek olmayacak.",
     report: ReportWords {
         title: "Haftalık yedek raporu",
@@ -1160,6 +1274,16 @@ const ZH: Texts = Texts {
         over: "服务器的时钟已恢复平稳运行",
         hint: "请检查服务器的日期和时间。保护期不依赖这个时钟，但计划和备份的时间依赖它。",
     },
+    raised: Words {
+        wrong: "有人延长了备份的保护期",
+        over: "较长的保护期已生效",
+        hint: "如果不是你本人操作，请更改密码。较长的保护期立即生效：在它结束之前，任何人都不能提前删除备份，包括你自己。",
+    },
+    silenced: Words {
+        wrong: "通知设置已更改",
+        over: "通知设置保持不变",
+        hint: "此渠道今后可能不再收到通知，或不再收到有关保护期的通知。如果不是你本人操作，请在网页界面的设置中检查通知和保护期，并更改密码。",
+    },
     paused: "这台电脑的备份已暂停。在网页界面或电脑上继续之前，不会有新的备份。",
     report: ReportWords {
         title: "每周备份报告",
@@ -1202,6 +1326,8 @@ mod tests {
                 &texts.quota,
                 &texts.lowering,
                 &texts.jumped,
+                &texts.raised,
+                &texts.silenced,
             ];
             for (index, words) in kinds.iter().enumerate() {
                 assert_ne!(words.wrong, words.over, "{code}");

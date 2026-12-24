@@ -33,9 +33,14 @@ pub enum NoticeEvent {
     QuotaNear,
     /// Somebody asked for a shorter lock period, or none. Over once it is in force or withdrawn.
     LockLowering,
+    /// Somebody made the lock period longer or turned it on. It has no end.
+    LockRaised,
     /// The clock of the server jumped by more than a day. The lock period does not go by it, the
     /// times of the backups do.
     ClockJumped,
+    /// The last word to a channel before it is taken out or changed, and to all when nothing is told
+    /// of the lock period any more. Always sent and never one of [`NoticeSettings::events`].
+    NoticesChanged,
     /// The report of the week. Set with [`NoticeSettings::weekly`] and never one of
     /// [`NoticeSettings::events`].
     Weekly,

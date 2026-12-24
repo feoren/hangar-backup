@@ -22,12 +22,30 @@ const NEW_FOLDER: Mode = Mode::from_raw_mode(0o700);
 /// A program with these runs as its owner or group.
 const SPECIAL: RawMode = 0o6000;
 
-pub struct Dir(OwnedFd, Budget);
+pub struct Dir {
+    fd: OwnedFd,
+    budget: Budget,
+    /// Somebody else than its owner may have put it here, under this name or that of a folder above.
+    /// Only looked at for an order that follows no link.
+    lent: bool,
+}
 
 // The types of these differ between the systems.
 #[allow(clippy::unnecessary_cast)]
 fn key(stat: &Stat) -> Key {
     (stat.st_dev as u64, stat.st_ino as u64)
+}
+
+/// Whether somebody else than its owner and root can have given a folder of `owner` its name in
+/// `parent`.
+#[allow(clippy::unnecessary_cast)] // As above.
+fn is_lent(parent: &Stat, owner: u32) -> bool {
+    const STICKY: RawMode = 0o1000;
+    let mode = parent.st_mode as RawMode;
+    let shared = Mode::from_raw_mode(mode).intersects(Mode::WGRP | Mode::WOTH);
+    // In a sticky one everybody only moves what is their own.
+    let open = shared && mode & STICKY == 0;
+    open || !(is_own(parent.st_uid) || parent.st_uid == owner)
 }
 
 /// Root or the agent's own user.
@@ -38,20 +56,25 @@ fn is_own(uid: u32) -> bool {
 impl Dir {
     pub fn start(start: &str, budget: &Budget) -> io::Result<Self> {
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC;
-        Self(fs::open(start, flags, Mode::empty())?, budget.clone()).allowed()
+        let dir = Self {
+            fd: fs::open(start, flags, Mode::empty())?,
+            budget: budget.clone(),
+            lent: false,
+        };
+        dir.allowed()
     }
 
     fn id(&self) -> Option<Key> {
         // Nothing is asked when there is nothing to keep out.
-        match self.1.own.is_empty() {
+        match self.budget.own.is_empty() {
             true => None,
-            false => fs::fstat(&self.0).ok().map(|stat| key(&stat)),
+            false => fs::fstat(&self.fd).ok().map(|stat| key(&stat)),
         }
     }
 
     /// Unless it is one of the agent's own.
     fn allowed(self) -> io::Result<Self> {
-        match self.1.own.is_folder(self.id()) {
+        match self.budget.own.is_folder(self.id()) {
             true => Err(io::Error::other(Unsafe::Own)),
             false => Ok(self),
         }
@@ -59,7 +82,7 @@ impl Dir {
 
     /// Fails for a name the agent keeps for itself here.
     pub fn spare(&self, name: &str) -> io::Result<()> {
-        match self.1.own.is_name(self.id(), name) {
+        match self.budget.own.is_name(self.id(), name) {
             true => Err(io::Error::other(Unsafe::Own)),
             false => Ok(()),
         }
@@ -69,18 +92,26 @@ impl Dir {
     pub fn open(&self, name: &str) -> io::Result<Self> {
         self.spare(name)?;
         let flags = OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        let open = |how| fs::openat(&self.0, name, flags | how, Mode::empty());
-        match open(OFlags::RDONLY) {
+        let open = |how| fs::openat(&self.fd, name, flags | how, Mode::empty());
+        let fd = match open(OFlags::RDONLY) {
             // Passing through needs less than listing, as in `/home` of some systems.
             #[cfg(target_os = "linux")]
-            Err(Errno::ACCESS) => Self(open(OFlags::PATH)?, self.1.clone()).allowed(),
-            opened => Self(opened?, self.1.clone()).allowed(),
-        }
+            Err(Errno::ACCESS) => open(OFlags::PATH)?,
+            opened => opened?,
+        };
+        let lent = self.budget.no_links
+            && (self.lent || is_lent(&fs::fstat(&self.fd)?, fs::fstat(&fd)?.st_uid));
+        let dir = Self {
+            fd,
+            budget: self.budget.clone(),
+            lent,
+        };
+        dir.allowed()
     }
 
     pub fn make(&self, name: &str) -> io::Result<()> {
         self.spare(name)?;
-        Ok(fs::mkdirat(&self.0, name, NEW_FOLDER)?)
+        Ok(fs::mkdirat(&self.fd, name, NEW_FOLDER)?)
     }
 
     /// New folders are for the agent's user only anyway.
@@ -90,7 +121,7 @@ impl Dir {
 
     #[allow(clippy::unnecessary_cast)] // As above.
     pub fn look(&self, name: &str) -> io::Result<Option<Found>> {
-        let stat = match fs::statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW) {
+        let stat = match fs::statat(&self.fd, name, AtFlags::SYMLINK_NOFOLLOW) {
             Ok(stat) => stat,
             Err(Errno::NOENT) => return Ok(None),
             Err(error) => return Err(error.into()),
@@ -118,19 +149,19 @@ impl Dir {
     /// The target of a link that belongs to root or the agent's own user. So must the folder it
     /// is in: whoever may write there could have moved a link of theirs to this name.
     pub fn trusted_link(&self, name: &str) -> io::Result<Option<String>> {
-        let folder = fs::fstat(&self.0)?;
-        let stat = fs::statat(&self.0, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        let folder = fs::fstat(&self.fd)?;
+        let stat = fs::statat(&self.fd, name, AtFlags::SYMLINK_NOFOLLOW)?;
         let shared = Mode::from_raw_mode(folder.st_mode).intersects(Mode::WGRP | Mode::WOTH);
         if shared || !is_own(folder.st_uid) || !is_own(stat.st_uid) {
             return Ok(None);
         }
-        let target = fs::readlinkat(&self.0, name, Vec::new())?;
+        let target = fs::readlinkat(&self.fd, name, Vec::new())?;
         Ok(CStr::to_str(&target).ok().map(str::to_owned))
     }
 
     /// Where the link under `name` leads, as it is written in it.
     pub fn link_target(&self, name: &str) -> io::Result<Option<String>> {
-        let target = fs::readlinkat(&self.0, name, Vec::new())?;
+        let target = fs::readlinkat(&self.fd, name, Vec::new())?;
         Ok(CStr::to_str(&target).ok().map(str::to_owned))
     }
 
@@ -139,7 +170,7 @@ impl Dir {
         self.spare(name)?;
         let flags =
             OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        Ok(fs::openat(&self.0, name, flags, NEW_FILE)?.into())
+        Ok(fs::openat(&self.fd, name, flags, NEW_FILE)?.into())
     }
 
     /// As [`Dir::create`]: there are no rights to take away on Unix beyond the mode.
@@ -152,7 +183,7 @@ impl Dir {
         // Not blocking and without a terminal: a pipe under the name must not hold the agent up.
         let flags =
             OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOCTTY;
-        let fd = fs::openat(&self.0, name, flags, Mode::empty())?;
+        let fd = fs::openat(&self.fd, name, flags, Mode::empty())?;
         match FileType::from_raw_mode(fs::fstat(&fd)?.st_mode) {
             FileType::RegularFile => Ok(fd.into()),
             _ => Err(io::ErrorKind::InvalidInput.into()),
@@ -162,20 +193,20 @@ impl Dir {
     /// A file or link, never a folder.
     pub fn remove(&self, name: &str) -> io::Result<()> {
         self.spare(name)?;
-        Ok(fs::unlinkat(&self.0, name, AtFlags::empty())?)
+        Ok(fs::unlinkat(&self.fd, name, AtFlags::empty())?)
     }
 
     /// Takes the place of a file or link in one step.
     pub fn replace(&self, from: &str, to: &str) -> io::Result<()> {
         self.spare(to)?;
-        Ok(fs::renameat(&self.0, from, &self.0, to)?)
+        Ok(fs::renameat(&self.fd, from, &self.fd, to)?)
     }
 
     /// Fails when there is anything.
     pub fn place(&self, from: &str, to: &str) -> io::Result<()> {
         self.spare(to)?;
         let flags = RenameFlags::NOREPLACE;
-        match fs::renameat_with(&self.0, from, &self.0, to, flags) {
+        match fs::renameat_with(&self.fd, from, &self.fd, to, flags) {
             // Not every file system can do it in one step. A new hard link fails with `EEXIST`
             // in one step as well, however many other writers there are, and then the old name
             // goes. Where even that is not possible the file is not placed: replacing would
@@ -186,33 +217,75 @@ impl Dir {
     }
 
     fn place_by_link(&self, from: &str, to: &str) -> io::Result<()> {
-        fs::linkat(&self.0, from, &self.0, to, AtFlags::empty())?;
-        Ok(fs::unlinkat(&self.0, from, AtFlags::empty())?)
+        fs::linkat(&self.fd, from, &self.fd, to, AtFlags::empty())?;
+        Ok(fs::unlinkat(&self.fd, from, AtFlags::empty())?)
     }
 
     pub fn link(&self, name: &str, target: &str, _folder: bool) -> io::Result<()> {
         self.spare(name)?;
-        Ok(fs::symlinkat(target, &self.0, name)?)
+        Ok(fs::symlinkat(target, &self.fd, name)?)
     }
 
     /// Makes the new names in this folder durable.
     pub fn sync(&self) {
         // Best effort: some file systems refuse it for folders. The files themselves are synced.
-        let _ = fs::fsync(&self.0);
+        let _ = fs::fsync(&self.fd);
     }
 
-    /// Owner, permissions and time of this folder itself.
-    pub fn finish(&self, entry: &Entry, handover: Handover) -> io::Result<Lacking> {
-        finish(self.0.as_fd(), entry, handover)
+    /// Owner, permissions and time of this folder itself. `made`: by a restore, which did not finish
+    /// it yet.
+    pub fn finish(&self, entry: &Entry, handover: Handover, made: bool) -> io::Result<Lacking> {
+        let own = made && self.is_unfinished();
+        if self.budget.no_links && !own && !self.may_change(entry)? {
+            return Ok(Lacking {
+                rights: true,
+                ..Lacking::default()
+            });
+        }
+        finish(self.fd.as_fd(), entry, handover)
+    }
+
+    /// Whether a folder that was there may get what the backup says. Whoever may write in the folder
+    /// above can have given it the name of the one that was backed up: then it must neither get
+    /// another owner nor let more people in.
+    #[allow(clippy::unnecessary_cast)] // As above.
+    fn may_change(&self, entry: &Entry) -> io::Result<bool> {
+        const STICKY: RawMode = 0o1000;
+        let stat = fs::fstat(&self.fd)?;
+        if entry.uid != Some(stat.st_uid) {
+            return Ok(false);
+        }
+        if !self.lent {
+            return Ok(true);
+        }
+        let there = stat.st_mode as RawMode & 0o7777;
+        let mode = entry.mode.map_or(there, |mode| mode as RawMode & 0o7777);
+        let wider = mode & !there & !STICKY != 0 || there & !mode & STICKY != 0;
+        Ok(!wider && entry.gid.is_none_or(|gid| gid == stat.st_gid))
     }
 
     /// Whether it is still as [`Dir::make`] leaves it. Then a marker in it is no trick to have
     /// the permissions of another folder changed.
     pub fn is_unfinished(&self) -> bool {
-        fs::fstat(&self.0).is_ok_and(|stat| {
+        fs::fstat(&self.fd).is_ok_and(|stat| {
             let mode = Mode::from_raw_mode(stat.st_mode) & Mode::from_raw_mode(0o777);
             stat.st_uid == rustix::process::geteuid().as_raw() && mode == NEW_FOLDER
         })
+    }
+
+    /// Whether this can be what [`Dir::make`] made a moment ago: between the two somebody could put
+    /// another folder of the same owner under the name.
+    pub fn is_fresh(&self) -> bool {
+        if !self.budget.no_links {
+            return true;
+        }
+        let is_empty = || {
+            let mut names = fs::Dir::read_from(&self.fd)?;
+            Ok::<_, Errno>(names.all(|entry| {
+                entry.is_ok_and(|entry| matches!(entry.file_name().to_bytes(), b"." | b".."))
+            }))
+        };
+        self.is_unfinished() && is_empty().unwrap_or(false)
     }
 
     /// Whether somebody else than root or the agent's user owns it.
@@ -222,12 +295,12 @@ impl Dir {
     }
 
     pub fn is_strange(&self) -> bool {
-        fs::fstat(&self.0).is_ok_and(|stat| !is_own(stat.st_uid))
+        fs::fstat(&self.fd).is_ok_and(|stat| !is_own(stat.st_uid))
     }
 
     /// Only the time of this folder.
     pub fn finish_time(&self, entry: &Entry) -> io::Result<()> {
-        Ok(fs::futimens(&self.0, &times(entry))?)
+        Ok(fs::futimens(&self.fd, &times(entry))?)
     }
 
     pub fn finish_link(
@@ -242,8 +315,11 @@ impl Dir {
         let how = OFlags::RDONLY | OFlags::SYMLINK | OFlags::NONBLOCK;
         #[cfg(not(target_os = "macos"))]
         let how = OFlags::PATH | OFlags::NOFOLLOW;
-        let link = fs::openat(&self.0, name, how | OFlags::CLOEXEC, Mode::empty())?;
-        if FileType::from_raw_mode(fs::fstat(&link)?.st_mode) != FileType::Symlink {
+        let link = fs::openat(&self.fd, name, how | OFlags::CLOEXEC, Mode::empty())?;
+        let stat = fs::fstat(&link)?;
+        // One with another name may be a link of somebody else, put here meanwhile.
+        let shared = self.budget.no_links && stat.st_nlink > 1;
+        if FileType::from_raw_mode(stat.st_mode) != FileType::Symlink || shared {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let lacking = Lacking {
@@ -253,10 +329,20 @@ impl Dir {
                 #[cfg(not(target_os = "macos"))]
                 fs::chownat(&link, "", uid, gid, AtFlags::EMPTY_PATH)
             })?,
-            special: false,
+            ..Lacking::default()
         };
-        // By name, as older kernels know no other way; a time gives nobody any rights.
-        fs::utimensat(&self.0, name, &times(entry), AtFlags::SYMLINK_NOFOLLOW)?;
+        if !self.budget.no_links {
+            // By name, as older kernels know no other way; a time gives nobody any rights.
+            fs::utimensat(&self.fd, name, &times(entry), AtFlags::SYMLINK_NOFOLLOW)?;
+            return Ok(lacking);
+        }
+        // Whoever may write in this folder could put another name of any file there, and by name that
+        // one would get the time. So a link keeps its own where this does not work, as before Linux
+        // 5.8.
+        #[cfg(target_os = "macos")]
+        fs::futimens(&link, &times(entry))?;
+        #[cfg(not(target_os = "macos"))]
+        fs::utimensat(&link, "", &times(entry), AtFlags::EMPTY_PATH)?;
         Ok(lacking)
     }
 
@@ -280,7 +366,7 @@ fn finish(file: BorrowedFd<'_>, entry: &Entry, handover: Handover) -> io::Result
     // First the owner: changing it takes the special bits away.
     let mut lacking = Lacking {
         owner: give(entry, handover, |uid, gid| fs::fchown(file, uid, gid))?,
-        special: false,
+        ..Lacking::default()
     };
     // Windows has no permissions to bring along, so what is private stays private.
     if let Some(mode) = entry.mode {
@@ -342,6 +428,121 @@ fn times(entry: &Entry) -> Timestamps {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_folder_is_lent_where_others_can_exchange_it() {
+        const MEMBER: u32 = 54_321;
+        let mut parent = fs::stat("/").unwrap();
+        for (above, mode, owner, lent) in [
+            (0, 0o755, MEMBER, false),
+            (0, 0o755, 0, false),
+            (MEMBER, 0o700, MEMBER, false),
+            (MEMBER, 0o700, 0, true),
+            (MEMBER, 0o700, MEMBER + 1, true),
+            (0, 0o777, MEMBER, true),
+            (0, 0o775, 0, true),
+            (0, 0o1777, MEMBER, false),
+            (MEMBER, 0o1777, 0, true),
+        ] {
+            (parent.st_uid, parent.st_mode) = (above, mode);
+            assert_eq!(is_lent(&parent, owner), lent, "{above} {mode:o} {owner}");
+        }
+    }
+
+    /// Of a folder that may be another one than was backed up nothing is opened to more people.
+    #[test]
+    #[allow(clippy::unnecessary_cast)]
+    fn a_lent_folder_only_gets_narrower() {
+        let temp = crate::testutil::TempDir::new("place-lent");
+        std::fs::create_dir(temp.path().join("folder")).unwrap();
+        let budget = Budget::default().without_links();
+        let start = Dir::start(temp.path().to_str().unwrap(), &budget).unwrap();
+        let mut dir = start.open("folder").unwrap();
+        let own = fs::fstat(&dir.fd).unwrap();
+        let mut entry = Entry {
+            path: "/folder".into(),
+            kind: hangar_backup_protocol::EntryKind::Directory,
+            modified_ns: 5,
+            changed_ns: None,
+            mode: None,
+            uid: Some(own.st_uid),
+            gid: Some(own.st_gid),
+            readonly: false,
+            hidden: false,
+            system: false,
+        };
+        for (there, mode, lent, changed) in [
+            (0o700, 0o755, false, true),
+            (0o700, 0o755, true, false),
+            (0o755, 0o700, true, true),
+            (0o750, 0o750, true, true),
+            (0o711, 0o755, true, false),
+            (0o1777, 0o777, true, false),
+            (0o777, 0o1777, true, true),
+        ] {
+            fs::fchmod(&dir.fd, Mode::from_raw_mode(there)).unwrap();
+            (dir.lent, entry.mode) = (lent, Some(mode));
+            assert_eq!(
+                dir.may_change(&entry).unwrap(),
+                changed,
+                "{there:o} {mode:o}"
+            );
+        }
+        (dir.lent, entry.uid) = (false, Some(own.st_uid + 1));
+        assert!(!dir.may_change(&entry).unwrap());
+        entry.uid = None;
+        assert!(!dir.may_change(&entry).unwrap());
+    }
+
+    /// Somebody puts a folder of the agent's user under the name of one that was made just now.
+    #[test]
+    fn a_folder_with_something_in_it_was_not_made_just_now() {
+        let temp = crate::testutil::TempDir::new("place-fresh");
+        let budget = Budget::default().without_links();
+        let start = Dir::start(temp.path().to_str().unwrap(), &budget).unwrap();
+        start.make("new").unwrap();
+        let new = start.open("new").unwrap();
+        assert!(new.is_fresh());
+        std::fs::write(temp.path().join("new/theirs"), b"x").unwrap();
+        assert!(!new.is_fresh());
+        std::fs::remove_file(temp.path().join("new/theirs")).unwrap();
+        fs::fchmod(&new.fd, Mode::from_raw_mode(0o755)).unwrap();
+        assert!(!new.is_fresh());
+    }
+
+    /// The time goes to the link that is held; another name of a link is not touched.
+    #[test]
+    fn a_link_with_another_name_gets_nothing() {
+        let temp = crate::testutil::TempDir::new("place-link");
+        let budget = Budget::default().without_links();
+        let dir = Dir::start(temp.path().to_str().unwrap(), &budget).unwrap();
+        dir.link("one", "/elsewhere", false).unwrap();
+        let entry = Entry {
+            path: "/one".into(),
+            kind: hangar_backup_protocol::EntryKind::Symlink {
+                target: "/elsewhere".into(),
+                folder: false,
+            },
+            modified_ns: 1_500_000_000_123_456_789,
+            changed_ns: None,
+            mode: None,
+            uid: None,
+            gid: None,
+            readonly: false,
+            hidden: false,
+            system: false,
+        };
+        let handover = Handover {
+            owner: true,
+            special: false,
+        };
+        dir.finish_link("one", &entry, handover).unwrap();
+        let found = dir.look("one").unwrap().unwrap();
+        assert_eq!(found.modified_ns, entry.modified_ns);
+        if std::fs::hard_link(temp.path().join("one"), temp.path().join("two")).is_ok() {
+            assert!(dir.finish_link("two", &entry, handover).is_err());
+        }
+    }
+
     /// Whoever may write in a folder could move a link there that belongs to the agent.
     #[test]
     fn a_link_counts_only_where_nobody_else_can_put_one() {
@@ -352,7 +553,7 @@ mod tests {
         let dir = Dir::start(root.to_str().unwrap(), &super::super::Budget::default()).unwrap();
         dir.link("link", "/elsewhere", true).unwrap();
         for (mode, trusted) in [(0o755, true), (0o775, false), (0o1777, false)] {
-            fs::fchmod(&dir.0, Mode::from_raw_mode(mode)).unwrap();
+            fs::fchmod(&dir.fd, Mode::from_raw_mode(mode)).unwrap();
             let target = trusted.then(|| "/elsewhere".to_owned());
             assert_eq!(dir.trusted_link("link").unwrap(), target, "{mode:o}");
         }
