@@ -103,11 +103,21 @@ computer is in the [agent guide](docs/agent.md).
 - **Large files as an image.** A job can keep the image of one large file, such as a virtual disk;
   later backups store only the blocks that changed.
 - **Honest results.** A file that could not be read is a warning with its path, never a silent gap.
+- **Tried out by itself.** Once a week every computer restores a few files as a trial, compares them
+  and deletes them again. The job says whether it worked.
+- **At the right moment.** A job can start when its drive is plugged in, wake the computer, and wait
+  while it runs on battery or a metered connection. Pause a job or a whole computer whenever you
+  like.
+- **Databases and Docker.** Ready-made scripts for PostgreSQL, MariaDB, SQLite and containers run
+  before and after a backup.
 
 ### Files back in a few clicks
 
-- **Browse, search and download.** Look through any backup in the web interface, find a file by its
-  name and download it.
+- **Browse, search and download.** Look through any backup in the web interface, preview pictures,
+  PDF files and text, and download a file or a whole folder as a ZIP.
+- **Find what was deleted long ago.** One search goes through all backups of a computer, every file
+  has a page with its earlier versions, and two backups can be compared.
+- **Move to a new computer.** It takes over the jobs and files of the old one in a few steps.
 - **Back to a computer.** Restore folders to their original place or to another folder, and watch
   the progress.
 - **Nothing is overwritten unasked.** Existing files are replaced only if you choose that; you can
@@ -115,6 +125,14 @@ computer is in the [agent guide](docs/agent.md).
 
 ### One page for all computers
 
+- **Tells you when something is wrong.** By e-mail, on your phone or through a webhook, when a backup
+  fails or does not come, and with a short report every week if you like.
+- **Several users.** Invite others and give them single computers. They see only those backups and
+  get their files back themselves; a list shows you who did what.
+- **Lock period.** For as many days as you choose nobody can delete a backup in the web interface,
+  not even with your password.
+- **A second copy.** The server checks its backups and copies them to another disk, a NAS or online
+  storage.
 - **At a glance.** What needs a look comes first, then every computer with its last 30 days, and
   charts of the new data, the results and the space saved.
 - **Connected with one invite.** The agent calls the server, never the other way round, so no port
@@ -130,7 +148,7 @@ the home screen.
 
 ### Not part of it yet
 
-Images of whole disks, databases and mail servers, more than one admin, and copies to cloud storage.
+Images of whole disks, mail servers, and more than one admin.
 Access lists, extended attributes and alternate data streams are not kept either. What comes next
 is in the [order of work](docs/wiki/pages/decisions/0002-roadmap.md).
 
@@ -206,7 +224,9 @@ Your backups stay on your own hardware, encrypted on the way and on the disk.
 - **With the server's own certificate, the agent trusts that one only**; the invite names it. Behind
   a reverse proxy, the certificates the system trusts count.
 - **Password guessing is slowed down.** After 10 wrong passwords the server takes no more from that
-  address for up to 10 minutes.
+  address for up to 10 minutes. Signing in can also ask for a code from your phone.
+- **Users see only what you give them** and restore a backup only to the computer it is from, never
+  into the folders of the system.
 
 ### What it does not protect
 
@@ -216,6 +236,8 @@ Your backups stay on your own hardware, encrypted on the way and on the disk.
 - **The admin can write files to every connected computer** through a restore. Choose a good
   password and give the web interface
   [a host name of its own](docs/self-hosting.md#a-host-name-of-its-own).
+- **The lock period does not stop somebody who gets at the server itself.** Whoever can reach its disk
+  can delete everything. A second copy that this server cannot delete helps.
 - **Losing the key means losing the backups.** The web interface reminds you until you have saved it.
 - **The server itself can break.** Keep [a copy of it](docs/self-hosting.md#backing-up-the-server)
   somewhere else.
