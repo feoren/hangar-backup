@@ -76,6 +76,9 @@ before, and its agents do not update themselves; the same goes for a pre-release
 
 ## Signing the programs and packages
 
+What users are told is in [docs/code-signing.md](docs/code-signing.md); mark it active when signing
+starts.
+
 Independent of the update key above. Each of the three is switched on by a repository **variable**;
 its **secrets** belong in the environment `release-signing` (tags `v*` only, your approval required),
 never in the repository. Without the variable the release goes on and file names and release text say
@@ -143,7 +146,7 @@ tools/packages/linux/test.sh <packages> <later packages> <server image> [<newer 
 ```
 
 `<folder>` holds the programs named as the server names them (`hangar-backup-agent-linux-x86_64`).
-The tools are fetched pinned by version and SHA-256: nfpm 2.49.2 (MIT) and WiX 5.0.2 (MS-RL, needs a
+The tools are fetched pinned by version and SHA-256: nfpm 2.49.2 (MIT) and WiX 5.0.2 with its Util extension (MS-RL, needs a
 .NET runtime; from version 6 on WiX asks a maintenance fee of those who earn money with it, so it is
 not updated by itself). `.pkg` uses `pkgbuild` of macOS.
 

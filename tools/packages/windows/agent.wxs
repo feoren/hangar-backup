@@ -26,13 +26,22 @@
       </Component>
     </Feature>
 
-    <!-- As the system, without a window. A failed set-up fails the installation. -->
-    <CustomAction Id="SetUp" FileRef="AgentProgram" ExeCommand="install --from-package"
+    <!-- As the system, through WiX's quiet launcher: a program started directly gets a console window,
+         which a user can reach and so act as the system (CVE-2024-38014). What it prints goes into the
+         log of msiexec. A failure fails the installation or the removal; only a plain removal goes on,
+         so a broken installation can always be taken away. -->
+    <SetProperty Id="SetUp" Sequence="execute" Before="SetUp"
+                 Value="&quot;[#AgentProgram]&quot; install --from-package" />
+    <CustomAction Id="SetUp" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
                   Execute="deferred" Impersonate="no" Return="check" />
-    <CustomAction Id="Remove" FileRef="AgentProgram" ExeCommand="uninstall"
+    <SetProperty Id="Remove" Sequence="execute" Before="Remove"
+                 Value="&quot;[#AgentProgram]&quot; uninstall" />
+    <CustomAction Id="Remove" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
                   Execute="deferred" Impersonate="no" Return="ignore" />
-    <CustomAction Id="RemoveWithData" FileRef="AgentProgram" ExeCommand="uninstall --delete-data"
-                  Execute="deferred" Impersonate="no" Return="ignore" />
+    <SetProperty Id="RemoveWithData" Sequence="execute" Before="RemoveWithData"
+                 Value="&quot;[#AgentProgram]&quot; uninstall --delete-data" />
+    <CustomAction Id="RemoveWithData" BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" DllEntry="WixQuietExec"
+                  Execute="deferred" Impersonate="no" Return="check" />
 
     <InstallExecuteSequence>
       <Custom Action="Remove" Before="RemoveFiles"

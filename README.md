@@ -274,7 +274,7 @@ keeps earlier states of a computer, so that you can go back to them, and its ser
 The installer from the web interface carries your invite behind the program, which no code signature
 covers, so Windows does not know it. The programs and packages of each release are on the
 [release page](https://github.com/feoren/hangar-backup/releases/latest) with their checksums in
-`SHA256SUMS`; the release text says what is signed.
+`SHA256SUMS`; the release text says what is signed ([code signing and privacy](docs/code-signing.md)).
 
 **I lost the admin password. What now?**
 Access to the server itself helps:

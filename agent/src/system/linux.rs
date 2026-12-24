@@ -122,9 +122,12 @@ pub fn unregister() -> Result<bool, SystemError> {
     let systemctl = systemctl()?;
     let installed = Path::new(UNIT_FILE).exists();
     if installed {
-        must(&[systemctl, "disable", "--quiet", UNIT])?;
+        // The unit goes even when disabling fails, as after an installation that could not enable
+        // it; the failure is still told.
+        let disabled = must(&[systemctl, "disable", "--quiet", UNIT]);
         remove(UNIT_FILE.as_ref())?;
         must(&[systemctl, "daemon-reload"])?;
+        disabled?;
     }
     Ok(installed)
 }

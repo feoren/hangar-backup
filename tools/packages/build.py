@@ -44,6 +44,12 @@ NFPM = {
 WIX_VERSION = "5.0.2"
 WIX_SHA256 = "f30ef0c74e2a986126539c5780be93ac24e8136eaf723b1937b26272703ae173"
 WIX_URL = f"https://api.nuget.org/v3-flatcontainer/wix/{WIX_VERSION}/wix.{WIX_VERSION}.nupkg"
+# The extension of the same version with the launcher that opens no window (MS-RL as WiX itself).
+WIX_UTIL_SHA256 = "dda1cc1b4d3b2305b1246f167c6af6fcded5000be84b3bbff3dda4f442bf4740"
+WIX_UTIL_URL = (
+    "https://api.nuget.org/v3-flatcontainer/wixtoolset.util.wixext/"
+    f"{WIX_VERSION}/wixtoolset.util.wixext.{WIX_VERSION}.nupkg"
+)
 
 NAME = "hangar-backup-agent"
 # Never change: Windows knows the product by it across versions.
@@ -202,12 +208,18 @@ def build_msi(args) -> None:
     if not wix.is_dir():
         with zipfile.ZipFile(package) as packed:
             packed.extractall(wix)
+    util = args.tools / f"wix-util-{WIX_VERSION}"
+    extension = fetch(WIX_UTIL_URL, WIX_UTIL_SHA256, args.tools)
+    if not util.is_dir():
+        with zipfile.ZipFile(extension) as packed:
+            packed.extractall(util)
     target = args.out / names("msi", args.version, arch, args.signed)
     run(
         [
             "dotnet", wix / "tools" / "net6.0" / "any" / "wix.dll", "build",
             HERE / "windows" / "agent.wxs",
             "-arch", {"x86_64": "x64", "aarch64": "arm64"}[arch],
+            "-ext", util / "wixext5" / "WixToolset.Util.wixext.dll",
             "-d", f"Version={version}",
             "-d", f"UpgradeCode={UPGRADE_CODE}",
             "-d", f"Agent={program(args.programs, 'agent', 'windows', arch)}",

@@ -8,6 +8,9 @@ use std::path::PathBuf;
 
 use resvg::{tiny_skia, usvg};
 
+#[path = "../crates/hangar-backup-protocol/build_info.rs"]
+mod build_info;
+
 const LOGO: &str = "../web/public/logo.svg";
 /// Name in the code and color of the dot. Green and gray are Hangar Drive's.
 const DOTS: [(&str, &str); 6] = [
@@ -36,6 +39,8 @@ const SIZES: [u32; 5] = [16, 20, 24, 32, 44];
 fn main() {
     println!("cargo:rerun-if-changed={LOGO}");
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../crates/hangar-backup-protocol/build_info.rs");
+    build_info::link_version_resource("hangar-backup-tray", "Hangar Backup icon");
     let logo = std::fs::read_to_string(LOGO).expect("the logo can be read");
     let marks = logo.lines().filter(|line| line.contains(DETAIL_FILL));
     assert_eq!(marks.count(), 1, "the logo has its cream mark on one line");

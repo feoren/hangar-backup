@@ -49,6 +49,10 @@ jobs:
           set -euo pipefail
           tag="${GITHUB_REF_NAME#v}"
           cargo_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          # The version goes into names, commands and the image tag: nothing but a version.
+          if ! [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "tag is not vX.Y.Z or vX.Y.Z-pre"; exit 1
+          fi
           case "$tag" in
             "$cargo_version" | "$cargo_version"-*) ;;
             *) echo "tag $GITHUB_REF_NAME does not match the version $cargo_version of Cargo.toml"; exit 1 ;;
@@ -100,10 +104,13 @@ jobs:
           fetch-depth: 0
       # Not every runner image brings rustup along.
       - name: Rust toolchain
+        env:
+          TARGET: ${{ matrix.target }}
+          RUNNER_NAME_WANTED: ${{ matrix.runner }}
         run: |
           if ! command -v rustup >/dev/null; then
-            if [ "${{ matrix.target }}" != aarch64-pc-windows-msvc ]; then
-              echo "rustup is missing on ${{ matrix.runner }}"; exit 1
+            if [ "$TARGET" != aarch64-pc-windows-msvc ]; then
+              echo "rustup is missing on $RUNNER_NAME_WANTED"; exit 1
             fi
             curl --proto '=https' --tlsv1.2 -sSf -o rustup-init.exe https://static.rust-lang.org/rustup/dist/aarch64-pc-windows-msvc/rustup-init.exe
             ./rustup-init.exe -y --no-modify-path --profile minimal --default-toolchain none
@@ -113,7 +120,7 @@ jobs:
             export PATH="$HOME/.cargo/bin:$PATH"
           fi
           rustup toolchain install --no-self-update
-          rustup target add "${{ matrix.target }}"
+          rustup target add "$TARGET"
       # aws-lc needs clang-cl for Windows on ARM and only warns without it; the build would then
       # fail later and less clearly.
       - name: clang-cl
@@ -133,20 +140,29 @@ jobs:
           echo "CC_aarch64_pc_windows_msvc=$(cygpath -w "$clang_cl")" >> "$GITHUB_ENV"
           "$clang_cl" --version
       - name: Build
-        run: cargo build --release --locked --target "${{ matrix.target }}" --package hangar-backup-agent --package hangar-backup-tray
+        env:
+          TARGET: ${{ matrix.target }}
+        run: cargo build --release --locked --target "$TARGET" --package hangar-backup-agent --package hangar-backup-tray
       - name: Name the programs as ADR 0004 does
+        env:
+          TARGET: ${{ matrix.target }}
+          SYSTEM: ${{ matrix.os }}
+          ARCH: ${{ matrix.arch }}
+          EXT: ${{ matrix.ext }}
         run: |
           set -euo pipefail
           mkdir out
           for program in agent tray; do
-            cp "target/${{ matrix.target }}/release/hangar-backup-$program${{ matrix.ext }}" \
-               "out/hangar-backup-$program-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}"
+            cp "target/$TARGET/release/hangar-backup-$program$EXT" \
+               "out/hangar-backup-$program-$SYSTEM-$ARCH$EXT"
           done
           ls -l out
       # Only where the program runs: the x86_64 agent for macOS is built on an arm64 Mac.
       - name: Start test
         if: matrix.target != 'x86_64-apple-darwin'
-        run: out/hangar-backup-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }} --version
+        env:
+          PROGRAM: out/hangar-backup-agent-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.ext }}
+        run: '"$PROGRAM" --version'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: agents-${{ matrix.os }}-${{ matrix.arch }}
@@ -239,12 +255,13 @@ jobs:
         run: cp signed-programs/*.exe programs/
 
       - name: Packages
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
-          version="${{ needs.version.outputs.version }}"
           flag=""; if [ "$SIGN" = true ]; then flag=--signed; fi
           for arch in x86_64 aarch64; do
-            python tools/packages/build.py msi --programs programs --out packages --version "$version" --arch "$arch" $flag
+            python tools/packages/build.py msi --programs programs --out packages --version "$VERSION" --arch "$arch" $flag
           done
       - name: Check the packages
         shell: pwsh
@@ -279,6 +296,9 @@ jobs:
           Get-ChildItem programs/*.exe, packages/*.msi | ForEach-Object {
             $signature = Get-AuthenticodeSignature $_.FullName
             if ($signature.Status -ne 'Valid') { throw "$($_.Name): $($signature.Status)" }
+            # Valid alone would take anybody's certificate.
+            $signer = $signature.SignerCertificate.Subject
+            if ($signer -notmatch '^CN=SignPath Foundation(,|$)') { throw "$($_.Name): signed by $signer" }
           }
 
       - name: Signed programs for the image and the update signature
@@ -350,12 +370,14 @@ jobs:
           done
 
       - name: Packages
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
         run: |
           set -euo pipefail
           flag=""; if [ "$SIGN" = true ]; then flag=--signed; fi
           for arch in x86_64 aarch64; do
             python3 tools/packages/build.py pkg --programs programs --out packages \
-              --version "${{ needs.version.outputs.version }}" --arch "$arch" $flag
+              --version "$VERSION" --arch "$arch" $flag
           done
       - name: Sign and notarize the packages
         if: env.SIGN == 'true'
@@ -454,10 +476,153 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  image:
-    needs: [version, agents, linux-agents, windows-packages, macos-packages, sign]
+  # The files of the release: programs and packages, their checksums and provenance. With the switch
+  # HANGAR_BACKUP_GPG_SIGN the Linux packages and SHA256SUMS are signed with GPG.
+  dist:
+    needs: [version, sign, windows-packages, macos-packages]
     # Without a key `sign` is skipped, which alone would skip this one too.
     if: ${{ !failure() && !cancelled() }}
+    environment: ${{ vars.HANGAR_BACKUP_GPG_SIGN == 'true' && 'release-signing' || 'release-unsigned' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      SIGN: ${{ vars.HANGAR_BACKUP_GPG_SIGN == 'true' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: agents-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: signed-agents-*
+          path: dist
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: packages-*
+          path: dist
+          merge-multiple: true
+
+      - name: Linux packages
+        env:
+          GPG_KEY: ${{ secrets.HANGAR_BACKUP_GPG_KEY }}
+          NFPM_PASSPHRASE: ${{ secrets.HANGAR_BACKUP_GPG_PASSPHRASE }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          flag=()
+          if [ "$SIGN" = true ]; then
+            [ -n "$GPG_KEY" ] || { echo "HANGAR_BACKUP_GPG_SIGN is on and the key is missing"; exit 1; }
+            key="$RUNNER_TEMP/release.asc"
+            (umask 077; printf '%s\n' "$GPG_KEY" > "$key")
+            flag=(--gpg-key "$key")
+          fi
+          python3 tools/packages/build.py linux --programs dist --out dist \
+            --version "$VERSION" "${flag[@]}"
+          rm -f "$RUNNER_TEMP/release.asc"
+
+      - name: Public key and check of the signatures
+        if: env.SIGN == 'true'
+        env:
+          GPG_KEY: ${{ secrets.HANGAR_BACKUP_GPG_KEY }}
+        run: |
+          set -euo pipefail
+          GNUPGHOME=$(mktemp -d)
+          export GNUPGHOME
+          printf '%s\n' "$GPG_KEY" | gpg --batch --quiet --import
+          gpg --armor --export > dist/hangar-backup-release.asc
+          rm -rf "$GNUPGHOME"
+          bash tools/packages/linux/check_signatures.sh dist dist/hangar-backup-release.asc
+
+      - name: Checksums
+        run: cd dist && sha256sum hangar-backup-* > SHA256SUMS && cat SHA256SUMS
+
+      - name: Sign the checksums
+        if: env.SIGN == 'true'
+        env:
+          GPG_KEY: ${{ secrets.HANGAR_BACKUP_GPG_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.HANGAR_BACKUP_GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          GNUPGHOME=$(mktemp -d)
+          export GNUPGHOME
+          printf '%s\n' "$GPG_KEY" | gpg --batch --quiet --import
+          printf '%s' "$GPG_PASSPHRASE" | gpg --batch --pinentry-mode loopback --passphrase-fd 0 \
+            --armor --detach-sign dist/SHA256SUMS
+          gpg --verify dist/SHA256SUMS.asc dist/SHA256SUMS
+          rm -rf "$GNUPGHOME"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 1
+
+  # Every package installs, upgrades and leaves again on its system before anything is published: the
+  # image is pushed, its provenance written and the release made only after this.
+  package-test:
+    needs: [version, dist]
+    if: ${{ !failure() && !cancelled() && needs.dist.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, windows-latest, windows-11-arm, macos-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      # A server for the invite, built as the image job builds it next; its layers come from the cache.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: runner.os == 'Linux'
+      - name: Server for the test
+        if: runner.os == 'Linux'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: server/Dockerfile
+          build-args: |
+            HANGAR_BACKUP_BUILD=${{ needs.version.outputs.build }}
+            HANGAR_BACKUP_UPDATE_KEY=${{ needs.version.outputs.update_key }}
+          load: true
+          tags: hangar-backup-server:package-test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Linux
+        if: runner.os == 'Linux'
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          IFS=. read -r major minor patch <<< "${VERSION%%-*}"
+          python3 tools/packages/build.py linux --programs dist --out upgrades --version "$major.$minor.$((patch + 1))"
+          bash tools/packages/linux/test.sh dist upgrades hangar-backup-server:package-test
+      - name: Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $arch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'aarch64' } else { 'x86_64' }
+          tools/packages/windows/test_install.ps1 (Get-Item "dist/*-windows-$arch*.msi").FullName
+      - name: macOS
+        if: runner.os == 'macOS'
+        run: sudo CI=true bash tools/packages/macos/test_install.sh dist/*-macos-aarch64*.pkg
+
+  image:
+    needs: [version, agents, linux-agents, windows-packages, macos-packages, sign, package-test]
+    if: ${{ !failure() && !cancelled() && needs.package-test.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     # No contents: write here: QEMU, Buildx and the build cache run in this job; only the small
@@ -561,150 +726,20 @@ jobs:
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
 
-  # The files of the release: programs and packages, their checksums and provenance. With the switch
-  # HANGAR_BACKUP_GPG_SIGN the Linux packages and SHA256SUMS are signed with GPG.
-  dist:
-    needs: [version, image, sign, windows-packages, macos-packages]
-    if: ${{ !failure() && !cancelled() && needs.image.result == 'success' }}
-    environment: ${{ vars.HANGAR_BACKUP_GPG_SIGN == 'true' && 'release-signing' || 'release-unsigned' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
-    env:
-      SIGN: ${{ vars.HANGAR_BACKUP_GPG_SIGN == 'true' }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          pattern: agents-*
+          name: dist
           path: dist
-          merge-multiple: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: signed-agents-*
-          path: dist
-          merge-multiple: true
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: packages-*
-          path: dist
-          merge-multiple: true
-
-      - name: Linux packages
-        env:
-          GPG_KEY: ${{ secrets.HANGAR_BACKUP_GPG_KEY }}
-          NFPM_PASSPHRASE: ${{ secrets.HANGAR_BACKUP_GPG_PASSPHRASE }}
-        run: |
-          set -euo pipefail
-          flag=()
-          if [ "$SIGN" = true ]; then
-            [ -n "$GPG_KEY" ] || { echo "HANGAR_BACKUP_GPG_SIGN is on and the key is missing"; exit 1; }
-            key="$RUNNER_TEMP/release.asc"
-            (umask 077; printf '%s\n' "$GPG_KEY" > "$key")
-            flag=(--gpg-key "$key")
-          fi
-          python3 tools/packages/build.py linux --programs dist --out dist \
-            --version "${{ needs.version.outputs.version }}" "${flag[@]}"
-          rm -f "$RUNNER_TEMP/release.asc"
-
-      - name: Public key and check of the signatures
-        if: env.SIGN == 'true'
-        env:
-          GPG_KEY: ${{ secrets.HANGAR_BACKUP_GPG_KEY }}
-        run: |
-          set -euo pipefail
-          GNUPGHOME=$(mktemp -d)
-          export GNUPGHOME
-          printf '%s\n' "$GPG_KEY" | gpg --batch --quiet --import
-          gpg --armor --export > dist/hangar-backup-release.asc
-          rm -rf "$GNUPGHOME"
-          bash tools/packages/linux/check_signatures.sh dist dist/hangar-backup-release.asc
-
-      - name: Checksums
-        run: cd dist && sha256sum hangar-backup-* > SHA256SUMS && cat SHA256SUMS
-
-      - name: Sign the checksums
-        if: env.SIGN == 'true'
-        env:
-          GPG_KEY: ${{ secrets.HANGAR_BACKUP_GPG_KEY }}
-          GPG_PASSPHRASE: ${{ secrets.HANGAR_BACKUP_GPG_PASSPHRASE }}
-        run: |
-          set -euo pipefail
-          GNUPGHOME=$(mktemp -d)
-          export GNUPGHOME
-          printf '%s\n' "$GPG_KEY" | gpg --batch --quiet --import
-          printf '%s' "$GPG_PASSPHRASE" | gpg --batch --pinentry-mode loopback --passphrase-fd 0 \
-            --armor --detach-sign dist/SHA256SUMS
-          gpg --verify dist/SHA256SUMS.asc dist/SHA256SUMS
-          rm -rf "$GNUPGHOME"
 
       # Verify with: gh attestation verify <file> -R <owner>/hangar-backup
-      - name: Provenance
+      - name: File provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: dist/hangar-backup-*
 
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: dist
-          path: dist/
-          if-no-files-found: error
-          retention-days: 1
-
-  # Nothing is published before every package installed, upgraded and left again on its system.
-  package-test:
-    needs: [version, dist]
-    if: ${{ !failure() && !cancelled() && needs.dist.result == 'success' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [ubuntu-latest, windows-latest, windows-11-arm, macos-latest]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: read
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: dist
-          path: dist
-      - name: Linux
-        if: runner.os == 'Linux'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.version.outputs.version }}
-          IMAGE: ${{ needs.version.outputs.image }}:${{ needs.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          IFS=. read -r major minor patch <<< "${VERSION%%-*}"
-          python3 tools/packages/build.py linux --programs dist --out upgrades --version "$major.$minor.$((patch + 1))"
-          bash tools/packages/linux/test.sh dist upgrades "$IMAGE"
-      - name: Windows
-        if: runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          $arch = if ($env:RUNNER_ARCH -eq 'ARM64') { 'aarch64' } else { 'x86_64' }
-          tools/packages/windows/test_install.ps1 (Get-Item "dist/*-windows-$arch*.msi").FullName
-      - name: macOS
-        if: runner.os == 'macOS'
-        run: sudo CI=true bash tools/packages/macos/test_install.sh dist/*-macos-aarch64*.pkg
-
   release:
-    needs: package-test
-    if: ${{ !failure() && !cancelled() && needs.package-test.result == 'success' }}
+    needs: image
+    if: ${{ !failure() && !cancelled() && needs.image.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

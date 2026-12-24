@@ -30,13 +30,23 @@ Assert ($properties.SecureCustomProperties -match 'DELETEDATA') 'DELETEDATA reac
 $files = @(Get-Rows 'SELECT `FileName` FROM `File`' 1 | ForEach-Object { ($_[0] -split '\|')[-1] })
 Assert ((($files | Sort-Object) -join ',') -eq 'hangar-backup-agent.exe,hangar-backup-tray.exe') 'holds the agent and the icon'
 
-# 3090 = program from the installed files (18) + deferred (1024) + no impersonation (2048);
-# 64 more: a failure is ignored.
+# 3073 = a function of a library in the MSI (1) + deferred (1024) + no impersonation (2048); 64 more: a
+# failure is ignored. A program started directly (3090, 3154) would open a console window as the system.
 $actions = @{}
-Get-Rows 'SELECT `Action`, `Type`, `Target` FROM `CustomAction`' 3 | ForEach-Object { $actions[$_[0]] = @($_[1], $_[2]) }
-Assert ($actions.SetUp[0] -eq '3090' -and $actions.SetUp[1] -eq 'install --from-package') 'sets up as the system and fails with it'
-Assert ($actions.Remove[0] -eq '3154' -and $actions.Remove[1] -eq 'uninstall') 'removes the service, keeps the connection'
-Assert ($actions.RemoveWithData[1] -eq 'uninstall --delete-data') 'purges only when asked'
+Get-Rows 'SELECT `Action`, `Type`, `Source`, `Target` FROM `CustomAction`' 4 | ForEach-Object { $actions[$_[0]] = @([int]$_[1], $_[2], $_[3]) }
+foreach ($name in $actions.Keys) {
+    Assert (($actions[$name][0] -band 0x3F) -notin 2, 18, 34, 50) "$name starts no program directly"
+}
+foreach ($expected in @(@('SetUp', 3073), @('Remove', 3137), @('RemoveWithData', 3073))) {
+    $name, $type = $expected
+    $found = $actions[$name]
+    Assert ($found[0] -eq $type -and $found[1] -like 'Wix4UtilCA_*' -and $found[2] -eq 'WixQuietExec') "$name runs without a window as the system"
+}
+$commands = @{}
+Get-Rows 'SELECT `Source`, `Target` FROM `CustomAction` WHERE `Type`=51' 2 | ForEach-Object { $commands[$_[0]] = $_[1] }
+Assert ($commands.SetUp -eq '"[#AgentProgram]" install --from-package') 'sets up with the installed files'
+Assert ($commands.Remove -eq '"[#AgentProgram]" uninstall') 'removes the service, keeps the connection'
+Assert ($commands.RemoveWithData -eq '"[#AgentProgram]" uninstall --delete-data') 'purges only when asked'
 
 $conditions = @{}
 Get-Rows 'SELECT `Action`, `Condition`, `Sequence` FROM `InstallExecuteSequence`' 3 | ForEach-Object { $conditions[$_[0]] = @($_[1], [int]$_[2]) }

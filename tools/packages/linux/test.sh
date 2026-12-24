@@ -121,9 +121,21 @@ for distro in $distros; do
     if [ "$kind" = deb ]; then
         in_test "dpkg -P hangar-backup-agent && test ! -e /var/lib/hangar-backup-agent && test ! -e $agent"
         ok "purged: the connection is gone too"
+        # An installation without the package, then the purge of a package removed earlier.
+        in_test "$install $first && cp /usr/lib/hangar-backup-agent/hangar-backup-agent /root/own-agent"
+        invite=$(start_server)
+        in_test "$agent install '$invite' >/dev/null && $remove && /root/own-agent install >/dev/null"
+        in_test "dpkg -P hangar-backup-agent && test -e $access && test -x $agent && systemctl is-active --quiet hangar-backup-agent"
+        ok "purge leaves an installation without the package alone"
+        in_test "/root/own-agent uninstall --delete-data >/dev/null"
     else
-        in_test "$remove"
+        in_test "$remove && rm -rf /var/lib/hangar-backup-agent"
     fi
+    # A first installation that fails is taken away again: enabling the service cannot work.
+    in_test "rm -rf /etc/systemd/system/multi-user.target.wants && touch /etc/systemd/system/multi-user.target.wants"
+    if in_test "$install $first" >/dev/null 2>&1; then echo "the installation was to fail"; exit 1; fi
+    in_test "test ! -e $agent && test ! -e /etc/systemd/system/hangar-backup-agent.service"
+    ok "a failed first installation leaves no service and no program"
     docker rm -f hb-e-pkg-test >/dev/null
     docker rmi "$image" >/dev/null
 done
