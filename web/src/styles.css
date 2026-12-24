@@ -3122,6 +3122,11 @@ button.entry:not(:disabled):hover {
   border-bottom: 1px dashed var(--border);
 }
 
+/* Why nothing is loaded: below the buttons, which stay where they are. */
+.folder-tools > :is(.error, .waits) {
+  flex-basis: 100%;
+}
+
 .pick-all {
   display: inline-flex;
   align-items: center;
@@ -3893,7 +3898,7 @@ button.entry:not(:disabled):hover {
   outline: none;
 }
 
-.large {
+ul.large {
   display: grid;
   margin: 0;
   padding: 0;
@@ -4407,6 +4412,16 @@ dialog.large > h2 {
 
 .preview-end > .actions {
   margin-inline-start: auto;
+}
+
+/* Above what the whole line opens. */
+.entry .waits button {
+  position: relative;
+  z-index: 1;
+}
+
+.preview-said {
+  text-align: end;
 }
 
 .preview-turn {

@@ -62,6 +62,10 @@ const OPEN_TO_MEMBERS = [
 ];
 /** An invite counts that long, in seconds. */
 const INVITED_FOR = 86_400;
+/** What a HEAD may ask before a download, with the code of a refusal in a header. */
+const DOWNLOADS = /\/snapshots\/\d+\/(image\/)?(file|zip)$/;
+const DEMO_FILE = { type: "application/octet-stream", text: "Demo" };
+const DEMO_ZIP = { type: "application/zip", text: "Demo" };
 const found = (body) => (body ? ok(body) : NOT_FOUND);
 
 const CODES = [
@@ -591,6 +595,13 @@ export function createBackend({
   }
 
   function answer(method, address, body) {
+    if (method !== "HEAD") return reply(method, address, body);
+    if (!DOWNLOADS.test(address.pathname)) return undefined;
+    const { status, body: refusal } = reply("GET", address, body);
+    return { status, body: null, headers: status < 400 ? {} : { "x-error-code": refusal.code } };
+  }
+
+  function reply(method, address, body) {
     settle();
     for (const entry of going) entry.progress?.();
     const { pathname, searchParams: query } = address;
@@ -911,15 +922,26 @@ export function createBackend({
         });
       case "GET /snapshots/#/image/file":
         return fromImage(id, query, ({ file }) =>
-          file ? { ...ok(), file: { type: "application/octet-stream", text: "Demo" } } : NOT_FOUND,
+          file ? { ...ok(), file: DEMO_FILE } : NOT_FOUND,
         );
       case "GET /snapshots/#/image/zip":
         return fromImage(id, query, ({ folder }) =>
-          folder ? { ...ok(), file: { type: "application/zip", text: "Demo" } } : NOT_FOUND,
+          folder ? { ...ok(), file: DEMO_ZIP } : NOT_FOUND,
         );
       case "GET /snapshots/#/entries":
         if (runOf(id)?.image) return refused(409, "image");
         return found(runOf(id) && data.snapshotFolder(runOf(id), query.get("path")));
+      case "GET /snapshots/#/file":
+      case "GET /snapshots/#/zip": {
+        const run = runOf(id);
+        if (!run) return NOT_FOUND;
+        if (run.image) return refused(409, "content");
+        const isFile = path.endsWith("/file");
+        const there = isFile
+          ? data.isFileOf(run, query.get("path"))
+          : data.snapshotFolder(run, query.get("path"));
+        return there ? { ...ok(), file: isFile ? DEMO_FILE : DEMO_ZIP } : NOT_FOUND;
+      }
       case "GET /snapshots/#/search":
         return found(
           runOf(id) && data.searchSnapshot(runOf(id), query.get("q"), query.get("path")),

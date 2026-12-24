@@ -12,6 +12,7 @@ import {
   type Run,
 } from "./api";
 import { searchDevice, zipAddress, type DeviceSearch, type FoundFile } from "./ease";
+import { useDownload } from "./download";
 import { FileIcon } from "./FileIcon";
 import { FileRow, SaveLink } from "./FileRow";
 import { bytes, count, dateTime } from "./format";
@@ -277,6 +278,8 @@ interface FoundRowProps {
 
 function FoundRow({ one, device, job, busy, open, take }: FoundRowProps) {
   const { path, type, size, snapshotId, inNewest } = one;
+  const href = type === "file" ? fileAddress(snapshotId, path) : zipAddress(snapshotId, path);
+  const download = useDownload(href);
   const name = shownPath(lastName(path), device.platform);
   const folder = parentOf(path);
   const facts = [
@@ -291,9 +294,12 @@ function FoundRow({ one, device, job, busy, open, take }: FoundRowProps) {
       to={type === "directory" ? snapshotAddress(snapshotId, path) : undefined}
       open={type === "file" ? open : undefined}
       mark={
-        <span className="change-kind" data-what={inNewest ? "there" : "removed"}>
-          {text(inNewest ? "search.there" : "search.gone")}
-        </span>
+        <>
+          <span className="change-kind" data-what={inNewest ? "there" : "removed"}>
+            {text(inNewest ? "search.there" : "search.gone")}
+          </span>
+          {download.said}
+        </>
       }
       actions={
         <>
@@ -309,10 +315,11 @@ function FoundRow({ one, device, job, busy, open, take }: FoundRowProps) {
           )}
           {type !== "symlink" && (
             <SaveLink
-              href={type === "file" ? fileAddress(snapshotId, path) : zipAddress(snapshotId, path)}
+              href={href}
               download={type === "file" ? lastName(path) : `${lastName(path)}.zip`}
               label={text(type === "file" ? "browse.download" : "zip.of", { name })}
               zip={type === "directory"}
+              start={download.start}
             />
           )}
           <button

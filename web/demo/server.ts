@@ -35,6 +35,7 @@ export function installServer(version: string) {
     }
     const sent: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : null;
     const answered = backend.answer(init?.method ?? "GET", address, sent);
+    if (answered?.headers) return new Response(null, answered);
     if (answered?.file) {
       const { type, text = "" } = answered.file;
       return new Response(text, { headers: { "content-type": type } });

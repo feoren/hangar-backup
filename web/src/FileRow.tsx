@@ -81,8 +81,8 @@ interface SignLinkProps {
   download: string;
   label: string;
   zip?: boolean;
-  /** Before the browser takes it. */
-  start?: (event: MouseEvent<HTMLAnchorElement>) => void;
+  /** Of `useDownload`, which also says why nothing comes: that belongs in `mark`. */
+  start: (event: MouseEvent<HTMLAnchorElement>) => void;
 }
 
 /** A download as a sign of its own at the end of a line. */

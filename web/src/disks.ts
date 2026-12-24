@@ -2,7 +2,6 @@
 // (ADR 0005, crates/hangar-backup-protocol/src/disk.rs). Names are the server's.
 
 import {
-  ask,
   diskId,
   get,
   nothing,
@@ -214,12 +213,6 @@ export const imageFileAddress = (snapshot: number, { partition, path }: ImagePla
 /** A folder, or the whole partition, as a ZIP with the times of this clock. */
 export const imageZipAddress = (snapshot: number, { partition, path }: ImagePlace) =>
   `/api/v1/snapshots/${String(snapshot)}/image/zip${query({ partition, path, offset_minutes: -new Date().getTimezoneOffset() })}`;
-
-/** Whether the server would send this download. Its content is not taken. */
-export const tryDownload = (address: string) =>
-  ask(address.replace("/api/v1", ""), {}, async (response) => {
-    await response.body?.cancel();
-  });
 
 // Boot stick
 

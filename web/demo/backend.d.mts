@@ -3,6 +3,8 @@ export interface Answered {
   body: unknown;
   /** What a preview sends instead: its type and, of a text, what is in it. */
   file?: { type: string; text?: string };
+  /** Of the answer to a HEAD, which has no body. */
+  headers?: Record<string, string>;
 }
 
 export interface BackendOptions {

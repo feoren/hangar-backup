@@ -874,6 +874,8 @@ const filesOf = (run) =>
     .flatMap((path) => entriesOf(run, path))
     .filter(({ type }) => type === "file");
 
+export const isFileOf = (run, path) => filesOf(run).some((one) => one.path === path);
+
 /** What a computer turned upside down looks like: far more than anybody changes in a day. */
 function flood({ changed, removed }) {
   const one = (what) => (_, index) => ({

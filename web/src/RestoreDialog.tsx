@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type SubmitEvent } from "react";
 
 import { fileAddress, restore, type Device, type Run } from "./api";
+import { useDownload } from "./download";
 import { FileIcon } from "./FileIcon";
 import { FolderPicker } from "./FolderPicker";
 import { GivenFolder } from "./GivenFolder";
@@ -271,6 +272,8 @@ interface WhatProps {
 function What({ run, source, chosen, when }: WhatProps) {
   const [first] = chosen;
   const one = chosen.length === 1 && first ? first : null;
+  const href = fileAddress(run.id, one?.path ?? "");
+  const download = useDownload(href);
   const { files, folders } = summary(chosen);
   const name =
     chosen.length === 0
@@ -310,10 +313,11 @@ function What({ run, source, chosen, when }: WhatProps) {
         {one?.type === "file" && (
           <p className="muted">
             {before}
-            <a href={fileAddress(run.id, one.path)} download={lastName(one.path)}>
+            <a href={href} download={lastName(one.path)} onClick={download.start}>
               {text("restore.just_download.link")}
             </a>
             {after}
+            {download.said && <> {download.said}</>}
           </p>
         )}
       </div>

@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { vi } from "vitest";
 
 import { createBackend, type BackendOptions } from "../demo/backend.mjs";
+import { parseErrorCode } from "./api";
 import { forgetServerClock } from "./calendar";
 import { text } from "./text";
 
@@ -27,6 +28,16 @@ export const asked: { method: string; path: string; status: number }[] = [];
 
 export const problem = (status: number, code: string) => Response.json({ code }, { status });
 
+/** What stays of an answer to a HEAD: no body, the code of an error in a header. */
+async function headOf(answer: Response): Promise<Response> {
+  const { status, headers } = answer;
+  if (!answer.ok && !headers.has("x-error-code")) {
+    const body: unknown = await answer.json();
+    headers.set("x-error-code", parseErrorCode(body));
+  }
+  return new Response(null, { status, headers });
+}
+
 /** Without an answer it is a 204 for a change and a 404 for a question. */
 export function serve(answer: Answering) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -39,10 +50,12 @@ export function serve(answer: Answering) {
       header: new Headers(init?.headers).get("x-hangar-backup"),
       body,
     };
-    if (init?.method) sent.push(request);
+    const changes = request.method !== "GET" && request.method !== "HEAD";
+    if (changes) sent.push(request);
     const fallback = () =>
-      init?.method ? new Response(null, { status: 204 }) : problem(404, "not_found");
-    return Promise.resolve(answer(request) ?? fallback());
+      changes ? new Response(null, { status: 204 }) : problem(404, "not_found");
+    const answered = answer(request) ?? fallback();
+    return request.method === "HEAD" ? headOf(answered) : Promise.resolve(answered);
   });
 }
 
@@ -65,6 +78,7 @@ export function serveInvented(
     const answered = backend.answer(request.method, address, request.body);
     if (!answered) throw new Error(`not invented: ${request.method} ${request.path}`);
     asked.push({ method: request.method, path: request.path, status: answered.status });
+    if (answered.headers) return new Response(null, answered);
     if (answered.file) {
       const { type, text = "" } = answered.file;
       return new Response(text, { headers: { "content-type": type } });

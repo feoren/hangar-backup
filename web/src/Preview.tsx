@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import { fileAddress, type Device } from "./api";
 import { fetchPreview, previewAddress } from "./ease";
+import { useDownload } from "./download";
 import { FileIcon } from "./FileIcon";
 import { bytes, count, dateTime } from "./format";
 import { Icon } from "./Icon";
@@ -57,6 +58,8 @@ export function PreviewDialog({ files, start, source, restore, close }: PreviewP
     };
   }, [turn]);
   const file = files[at];
+  const href = file ? fileAddress(file.snapshot, file.path) : "";
+  const download = useDownload(href);
   if (!file) return null;
   const name = shownPath(lastName(file.path), source.platform);
   const where = text("preview.position", { at: count(at + 1), all: count(files.length) });
@@ -74,6 +77,7 @@ export function PreviewDialog({ files, start, source, restore, close }: PreviewP
       <p role="status" className="unseen">
         {`${name}, ${where}`}
       </p>
+      {download.said && <p className="preview-said">{download.said}</p>}
       <div className="preview-end">
         {files.length > 1 && (
           // Not `disabled` at the ends: the focus on a button would be lost with it.
@@ -115,8 +119,9 @@ export function PreviewDialog({ files, start, source, restore, close }: PreviewP
           </Link>
           <a
             className="button quiet"
-            href={fileAddress(file.snapshot, file.path)}
+            href={href}
             download={lastName(file.path)}
+            onClick={download.start}
           >
             <FileIcon name="download" />
             {text("download")}
