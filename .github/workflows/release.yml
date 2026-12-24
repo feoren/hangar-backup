@@ -620,9 +620,68 @@ jobs:
         if: runner.os == 'macOS'
         run: sudo CI=true bash tools/packages/macos/test_install.sh dist/*-macos-aarch64*.pkg
 
+  # The rescue stick (tools/rescue-stick). The thorough test runs with a program that looks at the
+  # system from inside; then the image that is published is started as well. The source code of
+  # Debian's packages on it is published with it: the GPL asks for that.
+  rescue-stick:
+    needs: [version, checks, linux-agents]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      # The very bytes the image and the packages hold.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: agents-linux-x86_64
+          path: agent
+      - name: Test the system from inside
+        run: |
+          set -euo pipefail
+          bash tools/rescue-stick/build.sh --test-program --version "$VERSION" --out rescue-test
+          bash tools/rescue-stick/test.sh rescue-test
+      - name: Build the stick with its source code
+        run: |
+          set -euo pipefail
+          bash tools/rescue-stick/build.sh --agent agent/hangar-backup-agent-linux-x86_64 \
+            --version "$VERSION" --out rescue --sources
+          cd rescue
+          sha256sum -c hangar-backup-rescue-amd64.sha256 hangar-backup-rescue-amd64.sources.sha256
+          ls -l
+      - name: Start the stick
+        run: bash tools/rescue-stick/test.sh rescue --real secure-boot-usb secure-boot-dvd bios-usb bios-dvd
+      - name: Pictures and logs
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rescue-stick-pictures
+          path: |
+            rescue-test/test/
+            rescue/test/
+          retention-days: 7
+      # Verify with: gh attestation verify <file> -R <owner>/hangar-backup
+      - name: Provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: rescue/hangar-backup-rescue-amd64.*
+      # Not named agents-*, packages-* or dist: other jobs take those together.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rescue-stick
+          path: rescue/hangar-backup-rescue-amd64.*
+          if-no-files-found: error
+          retention-days: 1
+
   image:
-    needs: [version, agents, linux-agents, windows-packages, macos-packages, sign, package-test]
-    if: ${{ !failure() && !cancelled() && needs.package-test.result == 'success' }}
+    needs: [version, agents, linux-agents, windows-packages, macos-packages, sign, package-test, rescue-stick]
+    if: ${{ !failure() && !cancelled() && needs.package-test.result == 'success' && needs.rescue-stick.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     # No contents: write here: QEMU, Buildx and the build cache run in this job; only the small
@@ -741,7 +800,7 @@ jobs:
     needs: image
     if: ${{ !failure() && !cancelled() && needs.image.result == 'success' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     permissions:
       contents: write
     steps:
@@ -753,6 +812,13 @@ jobs:
       # Checked again, so that the release carries exactly the files the provenance covers.
       - name: Checksums
         run: cd dist && sha256sum -c SHA256SUMS
+      # The stick and Debian's source code have checksum files of their own.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rescue-stick
+          path: dist
+      - name: Checksums of the rescue stick
+        run: cd dist && sha256sum -c hangar-backup-rescue-amd64.sha256 hangar-backup-rescue-amd64.sources.sha256
 
       - name: Release
         env:
