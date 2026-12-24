@@ -48,6 +48,32 @@ license texts of everything in it.
 After a visible change, build the web interface and run `pnpm readme:shots` in `web/`: it renders the
 screenshots of the README into `docs/images/` with invented data, in a headless Edge or Chrome.
 
+## Signing a release
+
+Agents replace themselves only with a program that the release key signed. The key is an Ed25519
+seed of 32 bytes in hex, such as from `openssl rand -hex 32`. It never lies on a server.
+
+```sh
+export HANGAR_BACKUP_SIGNING_KEY_FILE=<file with the private key, kept offline>
+cargo run -p hangar-backup-protocol --example sign-release -- public-key   # the other half
+cargo run -p hangar-backup-protocol --example sign-release -- X.Y.Z <programs>...
+```
+
+For releases from `.github/workflows/release.yml`, put the public half into the repository variable
+`HANGAR_BACKUP_UPDATE_KEY` and the private one into the secret `HANGAR_BACKUP_SIGNING_KEY` of the
+environment `release-signing`, not of the repository: limit that environment to tags `v*` and require
+your approval, or everybody who can push a branch can read the key. The agents are then built with
+the public key and every program gets a `<name>.sig`. Without the variable a release is built as
+before, and its agents do not update themselves; the same goes for a pre-release such as
+`v0.3.0-rc1`.
+
+- **Spare key:** make a second key before the first signed release, keep it offline, and put both
+  public halves into the variable, separated by a comma. When the first key is lost or stolen, the
+  next release is signed with the spare one and built without the old one. Without a spare key the
+  agents that are out have to be installed again.
+- **One build per version:** a version that was signed is never built again. When a release fails
+  after signing, the next try gets a new number.
+
 ## Guidelines
 
 - **Commits:** [Conventional Commits](https://www.conventionalcommits.org), one logical change each.

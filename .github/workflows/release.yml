@@ -26,6 +26,8 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       build: ${{ steps.version.outputs.build }}
       image: ${{ steps.version.outputs.image }}
+      # The public keys the agents check updates with; empty builds and signs nothing for updating.
+      update_key: ${{ steps.version.outputs.update_key }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -34,6 +36,8 @@ jobs:
           fetch-depth: 0
       - name: Version
         id: version
+        env:
+          UPDATE_KEY: ${{ vars.HANGAR_BACKUP_UPDATE_KEY }}
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME#v}"
@@ -42,6 +46,10 @@ jobs:
             "$cargo_version" | "$cargo_version"-*) ;;
             *) echo "tag $GITHUB_REF_NAME does not match the version $cargo_version of Cargo.toml"; exit 1 ;;
           esac
+          # A signature names X.Y.Z only. Signed as well, v0.3.0-rc1 would pass for v0.3.0 on every
+          # agent, so a pre-release has no key: its agents do not update themselves.
+          if [ "$tag" != "$cargo_version" ]; then UPDATE_KEY=""; fi
+          echo "update_key=$UPDATE_KEY" >> "$GITHUB_OUTPUT"
           echo "version=$tag" >> "$GITHUB_OUTPUT"
           echo "build=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/hangar-backup-server" >> "$GITHUB_OUTPUT"
@@ -53,7 +61,7 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   agents:
-    needs: checks
+    needs: [version, checks]
     strategy:
       fail-fast: true
       matrix:
@@ -72,6 +80,8 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: fat
       CARGO_PROFILE_RELEASE_CODEGEN_UNITS: 1
       CARGO_PROFILE_RELEASE_STRIP: symbols
+      # The public key the agents check updates with; empty builds them without updating.
+      HANGAR_BACKUP_UPDATE_KEY: ${{ needs.version.outputs.update_key }}
     defaults:
       run:
         shell: bash
@@ -137,8 +147,94 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Only with a release key: the Linux agents are built on their own, so that the bytes that are
+  # signed are the ones the image holds. Without the variable HANGAR_BACKUP_UPDATE_KEY this
+  # is skipped and the image builds its Linux agent as before.
+  linux-agents:
+    needs: [version, checks]
+    if: needs.version.outputs.update_key != ''
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { runner: ubuntu-latest, arch: x86_64 }
+          - { runner: ubuntu-24.04-arm, arch: aarch64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Build
+        env:
+          BUILD: ${{ needs.version.outputs.build }}
+          UPDATE_KEY: ${{ needs.version.outputs.update_key }}
+        run: |
+          set -euo pipefail
+          DOCKER_BUILDKIT=1 docker build -f server/Dockerfile --target linux-agent \
+            --build-arg "HANGAR_BACKUP_BUILD=$BUILD" --build-arg "HANGAR_BACKUP_UPDATE_KEY=$UPDATE_KEY" \
+            --output type=local,dest=out .
+          ls -l out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agents-linux-${{ matrix.arch }}
+          path: out/
+          if-no-files-found: error
+          retention-days: 1
+
+  # Writes `<program>.sig` for every program. The private key is the secret HANGAR_BACKUP_SIGNING_KEY
+  # of the environment `release-signing`, which only tags may use and the owner approves
+  # (CONTRIBUTING.md); it is only in the environment of the one step that signs. A version that was
+  # signed is never built again: after a failure behind this job the next one gets a new number.
+  sign:
+    needs: [version, agents, linux-agents]
+    if: needs.version.outputs.update_key != ''
+    environment: release-signing
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: agents-*
+          path: release-agents
+          merge-multiple: true
+      - name: Build the signing tool
+        run: |
+          set -euo pipefail
+          rustup toolchain install --no-self-update
+          cargo build --locked --release --package hangar-backup-protocol --example sign-release
+      - name: Sign
+        env:
+          HANGAR_BACKUP_SIGNING_KEY: ${{ secrets.HANGAR_BACKUP_SIGNING_KEY }}
+          HANGAR_BACKUP_UPDATE_KEY: ${{ needs.version.outputs.update_key }}
+        run: |
+          set -euo pipefail
+          # The version of Cargo.toml, which the programs report; a tag may add a suffix to it.
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          # Exactly the programs of the builds, nothing another job may have left.
+          names=$(for os in windows macos linux; do for arch in aarch64 x86_64; do
+            ext=""; if [ "$os" = windows ]; then ext=.exe; fi
+            echo "hangar-backup-agent-$os-$arch$ext"
+            if [ "$os" != linux ]; then echo "hangar-backup-tray-$os-$arch$ext"; fi
+          done; done | LC_ALL=C sort)
+          [ "$(ls release-agents | LC_ALL=C sort)" = "$names" ]
+          target/release/examples/sign-release "$version" release-agents/hangar-backup-*
+          mkdir signatures
+          cp release-agents/*.sig signatures/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: agents-signatures
+          path: signatures/
+          if-no-files-found: error
+          retention-days: 1
+
   image:
-    needs: [version, agents]
+    needs: [version, agents, linux-agents, sign]
+    # Without a key the two jobs before are skipped, which alone would skip this one too.
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     # No contents: write here: QEMU, Buildx and the build cache run in this job; only the small
@@ -161,10 +257,15 @@ jobs:
           merge-multiple: true
 
       - name: Programs
+        env:
+          UPDATE_KEY: ${{ needs.version.outputs.update_key }}
         run: |
           set -euo pipefail
           ls -l release-agents
-          [ "$(ls release-agents | wc -l)" = 8 ]
+          # With a release key also both Linux agents, and a signature beside each program.
+          expected=8
+          if [ -n "$UPDATE_KEY" ]; then expected=20; fi
+          [ "$(ls release-agents | wc -l)" = "$expected" ]
 
       - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
@@ -184,7 +285,9 @@ jobs:
           file: server/Dockerfile
           platforms: linux/amd64
           build-contexts: release-agents=release-agents
-          build-args: HANGAR_BACKUP_BUILD=${{ needs.version.outputs.build }}
+          build-args: |
+            HANGAR_BACKUP_BUILD=${{ needs.version.outputs.build }}
+            HANGAR_BACKUP_UPDATE_KEY=${{ needs.version.outputs.update_key }}
           load: true
           tags: hangar-backup-server:release
           cache-from: type=gha
@@ -210,7 +313,9 @@ jobs:
           file: server/Dockerfile
           platforms: linux/amd64,linux/arm64
           build-contexts: release-agents=release-agents
-          build-args: HANGAR_BACKUP_BUILD=${{ needs.version.outputs.build }}
+          build-args: |
+            HANGAR_BACKUP_BUILD=${{ needs.version.outputs.build }}
+            HANGAR_BACKUP_UPDATE_KEY=${{ needs.version.outputs.update_key }}
           push: true
           tags: ${{ needs.version.outputs.image }}:${{ needs.version.outputs.version }}
           labels: |
@@ -245,6 +350,7 @@ jobs:
 
   release:
     needs: image
+    if: ${{ !failure() && !cancelled() && needs.image.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
