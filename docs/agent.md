@@ -238,6 +238,19 @@ On Windows, restoring into a chosen folder that was there and that everyone who 
 is open to them too. A folder of one account is not warned about, and neither is a restore to the
 original place, whose folders stay as they were.
 
+An order with `no_links` is for somebody who does not have the rights of the agent. Such a restore
+follows no link from the drive or `/` down: no symbolic link, no junction and, on Windows, no folder
+that another program put a reparse point on, also above what was chosen and on the way to the folder
+to restore into. Every folder on the way is opened without following links and held open while
+something is written in it, so exchanging one meanwhile leads nowhere. What lies behind a link is left
+out and the entry is named; a link that is itself in the backup is restored as a link. That has a
+price:
+
+- On macOS `/tmp`, `/var` and `/etc` are links. Choose `/private/tmp` and the like as the folder.
+- On Windows nothing is restored to a share (`//server/share`), to a letter for one, or to a letter
+  that stands for a folder: only the other computer knows what is a link there. The admin's own
+  restores work there as before.
+
 A restore on Linux and macOS holds every folder on the way open, so it goes only as many folders
 deep as the agent may have files open, less 128 (896 with a limit of 1024, 128 with 256). What lies
 deeper is named and left out; the rest is restored. Backups have no such limit, and a trial takes no

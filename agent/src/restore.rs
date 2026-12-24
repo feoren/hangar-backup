@@ -519,6 +519,10 @@ impl Restorer {
         source: &Source,
         budget: place::Budget,
     ) -> Self {
+        let budget = match order.no_links {
+            true => budget.without_links(),
+            false => budget,
+        };
         Self {
             missing: order.paths.iter().cloned().collect(),
             order,

@@ -232,6 +232,8 @@ pub struct State {
     pub swapped: HashMap<ChunkId, Vec<u8>>,
     /// A page of the list that gets this status instead.
     pub restore_page_error: Option<(u32, u16)>,
+    /// A page of the list that is not answered until this is taken away.
+    pub restore_page_held: Option<u32>,
     /// So many requests of a restore are told that the protocol does not fit.
     pub restore_outdated: u32,
     /// An error status for the next results: `(status, how many)`.
@@ -543,6 +545,10 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
             let Some(page) = page else {
                 return status(400);
             };
+            let is_list = !route.contains("/chunks/");
+            while is_list && lock().restore_page_held == Some(page) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
             let mut state = lock();
             if state.restore_outdated > 0 {
                 state.restore_outdated -= 1;

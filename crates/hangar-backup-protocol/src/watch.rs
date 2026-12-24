@@ -31,6 +31,11 @@ pub enum NoticeEvent {
     /// The backups of a computer need 80 % of its limit. Told again only after they needed less than
     /// 75 %.
     QuotaNear,
+    /// Somebody asked for a shorter lock period, or none. Over once it is in force or withdrawn.
+    LockLowering,
+    /// The clock of the server jumped by more than a day. The lock period does not go by it, the
+    /// times of the backups do.
+    ClockJumped,
     /// The report of the week. Set with [`NoticeSettings::weekly`] and never one of
     /// [`NoticeSettings::events`].
     Weekly,
@@ -270,6 +275,8 @@ pub enum RefusedReason {
     Restoring,
     /// The admin keeps it, see [`KeepRequest`].
     Kept,
+    /// The lock period has not passed yet, see `people::LockStatus`.
+    Locked,
 }
 
 /// Answer to `GET /api/v1/statistics/storage?days=&offset_minutes=`.

@@ -90,6 +90,10 @@ pub enum Unsafe {
     Exchanged,
     Nowhere,
     Own,
+    /// Only for an order that follows no link.
+    Letter,
+    /// The same.
+    Network,
 }
 
 impl Unsafe {
@@ -99,6 +103,12 @@ impl Unsafe {
             Self::Exchanged => "the folder was exchanged for another one during the restore",
             Self::Nowhere => {
                 "this drive does not say where its folders lie, so nothing can be restored there safely"
+            }
+            Self::Letter => {
+                "this drive letter stands for a folder elsewhere, and this restore follows no link"
+            }
+            Self::Network => {
+                "it lies on another computer, which alone knows what is a link there, and this restore follows none"
             }
         }
     }
@@ -200,6 +210,8 @@ pub struct Budget {
     #[cfg_attr(not(windows), allow(dead_code))]
     spent: Arc<AtomicU64>,
     own: Arc<Own>,
+    /// See [`Budget::without_links`].
+    no_links: bool,
 }
 
 impl Budget {
@@ -208,6 +220,16 @@ impl Budget {
         Self {
             own: Arc::new(Own::new(places)),
             ..Self::default()
+        }
+    }
+
+    /// For an order that may follow no link at all, from the drive or `/` down: whoever gave it does
+    /// not have the rights of the agent. Not even a link that only an administrator could have made
+    /// counts then, and nothing where this system cannot tell whether there is one.
+    pub fn without_links(self) -> Self {
+        Self {
+            no_links: true,
+            ..self
         }
     }
 }
@@ -228,7 +250,7 @@ pub struct Resolved {
 /// Opens a folder the admin or the system named, never one only the file list names, and makes what
 /// is missing of it; with `private` for the agent alone. Links are only followed where nobody but
 /// the system's administrator or the agent's user could have put them: anybody else could lead a
-/// restore with the agent's rights to a place of their choice.
+/// restore with the agent's rights to a place of their choice. After [`Budget::without_links`] none is.
 pub fn resolve(path: &str, private: bool, budget: &Budget) -> Result<Resolved, PlaceError> {
     let (start, names) = split(path).ok_or(PlaceError::Name)?;
     if names.len() > deepest() {
@@ -265,6 +287,7 @@ pub fn resolve(path: &str, private: bool, budget: &Budget) -> Result<Resolved, P
                 made_above |= !names.is_empty();
                 dir.open(&name)?
             }
+            Some(Kind::Link) if budget.no_links => return Err(PlaceError::Link),
             Some(Kind::Link) => {
                 links += 1;
                 let target = dir.trusted_link(&name)?.filter(|_| links <= MAX_LINKS);

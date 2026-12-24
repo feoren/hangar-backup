@@ -21,11 +21,12 @@ use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
 use windows_sys::Win32::Storage::FileSystem::{
     FileBasicInfo, FileDispositionInfoEx, FindClose, FindFirstFileW, MoveFileExW,
     SetFileInformationByHandle, FILE_ATTRIBUTE_ARCHIVE, FILE_ATTRIBUTE_HIDDEN,
-    FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM, FILE_BASIC_INFO,
-    FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_ON_CLOSE,
-    FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS,
-    FILE_FLAG_DELETE_ON_CLOSE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
-    FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES, WIN32_FIND_DATAW,
+    FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT,
+    FILE_ATTRIBUTE_SYSTEM, FILE_BASIC_INFO, FILE_DISPOSITION_FLAG_DELETE,
+    FILE_DISPOSITION_FLAG_ON_CLOSE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
+    FILE_DISPOSITION_INFO_EX, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_DELETE_ON_CLOSE,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    FILE_WRITE_ATTRIBUTES, WIN32_FIND_DATAW,
 };
 
 use super::own::id_of;
@@ -51,6 +52,9 @@ pub type Key = String;
 /// Everything for the system, the administrators and whoever owns it, passed on to what is made
 /// inside; nothing from the folder above.
 const PRIVATE: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)";
+
+/// How the system writes a path on another computer.
+const SHARE_START: &str = r"\\?\UNC\";
 
 pub struct Dir {
     path: PathBuf,
@@ -82,7 +86,23 @@ impl Dir {
             // A drive that cannot tell where its folders lie could not be guarded.
             None => return Err(io::Error::other(Unsafe::Nowhere)),
         };
+        if dir.spent.no_links {
+            dir.is_whole_drive().map_err(io::Error::other)?;
+        }
         Ok(dir)
+    }
+
+    /// Nothing above the start may be a link either, and nobody can look above a letter for a folder.
+    /// On a share the other computer follows links by itself.
+    fn is_whole_drive(&self) -> Result<(), Unsafe> {
+        let of_share = |path: &Path| path.as_os_str().to_string_lossy().starts_with(SHARE_START);
+        match &self.real {
+            _ if of_share(&self.path) => Err(Unsafe::Network),
+            Some(real) if of_share(real) => Err(Unsafe::Network),
+            Some(real) if real.parent().is_some() => Err(Unsafe::Letter),
+            Some(_) => Ok(()),
+            None => Err(Unsafe::Nowhere),
+        }
     }
 
     /// Fails for a link, also for a junction.
@@ -98,7 +118,8 @@ impl Dir {
             .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
             .open(&path)?;
         let meta = handle.metadata()?;
-        if !meta.is_dir() || meta.file_type().is_symlink() {
+        let leads_on = budget.no_links && is_reparse_point(&meta);
+        if !meta.is_dir() || meta.file_type().is_symlink() || leads_on {
             return Err(io::ErrorKind::NotADirectory.into());
         }
         Ok(Self {
@@ -144,7 +165,10 @@ impl Dir {
     /// Fails unless `real` lies directly in this folder.
     fn check(&self, real: Option<&Path>) -> io::Result<()> {
         let Some(own) = &self.real else {
-            return Ok(());
+            return match self.spent.no_links {
+                true => Err(io::Error::other(Unsafe::Nowhere)),
+                false => Ok(()),
+            };
         };
         match real.is_some_and(|real| lies_in(real, own)) {
             true => Ok(()),
@@ -227,7 +251,10 @@ impl Dir {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        let kind = if meta.file_type().is_symlink() {
+        // Some program behind another kind of reparse point decides what a folder shows. A file is
+        // only ever replaced as a whole, so there it does not matter.
+        let leads_on = self.spent.no_links && meta.is_dir() && is_reparse_point(&meta);
+        let kind = if meta.file_type().is_symlink() || leads_on {
             Kind::Link
         } else if meta.is_dir() {
             Kind::Folder
@@ -283,7 +310,6 @@ impl Dir {
 
     /// A file that is there, for reading. Fails for a link.
     pub fn open_file(&self, name: &str) -> io::Result<File> {
-        const REPARSE_POINT: u32 = 0x400;
         let file = self.wait(|| {
             OpenOptions::new()
                 .read(true)
@@ -292,7 +318,7 @@ impl Dir {
                 .open(self.path.join(name))
         })?;
         let meta = file.metadata()?;
-        if !meta.is_file() || meta.file_attributes() & REPARSE_POINT != 0 {
+        if !meta.is_file() || is_reparse_point(&meta) {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         Ok(file)
@@ -524,6 +550,11 @@ fn real_name(path: &Path) -> io::Result<String> {
     let name = &found.cFileName;
     let end = name.iter().position(|unit| *unit == 0);
     Ok(String::from_utf16_lossy(&name[..end.unwrap_or(name.len())]))
+}
+
+/// Links and junctions, and whatever else a program put in the way of the file system.
+fn is_reparse_point(meta: &fs::Metadata) -> bool {
+    meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
 }
 
 /// Whether two names differ in case only.
@@ -882,6 +913,44 @@ mod tests {
         assert_eq!(left, ["inside", "kept"]);
         drop((target, top));
         fs::remove_dir(root.join("target")).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A letter that `subst` made says where its folder really is; so does one for a share.
+    #[test]
+    fn without_links_a_path_starts_at_a_whole_drive_of_this_computer() {
+        let root = folders("no-links-start", &["inside"]);
+        let of = |real: Option<PathBuf>, path: &str| {
+            let mut dir = Dir::hold(root.clone()).unwrap();
+            (dir.real, dir.path) = (real, path.into());
+            dir.is_whole_drive()
+        };
+        let inside = Some(root.join("inside"));
+        assert_eq!(of(inside, r"\\?\X:\"), Err(Unsafe::Letter));
+        assert_eq!(of(None, r"\\?\X:\"), Err(Unsafe::Nowhere));
+        let share = Some(PathBuf::from(r"\\?\UNC\nas\share\"));
+        assert_eq!(of(share.clone(), r"\\?\X:\"), Err(Unsafe::Network));
+        assert_eq!(of(share, r"\\?\UNC\nas\share\"), Err(Unsafe::Network));
+        // The drive of the test itself.
+        let drive = &crate::paths::to_protocol(&root).unwrap()[..2];
+        Dir::start(drive, &Budget::default().without_links()).unwrap();
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// Without links a folder counts only while the system says where it lies.
+    #[test]
+    fn without_links_a_folder_that_cannot_say_where_it_is_is_not_entered() {
+        let root = folders("no-links-nowhere", &["inside"]);
+        for (budget, entered) in [
+            (Budget::default(), true),
+            (Budget::default().without_links(), false),
+        ] {
+            let mut dir = Dir::hold_in(root.clone(), budget).unwrap();
+            assert!(dir.open("inside").is_ok());
+            dir.real = None;
+            assert_eq!(dir.open("inside").is_ok(), entered);
+            assert_eq!(dir.make("new").is_ok(), entered);
+        }
         fs::remove_dir_all(&root).unwrap();
     }
 
