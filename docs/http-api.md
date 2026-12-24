@@ -195,7 +195,7 @@ is closed to members with 403 `admin_only`, before anything of the request is lo
 is 404 like one that does not exist, and no count, size, name or hint of it is in any answer. In `Overview` only `snapshots`, `source_bytes`,
 `waiting`, `running`, `latest` and `history` of their devices are filled in. Of jobs they do not see the names of programs. Restores and commands are only those they
 ordered themselves. A member restores to the original place of the device the backup is from, or with `keep` or `keep_both` into a folder of the same device in or below a
-path of one of its jobs with files, else 422 `target`, also for another device given to them; the order says `no_links`, and a device whose
+path of one of its jobs with files, but not into one of the system or its programs (`C:/Windows`, `C:/Program Files`, `/etc`, `/usr`, `/var` and the like), else 422 `target`, also for another device given to them; the order says `no_links`, and a device whose
 agent does not know that is 409 `unsupported`. Their rights are looked at again when the device takes the order: one that has lost them is `cancelled`.
 `GET /runs` with a `device_id` or `job_id` of others is an empty list, as with one that does not exist. The same order counts once for each person, and
 a member has at most 10 open for a device, then 409 `too_many_restores`, and gives at most 30 new ones in an hour for all devices, also those withdrawn since, then 429

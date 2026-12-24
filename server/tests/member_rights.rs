@@ -632,6 +632,23 @@ async fn a_member_restores_only_to_certain_places() {
         assert_eq!((answer.status, answer.code()), (422, "target"), "{target}");
     }
 
+    // A job of everything opens no folder of the system.
+    let settings = json!({
+        "name": "All", "enabled": true, "paths": ["/"], "excludes": [], "schedules": [],
+        "retention": { "keep_last": null, "keep_days": null }
+    });
+    let path = format!("/devices/{}/jobs", setup.own.id);
+    let all = setup.server.post(&path, &setup.admin, settings).await;
+    assert_eq!(all.status, 200, "{}", all.text);
+    for (folder, status) in [("/etc", 422), ("/usr/lib/x", 422), ("/elsewhere", 200)] {
+        let request = restore(None, into(folder), "keep");
+        let answer = setup.order(&setup.anna, snapshot, request).await;
+        assert_eq!(answer.status, status, "{folder}");
+    }
+    let path = format!("/jobs/{}", all.body["id"]);
+    let gone = setup.server.web("DELETE", &path, &setup.admin, Value::Null);
+    assert_eq!(gone.await.status, 204);
+
     // An image of the disk opens no folder.
     let settings = json!({
         "name": "Data", "enabled": true, "paths": ["/data"], "excludes": [], "schedules": [],
@@ -815,11 +832,12 @@ async fn the_rights_are_looked_at_again_when_the_device_takes_the_order() {
     assert_eq!(setup.state(&lost).await, "cancelled");
     setup.give(&[setup.own.id]).await;
 
+    // The device need not have asked in the meantime.
     let lost = order(original()).await;
     assert_eq!(locked(true).await.status, 204);
-    assert_eq!(setup.poll(&setup.own).await.len(), 0);
     assert_eq!(setup.state(&lost).await, "cancelled");
     assert_eq!(locked(false).await.status, 204);
+    assert_eq!(setup.poll(&setup.own).await.len(), 0);
 
     // The job no longer has the folder.
     let (into_folder, stays) = (order(into("/home/me/new")).await, order(original()).await);

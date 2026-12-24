@@ -1154,8 +1154,9 @@ async fn keeps_to_the_hour(
 ///
 /// Never on another device: below a folder the path from the backup is kept, and the agent becomes
 /// the owner. Whoever may do everything on one device could so put a file of their choice where the
-/// system of the other one runs it, such as `/cron.d/x` below `/etc`. On the same device they gain
-/// nothing by that: the owner stays, and the special bits of a mode are left out.
+/// system of the other one runs it, such as `/cron.d/x` below `/etc`.
+///
+/// Nor into a folder of the system, see [`is_of_the_system`]: a job of a whole drive has them all.
 async fn is_open_to_members(
     connection: &mut SqliteConnection,
     device: i64,
@@ -1168,6 +1169,7 @@ async fn is_open_to_members(
     let path = match &order.target {
         RestoreTarget::Original => return Ok(true),
         RestoreTarget::Folder { .. } if order.existing == Existing::Overwrite => return Ok(false),
+        RestoreTarget::Folder { path } if is_of_the_system(platform, path) => return Ok(false),
         RestoreTarget::Folder { path } => path,
         RestoreTarget::Moved { .. } => return Ok(false),
     };
@@ -1186,6 +1188,65 @@ async fn is_open_to_members(
         }
     }
     Ok(false)
+}
+
+/// Whether a folder belongs to the system or its programs. What lies there may be run with more rights
+/// than whoever put it there has, and on Windows a file takes over the rights of the folder it comes
+/// into: `C:/1.0` restored below the modules of PowerShell would be a module of everybody. The agent
+/// follows no links and goes to no share for a member, so the path is the real one.
+fn is_of_the_system(platform: Platform, path: &str) -> bool {
+    const WINDOWS: [&str; 9] = [
+        "windows",
+        "program files",
+        "program files (x86)",
+        "program files (arm)",
+        "programdata",
+        "recovery",
+        "system volume information",
+        "$recycle.bin",
+        "$winreagent",
+    ];
+    const UNIX: [&str; 23] = [
+        "applications",
+        "bin",
+        "boot",
+        "cores",
+        "dev",
+        "etc",
+        "lib",
+        "lib32",
+        "lib64",
+        "libx32",
+        "library",
+        "nix",
+        "opt",
+        "private",
+        "proc",
+        "root",
+        "run",
+        "sbin",
+        "snap",
+        "sys",
+        "system",
+        "usr",
+        "var",
+    ];
+    let mut names = path.split('/');
+    // The drive, or nothing before the first slash.
+    names.next();
+    let Some(first) = names.next() else {
+        return false;
+    };
+    match platform {
+        Platform::Windows => {
+            // Windows drops them at the end, and `PROGRA~1` is another name of a folder.
+            let first = first.trim_end_matches(['.', ' ']).to_lowercase();
+            first.contains('~') || WINDOWS.contains(&first.as_str())
+        }
+        // The usual file system of a Mac does not tell upper and lower case apart.
+        Platform::Macos => UNIX.contains(&first.to_lowercase().as_str()),
+        Platform::Linux => UNIX.contains(&first),
+    }
 }
 
 /// Why an agent with these features cannot be given the command: it would not read it, and then
@@ -1372,6 +1433,32 @@ mod tests {
             assert_eq!(is_path_of(Platform::Windows, path), windows, "{path}");
             assert_eq!(is_path_of(Platform::Linux, path), !windows, "{path}");
             assert_eq!(is_path_of(Platform::Macos, path), !windows, "{path}");
+        }
+    }
+
+    #[test]
+    fn the_folders_of_the_system_are_known_under_every_name() {
+        use Platform::{Linux, Macos, Windows};
+        for (platform, path, system) in [
+            (Windows, "C:/Program Files/WindowsPowerShell/Modules", true),
+            (Windows, "d:/WINDOWS", true),
+            (Windows, "C:/ProgramData/x", true),
+            (Windows, "C:/PROGRA~1/x", true),
+            (Windows, "C:/Windows. ./x", true),
+            (Windows, "C:/Users/me/Windows", false),
+            (Windows, "C:", false),
+            (Windows, "D:/Data", false),
+            (Linux, "/etc", true),
+            (Linux, "/var/www/html", true),
+            (Linux, "/Library", false),
+            (Linux, "/home/me/etc", false),
+            (Linux, "/", false),
+            (Linux, "/srv/data", false),
+            (Macos, "/library/LaunchDaemons", true),
+            (Macos, "/VAR/x", true),
+            (Macos, "/Users/me/Library", false),
+        ] {
+            assert_eq!(is_of_the_system(platform, path), system, "{path}");
         }
     }
 

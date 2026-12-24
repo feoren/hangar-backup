@@ -73,8 +73,13 @@ pub(super) async fn lock_member(
     path: Result<Path<i64>, PathRejection>,
     Body(request): Body<MemberLock>,
 ) -> ApiResult<StatusCode> {
-    let locked = app.members.set_locked(path?.0, request.locked, now_ms());
+    let id = path?.0;
+    let locked = app.members.set_locked(id, request.locked, now_ms());
     locked.await?;
+    if request.locked {
+        // Else they would go on once the member is let in again.
+        app.commands.withdraw_of(id, now_ms()).await?;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
