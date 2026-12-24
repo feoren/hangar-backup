@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::task::{ready, Context, Poll};
 
 use axum::body::{Body, Bytes, HttpBody};
-use axum::http::{header, HeaderValue};
+use axum::http::{header, HeaderValue, StatusCode, Version};
 use axum::response::Response;
 use hangar_backup_protocol::{fold_case, Entry, EntryKind};
 use hyper::body::Frame;
@@ -23,9 +23,9 @@ use crate::clock::now_ms;
 use crate::store::StoreError;
 
 /// Asks a browser that finds both places taken to come again.
-const BUSY_SECONDS: u64 = 30;
+pub(super) const BUSY_SECONDS: u64 = 30;
 /// Small files go out together in pieces of this size.
-const PIECE: usize = 64 * 1024;
+pub(super) const PIECE: usize = 64 * 1024;
 const AHEAD: usize = 2;
 /// How much the text file tells of what is not in the archive as it was.
 const MAX_NOTES: usize = 10_000;
@@ -33,7 +33,7 @@ const MAX_NOTES_BYTES: usize = 4 * 1024 * 1024;
 /// So many names are compared, which takes about 20 MiB. Beyond that nothing is said about twins.
 const MAX_COMPARED: usize = 1_000_000;
 /// No clock is further from UTC.
-const MAX_OFFSET_MINUTES: i32 = 14 * 60;
+pub(super) const MAX_OFFSET_MINUTES: i32 = 14 * 60;
 
 pub struct Order {
     pub reading: Reading,
@@ -41,6 +41,25 @@ pub struct Order {
     pub folder: Option<String>,
     /// Of the reader's clock, for programs that only know local time.
     pub offset_minutes: i32,
+}
+
+/// An answer without a length is whole only with its last chunk, which HTTP/1.0 does not have:
+/// there the end of the connection is the end of the answer, so a download the server breaks off
+/// would look like a whole one. Resetting the connection instead would not reach past a proxy,
+/// so such a request gets no archive at all. nginx asks like this unless told otherwise.
+pub fn needs_chunks(version: Version) -> ApiResult<()> {
+    if version >= Version::HTTP_11 {
+        return Ok(());
+    }
+    eprintln!(
+        "error: a ZIP was asked for with HTTP/1.0 and refused; behind nginx set \
+         `proxy_http_version 1.1;`"
+    );
+    Err(ApiError::new(
+        StatusCode::HTTP_VERSION_NOT_SUPPORTED,
+        "http_version",
+        "this download needs HTTP/1.1; behind nginx set `proxy_http_version 1.1;`",
+    ))
 }
 
 /// Damage at the beginning is an error, further on the download breaks off.
@@ -80,15 +99,15 @@ pub async fn answer(app: Arc<App>, order: Order) -> ApiResult<Response> {
     Ok(response)
 }
 
-enum Piece {
+pub(super) enum Piece {
     Bytes(Bytes),
     /// Only with it the archive is whole.
     End,
     Broken(StoreError),
 }
 
-struct Archive {
-    pieces: mpsc::Receiver<Piece>,
+pub(super) struct Archive {
+    pub(super) pieces: mpsc::Receiver<Piece>,
 }
 
 impl HttpBody for Archive {
@@ -295,30 +314,30 @@ fn room(item: &Item, offset_minutes: i32) -> u64 {
 
 /// What the archive does not have as the backup has it.
 #[derive(Default)]
-struct Notes {
+pub(super) struct Notes {
     text: String,
     count: usize,
     more: u64,
     /// Two names differ only in upper and lower case.
-    twins: bool,
+    pub(super) twins: bool,
 }
 
 /// The names so far, as hashes without their case.
 #[derive(Default)]
-struct Names {
+pub(super) struct Names {
     hasher: RandomState,
     seen: HashSet<u64>,
 }
 
 impl Names {
-    fn has_twin(&mut self, name: &str) -> bool {
+    pub(super) fn has_twin(&mut self, name: &str) -> bool {
         let name = fold_case(name.trim_end_matches('/'));
         self.seen.len() < MAX_COMPARED && !self.seen.insert(self.hasher.hash_one(name))
     }
 }
 
 impl Notes {
-    fn add(&mut self, line: &[&str]) {
+    pub(super) fn add(&mut self, line: &[&str]) {
         if self.count >= MAX_NOTES || self.text.len() >= MAX_NOTES_BYTES {
             self.more += 1;
             return;
@@ -335,7 +354,7 @@ impl Notes {
         self.text.push_str("\r\n");
     }
 
-    fn file(self) -> Option<(Item, String)> {
+    pub(super) fn file(self) -> Option<(Item, String)> {
         if self.count == 0 && !self.twins {
             return None;
         }

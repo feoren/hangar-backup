@@ -20,6 +20,7 @@ use crate::commands::{Browsing, Commands};
 use crate::config::Config;
 use crate::copy::SecondCopy;
 use crate::devices::{DeviceError, Devices};
+use crate::image_files::Places;
 use crate::jobs::{Jobs, JobsError};
 pub use crate::limits::Paces;
 use crate::members::Members;
@@ -66,6 +67,8 @@ pub struct App {
     pub program_downloads: Arc<Semaphore>,
     /// One place per folder being sent as a ZIP: each reads the store as fast as it can.
     pub zip_downloads: Arc<Semaphore>,
+    /// For reading files out of the images of disks.
+    pub image_files: Places,
     /// How long a poll is held open without anything to say.
     pub poll_hold: Duration,
     /// Turns true when the server stops; ends the polls.
@@ -277,6 +280,7 @@ impl App {
             agents: Agents::new(config.agents.clone()),
             program_downloads: Arc::new(Semaphore::new(MAX_PROGRAM_DOWNLOADS)),
             zip_downloads: Arc::new(Semaphore::new(MAX_ZIP_DOWNLOADS)),
+            image_files: Places::default(),
             poll_hold: Duration::from_secs(25),
             stopping: watch::Sender::new(false),
             changes: watch::Sender::new(()),

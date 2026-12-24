@@ -20,4 +20,5 @@
 *.otf  binary
 *.zip  binary
 *.gz   binary
+*.zst  binary
 *.mp4  binary

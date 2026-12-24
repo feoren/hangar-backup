@@ -2,6 +2,7 @@
 
 mod cookies;
 mod devices;
+mod image_files;
 mod jobs;
 mod members;
 mod overview;
@@ -134,6 +135,13 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/snapshots/{id}/keep", put(keep).delete(release))
         .route("/snapshots/{id}", delete(remove_snapshot))
         .route("/snapshots/{id}/restore-image", post(restore_image))
+        .route(
+            "/snapshots/{id}/image/partitions",
+            get(image_files::partitions),
+        )
+        .route("/snapshots/{id}/image/entries", get(image_files::entries))
+        .route("/snapshots/{id}/image/file", get(image_files::file))
+        .route("/snapshots/{id}/image/zip", get(image_files::zip))
         .route("/members", get(members).post(add_member))
         .route("/members/{id}", put(change_member).delete(remove_member))
         .route("/members/{id}/invite", post(invite_member))

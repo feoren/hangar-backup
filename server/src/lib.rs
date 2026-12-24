@@ -17,6 +17,7 @@ pub mod config;
 pub mod copy;
 pub mod devices;
 pub mod http;
+pub mod image_files;
 pub mod jobs;
 mod limits;
 pub mod members;
