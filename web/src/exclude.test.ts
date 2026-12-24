@@ -1,53 +1,48 @@
 import { describe, expect, it } from "vitest";
 
-import agent from "../../agent/src/exclude.rs?raw";
+import rules from "../../crates/hangar-backup-protocol/src/pattern.rs?raw";
 import type { Platform } from "./api";
 import { hits, leftOut, takesAlong } from "./exclude";
 
 const hit = (patterns: string[], path: string, platform: Platform = "linux") =>
   patterns.some((pattern) => hits(pattern, path, platform));
 
-/** The examples of the agent's own tests, taken from there: `assert!(hit(&e, "/a"))` and so on. */
+/** The examples of the Rust tests, taken from there: lines like `("*.tmp", "/a/x.tmp", true),`. */
 function examples() {
-  const found: { patterns: string[]; path: string; is: boolean; platform: Platform }[] = [];
-  const strings = (code: string) =>
-    [...code.matchAll(/"((?:[^"\\]|\\.)*)"/g)].map(([, said = ""]) => said.replace(/\\(.)/g, "$1"));
-  for (const test of agent.split("#[test]").slice(1)) {
-    const platform = /fn windows_/.test(test) ? "windows" : "linux";
-    let shared: string[] = [];
-    for (const line of test.split("\n")) {
-      const made = /let e = excludes\(&\[(.*)\]\)/.exec(line);
-      if (made) shared = strings(made[1] ?? "");
-      const asked = /assert!\((!?)hit\((?:&e|&excludes\(&\[(.*)\]\)), "(.*)"\)\)/.exec(line);
-      if (!asked) continue;
-      const [, not, own, path = ""] = asked;
-      const patterns = own === undefined ? shared : strings(own);
-      found.push({ patterns, path: path.replace(/\\(.)/g, "$1"), is: not === "", platform });
-    }
-  }
-  return found;
+  const read = (code = "", raw = false) =>
+    raw
+      ? code
+      : code
+          .replace(/\\u\{([0-9a-f]+)\}/g, (_, hex: string) =>
+            String.fromCodePoint(parseInt(hex, 16)),
+          )
+          .replaceAll("\\\\", "\\");
+  return rules.split("#[test]").flatMap((test) => {
+    const platform: Platform = /fn windows_/.test(test) ? "windows" : "linux";
+    const lines = test.matchAll(/^ *\((r?)"(.*?)", "(.*?)", (true|false)\),$/gm);
+    return [...lines].map(([, raw, pattern, path, is]) => ({
+      pattern: read(pattern, raw === "r"),
+      path: read(path),
+      is: is === "true",
+      platform,
+    }));
+  });
 }
 
 describe("the patterns of a job", () => {
-  it("mean the same as at the agent", () => {
+  it("mean the same as at the agent and the server", () => {
     const all = examples();
-    expect(all.length).toBeGreaterThanOrEqual(27);
-    for (const { patterns, path, is, platform } of all) {
-      expect(hit(patterns, path, platform), `${patterns.join(" ")} on ${path}`).toBe(is);
-    }
+    expect(all.filter(({ platform }) => platform === "linux").length).toBeGreaterThanOrEqual(29);
+    expect(all.filter(({ platform }) => platform === "windows").length).toBeGreaterThanOrEqual(5);
+    for (const { pattern, path, is, platform } of all)
+      expect(hits(pattern, path, platform), `${pattern} on ${path}`).toBe(is);
   });
 
-  it("read stars and bytes as the agent does", () => {
+  it("read stars as they do", () => {
     expect(hit(["**"], "/a/b")).toBe(true);
-    expect(hit(["/a/**"], "/a/b/c")).toBe(true);
-    expect(hit(["/a/**"], "/a")).toBe(false);
     expect(hit(["**/**/x"], "/a/x")).toBe(true);
     expect(hit(["/a/**/**/x"], "/a/x")).toBe(true);
-    // One sign is one byte, and only A to Z have no case on Windows.
-    expect(hit(["?"], "/\u00e4")).toBe(false);
-    expect(hit(["??"], "/\u00e4")).toBe(true);
-    expect(hit(["\u00c4"], "C:/\u00e4", "windows")).toBe(false);
-    expect(hit([""], "/a")).toBe(false);
+    expect(hit(["??"], "/\u00e4")).toBe(false);
   });
 
   it("are quick with many stars", () => {

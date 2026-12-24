@@ -422,6 +422,20 @@
         "ru": "Компьютер, которого больше нет, можно отключить: он потеряет доступ, а копии останутся.",
         "tr": "Artık olmayan bir bilgisayarın bağlantısını kaldırabilirsin: erişimini kaybeder, yedekleri kalır.",
         "zh": "不再使用的电脑可以断开：它会失去访问权限，备份仍会保留。"
+      },
+      {
+        "de": "Behoben: Ein „?“ beim Auslassen steht jetzt für jedes Zeichen, auch für Umlaute.",
+        "en": "Fixed: a “?” in what is left out now stands for any character, accented ones included.",
+        "el": "Διορθώθηκε: το «?» σε όσα παραλείπονται σημαίνει πλέον οποιονδήποτε χαρακτήρα, και με τόνο.",
+        "es": "Corregido: un «?» en lo que se excluye vale ahora por cualquier carácter, también con acento.",
+        "fr": "Corrigé : un « ? » dans ce qui est exclu vaut désormais pour n’importe quel caractère, même accentué.",
+        "it": "Corretto: un «?» in ciò che viene escluso ora vale per qualsiasi carattere, anche accentato.",
+        "ja": "修正：除外するものの「?」が、日本語を含むどの 1 文字にも一致するようになりました。",
+        "pl": "Naprawiono: „?” w tym, co jest pomijane, oznacza teraz dowolny znak, także polskie litery.",
+        "pt": "Corrigido: um «?» no que é excluído vale agora por qualquer carácter, também acentuado.",
+        "ru": "Исправлено: «?» в списке исключений теперь означает любой символ, в том числе кириллицу.",
+        "tr": "Düzeltildi: Dışarıda bırakılanlardaki “?” artık Türkçe harfler dahil her karakterin yerine geçiyor.",
+        "zh": "已修复：排除规则中的“?”现在可以代表任意一个字符，包括中文。"
       }
     ]
   },

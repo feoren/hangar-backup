@@ -1,117 +1,101 @@
-// What the patterns of a job leave out, by the same rules as the agent (agent/src/exclude.rs): `*`
-// stays in one name, `**` alone between slashes crosses folders, `?` is one byte. A pattern without
-// a slash names something at any depth, one with a slash the whole path. Windows ignores the case
-// of A to Z and takes both slashes. No regular expression: many `*` would make one very slow.
+// What the patterns of a job leave out, by the same rules as the agent and the server (`pattern.rs` of
+// the protocol): `*` stays in one name, `**` alone between slashes stands for any number of folders,
+// `?` is one character. A pattern without a slash names something at any depth, one with a slash the
+// whole path. Windows ignores case and takes both slashes. No regular expression: many `*` would
+// make one very slow.
 
 import type { JobSettings, Platform } from "./api";
 import { lastName, parentOf } from "./paths";
 
-const SLASH = 47;
-const STAR = 42;
-const QUESTION = 63;
-
-/** `prefix` is `**` + `/` at the start, `middle` the same between slashes, `suffix` at the end. */
-type Token = number | "any" | "star" | "prefix" | "middle" | "suffix";
-
-const bytesOf = (said: string) => new TextEncoder().encode(said);
+/** A letter in one case as Windows compares names: only those that stand in pairs of one and one. */
+function fold(letter: string): string {
+  const upper = letter.toUpperCase();
+  return Array.from(upper).length === 1 && upper.toLowerCase() === letter ? upper : letter;
+}
 
 /** As the device compares. */
 export const comparable = (said: string, platform: Platform) =>
-  platform === "windows"
-    ? said.replaceAll("\\", "/").replace(/[A-Z]/g, (letter) => letter.toLowerCase())
-    : said;
+  platform === "windows" ? Array.from(said.replaceAll("\\", "/"), fold).join("") : said;
 
-function tokensOf(pattern: string): Token[] {
-  const signs = bytesOf(pattern);
-  const tokens: Token[] = [];
-  let at = 0;
-  for (let sign = signs[at]; sign !== undefined; sign = signs[at]) {
-    if (sign !== STAR) {
-      tokens.push(sign === QUESTION ? "any" : sign);
-      at += 1;
-      continue;
-    }
-    const start = at;
-    while (signs[at] === STAR) at += 1;
-    const next = signs[at];
-    const alone =
-      (start === 0 || signs[start - 1] === SLASH) && (next === undefined || next === SLASH);
-    if (at - start < 2 || !alone) {
-      tokens.push("star");
-      continue;
-    }
-    // The slash after it belongs to it, and so does the one before.
-    if (next !== undefined) at += 1;
-    const before = tokens.pop();
-    if (before === undefined || before === "prefix") tokens.push("prefix");
-    else tokens.push(next === undefined ? "suffix" : "middle");
-  }
-  return tokens;
+/** The characters of a name, or any number of folders. */
+type Step = string[] | "folders";
+
+function stepsOf(pattern: string): Step[] {
+  const steps = pattern
+    .split("/")
+    .map((part): Step => (/^\*{2,}$/.test(part) ? "folders" : Array.from(part)));
+  // At the end it is everything in the folder, and not the folder.
+  if (steps.at(-1) === "folders") steps.splice(-1, 0, ["*"]);
+  return steps;
 }
 
 /** A page asks for the same few patterns again and again. */
-const kept = new Map<string, Token[]>();
+const kept = new Map<string, Step[]>();
 
-function tokensFor(pattern: string): Token[] {
+function stepsFor(pattern: string): Step[] {
   const known = kept.get(pattern);
   if (known) return known;
   if (kept.size >= 1000) kept.clear();
-  const tokens = tokensOf(pattern);
-  kept.set(pattern, tokens);
-  return tokens;
+  const steps = stepsOf(pattern);
+  kept.set(pattern, steps);
+  return steps;
 }
 
-/** All places in `signs` a token can lead to from `from`. */
-function* step(token: Token, signs: Uint8Array, from: number): Generator<number> {
-  const sign = signs[from];
-  if (typeof token === "number") {
-    if (sign === token) yield from + 1;
-    return;
-  }
-  switch (token) {
-    case "any":
-      if (sign !== undefined && sign !== SLASH) yield from + 1;
-      return;
-    case "star":
-      yield from;
-      for (let at = from; at < signs.length && signs[at] !== SLASH; at += 1) yield at + 1;
-      return;
-    case "prefix":
-      yield from;
-      for (let at = from; at < signs.length; at += 1) if (signs[at] === SLASH) yield at + 1;
-      return;
-    case "middle":
-      if (sign !== SLASH) return;
-      for (let at = from; at < signs.length; at += 1) if (signs[at] === SLASH) yield at + 1;
-      return;
-    case "suffix":
-      if (sign === SLASH) yield signs.length;
+/** Whether a pattern takes all of a name. Never goes back further than to the last `*`. */
+function nameFits(pattern: string[], name: string[]): boolean {
+  let [at, read] = [0, 0];
+  let lastStar: { behind: number; from: number } | null = null;
+  for (;;) {
+    const sign = pattern[at];
+    if (sign === "*") {
+      at += 1;
+      lastStar = { behind: at, from: read };
+      continue;
+    }
+    const letter = name[read];
+    if (letter === undefined) return sign === undefined;
+    if (sign === "?" || sign === letter) {
+      at += 1;
+      read += 1;
+      continue;
+    }
+    if (lastStar === null) return false;
+    lastStar.from += 1;
+    at = lastStar.behind;
+    read = lastStar.from;
   }
 }
 
-function fits(tokens: Token[], said: string): boolean {
-  // `**` alone is everything.
-  if (tokens.length === 1 && tokens[0] === "prefix") return true;
-  const signs = bytesOf(said);
-  let places = new Set([0]);
-  for (const token of tokens) {
+/** Goes over the names once, with every place in the pattern they can have led to so far. */
+function pathFits(steps: Step[], names: string[][]): boolean {
+  // `**` can stand for no folder.
+  const goOn = (places: Set<number>) => {
+    for (const place of places) if (steps[place] === "folders") places.add(place + 1);
+    return places;
+  };
+  let places = goOn(new Set([0]));
+  for (const name of names) {
     const next = new Set<number>();
-    for (const from of places)
-      for (const at of step(token, signs, from)) {
-        // An earlier place has led to this one already, and so to all that follow from it.
-        if (token === "star" && at > from && next.has(at)) break;
-        next.add(at);
-      }
-    places = next;
+    for (const place of places) {
+      const step = steps[place];
+      if (step === "folders") next.add(place);
+      else if (step !== undefined && nameFits(step, name)) next.add(place + 1);
+    }
+    places = goOn(next);
   }
-  return places.has(signs.length);
+  return places.has(steps.length);
 }
 
 /** Whether a pattern leaves out this very file or folder. */
 export function hits(pattern: string, path: string, platform: Platform): boolean {
   if (pattern === "") return false;
   const [rule, whole] = [comparable(pattern, platform), comparable(path, platform)];
-  return fits(tokensFor(rule), rule.includes("/") ? whole : lastName(whole));
+  if (!rule.includes("/")) return nameFits(Array.from(rule), Array.from(lastName(whole)));
+  const names = whole.replace(/\/+$/, "").split("/");
+  return pathFits(
+    stepsFor(rule),
+    names.map((name) => Array.from(name)),
+  );
 }
 
 type Content = Pick<JobSettings, "paths" | "excludes">;
