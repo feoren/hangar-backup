@@ -144,13 +144,15 @@ pub enum Action {
     /// Lists the programs in the hook folder, answered as [`CommandResult::Browsed`] with the
     /// folder first and then the programs. Only for agents that report [`FEATURE_HOOKS`].
     ListHooks,
-    /// Restores a few files into a closed folder of the agent's own, compares content, size and
+    /// Shows of a few files that the device still has them as they were backed up
+    /// ([`crate::proof`]), restores those into a closed folder of the agent's own, compares content, size and
     /// time with the backup and deletes them again. Answered as [`CommandResult::Restored`], where
     /// `files` came back the same and `failed` did not. Only for agents that report
     /// [`FEATURE_TRIAL`].
     TryRestore {
         snapshot_id: i64,
-        /// Files only, at most [`crate::ease::MAX_TRIAL_FILES`].
+        /// Files only, at most [`crate::ease::MAX_TRIAL_CANDIDATES`]. The agent goes through them
+        /// in this order until [`crate::ease::MAX_TRIAL_FILES`] are proven.
         paths: Vec<String>,
         /// See [`RestoreOrder::platform`].
         platform: Platform,
@@ -220,8 +222,10 @@ pub const FEATURE_IMAGE: &str = "image";
 pub const FEATURE_HOOKS: &str = "hooks";
 /// Keeps to [`DeviceLimits`]. An older agent passes over them.
 pub const FEATURE_LIMITS: &str = "limits";
-/// Tries out whether a backup restores, see [`Action::TryRestore`] (ADR 0007).
-pub const FEATURE_TRIAL: &str = "trial";
+/// Tries out whether a backup restores, see [`Action::TryRestore`] (ADR 0007), and shows before that
+/// it has the files. An agent that only does the first says `trial` and is not asked: it would need
+/// files in plain that nobody knows it has.
+pub const FEATURE_TRIAL: &str = "trial_proof";
 /// Restores to [`RestoreTarget::Moved`] (ADR 0007).
 pub const FEATURE_MOVED: &str = "moved";
 /// Keeps to [`RestoreOrder::no_links`] (ADR 0007). Members restore onto no other device.
@@ -241,7 +245,7 @@ pub const FEATURE_UPDATE: &str = "update";
 pub const FEATURE_DISKS: &str = "disks";
 /// Everything this version of the agent knows everywhere, as the poll names it.
 pub const AGENT_FEATURES: &str =
-    "keep_both,image,hooks,limits,trial,moved,no_links,folders,drives,pause,disks";
+    "keep_both,image,hooks,limits,trial_proof,moved,no_links,folders,drives,pause,disks";
 
 pub const MAX_RESTORE_PATHS: usize = 1000;
 

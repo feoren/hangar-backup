@@ -115,6 +115,13 @@ impl MasterKey {
     /// `None` when there is no key file.
     pub(super) fn load(folder: &Path) -> Result<Option<Self>, KeyError> {
         let path = folder.join(KEY_FILE);
+        #[cfg(unix)]
+        if is_open_to_others(&path) {
+            eprintln!(
+                "warning: other users of this system can read {}, the key of all backups; allow it only to the user of the server (chmod 600)",
+                path.display()
+            );
+        }
         match fs::read_to_string(&path).map(Zeroizing::new) {
             Ok(text) => match Self::from_recovery_key(&text) {
                 Some(key) => Ok(Some(key)),
@@ -138,6 +145,14 @@ impl MasterKey {
             source,
         })
     }
+}
+
+/// What the server writes itself is closed; a file that was copied back may not be. Only a warning: a
+/// server that does not start makes no backups.
+#[cfg(unix)]
+fn is_open_to_others(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt as _;
+    fs::metadata(path).is_ok_and(|meta| meta.permissions().mode() & 0o077 != 0)
 }
 
 fn checksum(key: &[u8; KEY_BYTES]) -> [u8; CHECK_BYTES] {
@@ -219,5 +234,20 @@ mod tests {
         }
         assert_eq!(key.id(), *key.derive("key-id"));
         assert_eq!(key.to_recovery_key().as_str(), "HBK1-0707-0707-0707-0707-0707-0707-0707-0707-0707-0707-0707-0707-0707-0707-0707-0707-9363-CAE7");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_key_others_can_read_is_noticed() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/.tmp/server/key-mode");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "x").unwrap();
+        for (mode, open) in [(0o600, false), (0o400, false), (0o640, true), (0o604, true)] {
+            fs::set_permissions(&path, fs::Permissions::from_mode(mode)).unwrap();
+            assert_eq!(is_open_to_others(&path), open, "{mode:o}");
+        }
+        fs::remove_file(&path).unwrap();
+        assert!(!is_open_to_others(&path));
     }
 }

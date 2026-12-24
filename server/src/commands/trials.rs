@@ -4,11 +4,12 @@
 use hangar_backup_protocol::admin::CommandStatus;
 use hangar_backup_protocol::agent::{Action, CommandResult, FEATURE_TRIAL};
 use hangar_backup_protocol::ease::{
-    TrialResult, TrialSettings, TrialStatus, MAX_TRIAL_BYTES, MAX_TRIAL_FILES,
+    TrialResult, TrialSettings, TrialStatus, MAX_TRIAL_BYTES, MAX_TRIAL_CANDIDATES,
 };
 use hangar_backup_protocol::{reason, Reason};
 use sqlx::SqliteConnection;
 
+use super::proofs::Shown;
 use super::{Commands, Part};
 use crate::devices::{has_feature, is_paused, ONLINE_MS};
 use crate::jobs::{current, JobsError};
@@ -23,8 +24,16 @@ const LARGEST_GAP_MS: i64 = 60 * 60 * 1000;
 /// Trials that devices are at. An older one waits for a device that has gone and counts no more.
 const MAX_OPEN: i64 = 2;
 const OPEN_COUNTS_MS: i64 = 60 * 60 * 1000;
-/// On so many days in a row it could not be tried before the admin is told.
+/// Together of the files drawn: enough for some to spare when a few have changed since.
+const DRAWN_BYTES: u64 = 3 * MAX_TRIAL_BYTES;
+/// Of a job that backs up when its drive comes, the files are there only for a while.
+const DRIVE_STAYS_MS: i64 = 3 * 60 * 60 * 1000;
+/// On so many days it could not be tried before the admin is told.
 pub(crate) const UNTRIED_IS_WRONG: i64 = 3;
+/// Days on which it could not be tried are forgotten when no other came for so long, or for two
+/// periods. A good trial in between does not make up for them: a device that answers only now and
+/// then, or a stolen key that answers in its place, would never be noticed.
+const UNTRIED_COUNTS_MS: i64 = 30 * DAY_MS;
 /// The largest whole number a browser reads exactly.
 const MAX_BYTES: u64 = 1 << 53;
 
@@ -81,7 +90,7 @@ impl Commands {
         drop(connection);
         let snapshot = snapshot.ok_or(JobsError::NoBackup)?;
         let paths = match store
-            .sample(snapshot, MAX_TRIAL_FILES, MAX_TRIAL_BYTES)
+            .sample(snapshot, MAX_TRIAL_CANDIDATES, DRAWN_BYTES)
             .await
         {
             // Deleted in this moment.
@@ -174,7 +183,7 @@ impl Commands {
             reason: None,
         };
         match store
-            .sample(snapshot, MAX_TRIAL_FILES, MAX_TRIAL_BYTES)
+            .sample(snapshot, MAX_TRIAL_CANDIDATES, DRAWN_BYTES)
             .await
         {
             // A backup of empty folders is no trouble, there is only nothing to compare.
@@ -271,6 +280,9 @@ impl Commands {
                AND (finished_ms IS NULL OR finished_ms > ?3
                     OR finished_ms <= IIF(outcome = 'untried', MAX(?2, ?4), ?2))
                AND EXISTS (SELECT 1 FROM runs WHERE job_id = jobs.id AND has_snapshot = 1)
+               AND (json_type(settings, '$.on_connect') IS NULL
+                    OR EXISTS (SELECT 1 FROM runs WHERE job_id = jobs.id AND has_snapshot = 1
+                                 AND finished_ms > ?5))
                AND NOT EXISTS (SELECT 1 FROM runs
                                WHERE device_id = devices.id AND state = 'running')
                AND NOT EXISTS (SELECT 1 FROM commands
@@ -284,6 +296,7 @@ impl Commands {
         .bind(now_ms - period_ms)
         .bind(now_ms)
         .bind(now_ms - DAY_MS)
+        .bind(now_ms - DRIVE_STAYS_MS)
         .fetch_all(&self.pool)
         .await?;
         Ok(due
@@ -339,12 +352,21 @@ impl Commands {
             (0, Some(_)) => "untried",
             _ => "wrong",
         };
-        let before: Option<(i64, Option<i64>)> =
-            sqlx::query_as("SELECT untried_times, counted_ms FROM trials WHERE job_id = ?")
-                .bind(result.job_id)
-                .fetch_optional(&mut *connection)
-                .await?;
+        let before: Option<(i64, Option<i64>, Option<i64>)> = sqlx::query_as(
+            "SELECT untried_times, counted_ms, (SELECT every_days FROM trial_state)
+             FROM trials WHERE job_id = ?",
+        )
+        .bind(result.job_id)
+        .fetch_optional(&mut *connection)
+        .await?;
+        let before = before.and_then(|(times, counted_ms, days)| {
+            let counts_ms = UNTRIED_COUNTS_MS.max(2 * DAY_MS * days.unwrap_or(0));
+            let counts = counted_ms.is_some_and(|at| now_ms.saturating_sub(at) <= counts_ms);
+            counts.then_some((times, counted_ms))
+        });
         let (times, counted_ms) = match (outcome, before) {
+            // Not enough of them yet to tell anybody; once told, a good one ends it.
+            ("good", Some((times, counted_ms))) if times < UNTRIED_IS_WRONG => (times, counted_ms),
             // Trying three times by hand in an hour is not three days without a trial.
             ("untried", Some((times, Some(counted_ms))))
                 if (counted_ms..counted_ms.saturating_add(DAY_MS)).contains(&now_ms) =>
@@ -371,18 +393,35 @@ impl Commands {
         Ok(())
     }
 
-    /// Keeps what a device says about a trial. The numbers are the device's, so what it does not name
-    /// counts as not restored.
+    /// Keeps what a device says about a trial, or that it said nothing. The numbers are the device's, so
+    /// what it does not name counts as not restored. Which files there were, and whether the server
+    /// itself could read them, is known here: a device that has shown none has tried none.
     pub(super) async fn trial_answered(
         &self,
         tx: &mut SqliteConnection,
         snapshot: i64,
-        asked: usize,
+        shown: Shown,
         result: &CommandResult,
         now_ms: i64,
     ) -> Result<(), JobsError> {
-        let asked = asked as u64;
+        let asked = shown.proven;
         let (files, bytes, failed, message, reason) = match result {
+            CommandResult::Restored { .. } | CommandResult::Failed { .. } if shown.damaged > 0 => {
+                let message = "a part of the backup is damaged or missing on the server";
+                let reason = Reason {
+                    code: reason::BACKUP_DAMAGED.to_owned(),
+                    detail: None,
+                };
+                (0, 0, shown.damaged, Some(message.into()), Some(reason))
+            }
+            CommandResult::Restored { .. } if asked == 0 => {
+                let message = "none of the files is at the device any more as it was backed up";
+                let reason = Reason {
+                    code: reason::TRIAL_UNPROVEN.to_owned(),
+                    detail: None,
+                };
+                (0, 0, 0, Some(message.into()), Some(reason))
+            }
             CommandResult::Restored {
                 files,
                 bytes,

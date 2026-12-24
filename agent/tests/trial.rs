@@ -6,12 +6,31 @@ use std::fs;
 use std::path::Path;
 
 use hangar_backup_protocol::agent::{Action, Command, CommandResult, DeviceToken, Platform};
-use hangar_backup_protocol::{ChunkId, ChunkRef, Entry, EntryKind};
+use hangar_backup_protocol::{reason, ChunkId, ChunkRef, Entry, EntryKind};
 use support::real::{now_ms, Server};
 use support::{settings, until, Agent, Mock, TempDir, TOKEN};
 
-/// A file of the snapshot and its content, from a Linux device.
-fn file(mock: &Mock, path: &str, content: &[u8]) -> Entry {
+const HERE: Platform = if cfg!(windows) {
+    Platform::Windows
+} else {
+    Platform::Linux
+};
+
+/// The path in the backup of something in the folder that was backed up.
+fn path(dir: &TempDir, name: &str) -> String {
+    dir.protocol(&format!("data/{name}"))
+}
+
+/// A file of the snapshot and its content, which is still at the device.
+fn file(mock: &Mock, dir: &TempDir, name: &str, content: &[u8]) -> Entry {
+    let original = dir.path().join("data").join(name);
+    fs::create_dir_all(original.parent().unwrap()).unwrap();
+    fs::write(original, content).unwrap();
+    listed(mock, &path(dir, name), content)
+}
+
+/// A file of the snapshot and its content.
+fn listed(mock: &Mock, path: &str, content: &[u8]) -> Entry {
     let id = ChunkId::of(content);
     mock.state().chunks.insert(id, content.to_vec());
     let chunk = ChunkRef {
@@ -54,7 +73,7 @@ fn folder(path: &str) -> Entry {
 async fn tried(
     dir: &TempDir,
     mock: &Mock,
-    paths: &[&str],
+    paths: &[String],
     pages: Vec<Vec<Entry>>,
 ) -> CommandResult {
     hangar_backup_agent::Access {
@@ -72,8 +91,8 @@ async fn tried(
             id: 9,
             action: Action::TryRestore {
                 snapshot_id: 1,
-                paths: paths.iter().map(|path| (*path).to_owned()).collect(),
-                platform: Platform::Linux,
+                paths: paths.to_vec(),
+                platform: HERE,
             },
         }];
     }
@@ -98,11 +117,11 @@ async fn files_that_come_back_the_same_are_counted_and_nothing_is_left() {
     let dir = TempDir::new("trial-good");
     let mock = Mock::start().await;
     let list = vec![
-        folder("/data"),
-        file(&mock, "/data/a", b"first"),
-        file(&mock, "/data/b", b"second file"),
+        folder(&dir.protocol("data")),
+        file(&mock, &dir, "a", b"first"),
+        file(&mock, &dir, "b", b"second file"),
     ];
-    let result = tried(&dir, &mock, &["/data/a", "/data/b"], vec![list]).await;
+    let result = tried(&dir, &mock, &[path(&dir, "a"), path(&dir, "b")], vec![list]).await;
     let CommandResult::Restored {
         files,
         bytes,
@@ -123,14 +142,16 @@ async fn a_file_that_does_not_come_back_is_counted_and_named() {
     let dir = TempDir::new("trial-damaged");
     let mock = Mock::start().await;
     let list = vec![
-        folder("/data"),
-        file(&mock, "/data/a", b"first"),
-        file(&mock, "/data/b", b"second file"),
+        folder(&dir.protocol("data")),
+        file(&mock, &dir, "a", b"first"),
+        file(&mock, &dir, "b", b"second file"),
     ];
     mock.state()
         .swapped
         .insert(ChunkId::of(b"second file"), b"SECOND FILE".to_vec());
-    let paths = ["/data/a", "/data/b", "/data/gone"];
+    let gone = dir.path().join("data").join("gone");
+    fs::write(gone, "not in the list").unwrap();
+    let paths = ["a", "b", "gone"].map(|name| path(&dir, name));
     let result = tried(&dir, &mock, &paths, vec![list]).await;
     let CommandResult::Restored {
         files,
@@ -143,7 +164,7 @@ async fn a_file_that_does_not_come_back_is_counted_and_named() {
     };
     assert_eq!((files, failed), (1, 2), "{warnings:?}");
     let named: Vec<_> = warnings.iter().map(|warning| &*warning.path).collect();
-    assert_eq!(named, ["/data/b", "/data/gone"]);
+    assert_eq!(named, [&*paths[1], &*paths[2]]);
     nothing_left(dir.path());
 }
 
@@ -151,10 +172,14 @@ async fn a_file_that_does_not_come_back_is_counted_and_named() {
 async fn more_than_a_trial_takes_is_refused() {
     let dir = TempDir::new("trial-many");
     let mock = Mock::start().await;
-    let names: Vec<String> = (0..6).map(|n| format!("/data/{n}")).collect();
-    let mut list = vec![folder("/data")];
-    list.extend(names.iter().map(|name| file(&mock, name, name.as_bytes())));
-    let paths: Vec<&str> = names.iter().map(String::as_str).collect();
+    let names: Vec<String> = (0..16).map(|n| n.to_string()).collect();
+    let mut list = vec![folder(&dir.protocol("data"))];
+    list.extend(
+        names
+            .iter()
+            .map(|name| file(&mock, &dir, name, name.as_bytes())),
+    );
+    let paths: Vec<String> = names.iter().map(|name| path(&dir, name)).collect();
     let result = tried(&dir, &mock, &paths, vec![list]).await;
     assert!(matches!(result, CommandResult::Failed { .. }), "{result:?}");
     nothing_left(dir.path());
@@ -165,9 +190,9 @@ async fn more_than_a_trial_takes_is_refused() {
 async fn too_much_data_in_several_files_is_refused() {
     let dir = TempDir::new("trial-large");
     let mock = Mock::start().await;
-    let mut list = vec![folder("/data")];
-    for name in ["/data/a", "/data/b"] {
-        let mut entry = file(&mock, name, name.as_bytes());
+    let mut list = vec![folder(&dir.protocol("data"))];
+    for name in ["a", "b"] {
+        let mut entry = file(&mock, &dir, name, name.as_bytes());
         if let EntryKind::File { size, chunks } = &mut entry.kind {
             let len = 4 * 1024 * 1024;
             *chunks = vec![
@@ -181,7 +206,7 @@ async fn too_much_data_in_several_files_is_refused() {
         }
         list.push(entry);
     }
-    let result = tried(&dir, &mock, &["/data/a", "/data/b"], vec![list]).await;
+    let result = tried(&dir, &mock, &[path(&dir, "a"), path(&dir, "b")], vec![list]).await;
     let CommandResult::Failed { message, .. } = result else {
         panic!("{result:?}");
     };
@@ -226,8 +251,11 @@ fn refused(result: CommandResult) -> String {
 async fn a_folder_is_no_file_of_a_trial() {
     let dir = TempDir::new("trial-folder");
     let mock = Mock::start().await;
-    let list = vec![folder("/data"), file(&mock, "/data/a", b"first")];
-    let message = refused(tried(&dir, &mock, &["/data"], vec![list]).await);
+    // A file at the device, a folder in the list.
+    file(&mock, &dir, "x", b"");
+    let inside = listed(&mock, &path(&dir, "x/a"), b"first");
+    let list = vec![folder(&path(&dir, "x")), inside];
+    let message = refused(tried(&dir, &mock, &[path(&dir, "x")], vec![list]).await);
     assert!(message.contains("files only"), "{message}");
     nothing_left(dir.path());
 }
@@ -237,11 +265,12 @@ async fn a_folder_is_no_file_of_a_trial() {
 async fn a_large_folder_is_not_written_by_naming_it() {
     let dir = TempDir::new("trial-large-folder");
     let mock = Mock::start().await;
-    let mut list = vec![folder("/data")];
+    file(&mock, &dir, "x", b"");
+    let mut list = vec![folder(&path(&dir, "x"))];
     let len = 4 * 1024 * 1024;
     for n in 0..7 {
-        let name = format!("/data/{n}");
-        let mut entry = file(&mock, &name, name.as_bytes());
+        let name = path(&dir, &format!("x/{n}"));
+        let mut entry = listed(&mock, &name, name.as_bytes());
         if let EntryKind::File { size, chunks } = &mut entry.kind {
             *chunks = vec![
                 ChunkRef {
@@ -254,7 +283,7 @@ async fn a_large_folder_is_not_written_by_naming_it() {
         }
         list.push(entry);
     }
-    let message = refused(tried(&dir, &mock, &["/data"], vec![list]).await);
+    let message = refused(tried(&dir, &mock, &[path(&dir, "x")], vec![list]).await);
     assert!(message.contains("files only"), "{message}");
     nothing_left(dir.path());
 }
@@ -264,8 +293,11 @@ async fn a_large_folder_is_not_written_by_naming_it() {
 async fn the_list_is_read_once() {
     let dir = TempDir::new("trial-once");
     let mock = Mock::start().await;
-    let list = vec![folder("/data"), file(&mock, "/data/a", b"first")];
-    let result = tried(&dir, &mock, &["/data/a"], vec![list]).await;
+    let list = vec![
+        folder(&dir.protocol("data")),
+        file(&mock, &dir, "a", b"first"),
+    ];
+    let result = tried(&dir, &mock, &[path(&dir, "a")], vec![list]).await;
     assert!(
         matches!(result, CommandResult::Restored { files: 1, .. }),
         "{result:?}"
@@ -278,8 +310,11 @@ async fn the_list_is_read_once() {
 async fn a_path_that_climbs_is_refused() {
     let dir = TempDir::new("trial-climb");
     let mock = Mock::start().await;
-    let climbing = "/data/../../secret";
-    let list = vec![folder("/data"), file(&mock, climbing, b"first")];
+    let climbing = path(&dir, "../../secret");
+    let list = vec![
+        folder(&dir.protocol("data")),
+        listed(&mock, &climbing, b"first"),
+    ];
     let message = refused(tried(&dir, &mock, &[climbing], vec![list]).await);
     assert!(message.contains("not a path"), "{message}");
     nothing_left(dir.path());
@@ -289,12 +324,12 @@ async fn a_path_that_climbs_is_refused() {
 async fn an_entry_that_does_not_add_up_is_refused() {
     let dir = TempDir::new("trial-sizes");
     let mock = Mock::start().await;
-    let mut entry = file(&mock, "/data/a", b"first");
+    let mut entry = file(&mock, &dir, "a", b"first");
     if let EntryKind::File { size, .. } = &mut entry.kind {
         *size = 1;
     }
-    let list = vec![folder("/data"), entry];
-    let message = refused(tried(&dir, &mock, &["/data/a"], vec![list]).await);
+    let list = vec![folder(&dir.protocol("data")), entry];
+    let message = refused(tried(&dir, &mock, &[path(&dir, "a")], vec![list]).await);
     assert!(message.contains("not in order"), "{message}");
     nothing_left(dir.path());
 }
@@ -306,12 +341,12 @@ async fn a_path_too_long_is_refused_and_the_next_trial_works() {
     let dir = TempDir::new("trial-long");
     let mock = Mock::start().await;
     let long = format!("/data{}/a", format!("/{}", "n".repeat(200)).repeat(24));
-    let list = vec![file(&mock, &long, b"deep")];
-    let message = refused(tried(&dir, &mock, &[&long], vec![list]).await);
+    let list = vec![listed(&mock, &long, b"deep")];
+    let message = refused(tried(&dir, &mock, &[long], vec![list]).await);
     assert!(message.contains("too long"), "{message}");
     nothing_left(dir.path());
-    let list = vec![file(&mock, "/data/a", b"first")];
-    let result = tried(&dir, &mock, &["/data/a"], vec![list]).await;
+    let list = vec![file(&mock, &dir, "a", b"first")];
+    let result = tried(&dir, &mock, &[path(&dir, "a")], vec![list]).await;
     assert!(
         matches!(result, CommandResult::Restored { files: 1, .. }),
         "{result:?}"
@@ -324,12 +359,12 @@ async fn a_path_too_deep_is_refused_and_the_next_trial_works() {
     let dir = TempDir::new("trial-deep-path");
     let mock = Mock::start().await;
     let deep = format!("/data{}/a", "/d".repeat(1900));
-    let list = vec![file(&mock, &deep, b"deep")];
-    let message = refused(tried(&dir, &mock, &[&deep], vec![list]).await);
+    let list = vec![listed(&mock, &deep, b"deep")];
+    let message = refused(tried(&dir, &mock, &[deep], vec![list]).await);
     assert!(message.contains("too deeply"), "{message}");
     nothing_left(dir.path());
-    let list = vec![file(&mock, "/data/a", b"first")];
-    let result = tried(&dir, &mock, &["/data/a"], vec![list]).await;
+    let list = vec![file(&mock, &dir, "a", b"first")];
+    let result = tried(&dir, &mock, &[path(&dir, "a")], vec![list]).await;
     assert!(
         matches!(result, CommandResult::Restored { files: 1, .. }),
         "{result:?}"
@@ -366,9 +401,11 @@ async fn the_server_orders_a_trial_and_takes_its_answer() {
     }
     let server = Server::start(dir.path(), "127.0.0.1:0").await;
     server.connect(dir.path()).await;
+    fs::write(source.join("changed.bin"), support::pseudo(500, 6)).unwrap();
     let agent = Agent::start(settings(&dir.path().join("agent")));
     let job = server.job(vec![dir.protocol("source")], Vec::new()).await;
     server.back_up(job).await;
+    fs::write(source.join("changed.bin"), support::pseudo(500, 7)).unwrap();
     let ordered = server
         .app
         .commands
@@ -387,9 +424,70 @@ async fn the_server_orders_a_trial_and_takes_its_answer() {
     else {
         panic!("{result:?}");
     };
-    // The server tries no empty file.
+    // The server tries no empty file, and none that the device does not have any more.
     assert_eq!((files, failed, bytes), (2, 0, 6_000_009), "{warnings:?}");
     nothing_left(&dir.path().join("agent"));
     agent.stop().await.unwrap();
     server.stop().await;
+}
+
+/// The server gives out nothing the device has not shown to have.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_that_has_changed_since_is_passed_over() {
+    let dir = TempDir::new("trial-changed");
+    let mock = Mock::start().await;
+    let names = ["grown", "other", "gone", "a", "b"];
+    let list: Vec<Entry> = names
+        .iter()
+        .map(|name| file(&mock, &dir, name, name.as_bytes()))
+        .collect();
+    let list = [vec![folder(&dir.protocol("data"))], list].concat();
+    let data = dir.path().join("data");
+    fs::write(data.join("grown"), "grown by much").unwrap();
+    fs::write(data.join("other"), "OTHER").unwrap();
+    fs::remove_file(data.join("gone")).unwrap();
+    mock.state().proof_checks = 2;
+    mock.state().revision = 1;
+    mock.state().takes_reasons = true;
+    let paths = names.map(|name| path(&dir, name));
+    let result = tried(&dir, &mock, &paths, vec![list.clone()]).await;
+    let is_good = matches!(
+        result,
+        CommandResult::Restored {
+            files: 2,
+            failed: 0,
+            ..
+        }
+    );
+    assert!(is_good, "{result:?}");
+    // Of another size or gone: nothing to show.
+    let shown = [(1, false), (3, true), (4, true)];
+    let shown = shown.map(|(at, right)| (paths[at].clone(), right));
+    assert_eq!(mock.state().shown, shown);
+
+    // Every one: what an extortion program leaves behind. That is no trial.
+    mock.state().shown.clear();
+    for name in ["a", "b"] {
+        fs::write(data.join(name), "X").unwrap();
+    }
+    let result = tried(&dir, &mock, &paths, vec![list]).await;
+    let CommandResult::Failed { reason, .. } = result else {
+        panic!("{result:?}");
+    };
+    assert_eq!(reason.unwrap().code, reason::TRIAL_UNPROVEN);
+    nothing_left(dir.path());
+}
+
+/// A link in the place of the file could lead to one that only the agent may read.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_link_shows_nothing() {
+    let dir = TempDir::new("trial-link");
+    let mock = Mock::start().await;
+    let list = vec![folder(&dir.protocol("data")), file(&mock, &dir, "a", b"a")];
+    let data = dir.path().join("data");
+    fs::rename(data.join("a"), data.join("b")).unwrap();
+    std::os::unix::fs::symlink("b", data.join("a")).unwrap();
+    refused(tried(&dir, &mock, &[path(&dir, "a")], vec![list]).await);
+    assert!(mock.state().shown.is_empty());
 }

@@ -15,7 +15,7 @@ use super::{Outcome, SecondCopy, DAY_MS};
 use crate::clock::now_ms;
 use crate::pace::Pace;
 use crate::store::copying::{path_of_manifest, path_of_object, MAX_MANIFEST_BYTES};
-use crate::store::{ListKind, ObjectError, ObjectKind, ObjectName, Store, StoreError};
+use crate::store::{ListKind, ObjectError, ObjectKind, ObjectName, ShortNames, Store, StoreError};
 
 /// How often everything in the copy is listed, in case somebody deleted something there.
 const LIST_EVERY_MS: i64 = 7 * DAY_MS;
@@ -330,24 +330,28 @@ impl Job<'_> {
                     .unwrap_or_default(),
             );
         }
-        let (mut needed_lists, mut needed_chunks) = (HashSet::new(), HashSet::new());
+        let (mut needed_lists, mut needed_chunks) = (HashSet::new(), ShortNames::default());
         for (name, kind) in lists {
             if !needed_lists.insert(name.short()) {
                 continue;
             }
             let begin = Instant::now();
             for chunk in self.chunks_named_by(name, kind).await? {
-                needed_chunks.insert(chunk.short());
+                needed_chunks.add(chunk.short());
             }
             if !pace.go_on(begin.elapsed()).await? {
                 return Ok(None);
             }
         }
+        let mut sorted_lists = ShortNames::default();
+        needed_lists
+            .into_iter()
+            .for_each(|name| sorted_lists.add(name));
         let mut found = Vec::new();
         let mut count = 0;
         for (kind, needed) in [
-            (ObjectKind::List, needed_lists),
-            (ObjectKind::Chunk, needed_chunks),
+            (ObjectKind::List, sorted_lists.finish()),
+            (ObjectKind::Chunk, needed_chunks.finish()),
         ] {
             let mut names = Vec::new();
             let mut after = Some(Vec::new());

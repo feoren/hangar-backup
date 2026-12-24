@@ -23,6 +23,7 @@ mod error;
 pub mod faults;
 pub(crate) mod files;
 pub(crate) mod folder;
+mod held;
 mod intake;
 mod keep;
 mod key;
@@ -40,6 +41,7 @@ mod sample;
 mod scope;
 mod seal;
 mod seek;
+mod short_names;
 mod sweep;
 mod turns;
 mod usage;
@@ -82,6 +84,7 @@ pub(crate) use runs::{is_detached, is_over_quota, use_holds};
 pub use runs::{NewRun, RunOf};
 use safeguards::SafeguardsFile;
 pub use seal::{Seal, SealError};
+pub use short_names::{ShortNames, SortedNames};
 pub use sweep::{Sweep, Swept};
 use turns::blocking;
 pub use usage::Unmeasured;
@@ -109,8 +112,8 @@ pub struct Store {
     key: MasterKey,
     lock_clock: Arc<LockClock>,
     safeguards: Arc<SafeguardsFile>,
-    /// Held while a run is registered and during a whole sweep: a run counts on chunks that no
-    /// snapshot names yet, so the two must not overlap.
+    /// Held while a run is registered and during a whole sweep: which runs there are must not change
+    /// under it.
     gate: Arc<Mutex<()>>,
     /// Held by whoever has the names of all chunks in memory, the sweep or the second copy: together
     /// they would not fit. Never waited for with `gate` in hand, or backups would wait too.
@@ -130,6 +133,8 @@ pub struct Store {
     /// How far the file list of each running run is. Only in memory, because it names files; a run
     /// ends with the server anyway.
     lists: std::sync::Mutex<HashMap<i64, RunList>>,
+    /// What the running runs count on that no snapshot names yet.
+    held: Arc<held::Held>,
     /// The name of the last page that retention tried to count; the next round goes on after it,
     /// so that pages that cannot be read do not hold up the others. Empty: from the start.
     counted_up_to: std::sync::Mutex<Vec<u8>>,
@@ -220,6 +225,7 @@ impl Store {
             sums: std::sync::Mutex::default(),
             device_work: std::sync::Mutex::default(),
             lists: std::sync::Mutex::default(),
+            held: Arc::default(),
             counted_up_to: std::sync::Mutex::default(),
             compare_later: std::sync::Mutex::default(),
             reserve: DISK_RESERVE,

@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use hangar_backup_protocol::admin::RestoreProgress;
 use hangar_backup_protocol::agent::{select, EntryPageResponse, RestoreCount, RestoreOrder};
 use hangar_backup_protocol::image::ImagePage;
-use hangar_backup_protocol::{ChunkId, Entry, EntryKind};
+use hangar_backup_protocol::{compare_paths, ChunkId, Entry, EntryKind};
 
 use crate::commands::{Commands, Opened, COMMAND_LIFE_MS};
 use crate::jobs::JobsError;
@@ -80,7 +80,20 @@ impl Restores {
         command: i64,
         page: u32,
     ) -> Result<EntryPageResponse, RestoreError> {
-        let order = commands.restore(device, command).await?;
+        let order = match commands.opened(device, command).await? {
+            Opened::Files(order) => order,
+            // All on one page: they are few, and only what was proven of the list goes out.
+            Opened::Trial(mut entries) => {
+                entries.sort_unstable_by(|a, b| compare_paths(&a.path, &b.path));
+                entries.retain(|_| page == 0);
+                return Ok(EntryPageResponse {
+                    page,
+                    entries,
+                    next_page: None,
+                });
+            }
+            Opened::Image(_) => return Err(JobsError::Over.into()),
+        };
         let nothing = |page, next_page| EntryPageResponse {
             page,
             entries: Vec::new(),
@@ -133,16 +146,7 @@ impl Restores {
         page: u32,
         entries: &[Entry],
     ) -> Arc<HashSet<ChunkId>> {
-        let chunks: HashSet<ChunkId> = entries
-            .iter()
-            .filter_map(|entry| match &entry.kind {
-                EntryKind::File { chunks, .. } => Some(chunks),
-                EntryKind::Directory | EntryKind::Symlink { .. } => None,
-            })
-            .flatten()
-            .map(|chunk| chunk.id)
-            .collect();
-        self.allow_chunks(device, command, page, chunks)
+        self.allow_chunks(device, command, page, chunks_of_files(entries))
     }
 
     fn allow_chunks(
@@ -174,6 +178,13 @@ impl Restores {
     ) -> Result<Vec<u8>, RestoreError> {
         // Asked every time: an answered or withdrawn order ends the access at once.
         let opened = commands.opened(device, command).await?;
+        // Not remembered: with every file that is proven there are more.
+        if let Opened::Trial(entries) = &opened {
+            if !chunks_of_files(entries).contains(&id) {
+                return Err(RestoreError::NotIncluded);
+            }
+            return Ok(store.chunk_for(device, id).await?);
+        }
         let known = self
             .allowed()
             .get(&device)
@@ -181,6 +192,7 @@ impl Restores {
             .map(|allowed| allowed.chunks.clone());
         let chunks = match (known, opened) {
             (Some(chunks), _) => chunks,
+            (None, Opened::Trial(_)) => return Err(RestoreError::NotIncluded),
             (None, Opened::Files(order)) => {
                 let entries = store.page_for(device, order.snapshot_id, page).await?;
                 let entries = needed(&order, entries.ok_or(RestoreError::NotIncluded)?);
@@ -302,6 +314,18 @@ impl Restores {
 pub(crate) fn chunks_of_image(page: &ImagePage) -> HashSet<ChunkId> {
     page.chunk_refs()
         .into_iter()
+        .map(|chunk| chunk.id)
+        .collect()
+}
+
+fn chunks_of_files(entries: &[Entry]) -> HashSet<ChunkId> {
+    entries
+        .iter()
+        .filter_map(|entry| match &entry.kind {
+            EntryKind::File { chunks, .. } => Some(chunks),
+            EntryKind::Directory | EntryKind::Symlink { .. } => None,
+        })
+        .flatten()
         .map(|chunk| chunk.id)
         .collect()
 }

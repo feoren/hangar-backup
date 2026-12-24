@@ -18,6 +18,7 @@ use hangar_backup_protocol::disk::{
     RescueImages, RescueResult, RescueSession, RescueSessionRequest, RESCUE_HALF_BYTES,
 };
 use hangar_backup_protocol::image::ImagePage;
+use hangar_backup_protocol::proof::{FileProof, ProofAnswer, ProofRequest};
 use hangar_backup_protocol::{
     validate_address, ChunkId, Fingerprint, InviteError, Target, PROTOCOL_HEADER, PROTOCOL_VERSION,
     VERSION,
@@ -406,6 +407,26 @@ impl Api {
             },
         );
         decode(&self.exchange(&spec, self.retry(), control).await?)
+    }
+
+    /// What the server wants to be shown before a trial may read anything.
+    pub async fn proof_request(
+        &self,
+        command: i64,
+        control: &Control,
+    ) -> Result<ProofRequest, ApiError> {
+        let spec = empty(Method::GET, format!("/commands/{command}/proof"));
+        decode(&self.exchange(&spec, self.retry(), control).await?)
+    }
+
+    pub async fn show(
+        &self,
+        command: i64,
+        proof: &FileProof,
+        control: &Control,
+    ) -> Result<ProofAnswer, ApiError> {
+        let path = format!("/commands/{command}/proof");
+        self.json(path, proof, self.retry(), control).await
     }
 
     /// Tells the server how far a restore is. 409 when the order is answered or withdrawn.

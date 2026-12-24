@@ -112,6 +112,12 @@ pub const FOLDER_OF_ANOTHER: &str = "folder_of_another";
 pub const TRIAL_TOO_LARGE: &str = "trial_too_large";
 /// The trial could not be made; `detail` is why. It says nothing about the backup.
 pub const TRIAL_NOT_POSSIBLE: &str = "trial_not_possible";
+/// None of the files drawn for a trial is at the device any more as it was backed up, or the device
+/// could not show that it has them; so nothing was tried out. It says nothing about the backup. When
+/// it stays that way every file may have been changed, which is what an extortion program does.
+pub const TRIAL_UNPROVEN: &str = "trial_unproven";
+/// The device took the order for a trial and did not answer.
+pub const TRIAL_UNANSWERED: &str = "trial_unanswered";
 /// There is not enough free space for a trial.
 pub const NO_SPACE_FOR_TRIAL: &str = "no_space_for_trial";
 /// The file came back with another size, time or content; `detail` is which.
@@ -126,6 +132,10 @@ pub const DRIVE_REMOVED: &str = "drive_removed";
 pub const PAUSED: &str = "paused";
 /// The backups of the computer need more than its limit, so no new one begins.
 pub const QUOTA: &str = "quota";
+/// The server ended the run because it went beyond the limit of the computer.
+pub const QUOTA_REACHED: &str = "quota_reached";
+/// The server ended the run: the device gave signs of life but sent nothing of its files for hours.
+pub const STALLED: &str = "stalled";
 /// The new agent has no signature of the release key, or it does not fit.
 pub const UPDATE_UNSIGNED: &str = "update_unsigned";
 /// The new agent could not be fetched or put in place; `detail` is why.
@@ -232,6 +242,10 @@ pub const REASONS: &[&str] = &[
     DRIVE_REMOVED,
     PAUSED,
     QUOTA,
+    QUOTA_REACHED,
+    STALLED,
+    TRIAL_UNPROVEN,
+    TRIAL_UNANSWERED,
     UPDATE_UNSIGNED,
     UPDATE_FAILED,
     UPDATE_TAKEN_BACK,

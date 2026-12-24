@@ -20,6 +20,7 @@ use hangar_backup_protocol::agent::{
     MAX_CHUNK_QUERY, MAX_PAGE_BYTES,
 };
 use hangar_backup_protocol::image::ImagePage;
+use hangar_backup_protocol::proof::{FileProof, ProofAnswer, ProofRequest};
 use hangar_backup_protocol::{ChunkId, MAX_CHUNK_BYTES, PROTOCOL_HEADER, PROTOCOL_VERSION};
 use hyper::body::{Frame, SizeHint};
 use serde::de::DeserializeOwned;
@@ -68,6 +69,7 @@ pub fn uploads(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/commands/{id}/image", get(restore_image_page))
         .route("/runs/{id}/blocks", post(put_image_page))
         .route("/commands/{id}/chunks/{chunk}", get(restore_chunk))
+        .route("/commands/{id}/proof", get(proof_request).post(check_proof))
         .route("/commands/{id}/result", post(command_result))
         .route_layer(from_fn_with_state(app.clone(), require_token))
         .layer(from_fn(require_protocol))
@@ -380,6 +382,29 @@ async fn restore_chunk(
         .restores
         .chunk(&app.store, &app.commands, device.0, id, page, chunk);
     Ok(held(&app, reader(&app, device), answer.await?, place))
+}
+
+/// What a trial asks of the device before it gives anything out.
+async fn proof_request(
+    State(app): State<Arc<App>>,
+    Extension(device): Extension<DeviceId>,
+    path: Result<Path<i64>, PathRejection>,
+) -> ApiResult<Json<ProofRequest>> {
+    let id = path?.0;
+    let _place = app.bodies.place(device.0).await.ok_or_else(stopping)?;
+    let request = app.commands.proof_request(&app.store, device.0, id);
+    Ok(Json(request.await?))
+}
+
+async fn check_proof(
+    State(app): State<Arc<App>>,
+    Extension(device): Extension<DeviceId>,
+    path: Result<Path<i64>, PathRejection>,
+    Body(proof): Body<FileProof>,
+) -> ApiResult<Json<ProofAnswer>> {
+    let id = path?.0;
+    let answer = app.commands.check_proof(&app.store, device.0, id, &proof);
+    Ok(Json(answer.await?))
 }
 
 async fn start_run(

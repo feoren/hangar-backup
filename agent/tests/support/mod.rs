@@ -17,6 +17,9 @@ use hangar_backup_protocol::agent::DevicePause;
 use hangar_backup_protocol::agent::*;
 use hangar_backup_protocol::ease::{Pause, PausedBy};
 use hangar_backup_protocol::image::ImagePage;
+use hangar_backup_protocol::proof::{
+    FileProof, FileToProve, Nonce, ProofAnswer, ProofRequest, ProofState, Prover, Taken,
+};
 use hangar_backup_protocol::{
     BackupKind, ChunkId, Entry, EntryKind, Job, JobSettings, Retention, PROTOCOL_HEADER,
 };
@@ -202,6 +205,40 @@ pub fn remove_deep(top: &Path) {
     }
 }
 
+fn trial_paths(state: &State) -> Vec<String> {
+    let mut paths = Vec::new();
+    for command in &state.commands {
+        if let Action::TryRestore { paths: of, .. } = &command.action {
+            paths.extend(of.iter().cloned());
+        }
+    }
+    paths
+}
+
+/// What the backup holds of a file, or the file itself when it does not have it or not whole.
+fn held(state: &State, path: &str) -> Vec<u8> {
+    let entries = state.restore_pages.iter().flatten();
+    let entry = entries.into_iter().find(|entry| entry.path == path);
+    if let Some(EntryKind::File { size, chunks }) = entry.map(|entry| &entry.kind) {
+        let known = chunks
+            .iter()
+            .filter_map(|chunk| state.chunks.get(&chunk.id));
+        let content: Vec<u8> = known.flatten().copied().collect();
+        if content.len() as u64 == *size {
+            return content;
+        }
+    }
+    std::fs::read(on_disk(path)).unwrap_or_default()
+}
+
+/// As the agent does it: `/C:/a` is `C:\a`.
+fn on_disk(path: &str) -> std::path::PathBuf {
+    match cfg!(windows) {
+        true => path.trim_start_matches('/').into(),
+        false => path.into(),
+    }
+}
+
 #[derive(Default)]
 pub struct State {
     pub jobs: Vec<Job>,
@@ -230,6 +267,10 @@ pub struct State {
     /// How often a page of the list was asked for.
     pub restore_page_asks: u32,
     pub swapped: HashMap<ChunkId, Vec<u8>>,
+    /// What the agent showed of the files of a trial, and whether it was right.
+    pub shown: Vec<(String, bool)>,
+    /// So many proofs are told that the server is still reading.
+    pub proof_checks: u32,
     /// A page of the list that gets this status instead.
     pub restore_page_error: Option<(u32, u16)>,
     /// A page of the list that is not answered until this is taken away.
@@ -537,6 +578,47 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
                 answer.headers_mut().insert("date", date.parse().unwrap());
             }
             Ok(answer)
+        }
+        (&Method::GET, route) if route.ends_with("/proof") => {
+            let state = lock();
+            let files = trial_paths(&state).into_iter().map(|path| FileToProve {
+                size: held(&state, &path).len() as u64,
+                path,
+            });
+            json(&ProofRequest {
+                nonce: Nonce::from_bytes([7; 32]),
+                files: files.collect(),
+            })
+        }
+        (&Method::POST, route) if route.ends_with("/proof") => {
+            let Some(given) = parse::<FileProof>(&bytes) else {
+                return status(400);
+            };
+            let mut state = lock();
+            // A large file takes the server more than one request.
+            if state.proof_checks > 0 {
+                state.proof_checks -= 1;
+                return json(&ProofAnswer {
+                    state: ProofState::Checking,
+                    enough: false,
+                });
+            }
+            let content = held(&state, &given.path);
+            let nonce = Nonce::from_bytes([7; 32]);
+            let mut prover = Prover::new(&nonce, &given.path, content.len() as u64);
+            prover.update(&content);
+            let proven = prover.finish() == given.proof;
+            state.shown.push((given.path, proven));
+            let mut taken = Taken::default();
+            let proven_files = state.shown.iter().filter(|(_, proven)| *proven);
+            proven_files.for_each(|(path, _)| taken.add(held(&state, path).len() as u64));
+            json(&ProofAnswer {
+                state: match proven {
+                    true => ProofState::Proven,
+                    false => ProofState::Refused,
+                },
+                enough: taken.is_enough(),
+            })
         }
         (&Method::GET, route) if route.starts_with("/commands/") => {
             let page = query

@@ -42,6 +42,9 @@ impl ImageList {
 /// before what is in it, and nothing twice.
 pub(super) struct RunList {
     pub(super) job: i64,
+    pub(super) device: i64,
+    /// When something of the files came last, or was asked for.
+    pub(super) data_ms: i64,
     /// What the job backs up; the list has nothing outside.
     pub(super) paths: Vec<String>,
     pub(super) platform: Platform,

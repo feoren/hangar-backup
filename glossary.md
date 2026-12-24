@@ -36,6 +36,7 @@ One English term per German domain term. Code, comments and documentation use th
 | Kopie (beim Wiederherstellen) | copy | the file from the backup under a new name such as `Report (restored 2026-12-17).docx`, made by keep both; the word is the interface's language, the day is that of the order |
 | Suche | search | looks through the names of a whole snapshot |
 | Probe | trial | a few files are restored into a closed folder of the agent, compared with the backup and deleted again; one that could not run says nothing about the backup |
+| Besitznachweis | proof | before a trial the device shows for each file that it still has it as it was backed up; without it the server hands out nothing |
 | Änderung | change | what is new, changed or deleted between two snapshots of a job |
 | Vorschau | preview | shows a picture, a PDF or a text from a snapshot without a download |
 | Umzug | move | the jobs of a device go to another one, with their files if wanted; the old device and its backups stay as they are |

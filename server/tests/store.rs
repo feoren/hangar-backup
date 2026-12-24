@@ -11,7 +11,7 @@ use hangar_backup_protocol::{
 };
 use hangar_backup_server::person::Person;
 use hangar_backup_server::store::{
-    KeyError, NewRun, ObjectError, RunOf, Store, StoreError, Stored, Sweep,
+    KeyError, NewRun, ObjectError, RunOf, Store, StoreError, Stored,
 };
 
 mod common;
@@ -81,7 +81,8 @@ async fn the_sweep_deletes_only_what_no_snapshot_names() {
     put(&store, cancelled, b"lost").await.unwrap();
     let lost = vec![folder("/"), file("/lost", &[b"lost"])];
     store.put_page(cancelled, 0, lost).await.unwrap();
-    assert_eq!(store.sweep().await.unwrap(), Sweep::BackupRunning);
+    // It goes on beside a running backup and takes nothing that one has sent.
+    assert_eq!(done(store.sweep().await.unwrap()), (0, 0));
     store
         .finish_run(cancelled, end(RunState::Cancelled, 0))
         .await

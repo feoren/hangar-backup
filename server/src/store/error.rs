@@ -40,6 +40,8 @@ pub enum StoreError {
     Cancelled,
     #[error("the backups of this device need more than its limit")]
     Quota,
+    #[error("this device started too many backups within an hour")]
+    TooManyRuns,
     #[error("the files of this job are still being restored to the device")]
     RestoringFiles,
     #[error("the backups of the device are paused")]
@@ -89,6 +91,8 @@ pub enum StoreError {
     ChunksMissing,
     #[error("a page of the file list holds too much")]
     PageLimits,
+    #[error("a file is cut into parts that are too small")]
+    Crumbs,
     #[error("a chunk is never empty")]
     EmptyChunk,
     #[error("a page of the block list of an image is invalid: {0}")]

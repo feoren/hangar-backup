@@ -161,8 +161,10 @@ like any other that lost the server.
 
 Now and then the server has the agent try a backup: it restores up to 5 files (200 MiB, or one larger
 file) into the folder `trial` of its own data, which only the system, the administrators and the
-agent's user may open, compares content, size and time with the backup and removes them again. The
-original files are not read. What a cut-off trial left is removed when the agent starts.
+agent's user may open, compares content, size and time with the backup and removes them again. Before
+that it reads up to 15 originals, until enough of them are proven: the server gives out only files the
+agent has shown to have, unchanged since the backup. It follows no link for that and fetches nothing
+from a cloud service. When none is unchanged there is no trial, and the web interface says so. What a cut-off trial left is removed when the agent starts.
 
 ## Whole disks
 

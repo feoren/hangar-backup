@@ -1,6 +1,9 @@
 //! A trial restore (ADR 0007): a few files of a snapshot are restored into a folder of the agent's
-//! own, read back, compared with the file list and removed again. Nothing else is touched, and the
-//! original files are not looked at.
+//! own, read back, compared with the file list and removed again. Nothing else is touched.
+//!
+//! Before that the originals are read once, to show the server that this device has them: it gives out
+//! no other file (`hangar_backup_protocol::proof`). One that has changed since is passed over. What
+//! came back is compared with the file list and never with the original.
 //!
 //! The folder lies in the agent's data, which no other restore may write to. That this one may is
 //! decided here and by nothing the server says: it names the files, never the place.
@@ -16,7 +19,10 @@ use std::time::Duration;
 use hangar_backup_protocol::agent::{
     CommandResult, Existing, Platform, RestoreOrder, RestoreTarget,
 };
-use hangar_backup_protocol::ease::{MAX_TRIAL_BYTES, MAX_TRIAL_FILES};
+use hangar_backup_protocol::ease::{MAX_TRIAL_BYTES, MAX_TRIAL_CANDIDATES, MAX_TRIAL_FILE_BYTES};
+use hangar_backup_protocol::proof::{
+    FileProof, FileToProve, Nonce, Proof, ProofState, Prover, Taken,
+};
 use hangar_backup_protocol::{
     compare_paths, validate_path, ChunkId, ChunkRef, Entry, EntryKind, Warning,
 };
@@ -24,9 +30,12 @@ use hangar_backup_protocol::{
 use crate::api::{Api, ApiError};
 use crate::control::Control;
 use crate::log::log;
+#[cfg(windows)]
+use crate::read;
 use crate::read::modified_ns;
 use crate::restore::{self, Listing, Written};
 use crate::shared::Said;
+use crate::within::Within;
 use crate::{access, paths, place};
 
 /// The folder of the trials, in the agent's data.
@@ -272,14 +281,12 @@ pub async fn execute(
 ) -> Result<Option<CommandResult>, ApiError> {
     let Trial {
         snapshot_id,
-        mut paths,
+        paths,
         platform,
     } = trial;
-    paths.sort_unstable();
-    paths.dedup();
-    if paths.is_empty() || paths.len() > MAX_TRIAL_FILES {
+    if paths.is_empty() || paths.len() > MAX_TRIAL_CANDIDATES {
         return Ok(too_large(format!(
-            "A trial takes 1 to {MAX_TRIAL_FILES} files."
+            "A trial names 1 to {MAX_TRIAL_CANDIDATES} files."
         )));
     }
     if paths.iter().any(|path| validate_path(path).is_err()) {
@@ -294,6 +301,14 @@ pub async fn execute(
     if let Some(said) = restore::still_waiting(lane) {
         return Ok(Some(said.failed()));
     }
+    let paths = match show(api, command, &paths, &control).await {
+        Ok(paths) if paths.is_empty() => return Ok(Some(unproven().failed())),
+        Ok(paths) => paths,
+        Err(error @ ApiError::Removed) => return Err(error),
+        Err(ApiError::Halted(_) | ApiError::Protocol) => return Ok(None),
+        Err(error) if error.status() == Some(409) => return Ok(None),
+        Err(error) => return Ok(failed(format!("The files cannot be shown: {error}."))),
+    };
     let files = match listed(api, command, &paths, &control).await {
         Ok(files) => files,
         Err(error @ ApiError::Removed) => return Err(error),
@@ -314,6 +329,9 @@ pub async fn execute(
     // One file alone may be larger: there is no other way to try such a job.
     if total > MAX_TRIAL_BYTES && paths.len() > 1 {
         return Ok(too_large("A trial takes at most 200 MiB in several files."));
+    }
+    if total > MAX_TRIAL_FILE_BYTES {
+        return Ok(too_large("A trial takes at most 1 GiB."));
     }
     let scratch = match Scratch::new(&dir) {
         Ok(scratch) => scratch,
@@ -382,6 +400,99 @@ pub async fn execute(
     Ok(compared
         .await
         .map_or_else(|_| failed("The files cannot be compared."), Some))
+}
+
+fn unproven() -> Said {
+    let text = "None of the files is here any more as it was backed up.";
+    Said::new(reason::TRIAL_UNPROVEN, text)
+}
+
+/// Shows the server which of these files are still here as they were backed up, until it has enough.
+/// Returns those it may be asked for, sorted.
+async fn show(
+    api: &Api,
+    command: i64,
+    paths: &[String],
+    control: &Arc<Control>,
+) -> Result<Vec<String>, ApiError> {
+    let asked = api.proof_request(command, control).await?;
+    let mut taken = Taken::default();
+    let mut proven = Vec::new();
+    for file in asked.files {
+        let FileToProve { path, size } = file;
+        // Only what the order names and was checked.
+        if !paths.contains(&path) || proven.contains(&path) || !taken.has_room_for(size) {
+            continue;
+        }
+        let (nonce, of, control_of) = (asked.nonce, path.clone(), control.clone());
+        let read = move || original(&nonce, &of, size, &control_of);
+        let Some(proof) = tokio::task::spawn_blocking(read).await.unwrap_or(None) else {
+            if let Some(reason) = control.halted() {
+                return Err(ApiError::Halted(reason));
+            }
+            continue;
+        };
+        let shown = FileProof { path, proof };
+        let answer = loop {
+            let answer = api.show(command, &shown, control).await?;
+            if answer.state != ProofState::Checking {
+                break answer;
+            }
+        };
+        if answer.state == ProofState::Proven {
+            taken.add(size);
+            proven.push(shown.path);
+        }
+        if answer.enough {
+            break;
+        }
+    }
+    proven.sort_unstable();
+    Ok(proven)
+}
+
+/// The proof for the file at `path`, `None` when it is not there, cannot be read or has another size.
+/// No link is followed, and nothing is fetched from a cloud service for it.
+fn original(nonce: &Nonce, path: &str, size: u64, control: &Control) -> Option<Proof> {
+    let system = paths::to_system(path);
+    let within = Within::new(system.parent()?).ok()?;
+    let is_it = |meta: &fs::Metadata| meta.is_file() && meta.len() == size && !is_elsewhere(meta);
+    if !is_it(&within.look(&system).ok()?) {
+        return None;
+    }
+    let mut file = within.open(&system).ok()?;
+    if !is_it(&file.metadata().ok()?) {
+        return None;
+    }
+    let mut prover = Prover::new(nonce, path, size);
+    let mut piece = vec![0; 1024 * 1024];
+    let mut left = size;
+    while left > 0 {
+        if control.halted().is_some() {
+            return None;
+        }
+        let read = match file.read(&mut piece) {
+            Ok(0) => return None,
+            Ok(read) => read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        };
+        left = left.checked_sub(read as u64)?;
+        prover.update(&piece[..read]);
+    }
+    Some(prover.finish())
+}
+
+/// Whether only a cloud service has the content.
+#[cfg(windows)]
+fn is_elsewhere(meta: &fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt as _;
+    read::cloud_only(meta.file_attributes())
+}
+
+#[cfg(unix)]
+fn is_elsewhere(_meta: &fs::Metadata) -> bool {
+    false
 }
 
 fn size_of(entry: &Entry) -> u64 {

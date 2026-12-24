@@ -22,7 +22,7 @@ const MINUTE: i64 = 60 * 1000;
 const HOUR: i64 = 60 * MINUTE;
 const DAY: i64 = 24 * HOUR;
 const GIB: u64 = 1024 * 1024 * 1024;
-const ALL: &str = "pause,wake,update,trial";
+const ALL: &str = "pause,wake,update,trial_proof";
 
 fn now_ms() -> i64 {
     let since = std::time::UNIX_EPOCH.elapsed().unwrap();
@@ -158,7 +158,7 @@ async fn a_pause_is_told_at_both_ends_and_ends_by_the_clock_of_the_server() {
     test.server.app.tidy(now_ms() + 300 * DAY).await;
     assert_eq!(test.shown().await["pause"]["until_ms"], Value::Null);
     // Also when the agent went back to a version that knows no pause.
-    test.poll(-1, "trial").await;
+    test.poll(-1, "trial_proof").await;
     assert_eq!(test.set("DELETE", "pause", Value::Null).await.status, 204);
     assert_eq!(test.shown().await["pause"], Value::Null);
     let gone = test.web("PUT", "/devices/99/pause", json!({ "minutes": 1 }));
@@ -408,7 +408,7 @@ async fn waking_up_is_a_setting_of_the_device() {
         (&json!(true), &json!(true))
     );
     // An agent that cannot is not told, and hears of it as soon as it can.
-    let old = test.poll(-1, "trial").await["config"].clone();
+    let old = test.poll(-1, "trial_proof").await["config"].clone();
     assert_eq!(old["wake"], false);
     let anew = test.poll(old["revision"].as_i64().unwrap(), ALL).await;
     assert_eq!(anew["config"]["wake"], true);
@@ -489,9 +489,8 @@ async fn above_its_limit_no_backup_of_a_device_begins_and_none_is_deleted() {
     let job = add_job(&app.store, 1).await;
     let first = back_up(&app.store, job, &[&[1; 5000]]).await;
     let second = back_up(&app.store, job, &[&[2; 5000]]).await;
-    limit(&app, 1).await;
-    // Not measured yet: nobody knows.
     let running = start(&app.store, job).await;
+    limit(&app, 1).await;
     measure(&app).await;
     // The one that runs goes on.
     assert!(!app
@@ -885,7 +884,7 @@ async fn a_newer_agent_is_offered_ordered_and_its_failure_kept() {
     let order = || test.set("POST", "update", Value::Null);
     publish("0.2.0", b"program");
     assert_eq!(order().await.code(), "unsupported");
-    test.poll(-1, "trial").await;
+    test.poll(-1, "trial_proof").await;
     assert_eq!(
         test.shown().await["update"],
         Value::Null,

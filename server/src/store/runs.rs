@@ -21,6 +21,22 @@ use crate::devices::is_paused;
 use crate::jobs::is_being_filled;
 use crate::names::{from_json, name, parse, to_json};
 
+/// Runs one device may start within an hour, and so many more for each of its jobs. More than one a
+/// minute, which any program at the device may order, and the retries over a bad line; less than what
+/// fills the history of a device.
+const MAX_RUNS_AN_HOUR: i64 = 120;
+const MAX_RUNS_AN_HOUR_PER_JOB: i64 = 10;
+const HOUR_MS: i64 = 60 * 60 * 1000;
+
+/// A page in use with a run that uses it.
+pub struct PageInUse {
+    pub device: i64,
+    pub run: i64,
+    /// Of a snapshot, or of a run that may become one. The others broke off.
+    pub is_needed: bool,
+    pub object: ObjectName,
+}
+
 /// Who starts a run for what.
 #[derive(Debug, Clone, Copy)]
 pub struct NewRun {
@@ -47,7 +63,8 @@ pub(crate) use use_holds;
 pub enum StoppedFor {
     /// It waited too long for the end of a pause.
     Paused,
-    /// The backups of the device need more than its limit: it never began.
+    /// The backups of the device need more than its limit: it never began, or the server ended it
+    /// ([`GivenUp::Quota`]).
     Quota,
 }
 
@@ -67,7 +84,7 @@ pub struct Registered {
 }
 
 /// A run and the device it belongs to: no device touches the runs of another one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RunOf {
     pub device: i64,
     pub run: i64,
@@ -89,6 +106,10 @@ pub enum GivenUp {
     Silent,
     ServerStopped,
     AgentStopped,
+    /// It gave signs of life, but no data for hours.
+    Stalled,
+    /// It went beyond the limit of its device.
+    Quota,
 }
 
 impl GivenUp {
@@ -105,6 +126,14 @@ impl GivenUp {
             Self::AgentStopped => (
                 reason::AGENT_STOPPED,
                 "the agent or the computer stopped in the middle of the backup",
+            ),
+            Self::Stalled => (
+                reason::STALLED,
+                "the device sent nothing of its files for six hours, so the server ended the backup",
+            ),
+            Self::Quota => (
+                reason::QUOTA_REACHED,
+                "the backup needs more than the limit of the computer, so the server ended it",
             ),
         };
         said(code, message)
@@ -138,6 +167,19 @@ impl Db {
         }
         if is_being_filled(&mut tx, new.job).await? {
             return Err(StoreError::RestoringFiles);
+        }
+        let too_many: bool = sqlx::query_scalar(
+            "SELECT (SELECT COUNT(*) FROM runs WHERE device_id = ?1 AND started_ms > ?2)
+                    >= ?3 + ?4 * (SELECT COUNT(*) FROM jobs WHERE device_id = ?1)",
+        )
+        .bind(new.device)
+        .bind(now_ms() - HOUR_MS)
+        .bind(MAX_RUNS_AN_HOUR)
+        .bind(MAX_RUNS_AN_HOUR_PER_JOB)
+        .fetch_one(&mut *tx)
+        .await?;
+        if too_many {
+            return Err(StoreError::TooManyRuns);
         }
         let dead: Vec<i64> = sqlx::query_scalar(
             "UPDATE runs SET state = iif(cancel, 'cancelled', 'failed'), finished_ms = ?,
@@ -261,7 +303,7 @@ impl Db {
     }
 
     /// Ends runs without a sign of life since `before_ms`, and those that go on although the admin
-    /// cancelled them before that. Left running they would block every sweep. What they had listed
+    /// cancelled them before that. What they had listed
     /// stays for the next run of the job.
     pub async fn fail_runs(&self, before_ms: i64, why: GivenUp) -> Result<Vec<i64>, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -280,11 +322,48 @@ impl Db {
         Ok(ended)
     }
 
+    /// Ends one run that is still running, for this reason. One that was cancelled ends as that.
+    /// `false` when it was over already.
+    pub async fn give_up(&self, of: RunOf, why: GivenUp) -> Result<bool, StoreError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let quota = (why == GivenUp::Quota)
+            .then(|| name(StoppedFor::Quota))
+            .transpose()?;
+        let ended = sqlx::query(
+            "UPDATE runs SET state = iif(cancel, 'cancelled', 'failed'), finished_ms = ?,
+               ended_by = iif(cancel, NULL, ?), stopped_for = iif(cancel, NULL, ?)
+             WHERE state = 'running' AND id = ? AND device_id = ?",
+        )
+        .bind(now_ms())
+        .bind(name(why)?)
+        .bind(quota.as_deref())
+        .bind(of.run)
+        .bind(of.device)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        if ended == 0 {
+            return Ok(false);
+        }
+        forget_cancelled(&mut tx, &[of.run]).await?;
+        if quota.is_some() {
+            // Nobody goes on with it, so that its space comes back.
+            sqlx::query("DELETE FROM run_pages WHERE run_id = ?")
+                .bind(of.run)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(true)
+    }
+
     /// Forgets the file lists of runs that broke off before `before_ms`: no run went on with them.
     pub async fn forget_broken(&self, before_ms: i64) -> Result<(), StoreError> {
         sqlx::query(
             "DELETE FROM run_pages WHERE run_id IN
-             (SELECT id FROM runs WHERE state = 'failed' AND finished_ms < ?)",
+             (SELECT id FROM runs WHERE state = 'failed' AND finished_ms < ?
+                AND id NOT IN (SELECT resumes FROM runs
+                               WHERE state = 'running' AND resumes IS NOT NULL))",
         )
         .bind(before_ms)
         .execute(&self.pool)
@@ -315,12 +394,32 @@ impl Db {
         Ok((pages, object.map(object_name).transpose()?))
     }
 
-    pub async fn any_running(&self) -> Result<bool, StoreError> {
-        Ok(
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM runs WHERE state = 'running')")
-                .fetch_one(&self.pool)
-                .await?,
+    pub async fn all_running(&self) -> Result<Vec<RunOf>, StoreError> {
+        let runs: Vec<(i64, i64)> =
+            sqlx::query_as("SELECT device_id, id FROM runs WHERE state = 'running'")
+                .fetch_all(&self.pool)
+                .await?;
+        let of = |(device, run)| RunOf { device, run };
+        Ok(runs.into_iter().map(of).collect())
+    }
+
+    /// Whether a run that is running builds upon one whose file list is gone. Its device may have
+    /// read a part of that list and go by it.
+    pub async fn any_without_base(&self) -> Result<bool, StoreError> {
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM runs AS own WHERE own.state = 'running' AND (
+               EXISTS (SELECT 1 FROM runs WHERE id = own.baseline AND has_snapshot = 0)
+               OR (own.resumes IS NOT NULL
+                   AND NOT EXISTS (SELECT 1 FROM run_pages WHERE run_id = own.resumes))))",
         )
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    pub async fn devices(&self) -> Result<Vec<i64>, StoreError> {
+        Ok(sqlx::query_scalar("SELECT id FROM devices ORDER BY id")
+            .fetch_all(&self.pool)
+            .await?)
     }
 
     /// The kind of a run, which must be running.
@@ -333,6 +432,11 @@ impl Db {
         .fetch_optional(&self.pool)
         .await?;
         Ok(parse(&kind.ok_or(StoreError::NotRunning(of.run))?)?)
+    }
+
+    pub async fn is_paused(&self, device: i64) -> Result<bool, StoreError> {
+        let mut connection = self.quick.acquire().await?;
+        Ok(is_paused(&mut connection, device, now_ms()).await?)
     }
 
     /// Whether the admin wants the run to end. `held`: it waits for the end of a pause.
@@ -531,10 +635,9 @@ impl Db {
         }
     }
 
-    /// Every page in use with a run that uses it, each page once: snapshots that did not change
-    /// share theirs. Says whether it is a snapshot; the others broke off. Fails when a snapshot
-    /// lacks a page.
-    pub async fn pages_in_use(&self) -> Result<Vec<(i64, bool, ObjectName)>, StoreError> {
+    /// Every page in use, each one once for a device: snapshots that did not change share theirs.
+    /// In the order of the devices. Fails when a snapshot lacks a page.
+    pub async fn pages_in_use(&self) -> Result<Vec<PageInUse>, StoreError> {
         let incomplete: Option<i64> = sqlx::query_scalar(
             "SELECT id FROM runs WHERE has_snapshot = 1
              AND pages <> (SELECT COUNT(*) FROM run_pages WHERE run_id = runs.id) LIMIT 1",
@@ -545,15 +648,22 @@ impl Db {
             return Err(StoreError::PagesMissing(snapshot));
         }
         // With a single MAX() SQLite takes the other columns from the row that has it.
-        let rows: Vec<(i64, bool, Vec<u8>)> = sqlx::query_as(
-            "SELECT run_id, MAX(has_snapshot), object FROM run_pages JOIN runs ON runs.id = run_id
-             GROUP BY object",
+        let rows: Vec<(i64, i64, bool, Vec<u8>)> = sqlx::query_as(
+            "SELECT device_id, run_id, MAX(has_snapshot OR state = 'running'), object
+             FROM run_pages JOIN runs ON runs.id = run_id
+             GROUP BY device_id, object ORDER BY device_id",
         )
         .fetch_all(&self.pool)
         .await?;
-        rows.into_iter()
-            .map(|(run, snapshot, object)| Ok((run, snapshot, object_name(object)?)))
-            .collect()
+        let page = |(device, run, is_needed, object)| {
+            Ok(PageInUse {
+                device,
+                run,
+                is_needed,
+                object: object_name(object)?,
+            })
+        };
+        rows.into_iter().map(page).collect()
     }
 
     /// Where the report of a run lies, and what the server says about one without.
@@ -593,45 +703,109 @@ impl Db {
         device: i64,
         chunks: &[u128],
     ) -> Result<Vec<Option<u32>>, StoreError> {
-        let mut connection = self.pool.acquire().await?;
-        let mut known = Vec::with_capacity(chunks.len());
-        for chunk in chunks {
-            known.push(
-                sqlx::query_scalar(
-                    "SELECT masked_len FROM device_chunks WHERE device_id = ? AND chunk = ?",
-                )
-                .bind(device)
-                .bind(chunk.to_be_bytes().as_slice())
-                .fetch_optional(&mut *connection)
-                .await?,
-            );
-        }
-        Ok(known)
+        known_chunks(&mut *self.pool.acquire().await?, device, chunks).await
     }
 
-    pub async fn add_known_chunk(
+    /// The same, but not before what is being forgotten right now is forgotten: that goes over the
+    /// same single connection.
+    pub async fn known_after_sweep(
         &self,
         device: i64,
+        chunks: &[u128],
+    ) -> Result<Vec<Option<u32>>, StoreError> {
+        known_chunks(&mut *self.quick.acquire().await?, device, chunks).await
+    }
+
+    /// Notes that a run sent a chunk that takes `stored` bytes. `false` when the device is beyond its
+    /// limit with it.
+    pub async fn add_known_chunk(
+        &self,
+        of: RunOf,
         chunk: u128,
         masked_len: u32,
-    ) -> Result<(), StoreError> {
-        sqlx::query(
+        stored: u64,
+    ) -> Result<bool, StoreError> {
+        let mut tx = self.quick.begin_with("BEGIN IMMEDIATE").await?;
+        let new = sqlx::query(
             "INSERT INTO device_chunks (device_id, chunk, masked_len) VALUES (?, ?, ?)
              ON CONFLICT DO NOTHING",
         )
-        .bind(device)
+        .bind(of.device)
         .bind(chunk.to_be_bytes().as_slice())
         .bind(masked_len)
-        .execute(&self.quick)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            == 1;
+        let within = !new || add_fresh(&mut tx, of, stored).await?;
+        tx.commit().await?;
+        Ok(within)
+    }
+
+    /// The same for a page of its file list.
+    pub async fn add_fresh_page(&self, of: RunOf, stored: u64) -> Result<bool, StoreError> {
+        let mut tx = self.quick.begin_with("BEGIN IMMEDIATE").await?;
+        let within = add_fresh(&mut tx, of, stored).await?;
+        tx.commit().await?;
+        Ok(within)
+    }
+
+    /// The next chunks a device has sent, in their order.
+    pub async fn chunks_after(
+        &self,
+        device: i64,
+        after: Option<u128>,
+    ) -> Result<Vec<u128>, StoreError> {
+        let after = after.map_or(Vec::new(), |chunk| chunk.to_be_bytes().to_vec());
+        let rows: Vec<Vec<u8>> = sqlx::query_scalar(
+            "SELECT chunk FROM device_chunks WHERE device_id = ? AND chunk > ?
+             ORDER BY chunk LIMIT 10000",
+        )
+        .bind(device)
+        .bind(after)
+        .fetch_all(&self.pool)
         .await?;
+        let short = |bytes: Vec<u8>| {
+            let bytes = <[u8; 16]>::try_from(bytes)
+                .map_err(|_| sqlx::Error::Decode("a short name has 16 bytes".into()))?;
+            Ok(u128::from_be_bytes(bytes))
+        };
+        rows.into_iter().map(short).collect()
+    }
+
+    /// Forgets that a device has sent these chunks, but for those `kept` names. Asked once nobody
+    /// can add one: a run holds a chunk before it is noted here.
+    pub async fn forget_known(
+        &self,
+        device: i64,
+        chunks: &[u128],
+        kept: impl Fn(u128) -> bool,
+    ) -> Result<(), StoreError> {
+        let unnamed: Vec<u128> = chunks.iter().copied().filter(|one| !kept(*one)).collect();
+        for some in unnamed.chunks(1000) {
+            let mut tx = self.quick.begin_with("BEGIN IMMEDIATE").await?;
+            for chunk in some.iter().filter(|chunk| !kept(**chunk)) {
+                sqlx::query("DELETE FROM device_chunks WHERE device_id = ? AND chunk = ?")
+                    .bind(device)
+                    .bind(chunk.to_be_bytes().as_slice())
+                    .execute(&mut *tx)
+                    .await?;
+            }
+            tx.commit().await?;
+        }
         Ok(())
     }
 
-    /// After a sweep. Rows left behind do no harm: the disk is always asked as well.
-    pub async fn forget_chunks(&self, chunks: &[u128]) -> Result<(), StoreError> {
+    /// After a sweep, but for those `kept` names, as in [`Self::forget_known`]. Rows left behind do
+    /// no harm: the disk is always asked as well.
+    pub async fn forget_chunks(
+        &self,
+        chunks: &[u128],
+        kept: impl Fn(u128) -> bool,
+    ) -> Result<(), StoreError> {
         for some in chunks.chunks(1000) {
             let mut tx = self.quick.begin_with("BEGIN IMMEDIATE").await?;
-            for chunk in some {
+            for chunk in some.iter().filter(|chunk| !kept(**chunk)) {
                 sqlx::query(
                     "DELETE FROM device_chunks
                      WHERE device_id IN (SELECT id FROM devices) AND chunk = ?",
@@ -644,6 +818,26 @@ impl Db {
         }
         Ok(())
     }
+}
+
+async fn known_chunks(
+    connection: &mut SqliteConnection,
+    device: i64,
+    chunks: &[u128],
+) -> Result<Vec<Option<u32>>, StoreError> {
+    let mut known = Vec::with_capacity(chunks.len());
+    for chunk in chunks {
+        known.push(
+            sqlx::query_scalar(
+                "SELECT masked_len FROM device_chunks WHERE device_id = ? AND chunk = ?",
+            )
+            .bind(device)
+            .bind(chunk.to_be_bytes().as_slice())
+            .fetch_optional(&mut *connection)
+            .await?,
+        );
+    }
+    Ok(known)
 }
 
 /// Whether the access of a device was taken away.
@@ -713,6 +907,11 @@ pub(super) async fn forget_snapshot(
     if deleted == 0 {
         return Err(StoreError::NoSnapshot(run));
     }
+    // Whoever deletes a backup to make room may start one at once. No device can delete one.
+    sqlx::query("DELETE FROM fresh_bytes WHERE run_id = ?")
+        .bind(run)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM run_pages WHERE run_id = ?")
         .bind(run)
         .execute(&mut *tx)
@@ -720,13 +919,48 @@ pub(super) async fn forget_snapshot(
     Ok(())
 }
 
-/// Whether the backups of a device take as much as it may have. Only by a measurement of the backups
-/// it has now: after some were deleted the old number must not keep it from backing up, and the
-/// next one is a matter of minutes.
+/// Counts what a run wrote, and tells whether its device stays within its limit and a twentieth more:
+/// the numbers of a compressed store come out a little otherwise each time.
+async fn add_fresh(tx: &mut SqliteConnection, of: RunOf, stored: u64) -> Result<bool, StoreError> {
+    sqlx::query(
+        "INSERT INTO fresh_bytes (run_id, device_id, bytes) VALUES (?, ?, ?)
+         ON CONFLICT (run_id) DO UPDATE SET bytes = bytes + excluded.bytes",
+    )
+    .bind(of.run)
+    .bind(of.device)
+    .bind(i64::try_from(stored).unwrap_or(i64::MAX))
+    .execute(&mut *tx)
+    .await?;
+    Ok(!is_beyond_quota(tx, of.device).await?)
+}
+
+/// Whether what a device has on the disk, measured or written since, is beyond its limit and a
+/// little more.
+async fn is_beyond_quota(tx: &mut SqliteConnection, device: i64) -> Result<bool, sqlx::Error> {
+    let beyond: Option<bool> = sqlx::query_scalar(concat!(
+        "SELECT quota_bytes IS NOT NULL
+           AND (SELECT COALESCE(SUM(bytes), 0) FROM fresh_bytes WHERE device_id = devices.id)
+               + iif(",
+        use_holds!(),
+        ", COALESCE(used_bytes, 0), 0) > quota_bytes + quota_bytes / 20
+         FROM devices WHERE id = ?"
+    ))
+    .bind(device)
+    .fetch_optional(tx)
+    .await?;
+    Ok(beyond.unwrap_or(false))
+}
+
+/// Whether the backups of a device take as much as it may have, or what runs left behind is beyond
+/// that. Only by a measurement of the backups it has now: after some were deleted the old number
+/// must not keep it from backing up, and the next one is a matter of minutes.
 pub(crate) async fn is_over_quota(
     tx: &mut SqliteConnection,
     device: i64,
 ) -> Result<bool, sqlx::Error> {
+    if is_beyond_quota(tx, device).await? {
+        return Ok(true);
+    }
     let over: Option<bool> = sqlx::query_scalar(concat!(
         "SELECT COALESCE(used_bytes >= quota_bytes, 0) AND ",
         use_holds!(),

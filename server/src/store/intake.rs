@@ -2,10 +2,12 @@
 
 use std::collections::HashSet;
 
-use hangar_backup_protocol::agent::{FinishRun, StartedRun, MAX_PAGE_CHUNKS, MAX_PAGE_ENTRIES};
+use hangar_backup_protocol::agent::{
+    FinishRun, StartedRun, MAX_PAGE_CHUNKS, MAX_PAGE_ENTRIES, TARGET_PAGE_BYTES,
+};
 use hangar_backup_protocol::image::ImagePage;
 use hangar_backup_protocol::{
-    reason, BackupKind, ChunkId, ChunkRef, Entry, EntryKind, RunState, RunStats,
+    reason, BackupKind, ChunkId, ChunkRef, Entry, EntryKind, RunState, RunStats, MIN_CHUNK_BYTES,
 };
 use serde::Serialize;
 
@@ -17,10 +19,36 @@ use super::report::{lacks_path, missing, Report};
 use super::runs::{Ending, GivenUp};
 use super::turns::{blocking, Waiting};
 use super::{NewRun, ObjectError, ObjectKind, ObjectName, RunOf, Store, Stored};
+use crate::clock::now_ms;
 
 /// Of one run, so its manifest stays readable: at least 500 million files, or as many with 4 MiB of
 /// names in every 2000.
 const MAX_PAGES: u32 = 250_000;
+
+/// So many different pieces of a file may be below [`MIN_CHUNK_BYTES`]. An agent cuts none but the
+/// last that small.
+const MAX_CRUMBS: usize = 16;
+
+/// Whether a file is cut so small that it fills the disk with files instead of bytes.
+fn has_crumbs(chunks: &[ChunkRef]) -> bool {
+    let mut crumbs = HashSet::new();
+    for chunk in chunks.iter().filter(|chunk| chunk.len < MIN_CHUNK_BYTES) {
+        crumbs.insert(chunk.id);
+        if crumbs.len() > MAX_CRUMBS {
+            return true;
+        }
+    }
+    false
+}
+
+/// The bytes of all paths and link targets.
+fn text_bytes(entries: &[Entry]) -> usize {
+    let of = |entry: &Entry| match &entry.kind {
+        EntryKind::Symlink { target, .. } => entry.path.len() + target.len(),
+        EntryKind::File { .. } | EntryKind::Directory => entry.path.len(),
+    };
+    entries.iter().map(of).sum()
+}
 
 impl Store {
     /// Fails unless this device has this run and it is running.
@@ -49,6 +77,8 @@ impl Store {
             next_page: 0,
             last: None,
             image: run.image.then(ImageList::default),
+            device: new.device,
+            data_ms: now_ms(),
         };
         let mut lists = self.lists();
         // One run per job: an earlier one is over.
@@ -73,6 +103,8 @@ impl Store {
         ids: Vec<ChunkId>,
     ) -> Result<Vec<ChunkId>, StoreError> {
         let read = self.db.running(of).await? == BackupKind::Full;
+        // It reads a file, however large that is: it asks for every few parts.
+        self.note_data(of);
         // The same id again would only be the same work again.
         let mut seen = HashSet::new();
         let ids: Vec<_> = ids.into_iter().filter(|id| seen.insert(*id)).collect();
@@ -85,6 +117,18 @@ impl Store {
         for (name, known) in names.iter().zip(&mut known) {
             if damaged.contains(name) {
                 *known = None;
+            }
+        }
+        // Before looking: what this says is there must still be there when the run lists it.
+        let there = names
+            .iter()
+            .zip(&known)
+            .filter(|(_, known)| known.is_some());
+        if self.held.hold(of, there.map(|(name, _)| name.short())) {
+            // The sweep may have forgotten one between the two lines above.
+            let still = self.db.known_after_sweep(of.device, &shorts).await?;
+            for (known, still) in known.iter_mut().zip(still) {
+                *known = known.and(still);
             }
         }
         let (chunks, reserve) = (self.chunks.clone(), self.backup_reserve());
@@ -130,15 +174,45 @@ impl Store {
         };
         let (chunks, reserve) = (self.chunks.clone(), self.backup_reserve());
         let turn = self.turn(of.device).await?;
-        let (name, stored) = blocking(move || {
+        self.held.hold(of, [short]);
+        let (name, stored, bytes) = blocking(move || {
             let _turn = turn;
-            Ok(chunks.put(&id, &plain, reserve, sent)?)
+            let (name, stored) = chunks.put(&id, &plain, reserve, sent)?;
+            let bytes = chunks.stored_len(&name).map_err(ObjectError::Io)?;
+            Ok((name, stored, bytes))
         })
         .await?;
-        self.db
-            .add_known_chunk(of.device, name.short(), self.chunks.mask(&name, len))
+        self.note_data(of);
+        let within = self
+            .db
+            .add_known_chunk(of, name.short(), self.chunks.mask(&name, len), bytes)
             .await?;
+        self.stay_within(of, within).await?;
         Ok(stored)
+    }
+
+    /// Ends the run when its device is beyond its limit.
+    async fn stay_within(&self, of: RunOf, within: bool) -> Result<(), StoreError> {
+        if within {
+            return Ok(());
+        }
+        self.db.give_up(of, GivenUp::Quota).await?;
+        self.forget_runs(&[of]);
+        Err(StoreError::Quota)
+    }
+
+    /// The run sent or asked for something of its files.
+    fn note_data(&self, of: RunOf) {
+        if let Some(list) = self.lists().get_mut(&of.run) {
+            list.data_ms = now_ms();
+        }
+    }
+
+    /// What is only in memory of runs that are over.
+    pub(super) fn forget_runs(&self, over: &[RunOf]) {
+        self.lists()
+            .retain(|run, _| !over.iter().any(|of| of.run == *run));
+        self.held.ended(over);
     }
 
     /// The names of chunks, and whether the device has sent each one, with this length.
@@ -187,12 +261,18 @@ impl Store {
         let mut refs: Vec<ChunkRef> = Vec::new();
         for entry in &entries {
             if let EntryKind::File { chunks, .. } = &entry.kind {
+                if has_crumbs(chunks) {
+                    return Err(StoreError::Crumbs);
+                }
                 refs.extend(chunks);
             }
         }
         // Retention goes by this, never by what the device says it has.
         let files = count_files(&entries);
-        if entries.len() > MAX_PAGE_ENTRIES || (entries.len() > 1 && refs.len() > MAX_PAGE_CHUNKS) {
+        if entries.len() > MAX_PAGE_ENTRIES
+            || (entries.len() > 1
+                && (refs.len() > MAX_PAGE_CHUNKS || text_bytes(&entries) > TARGET_PAGE_BYTES))
+        {
             return Err(StoreError::PageLimits);
         }
         let turn = self.turn(of.device).await?;
@@ -205,17 +285,28 @@ impl Store {
             self.pages.clone(),
             self.backup_reserve(),
         );
-        let name = blocking(move || {
+        // Before looking, as in `missing_chunks`; the page itself likewise.
+        let held = self.held.clone();
+        let listed: Vec<u128> = names.iter().map(ObjectName::short).collect();
+        let (name, bytes) = blocking(move || {
             let _turn = turn;
+            held.hold(of, names.iter().map(ObjectName::short));
             for name in &names {
                 if !chunks.contains(name).map_err(ObjectError::Io)? {
                     return Err(StoreError::ChunksMissing);
                 }
             }
-            put_json(&pages, &entries, reserve)
+            put_json(&pages, &entries, reserve, |page| {
+                held.hold(of, [page]);
+            })
         })
         .await?;
         self.db.insert_page(of, page, &name, files).await?;
+        self.held
+            .listed(of, listed.into_iter().chain([name.short()]));
+        self.note_data(of);
+        let within = self.db.add_fresh_page(of, bytes).await?;
+        self.stay_within(of, within).await?;
         if let Some(list) = self.lists().get_mut(&of.run) {
             if list.next_page == page {
                 list.next_page += 1;
@@ -259,18 +350,28 @@ impl Store {
         );
         let (first, count) = (page.first, page.blocks.len() as u64);
         let parts = page.parts.clone();
-        let name = blocking(move || {
+        let held = self.held.clone();
+        let listed: Vec<u128> = names.iter().map(ObjectName::short).collect();
+        let (name, bytes) = blocking(move || {
             let _turn = turn;
+            held.hold(of, names.iter().map(ObjectName::short));
             for name in &names {
                 if !chunks.contains(name).map_err(ObjectError::Io)? {
                     return Err(StoreError::ChunksMissing);
                 }
             }
-            put_json(&pages, &page, reserve)
+            put_json(&pages, &page, reserve, |page| {
+                held.hold(of, [page]);
+            })
         })
         .await?;
         // Retention counts the blocks as it counts the files of a file list.
         self.db.insert_page(of, number, &name, blocks).await?;
+        self.held
+            .listed(of, listed.into_iter().chain([name.short()]));
+        self.note_data(of);
+        let within = self.db.add_fresh_page(of, bytes).await?;
+        self.stay_within(of, within).await?;
         let mut lists = self.lists();
         if let Some(list) = lists.get_mut(&of.run) {
             if list.next_page == number {
@@ -291,7 +392,12 @@ impl Store {
         stats: &RunStats,
         held: bool,
     ) -> Result<bool, StoreError> {
-        self.db.progress(of, &stats.clone().limited(), held).await
+        let cancel = self.db.progress(of, &stats.clone().limited(), held).await?;
+        // What waits for the end of a pause sends nothing for as long.
+        if held && self.db.is_paused(of.device).await? {
+            self.note_data(of);
+        }
+        Ok(cancel)
     }
 
     pub async fn cancel_run(&self, run: i64) -> Result<(), StoreError> {
@@ -303,6 +409,29 @@ impl Store {
         let failed = self.db.fail_runs(before_ms, GivenUp::Silent).await?;
         self.lists().retain(|run, _| !failed.contains(run));
         Ok(failed)
+    }
+
+    /// Ends the runs that gave signs of life since `before_ms` but neither sent nor asked for any of
+    /// their files, and names them. A device that reads one huge file asks all the time.
+    pub async fn fail_stalled(&self, before_ms: i64) -> Result<Vec<RunOf>, StoreError> {
+        let still: Vec<RunOf> = {
+            let lists = self.lists();
+            let still = lists.iter().filter(|(_, list)| list.data_ms < before_ms);
+            still
+                .map(|(run, list)| RunOf {
+                    device: list.device,
+                    run: *run,
+                })
+                .collect()
+        };
+        let mut ended = Vec::new();
+        for of in still {
+            if self.db.give_up(of, GivenUp::Stalled).await? {
+                ended.push(of);
+            }
+            self.forget_runs(&[of]);
+        }
+        Ok(ended)
     }
 
     /// Forgets how far the runs got that broke off before `before_ms`. The space comes back with
@@ -354,22 +483,27 @@ impl Store {
         } else {
             let (pages, reserve) = (self.pages.clone(), self.backup_reserve());
             let turn = self.turn(of.device).await?;
+            let held = self.held.clone();
             Some(
                 blocking(move || {
                     let _turn = turn;
-                    match put_json(&pages, &report, reserve) {
+                    let hold = |page| {
+                        held.hold(of, [page]);
+                    };
+                    match put_json(&pages, &report, reserve, hold) {
                         // That the disk is full must still fit on it, a long list need not.
                         Err(StoreError::Object(ObjectError::Full(_) | ObjectError::NoSpace)) => {
                             let short = Report {
                                 warnings: Vec::new(),
                                 ..report
                             };
-                            put_json(&pages, &short, 0)
+                            put_json(&pages, &short, 0, hold)
                         }
                         stored => stored,
                     }
                 })
-                .await?,
+                .await?
+                .0,
             )
         };
         self.db
@@ -385,7 +519,7 @@ impl Store {
                 &self.lock_clock,
             )
             .await?;
-        self.lists().remove(&of.run);
+        self.forget_runs(&[of]);
         Ok(())
     }
 
@@ -405,14 +539,22 @@ impl Store {
     }
 }
 
+/// Calls `hold` with the name before looking whether the object is there. Says how many bytes it added
+/// to the disk.
 fn put_json(
     pages: &Objects,
     value: &impl Serialize,
     reserve: u64,
-) -> Result<ObjectName, StoreError> {
+    hold: impl Fn(u128),
+) -> Result<(ObjectName, u64), StoreError> {
     let plain = serde_json::to_vec(value).map_err(|error| ObjectError::Io(error.into()))?;
+    let id = ChunkId::of(&plain);
+    hold(pages.name_of(&id).short());
     // Looked at when there: nobody guesses a whole page of another device, as one could a file.
-    Ok(pages
-        .put(&ChunkId::of(&plain), &plain, reserve, Sent::Before)?
-        .0)
+    let (name, stored) = pages.put(&id, &plain, reserve, Sent::Before)?;
+    let added = match stored {
+        Stored::New => pages.stored_len(&name).map_err(ObjectError::Io)?,
+        Stored::Known => 0,
+    };
+    Ok((name, added))
 }

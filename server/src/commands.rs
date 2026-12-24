@@ -2,11 +2,13 @@
 //! the database.
 
 mod moving;
+mod proofs;
 mod rescue;
 mod suggestions;
 pub(crate) mod trials;
 mod updates;
 
+use proofs::Proofs;
 use rescue::StickResult;
 pub(crate) use rescue::StickRows;
 
@@ -27,8 +29,8 @@ use hangar_backup_protocol::disk::DiskList;
 use hangar_backup_protocol::image::validate_image_path;
 use hangar_backup_protocol::people::Deed;
 use hangar_backup_protocol::{
-    is_hook_name, reason, rest_below, validate_path, BackupKind, JobSettings, Reason, RunState,
-    MAX_PATH_BYTES,
+    is_hook_name, reason, rest_below, validate_path, BackupKind, Entry, JobSettings, Reason,
+    RunState, MAX_PATH_BYTES,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -91,12 +93,15 @@ macro_rules! is_own {
 pub enum Opened {
     Files(RestoreOrder),
     Image(ImageRestoreOrder),
+    /// A trial: these files and nothing else, which the device has shown to have.
+    Trial(Vec<Entry>),
 }
 
 pub struct Commands {
     pool: SqlitePool,
     seal: Seal,
     browses: Mutex<Browses>,
+    proofs: Proofs,
 }
 
 /// The folders somebody looks into right now. Only in memory: the lists name files, and nobody
@@ -223,6 +228,7 @@ impl Commands {
             pool,
             seal,
             browses: Mutex::default(),
+            proofs: Proofs::default(),
         }
     }
 
@@ -922,7 +928,7 @@ impl Commands {
     pub async fn restore(&self, device: i64, command: i64) -> Result<RestoreOrder, JobsError> {
         match self.opened(device, command).await? {
             Opened::Files(order) => Ok(order),
-            Opened::Image(_) => Err(JobsError::Over),
+            Opened::Image(_) | Opened::Trial(_) => Err(JobsError::Over),
         }
     }
 
@@ -934,12 +940,31 @@ impl Commands {
     ) -> Result<ImageRestoreOrder, JobsError> {
         match self.opened(device, command).await? {
             Opened::Image(order) => Ok(order),
-            Opened::Files(_) => Err(JobsError::Over),
+            Opened::Files(_) | Opened::Trial(_) => Err(JobsError::Over),
         }
     }
 
     /// Whichever restore the device was asked for with this command, until it has answered.
     pub async fn opened(&self, device: i64, command: i64) -> Result<Opened, JobsError> {
+        match self.open_action(device, command).await? {
+            Action::Restore(order) => Ok(Opened::Files(order)),
+            Action::RestoreImage(order) => Ok(Opened::Image(order)),
+            // The key of the device alone opens nothing: see `proofs`.
+            Action::TryRestore { .. } => match self.proofs.proven(command) {
+                files if files.is_empty() => Err(JobsError::Over),
+                files => Ok(Opened::Trial(files)),
+            },
+            Action::RunJob { .. }
+            | Action::Browse { .. }
+            | Action::ListDisks
+            | Action::ListHooks
+            | Action::ListFolders
+            | Action::UpdateAgent { .. } => Err(JobsError::Over),
+        }
+    }
+
+    /// What a device was asked, until it has answered.
+    async fn open_action(&self, device: i64, command: i64) -> Result<Action, JobsError> {
         let action: Option<Vec<u8>> = sqlx::query_scalar(
             "SELECT action FROM commands WHERE id = ? AND device_id = ? AND result IS NULL
                AND rescue_session IS NULL",
@@ -948,31 +973,7 @@ impl Commands {
         .bind(device)
         .fetch_optional(&self.pool)
         .await?;
-        match self.unlock(Part::Action, command, &action.ok_or(JobsError::Over)?)? {
-            Action::Restore(order) => Ok(Opened::Files(order)),
-            Action::RestoreImage(order) => Ok(Opened::Image(order)),
-            // It reads as a restore does; where to is the device's own affair.
-            Action::TryRestore {
-                snapshot_id,
-                paths,
-                platform,
-            } => Ok(Opened::Files(RestoreOrder {
-                snapshot_id,
-                paths,
-                target: RestoreTarget::Original,
-                existing: Existing::Keep,
-                platform,
-                same_device: true,
-                copy_suffix: None,
-                no_links: false,
-            })),
-            Action::RunJob { .. }
-            | Action::Browse { .. }
-            | Action::ListDisks
-            | Action::ListHooks
-            | Action::ListFolders
-            | Action::UpdateAgent { .. } => Err(JobsError::Over),
-        }
+        self.unlock(Part::Action, command, &action.ok_or(JobsError::Over)?)
     }
 
     pub async fn status(&self, id: i64) -> Result<CommandStatus, JobsError> {
@@ -1041,6 +1042,8 @@ impl Commands {
             sqlx::query_as("SELECT id, action FROM commands WHERE result IS NULL")
                 .fetch_all(&self.pool)
                 .await?;
+        let ids: Vec<i64> = open.iter().map(|(id, _)| *id).collect();
+        self.proofs.keep_only(&ids);
         for (id, action) in open {
             if let Err(error) = self.unlock::<Action>(Part::Action, id, &action) {
                 eprintln!("error: {error}");
@@ -1048,16 +1051,16 @@ impl Commands {
                 self.close(id, &unreadable, now_ms).await?;
             }
         }
-        let silent: Vec<(i64, i64, bool, bool)> = sqlx::query_as(
+        let silent: Vec<(i64, i64, bool, bool, i64, Vec<u8>)> = sqlx::query_as(
             // A trial is a matter of minutes. However often its device says that it is at it, it does
             // not hold a backup for longer.
-            "SELECT id, device_id, sign_ms IS NOT NULL, trial FROM commands
+            "SELECT id, device_id, sign_ms IS NOT NULL, trial, created_ms, action FROM commands
              WHERE result IS NULL AND IIF(trial = 1, created_ms, COALESCE(sign_ms, handed_ms, created_ms)) <= ?",
         )
         .bind(now_ms - COMMAND_LIFE_MS)
         .fetch_all(&self.pool)
         .await?;
-        for (id, device, taken, trial) in silent {
+        for (id, device, taken, trial, created_ms, action) in silent {
             // Nobody asked a device that is paused.
             let mut connection = self.pool.acquire().await?;
             let paused = !taken && is_paused(&mut connection, device, now_ms).await?;
@@ -1073,6 +1076,22 @@ impl Commands {
                     }),
                     warnings: Vec::new(),
                 },
+                // Counted as of the order, so that three of them are three days: a device that has gone
+                // silent, or a stolen key that takes the orders away, does not go unnoticed.
+                false if trial => {
+                    let action = self.unlock(Part::Action, id, &action).ok();
+                    let silence = CommandResult::Failed {
+                        message: "the device did not answer".into(),
+                        reason: Some(Reason {
+                            code: reason::TRIAL_UNANSWERED.to_owned(),
+                            detail: None,
+                        }),
+                        warnings: Vec::new(),
+                    };
+                    self.close_by(id, &silence, action.as_ref(), created_ms)
+                        .await?;
+                    continue;
+                }
                 false => failed("the device did not answer"),
             };
             self.close(id, &withdrawn, now_ms).await?;
@@ -1143,8 +1162,8 @@ impl Commands {
 
     /// The order itself goes with it: it may hold a thousand paths, and nobody reads it any more.
     ///
-    /// `answered`: what the device was asked, when the result is its answer. Only that says anything
-    /// about a trial.
+    /// `answered`: what the device was asked, when the result is its answer or that it gave none. Only
+    /// that says anything about a trial.
     async fn close_by(
         &self,
         id: i64,
@@ -1167,15 +1186,14 @@ impl Commands {
             return Ok(false);
         }
         // In one with the result, so that a crash in between loses neither.
-        if let Some(Action::TryRestore {
-            snapshot_id, paths, ..
-        }) = answered
-        {
-            self.trial_answered(&mut tx, *snapshot_id, paths.len(), result, now_ms)
+        if let Some(Action::TryRestore { snapshot_id, .. }) = answered {
+            let shown = self.proofs.shown(id);
+            self.trial_answered(&mut tx, *snapshot_id, shown, result, now_ms)
                 .await?;
         }
         self.restore_over(&mut tx, id, result, now_ms).await?;
         tx.commit().await?;
+        self.proofs.forget(id);
         Ok(true)
     }
 }

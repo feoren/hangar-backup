@@ -2,9 +2,13 @@
 
 use hangar_backup_protocol::agent::{Action, CommandResult};
 use hangar_backup_protocol::ease::TrialSettings;
-use hangar_backup_protocol::{Entry, RunState};
+use hangar_backup_protocol::proof::{FileProof, ProofRequest, ProofState, Prover};
+use hangar_backup_protocol::{reason, BackupKind, ChunkId, ChunkRef, Entry, EntryKind, RunState};
 use hangar_backup_server::app::App;
+use hangar_backup_server::jobs::JobsError;
 use hangar_backup_server::notices::Disk;
+use hangar_backup_server::person::Person;
+use hangar_backup_server::restores::RestoreError;
 use hangar_backup_server::store::{NewRun, StoreError};
 use serde_json::{json, Value};
 
@@ -24,7 +28,7 @@ fn now_ms() -> i64 {
 /// A job whose device says that it can, and that it is there at `now`.
 async fn able(app: &App, token: u8, now: i64) -> NewRun {
     let job = add_job(&app.store, token).await;
-    sqlx::query("UPDATE devices SET features = 'trial' WHERE id = ?")
+    sqlx::query("UPDATE devices SET features = 'trial_proof' WHERE id = ?")
         .bind(job.device)
         .execute(&app.store.pool())
         .await
@@ -67,8 +71,54 @@ fn restored(files: u64, failed: u64) -> CommandResult {
     }
 }
 
+/// The content of a file as its device has it.
+async fn content(app: &App, snapshot: i64, path: &str) -> Vec<u8> {
+    let entry = app.store.entry(Person::Admin, snapshot, path);
+    let EntryKind::File { chunks, .. } = entry.await.unwrap().kind else {
+        panic!("{path} is no file");
+    };
+    let mut content = Vec::new();
+    for chunk in chunks {
+        content.extend(app.store.chunk(chunk.id).await.unwrap());
+    }
+    content
+}
+
+fn proof(asked: &ProofRequest, path: &str, content: &[u8]) -> FileProof {
+    let mut prover = Prover::new(&asked.nonce, path, content.len() as u64);
+    prover.update(content);
+    FileProof {
+        path: path.to_owned(),
+        proof: prover.finish(),
+    }
+}
+
+/// Shows the files of the trial as a device does that still has all of them. Returns those it got.
+async fn show(app: &App, job: NewRun, id: i64, snapshot: i64) -> Vec<String> {
+    let asked = app.commands.proof_request(&app.store, job.device, id);
+    let asked = asked.await.unwrap();
+    let mut proven = Vec::new();
+    for file in &asked.files {
+        let content = content(app, snapshot, &file.path).await;
+        assert_eq!(content.len() as u64, file.size);
+        let given = proof(&asked, &file.path, &content);
+        let answer = app.commands.check_proof(&app.store, job.device, id, &given);
+        let answer = answer.await.unwrap();
+        assert_eq!(answer.state, ProofState::Proven);
+        proven.push(file.path.clone());
+        if answer.enough {
+            break;
+        }
+    }
+    proven
+}
+
+/// The device answers, for a result with files after it has shown that it has them.
 async fn answer(app: &App, job: NewRun, result: CommandResult, now: i64) {
-    let (id, ..) = asked(app, job).await.expect("a trial");
+    let (id, snapshot, _) = asked(app, job).await.expect("a trial");
+    if matches!(result, CommandResult::Restored { .. }) {
+        show(app, job, id, snapshot).await;
+    }
     let answered = app.commands.answer(job.device, id, result, now);
     answered.await.unwrap();
 }
@@ -200,7 +250,7 @@ async fn trials_are_ordered_one_after_the_other_and_again_after_a_week() {
 }
 
 #[tokio::test]
-async fn a_silent_device_did_not_fail_and_is_not_asked_all_day() {
+async fn a_silent_device_is_noted_and_not_asked_all_day() {
     let folders = Folders::new("trial-silent");
     let app = app(&folders).await;
     let now = now_ms();
@@ -209,14 +259,25 @@ async fn a_silent_device_did_not_fail_and_is_not_asked_all_day() {
     assert!(next(&app, now).await);
     app.commands.tidy(now + DAY + 1).await.unwrap();
     assert!(asked(&app, job).await.is_none(), "withdrawn");
-    assert!(app.commands.trials().await.unwrap().jobs.is_empty());
+    let noted = async || {
+        let told = app.commands.trials().await.unwrap().jobs;
+        let times: Vec<i64> = sqlx::query_scalar("SELECT untried_times FROM trials")
+            .fetch_all(&app.store.pool())
+            .await
+            .unwrap();
+        assert_eq!((told.len(), told[0].files, told[0].failed), (1, 0, 0));
+        let code = told[0].reason.as_ref().map(|reason| reason.code.clone());
+        (code, times[0], told[0].finished_at)
+    };
+    let silent = (Some(reason::TRIAL_UNANSWERED.to_owned()), 1, now / 1000);
+    assert_eq!(noted().await, silent, "nothing is wrong with the backup");
     assert!(next(&app, now + DAY + 2).await);
 
     // The admin does not want it now.
     let (id, ..) = asked(&app, job).await.unwrap();
     app.commands.cancel(id, now + DAY + 3).await.unwrap();
     assert!(!next(&app, now + DAY + 2 * HOUR).await);
-    assert!(app.commands.trials().await.unwrap().jobs.is_empty());
+    assert_eq!(noted().await, silent, "withdrawn is not silent");
     assert!(next(&app, now + 2 * DAY + HOUR).await);
     close(app).await;
 }
@@ -387,10 +448,30 @@ async fn what_could_not_be_tried_is_tried_the_next_day_and_told_the_third_time()
     let got = look(now).await;
     assert_eq!((got.len(), &got[0].body["over"]), (1, &json!(true)));
     assert!(!next(&app, now + 6 * DAY).await, "a week again");
-    // One good one in between begins the count anew.
+    // What was told begins anew.
     for time in 0..2 {
         now += 8 * DAY;
         assert!(next(&app, now).await, "{time}");
+        answer(&app, job, no_room(), now).await;
+        assert!(look(now).await.is_empty());
+    }
+    // A good one in between hides none that was not told yet.
+    now += 2 * DAY;
+    assert!(next(&app, now).await);
+    answer(&app, job, restored(1, 0), now).await;
+    assert!(look(now).await.is_empty());
+    now += 8 * DAY;
+    assert!(next(&app, now).await);
+    answer(&app, job, no_room(), now).await;
+    assert_eq!(look(now).await.len(), 1);
+    // Long ago is over.
+    now += 2 * DAY;
+    assert!(next(&app, now).await);
+    answer(&app, job, restored(1, 0), now).await;
+    look(now).await;
+    for _ in 0..4 {
+        now += 40 * DAY;
+        assert!(next(&app, now).await);
         answer(&app, job, no_room(), now).await;
         assert!(look(now).await.is_empty());
     }
@@ -464,7 +545,9 @@ async fn a_trial_that_never_ends_holds_nothing_for_ever() {
     commands.sign(job.device, &[id], late).await.unwrap();
     commands.tidy(late).await.unwrap();
     assert!(commands.status(id).await.unwrap().result.is_some());
-    assert!(commands.trials().await.unwrap().jobs.is_empty());
+    let told = commands.trials().await.unwrap().jobs;
+    assert_eq!((told.len(), told[0].files, told[0].failed), (1, 0, 0));
+    assert!(told[0].message.is_some(), "it did not pass");
 
     // Deleting by the admin withdraws it, one at a time, several at once, and the whole job.
     let delete = async |path: String| {
@@ -651,7 +734,7 @@ async fn a_trial_by_hand_reads_only_its_files_and_is_no_restore() {
 
     let poll = |features: &str| format!("/poll?revision=0&agent_version=1&features={features}");
     server
-        .agent("GET", &poll("trial"), token, Value::Null)
+        .agent("GET", &poll("trial_proof"), token, Value::Null)
         .await;
     let devices = web("GET", "/devices", Value::Null).await;
     assert_eq!(devices.body[0]["can_try"], true);
@@ -665,21 +748,55 @@ async fn a_trial_by_hand_reads_only_its_files_and_is_no_restore() {
     assert_eq!(again.body["id"], id, "one that is open counts");
 
     let polled = server
-        .agent("GET", &poll("trial"), token, Value::Null)
+        .agent("GET", &poll("trial_proof"), token, Value::Null)
         .await;
     let command = &polled.body["commands"][0];
     assert_eq!(command["action"], "try_restore");
     assert_eq!(command["snapshot_id"], snapshot);
     assert_eq!(command["platform"], "linux");
     let paths = command["paths"].as_array().unwrap();
-    assert_eq!(paths.len(), 5);
+    assert_eq!(paths.len(), 9, "some to spare");
 
-    let path = format!("/commands/{id}/entries?page=0");
-    let page = server.agent("GET", &path, token, Value::Null).await;
+    // The key of the device alone opens nothing.
+    let list = format!("/commands/{id}/entries?page=0");
+    let closed = server.agent("GET", &list, token, Value::Null).await;
+    assert_eq!((closed.status, closed.code()), (409, "over"));
+    for content in &contents {
+        let chunk = ChunkId::of(content);
+        let path = format!("/commands/{id}/chunks/{chunk}?page=0");
+        let answer = server.agent("GET", &path, token, Value::Null).await;
+        assert_eq!((answer.status, answer.code()), (409, "over"));
+    }
+
+    let route = format!("/commands/{id}/proof");
+    let asked = server.agent("GET", &route, token, Value::Null).await;
+    let again = server.agent("GET", &route, token, Value::Null).await;
+    assert_eq!(asked.body, again.body, "one number for one order");
+    let asked: ProofRequest = serde_json::from_value(asked.body).unwrap();
+    let stranger = json!({ "path": "/etc/shadow", "proof": "00".repeat(32) });
+    let refused = server.agent("POST", &route, token, stranger).await;
+    assert_eq!((refused.status, refused.code()), (403, "not_included"));
+    let mut proven = Vec::new();
+    for (number, file) in asked.files.iter().enumerate() {
+        let content = content(&server.app, snapshot, &file.path).await;
+        // The first has changed since.
+        let content = if number == 0 { vec![0; 100] } else { content };
+        let given = proof(&asked, &file.path, &content);
+        let given = serde_json::to_value(given).unwrap();
+        let answer = server.agent("POST", &route, token, given).await.body;
+        let state =
+            ["refused", "proven", "refused"][usize::from(number > 0) + usize::from(number > 5)];
+        assert_eq!(answer, json!({ "state": state, "enough": number >= 5 }));
+        if state == "proven" {
+            proven.push(json!(file.path));
+        }
+    }
+
+    let page = server.agent("GET", &list, token, Value::Null).await;
     let mut readable = 0;
     for entry in page.body["entries"].as_array().unwrap() {
         if entry["kind"]["type"] == "file" {
-            assert!(paths.contains(&entry["path"]));
+            assert!(proven.contains(&entry["path"]));
             let chunk = entry["kind"]["chunks"][0]["id"].as_str().unwrap();
             let path = format!("/commands/{id}/chunks/{chunk}?page=0");
             let chunk = server.agent("GET", &path, token, Value::Null).await;
@@ -730,4 +847,225 @@ async fn a_trial_by_hand_reads_only_its_files_and_is_no_restore() {
     }
     assert_eq!(web("POST", "/jobs/99/trial", Value::Null).await.status, 404);
     server.stop().await;
+}
+
+/// Whoever stole the key of a device, and nothing else, starts a run, asks for the list of the last
+/// backup and lists a file made of the chunks of others.
+async fn decoy(app: &App, job: NewRun, victim: i64) -> Vec<ChunkRef> {
+    let kind = BackupKind::Incremental;
+    let run = start(&app.store, NewRun { kind, ..job }).await;
+    let (names, _) = app.store.earlier_files(run, victim, 0).await.unwrap();
+    let chunks = names.iter().flat_map(|entry| match &entry.kind {
+        EntryKind::File { chunks, .. } => chunks.clone(),
+        _ => Vec::new(),
+    });
+    let chunks: Vec<ChunkRef> = chunks.filter(|chunk| chunk.len == 300_000).collect();
+    let size = chunks.iter().map(|chunk| u64::from(chunk.len)).sum();
+    let mut loot = file("/home/me/loot", &[]);
+    loot.kind = EntryKind::File {
+        size,
+        chunks: chunks.clone(),
+    };
+    let list = [home(), vec![loot]].concat();
+    app.store.put_page(run, 0, list).await.unwrap();
+    let end = end(RunState::Succeeded, 1);
+    app.store.finish_run(run, end).await.unwrap();
+    chunks
+}
+
+#[tokio::test]
+async fn the_key_of_a_device_alone_gets_nothing_in_plain() {
+    let folders = Folders::new("trial-thief");
+    let web = Web::start().await;
+    let app = app(&folders).await;
+    let settings = json!({
+        "channels": [{ "type": "webhook", "url": web.url("/hook") }],
+        "events": ["trial_failed"], "overdue_days": 5, "language": "en"
+    });
+    let settings = serde_json::from_value(settings).unwrap();
+    app.notices.save(settings).await.unwrap();
+    let mut now = now_ms();
+    let job = able(&app, 1, now).await;
+    let secrets: Vec<Vec<u8>> = (1..=8).map(|byte| vec![byte; 300_000]).collect();
+    let secrets: Vec<&[u8]> = secrets.iter().map(Vec::as_slice).collect();
+    let victim = back_up(&app.store, job, &secrets).await;
+    let chunks = decoy(&app, job, victim).await;
+    assert_eq!(chunks.len(), 8);
+
+    let mut told = Vec::new();
+    for day in 1..=3 {
+        assert!(next(&app, now).await, "{day}");
+        let (id, _, paths) = asked(&app, job).await.unwrap();
+        assert_eq!(paths, ["/home/me/loot"]);
+        let commands = &app.commands;
+        let closed = async || {
+            let list = app
+                .restores
+                .entries(&app.store, commands, job.device, id, 0);
+            assert!(matches!(
+                list.await,
+                Err(RestoreError::Order(JobsError::Over))
+            ));
+            for chunk in &chunks {
+                let got = app
+                    .restores
+                    .chunk(&app.store, commands, job.device, id, 0, chunk.id);
+                assert!(got.await.is_err());
+            }
+        };
+        closed().await;
+        // All that is known are the ids, and what they are of has to be shown.
+        let ids: Vec<u8> = chunks
+            .iter()
+            .flat_map(|chunk| *chunk.id.as_bytes())
+            .collect();
+        let request = commands.proof_request(&app.store, job.device, id);
+        let request = request.await.unwrap();
+        let given = proof(&request, "/home/me/loot", &ids);
+        let answer = commands.check_proof(&app.store, job.device, id, &given);
+        assert_eq!(answer.await.unwrap().state, ProofState::Refused);
+        closed().await;
+        // One answer for each file: nobody goes on guessing.
+        let right = proof(&request, "/home/me/loot", &secrets.concat());
+        let answer = commands.check_proof(&app.store, job.device, id, &right);
+        assert_eq!(answer.await.unwrap().state, ProofState::Refused);
+        closed().await;
+
+        let answered = commands.answer(job.device, id, restored(1, 0), now);
+        answered.await.unwrap();
+        let kept = &commands.trials().await.unwrap().jobs[0];
+        assert_eq!((kept.files, kept.failed), (0, 0), "that was no trial");
+        let code = kept.reason.as_ref().map(|reason| reason.code.as_str());
+        assert_eq!(code, Some(reason::TRIAL_UNPROVEN));
+        let disk = Some(Disk {
+            free: 1 << 40,
+            total: 1 << 41,
+        });
+        app.notices.look(disk, now).await.unwrap();
+        app.notices.deliver(&app.outgoing, now).await.unwrap();
+        told.push(web.take().len());
+        now += DAY + 1;
+    }
+    assert_eq!(told, [0, 0, 1], "the admin hears of it");
+    close(app).await;
+}
+
+#[tokio::test]
+async fn an_agent_that_shows_nothing_is_not_asked() {
+    let folders = Folders::new("trial-old-agent");
+    let app = app(&folders).await;
+    let now = now_ms();
+    let job = able(&app, 1, now).await;
+    back_up(&app.store, job, &[b"one"]).await;
+    sqlx::query("UPDATE devices SET features = 'keep_both,trial,no_links'")
+        .execute(&app.store.pool())
+        .await
+        .unwrap();
+    assert!(!next(&app, now).await);
+    let ordered = app.commands.order_trial(&app.store, job.job, now).await;
+    assert!(matches!(
+        ordered,
+        Err(RestoreError::Order(JobsError::Unsupported))
+    ));
+    close(app).await;
+}
+
+/// The server notices it while it compares, whatever the device has.
+#[tokio::test]
+async fn a_backup_that_is_damaged_fails_the_trial() {
+    let folders = Folders::new("trial-broken-chunk");
+    let app = app(&folders).await;
+    let now = now_ms();
+    let job = able(&app, 1, now).await;
+    let contents: Vec<Vec<u8>> = (1..=2).map(|byte| vec![byte; 300_000]).collect();
+    let refs: Vec<&[u8]> = contents.iter().map(Vec::as_slice).collect();
+    let snapshot = back_up(&app.store, job, &refs[..1]).await;
+    let intact = folders.files("chunks");
+    let both = back_up(&app.store, job, &refs).await;
+    assert_ne!(snapshot, both);
+    for chunk in folders.files("chunks") {
+        if !intact.contains(&chunk) {
+            std::fs::write(chunk, [1; 60]).unwrap();
+        }
+    }
+    assert!(next(&app, now).await);
+    let (id, _, paths) = asked(&app, job).await.unwrap();
+    assert_eq!(paths.len(), 2);
+    let request = app.commands.proof_request(&app.store, job.device, id);
+    let request = request.await.unwrap();
+    let mut states = Vec::new();
+    for (path, content) in ["/home/me/00000.txt", "/home/me/00001.txt"]
+        .iter()
+        .zip(&contents)
+    {
+        let given = proof(&request, path, content);
+        let answer = app.commands.check_proof(&app.store, job.device, id, &given);
+        states.push(answer.await.unwrap().state);
+    }
+    assert_eq!(states, [ProofState::Proven, ProofState::Refused]);
+    let answered = app.commands.answer(job.device, id, restored(1, 0), now);
+    answered.await.unwrap();
+    let kept = &app.commands.trials().await.unwrap().jobs[0];
+    assert_eq!(kept.failed, 1);
+    let code = kept.reason.as_ref().map(|reason| reason.code.as_str());
+    assert_eq!(code, Some(reason::BACKUP_DAMAGED));
+    close(app).await;
+}
+
+/// Also when it is the smallest one, and the only one.
+#[tokio::test]
+async fn a_file_beyond_the_hard_limit_is_not_drawn() {
+    let folders = Folders::new("trial-giant");
+    let app = app(&folders).await;
+    let job = add_job(&app.store, 1).await;
+    let run = start(&app.store, job).await;
+    let piece = vec![7; 4 * 1024 * 1024];
+    put(&app.store, run, &piece).await.unwrap();
+    let of = |pieces: usize| {
+        let mut giant = file("/home/me/giant", &[]);
+        let chunk = ChunkRef {
+            id: ChunkId::of(&piece),
+            len: 4 * 1024 * 1024,
+        };
+        giant.kind = EntryKind::File {
+            size: (pieces * piece.len()) as u64,
+            chunks: vec![chunk; pieces],
+        };
+        [home(), vec![giant]].concat()
+    };
+    app.store.put_page(run, 0, of(257)).await.unwrap();
+    let end_of = |pages| end(RunState::Succeeded, pages);
+    app.store.finish_run(run, end_of(1)).await.unwrap();
+    let picked = app.store.sample(run.run, 5, 1000).await;
+    assert!(
+        matches!(picked, Err(StoreError::NothingToTry)),
+        "{picked:?}"
+    );
+    let run = start(&app.store, job).await;
+    put(&app.store, run, &piece).await.unwrap();
+    app.store.put_page(run, 0, of(256)).await.unwrap();
+    app.store.finish_run(run, end_of(1)).await.unwrap();
+    let picked = app.store.sample(run.run, 5, 1000).await.unwrap();
+    assert_eq!(picked, ["/home/me/giant"], "1 GiB still is");
+    close(app).await;
+}
+
+/// A drive that is not there now shows nothing, and that would look like a trouble.
+#[tokio::test]
+async fn a_job_of_a_drive_is_tried_soon_after_its_backup() {
+    let folders = Folders::new("trial-drive");
+    let app = app(&folders).await;
+    let now = now_ms();
+    let job = able(&app, 1, now).await;
+    back_up(&app.store, job, &[b"one"]).await;
+    sqlx::query(
+        "UPDATE jobs SET settings = json_set(settings, '$.on_connect',
+           json('{\"volume\":\"v\",\"every_hours\":24}'))",
+    )
+    .execute(&app.store.pool())
+    .await
+    .unwrap();
+    assert!(!next(&app, now + 5 * HOUR).await);
+    assert!(next(&app, now + HOUR).await);
+    close(app).await;
 }

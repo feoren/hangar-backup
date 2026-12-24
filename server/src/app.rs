@@ -58,6 +58,9 @@ const MAX_LISTS_OF_MEMBERS: usize = 3;
 const MAX_LISTS_EACH: usize = 2;
 /// What a run that broke off has sent is kept this long for the next one to go on with.
 const BROKEN_LIFE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
+/// A run that sends nothing of its files for so long stands still. More than a run may wait for the
+/// end of a pause (two hours) and for the program before it (one hour).
+const STALLED_MS: i64 = 6 * 60 * 60 * 1000;
 
 pub struct App {
     pub store: Store,
@@ -706,6 +709,14 @@ impl App {
         let timeout_ms = i64::try_from(RUN_TIMEOUT_SECONDS * 1000).unwrap_or(i64::MAX);
         if let Err(error) = self.store.fail_runs(now_ms - timeout_ms).await {
             eprintln!("error: ending silent runs: {error}");
+        }
+        match self.store.fail_stalled(now_ms - STALLED_MS).await {
+            Ok(ended) => {
+                for RunOf { device, run } in ended {
+                    eprintln!("run {run} of device {device} ended: no data for six hours");
+                }
+            }
+            Err(error) => eprintln!("error: ending runs without data: {error}"),
         }
         if let Err(error) = self.store.forget_broken(now_ms - BROKEN_LIFE_MS).await {
             eprintln!("error: forgetting runs that broke off: {error}");

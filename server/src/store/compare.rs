@@ -21,6 +21,10 @@ use crate::person::{in_scope, Person};
 /// An alarm takes at least this many files, and this part of all, in percent.
 const ALARM_FILES: u64 = 100;
 const ALARM_PERCENT: u64 = 40;
+/// A small job never has that many. There it takes that nearly everything went: so many files more
+/// went than came, and this part of all.
+const LOSS_FILES: u64 = 10;
+const LOSS_PERCENT: u64 = 80;
 /// How much older the backup is that each new one is compared with besides the one before: files
 /// that are encrypted a few at a time stay below the threshold from one backup to the next.
 const BASE_AGE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -444,7 +448,7 @@ impl Store {
                     None => self.touched(run, earlier[at], chosen_ms).await,
                 };
                 match outcome {
-                    Ok(raised) if is_alarm(raised.changed + raised.removed, raised.total) => {
+                    Ok(raised) if is_alarm(&raised) => {
                         return self.compared(run, Some(raised)).await;
                     }
                     Ok(raised) => {
@@ -482,12 +486,13 @@ impl Store {
         (before, before_ms): (i64, i64),
         chosen_ms: i64,
     ) -> Result<Raised, StoreError> {
-        let (mut changed, mut removed) = (0, 0);
+        let (mut changed, mut removed, mut added) = (0, 0, 0);
         // New files do not count: a job may grow as much as it likes.
         let total = self
             .compare(before, run, |difference| match difference {
                 Difference::Changed { before, .. } if is_file(before) => changed += 1,
                 Difference::Removed(entry) if is_file(entry) => removed += 1,
+                Difference::Added(entry) if is_file(entry) => added += 1,
                 _ => {}
             })
             .await?;
@@ -498,6 +503,7 @@ impl Store {
         Ok(Raised {
             changed,
             removed,
+            added,
             total,
             before,
         })
@@ -622,6 +628,7 @@ enum Broken {
 struct Raised {
     changed: u64,
     removed: u64,
+    added: u64,
     total: u64,
     before: i64,
 }
@@ -637,8 +644,14 @@ pub(super) fn base(backups: &[(i64, i64)], last_alarm: i64, at_ms: i64) -> Optio
     found.or(backups.len().checked_sub(1))
 }
 
-fn is_alarm(touched: u64, total: u64) -> bool {
-    touched >= ALARM_FILES && touched.saturating_mul(100) >= total.saturating_mul(ALARM_PERCENT)
+fn is_alarm(raised: &Raised) -> bool {
+    let is_part =
+        |files: u64, percent| files.saturating_mul(100) >= raised.total.saturating_mul(percent);
+    let touched = raised.changed + raised.removed;
+    // A folder whose few files are replaced by others each day lost nothing.
+    let lost = raised.removed.saturating_sub(raised.added);
+    (touched >= ALARM_FILES && is_part(touched, ALARM_PERCENT))
+        || (lost >= LOSS_FILES && is_part(lost, LOSS_PERCENT))
 }
 
 fn number(count: u64) -> i64 {
@@ -651,11 +664,27 @@ mod tests {
 
     #[test]
     fn an_alarm_takes_many_files_and_a_large_part() {
-        assert!(!is_alarm(99, 99), "too few");
-        assert!(is_alarm(100, 100));
-        assert!(is_alarm(100, 250));
-        assert!(!is_alarm(100, 251), "less than 40 percent");
-        assert!(!is_alarm(0, 0));
+        let raised = |changed, removed, added, total| Raised {
+            changed,
+            removed,
+            added,
+            total,
+            before: 1,
+        };
+        let is_alarm = |changed, removed, added, total| {
+            super::is_alarm(&raised(changed, removed, added, total))
+        };
+        assert!(!is_alarm(99, 0, 0, 99), "too few");
+        assert!(is_alarm(60, 40, 0, 100));
+        assert!(is_alarm(100, 0, 0, 250));
+        assert!(!is_alarm(100, 0, 0, 251), "less than 40 percent");
+        assert!(!is_alarm(0, 0, 0, 0));
+        // A small job: nearly everything went.
+        assert!(is_alarm(0, 10, 0, 12));
+        assert!(!is_alarm(0, 9, 0, 9), "too few");
+        assert!(!is_alarm(0, 10, 0, 13), "less than 80 percent");
+        assert!(!is_alarm(0, 30, 30, 30), "others came in their place");
+        assert!(is_alarm(0, 30, 6, 30));
     }
 
     #[test]

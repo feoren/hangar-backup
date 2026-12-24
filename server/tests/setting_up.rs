@@ -298,7 +298,7 @@ async fn the_server_asks_once_a_week_by_itself() {
                 .unwrap();
         }
     };
-    sqlx::query("UPDATE devices SET features = iif(id = ?, 'trial', 'trial,folders')")
+    sqlx::query("UPDATE devices SET features = iif(id = ?, 'trial_proof', 'trial_proof,folders')")
         .bind(old)
         .execute(&app.store.pool())
         .await
