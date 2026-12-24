@@ -189,3 +189,9 @@ Slice A of ADR 0007 (trial restore, comparing, preview, ZIP, search over all bac
 
 ## [2026-12-24] update | Setting up built
 Slice B of ADR 0007 (suggested folders, what is unprotected, large folders, backup on connect, programs for databases and Docker, a reason with a sentence for every failure) is in `main`, reviewed for quality and security. Two findings of general use: SQLite writes the journal back only with the last connection, so two that close at once can leave everything in `-wal` (`rebuild-database` of 0.1.0 lost it that way), and a run in which a whole path of the job is missing must not push out the last one with it. Not checked: pulling out a real USB drive, the database programs under Windows, macOS at run time. Changed: `decisions/0007-restoring-with-ease.md`.
+
+## [2026-12-24] update | Waking and self-update in the agent
+Waking from sleep and the signed update of the agent are built, with the signing tool and the release workflow. Not checked: any wake on real hardware, an update of an installed service. Added: `decisions/0008-waking-and-self-update.md`.
+
+## [2026-12-24] update | Running it built
+Slice C of ADR 0007 (limit per computer, waking, pausing, weekly report, signed update of the agents) is in `main`, reviewed for quality and security. Found by the reviews: a restore waited behind a held backup, three ways around the 15 minutes between two runs of the administrator's programs, and polls that waited for each other's database connections. Not checked: waking on real hardware, an update of an installed service with its way back, `release.yml`, which never ran. Changed: `decisions/0007-restoring-with-ease.md`, `decisions/0008-waking-and-self-update.md`.

@@ -58,6 +58,18 @@ Four slices, each tested and reviewed on its own.
   for named hooks in ADR 0006). The agent takes no older version. The key itself is made only after
   the owner's yes; without it the feature is not offered.
 
+**C built 2026-12-24**, see also [[0008-waking-and-self-update]]. Decided on the way:
+- Only one thing runs at a time on a device, so a held backup ends for a restore and is made after
+  the pause. What waits for that lies in `later.json`, so a restart forgets nothing.
+- Whoever sits at the computer must not run the administrator's programs as often as they like. The
+  15 minutes between two such runs hold for a wish, a pause made there, a restart, a drive put back
+  and a run whose end the server never heard. Exception: going on after a pause of the admin.
+- The end of a pause is kept by a clock nobody can set, as long as the agent runs.
+- A run a pause ended is `failed` in the database and `postponed` in every list; statistics, notices
+  and the weekly report do not count it.
+- A poll reads with one connection and writes only after giving it back. Holding one and waiting for
+  another stopped the server for 30 seconds once 15 devices had an order to update.
+
 **D. Who may do what**
 - **Lock period:** for so many days nobody deletes a backup, not by hand, not with its job or device,
   not by a rule. Raising it works at once; lowering it only after the present period has passed. It
