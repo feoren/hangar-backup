@@ -105,7 +105,7 @@ impl Store {
         sealed: Vec<u8>,
     ) -> Result<bool, StoreError> {
         let objects = self.objects(kind).clone();
-        let reserve = self.reserve;
+        let reserve = self.backup_reserve();
         blocking(move || Ok(objects.heal(&name, &sealed, reserve)?)).await
     }
 

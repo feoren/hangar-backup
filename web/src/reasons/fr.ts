@@ -61,6 +61,8 @@ export const fr: Sentences = {
   ended_early:
     "La restauration s'est terminée avant que tout soit revenu. Relance-la pour le reste.",
   disk_full: "Le lecteur est plein. Fais de la place et réessaie.",
+  server_disk_full:
+    "Le disque du serveur est plein. Fais-y de la place, par exemple en supprimant d'anciennes sauvegardes, puis sauvegarde à nouveau.",
   backup_damaged:
     "Cette partie de la sauvegarde est endommagée sur le serveur. Prends-la dans une autre sauvegarde.",
   not_in_backup: "Ce n'est pas dans la sauvegarde. Regarde dans une sauvegarde plus ancienne.",

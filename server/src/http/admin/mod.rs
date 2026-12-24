@@ -12,7 +12,7 @@ mod who;
 
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{Request, State};
 use axum::http::{Method, StatusCode};
 use axum::middleware::{from_fn, from_fn_with_state, Next};
 use axum::response::{IntoResponse, Response};
@@ -57,6 +57,12 @@ const REQUEST_HEADER: &str = "x-hangar-backup";
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Health {
     pub protocol_version: u32,
+}
+
+/// On a full disk nothing could be signed in to or deleted, see [`crate::store::Store::release_ballast`].
+async fn free_room(State(app): State<Arc<App>>, request: Request, next: Next) -> Response {
+    app.store.release_ballast();
+    next.run(request).await
 }
 
 pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
@@ -150,6 +156,8 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .merge(shared)
         .merge(closed)
         .layer(from_fn(require_header))
+        // Before anything is written, signing in above all.
+        .layer(from_fn_with_state(app.clone(), free_room))
 }
 
 async fn require_header(request: Request, next: Next) -> Response {

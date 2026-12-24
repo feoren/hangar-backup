@@ -715,6 +715,23 @@ it("names the files a backup misses, and how many more there are", async () => {
   expect(shown()).toContain(text("warnings.more", { count: "2" }));
 });
 
+it("says on the overview that the server's disk is full", async () => {
+  let free = 10 * 1024 ** 2;
+  serve(({ path }) => {
+    if (path === "/devices") return Response.json([DEVICE]);
+    if (path === "/jobs") return Response.json([JOB]);
+    return path === "/overview"
+      ? Response.json({ ...EMPTY_OVERVIEW, free_bytes: free })
+      : undefined;
+  });
+  await show(<Overview />);
+  expect(shown()).toContain(text("health.disk_full"));
+  clear();
+  free = 5 * 1024 ** 3;
+  await show(<Overview />);
+  expect(shown()).not.toContain(text("health.disk_full"));
+});
+
 it("shows what the last days brought, also as a table", async () => {
   // Noon by this clock: a change of summer time in the period cannot move the day counts.
   vi.useFakeTimers({ toFake: ["Date"] });

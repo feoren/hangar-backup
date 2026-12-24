@@ -87,7 +87,7 @@ impl Store {
                 *known = None;
             }
         }
-        let (chunks, reserve) = (self.chunks.clone(), self.reserve);
+        let (chunks, reserve) = (self.chunks.clone(), self.backup_reserve());
         blocking(move || {
             let _turn = turn;
             let mut missing = Vec::new();
@@ -128,7 +128,7 @@ impl Store {
             [Some(_)] => Sent::Before,
             _ => Sent::First,
         };
-        let (chunks, reserve) = (self.chunks.clone(), self.reserve);
+        let (chunks, reserve) = (self.chunks.clone(), self.backup_reserve());
         let turn = self.turn(of.device).await?;
         let (name, stored) = blocking(move || {
             let _turn = turn;
@@ -200,7 +200,11 @@ impl Store {
         if sent.contains(&false) {
             return Err(StoreError::ChunksMissing);
         }
-        let (chunks, pages, reserve) = (self.chunks.clone(), self.pages.clone(), self.reserve);
+        let (chunks, pages, reserve) = (
+            self.chunks.clone(),
+            self.pages.clone(),
+            self.backup_reserve(),
+        );
         let name = blocking(move || {
             let _turn = turn;
             for name in &names {
@@ -244,7 +248,11 @@ impl Store {
         if sent.contains(&false) {
             return Err(StoreError::ChunksMissing);
         }
-        let (chunks, pages, reserve) = (self.chunks.clone(), self.pages.clone(), self.reserve);
+        let (chunks, pages, reserve) = (
+            self.chunks.clone(),
+            self.pages.clone(),
+            self.backup_reserve(),
+        );
         let (number, blocks) = (
             page.page,
             u32::try_from(page.blocks.len()).unwrap_or(u32::MAX),
@@ -344,7 +352,7 @@ impl Store {
         let report = if report == Report::default() {
             None
         } else {
-            let (pages, reserve) = (self.pages.clone(), self.reserve);
+            let (pages, reserve) = (self.pages.clone(), self.backup_reserve());
             let turn = self.turn(of.device).await?;
             Some(
                 blocking(move || {

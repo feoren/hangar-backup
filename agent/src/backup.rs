@@ -469,9 +469,10 @@ pub async fn execute(
         ))),
         Err(error) => {
             let why = error.to_string();
-            let code = match error.is_break() {
-                true => reason::SERVER_UNREACHABLE,
-                false => reason::AGENT_FAILED,
+            let code = match &error {
+                ApiError::DiskFull => reason::SERVER_DISK_FULL,
+                error if error.is_break() => reason::SERVER_UNREACHABLE,
+                _ => reason::AGENT_FAILED,
             };
             let end = End::failed(Said::about(code, why.clone(), why));
             broken = error.is_break().then_some(error);

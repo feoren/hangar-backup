@@ -57,6 +57,8 @@ export const tr: Sentences = {
     "Önceki bir geri yükleme, başka bir programın kullandığı bir dosyayı bekliyor. O programı kapat.",
   ended_early: "Geri yükleme her şey dönmeden bitti. Kalanlar için yeniden başlat.",
   disk_full: "Sürücü dolu. Yer aç ve yeniden dene.",
+  server_disk_full:
+    "Sunucunun diski dolu. Orada yer aç, örneğin eski yedekleri silerek, ve yeniden yedekle.",
   backup_damaged: "Yedeğin bu bölümü sunucuda hasarlı. Başka bir yedekten al.",
   not_in_backup: "Bu, yedekte yok. Daha önceki bir yedeğe bak.",
   in_the_way: "Bu yerde zaten başka bir şey var. Onu taşı ya da başka bir klasöre geri yükle.",

@@ -60,6 +60,8 @@ export const en = {
     "An earlier restore is still waiting for a file that another program is using. Close that program.",
   ended_early: "The restore ended before everything was back. Start it again for the rest.",
   disk_full: "The drive is full. Make some room and try again.",
+  server_disk_full:
+    "The server's disk is full. Make room there, for example by deleting old backups, and back up again.",
   backup_damaged: "This part of the backup is damaged on the server. Take it from another backup.",
   not_in_backup: "This is not in the backup. Have a look at an earlier one.",
   in_the_way:

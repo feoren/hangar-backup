@@ -824,6 +824,7 @@ export const zh: Messages = {
   "state.held": "等待中",
   "state.postponed": "已推迟",
   "health.paused": "已暂停：{names}",
+  "health.disk_full": "服务器磁盘已满，无法保存新备份。请删除旧备份或用其他方式腾出空间。",
   "health.why.paused": "电脑已暂停，计划中的备份已缺失一天以上。",
   "health.why.quota": "已达到这台电脑的存储上限。",
   quota: "服务器上的空间",

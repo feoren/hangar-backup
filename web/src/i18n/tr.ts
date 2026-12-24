@@ -878,6 +878,8 @@ export const tr: Messages = {
   "state.held": "Bekliyor",
   "state.postponed": "Ertelendi",
   "health.paused": "Duraklatıldı: {names}",
+  "health.disk_full":
+    "Sunucunun diski dolu, yeni yedekler kaydedilmiyor. Eski yedekleri sil ya da başka bir yoldan yer aç.",
   "health.why.paused":
     "Bilgisayar duraklatıldı ve planlanan bir yedekleme bir günden uzun süredir eksik.",
   "health.why.quota": "Bilgisayarın depolama sınırına ulaşıldı.",

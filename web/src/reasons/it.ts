@@ -58,6 +58,8 @@ export const it: Sentences = {
     "Un ripristino precedente aspetta ancora un file usato da un altro programma. Chiudi quel programma.",
   ended_early: "Il ripristino è finito prima che tornasse tutto. Avvialo di nuovo per il resto.",
   disk_full: "L'unità è piena. Libera spazio e riprova.",
+  server_disk_full:
+    "Il disco del server è pieno. Libera spazio lì, per esempio eliminando vecchi backup, ed esegui di nuovo il backup.",
   backup_damaged: "Questa parte del backup è danneggiata sul server. Prendila da un altro backup.",
   not_in_backup: "Questo non è nel backup. Guarda in uno precedente.",
   in_the_way: "In questo posto c'è già qualcos'altro. Spostalo o ripristina in un'altra cartella.",

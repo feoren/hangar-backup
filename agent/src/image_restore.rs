@@ -145,6 +145,12 @@ fn not_restored(end: &End) -> Said {
             };
             Said::about(code, end.to_string(), text)
         }
+        End::Write { error, .. } | End::Target(TargetError::Open(error)) if place::full(error) => {
+            Said::new(reason::DISK_FULL, text)
+        }
+        End::Target(TargetError::Place(error)) if error.is_full() => {
+            Said::new(reason::DISK_FULL, text)
+        }
         _ => Said::about(reason::IMAGE_TARGET, end.to_string(), text),
     }
 }

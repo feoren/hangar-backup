@@ -36,6 +36,16 @@ pub struct Server {
 impl Server {
     /// `address` with port 0 takes any free port.
     pub async fn start(root: &Path, address: &str) -> Self {
+        Self::start_with(root, address, None, false).await
+    }
+
+    /// With another number of bytes that stay free on the disk, for a disk that is really small.
+    /// Like the server's own program, it keeps room back for a full disk.
+    pub async fn start_leaving(root: &Path, address: &str, reserve: Option<u64>) -> Self {
+        Self::start_with(root, address, reserve, true).await
+    }
+
+    async fn start_with(root: &Path, address: &str, reserve: Option<u64>, ballast: bool) -> Self {
         let config = Config {
             address: address.parse().unwrap(),
             data: root.join("server/data"),
@@ -45,7 +55,14 @@ impl Server {
             agents: None,
             trusted_proxies: Default::default(),
         };
-        let store = Store::open(&config.data, &config.config).await.unwrap();
+        let mut store = Store::open(&config.data, &config.config).await.unwrap();
+        if let Some(reserve) = reserve {
+            store.set_reserve(reserve);
+        }
+        if ballast {
+            store.set_ballast(hangar_backup_server::store::BALLAST_BYTES);
+            store.keep_ballast().await;
+        }
         let identity = Identity::load_or_make(&config.config).unwrap();
         // A server that starts again on the port of the one before may find it still held, by
         // connections that are closing or by another test that was given it for a moment.

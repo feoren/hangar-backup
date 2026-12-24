@@ -894,6 +894,8 @@ export const pt: Messages = {
   "state.held": "À espera",
   "state.postponed": "Adiada",
   "health.paused": "Em pausa: {names}",
+  "health.disk_full":
+    "O disco do servidor está cheio e as novas cópias não são guardadas. Elimina cópias antigas ou liberta espaço de outra forma.",
   "health.why.paused": "O computador está em pausa e falta uma cópia agendada há mais de um dia.",
   "health.why.quota": "O limite de espaço do computador foi atingido.",
   quota: "Espaço no servidor",

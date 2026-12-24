@@ -911,6 +911,8 @@ export const de: Messages = {
   "state.held": "Wartet",
   "state.postponed": "Verschoben",
   "health.paused": "Pausiert: {names}",
+  "health.disk_full":
+    "Die Festplatte des Servers ist voll, neue Backups werden nicht gespeichert. Lösche alte Backups oder schaffe anders Platz.",
   "health.why.paused": "Der Computer ist pausiert, seit über einem Tag fehlt ein geplantes Backup.",
   "health.why.quota": "Die Speichergrenze des Computers ist erreicht.",
   quota: "Platz auf dem Server",
