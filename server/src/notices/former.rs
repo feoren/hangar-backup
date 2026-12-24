@@ -13,6 +13,9 @@ use crate::names::name;
 
 /// Another context than that of the settings, so neither can be put in the place of the other.
 const CONTEXT: &[u8] = b"notices/former";
+/// So many channels of before are kept at most. Beyond that the settings cannot be changed in a way
+/// that adds one: dropping one instead would be a way to make the server silent.
+const MAX_FORMER: i64 = 20;
 /// What nobody turns off without a word.
 const ABOUT_LOCK: [NoticeEvent; 2] = [NoticeEvent::LockRaised, NoticeEvent::LockLowering];
 
@@ -38,12 +41,14 @@ impl Notices {
             (NoticeEvent::LockRaised, raised),
             (NoticeEvent::LockLowering, lowering),
         ];
+        let mut leaves = false;
         for channel in &old.channels {
             let stays = new.channels.contains(channel);
             if stays && !silenced {
                 continue;
             }
             let id = self.channel_id(channel);
+            leaves |= !stays;
             let former = match stays {
                 true => None,
                 false => Some(self.sealed_former(channel, &old.language)?),
@@ -60,6 +65,14 @@ impl Notices {
             }
             let last = NoticeEvent::NoticesChanged;
             put(&mut *tx, &id, last, former.as_deref(), now_ms).await?;
+        }
+        if leaves {
+            let kept: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT former) FROM notice_outbox")
+                .fetch_one(tx)
+                .await?;
+            if kept > MAX_FORMER {
+                return Err(NoticeError::FormerChannels);
+            }
         }
         Ok(())
     }

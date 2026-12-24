@@ -1076,3 +1076,58 @@ async fn the_list_of_what_happened_tells_of_other_notices() {
     }
     test.server.stop().await;
 }
+
+/// Many channels in turn, each taken out with the next save: the server neither sends to all of them
+/// at once nor drops one that still has to hear of it.
+#[tokio::test]
+async fn channels_of_before_are_limited_and_sent_to_a_few_at_a_time() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+    let test = Setup::new("lock-many-channels").await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let counts = Arc::new([const { AtomicUsize::new(0) }; 3]);
+    let counting = counts.clone();
+    tokio::spawn(async move {
+        loop {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let counts = counting.clone();
+            tokio::spawn(async move {
+                let [open, most, all] = &*counts;
+                most.fetch_max(open.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+                let _ = stream.read(&mut [0; 4096]).await;
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                open.fetch_sub(1, Ordering::SeqCst);
+                all.fetch_add(1, Ordering::SeqCst);
+                let answer = b"HTTP/1.1 200 OK\r\ncontent-length: 0\r\nconnection: close\r\n\r\n";
+                let _ = stream.write_all(answer).await;
+            });
+        }
+    });
+    let save = async |channels: Vec<usize>| {
+        let hook = |id| json!({ "type": "webhook", "url": format!("http://{address}/{id}") });
+        let channels: Vec<Value> = channels.into_iter().map(hook).collect();
+        let settings = json!({
+            "channels": channels, "events": ["lock_lowering"], "overdue_days": 5, "language": "en"
+        });
+        test.web("PUT", "/notices", settings).await
+    };
+    for id in 0..=20 {
+        assert_eq!(save(vec![id]).await.status, 204, "{id}");
+    }
+    let refused = save(vec![21]).await;
+    assert_eq!((refused.status, refused.code()), (429, "notices_waiting"));
+    assert_eq!(save(vec![]).await.status, 429);
+    // Nothing of what was refused holds, and one more beside it takes no channel out.
+    assert_eq!(save(vec![20, 22]).await.status, 204);
+
+    let app = test.server.app.clone();
+    app.notices.deliver(&app.outgoing, now_ms()).await.unwrap();
+    let [_, most, all] = &*counts;
+    let counted = (most.load(Ordering::SeqCst), all.load(Ordering::SeqCst));
+    assert_eq!(counted, (8, 20), "at once, and all of them");
+    assert_eq!(save(vec![21]).await.status, 204, "there is room again");
+    drop(app);
+    test.server.stop().await;
+}

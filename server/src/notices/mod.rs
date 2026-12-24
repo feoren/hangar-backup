@@ -69,6 +69,9 @@ pub enum NoticeError {
     Settings(&'static str),
     #[error("the settings of the notices cannot be read")]
     Unreadable,
+    /// Nothing was saved.
+    #[error("too many channels of before still wait for their last notice; try again later")]
+    FormerChannels,
     #[error("encrypting the settings of the notices: {0}")]
     Seal(#[from] SealError),
     #[error("the database: {0}")]

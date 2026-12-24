@@ -176,6 +176,11 @@ impl From<NoticeError> for ApiError {
                 "notices",
                 error.to_string(),
             ),
+            NoticeError::FormerChannels => Self::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "notices_waiting",
+                error.to_string(),
+            ),
             NoticeError::Unreadable | NoticeError::Seal(_) | NoticeError::Database(_) => {
                 Self::internal(&error)
             }

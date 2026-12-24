@@ -7,14 +7,15 @@
 //!
 //! A file gets its name only once it is complete: it is written beside its place and moved there.
 //! A folder gets its time and permissions when everything in it is done. Until then a marker in it
-//! says that a restore made it, for the case that the agent is cut off and goes on later, be it with
-//! this order or a new one.
+//! says what for a restore made it, for the case that the agent is cut off and goes on later, be it with
+//! this order or a new one for the same place. A folder that was made for something else counts as one
+//! that was there: somebody may have given it this name.
 
 use crate::shared::Said;
 use hangar_backup_protocol::reason;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
-use std::io::{self, Write as _};
+use std::io::{self, Read as _, Write as _};
 use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -40,7 +41,8 @@ use crate::place::{self, Dir, Found, Handover, Key, Kind, Lacking, PlaceError};
 /// What is being written, until it gets its name. The same for every order, so the next one clears
 /// away what an earlier one left. An agent works on one restore at a time.
 const TEMPORARY: &str = ".hangar-backup-restore.tmp";
-/// In a folder a restore made and has not finished.
+/// In a folder a restore made and has not finished; what is in it says what for, see
+/// [`Restorer::purpose`].
 const MARKER: &str = ".hangar-backup-restore.new";
 
 /// Why a restore ends before its list does.
@@ -925,11 +927,29 @@ impl Restorer {
         self.order.existing == Existing::Overwrite && selection == Selection::Chosen
     }
 
+    /// What the marker in the folder of `entry` says: a hash, so that it names no path. Whoever gives
+    /// a folder that was left another name, or has another backup restored over it, must not get it
+    /// with the owner and permissions of that.
+    fn purpose(&self, entry: &Entry) -> String {
+        let target = self.target(&entry.path);
+        let owner = entry.uid.map(|uid| uid.to_string()).unwrap_or_default();
+        // No path has a zero in it.
+        let purpose = format!(
+            "hangar-backup/restore-marker/v1\0{}\0{}\0{target}\0{owner}",
+            self.order.snapshot_id, entry.path
+        );
+        ChunkId::of(purpose.as_bytes()).to_string()
+    }
+
     /// `finish` is for a folder that was there; one that this restore made gets everything.
     fn push(&mut self, entry: &Entry, dir: Dir, new: bool, finish: Finish) -> Result<(), Trouble> {
         let new = new && dir.is_fresh();
+        let purpose = self.purpose(entry);
         let marked = if new {
-            dir.create(MARKER)?;
+            let mut marker = dir.create(MARKER)?;
+            marker.write_all(purpose.as_bytes())?;
+            // Empty after a power cut, it would no longer be known.
+            marker.sync_all()?;
             true
         } else {
             // Left by an agent that was cut off in the middle of a file.
@@ -939,9 +959,17 @@ impl Restorer {
             // On Windows an owner says little, what counts is who may write in the folder: they
             // could have put the marker there as well.
             let exposed = cfg!(windows) && dir.is_strange();
-            marker.is_some_and(|found| found.kind == Kind::File && found.stranger.is_none())
+            let left = marker
+                .is_some_and(|found| found.kind == Kind::File && found.stranger.is_none())
                 && !exposed
-                && dir.is_unfinished()
+                && dir.is_unfinished();
+            let own = left && is_for(&dir, &purpose);
+            // Otherwise the end of the folder says so, see [`Restorer::close`].
+            if left && !own && finish != Finish::Everything {
+                let said = Said::new(reason::ATTRIBUTES_NOT_SET, RIGHTS_LEFT);
+                self.tally.warn(&entry.path, said);
+            }
+            own
         };
         self.stack.push(Frame {
             path: entry.path.clone(),
@@ -1245,6 +1273,19 @@ impl Restorer {
         }
         frame.dir.sync();
     }
+}
+
+/// Whether the marker in `dir` says `purpose`. That of an agent before 0.2.0 is empty.
+fn is_for(dir: &Dir, purpose: &str) -> bool {
+    let read = || {
+        let mut text = Vec::new();
+        let marker = dir.open_file(MARKER)?;
+        marker
+            .take(purpose.len() as u64 + 1)
+            .read_to_end(&mut text)?;
+        Ok::<_, io::Error>(text)
+    };
+    read().is_ok_and(|text| text == purpose.as_bytes())
 }
 
 /// Where a restore below `folder` puts `path` of a snapshot from `platform`.
