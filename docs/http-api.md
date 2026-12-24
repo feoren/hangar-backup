@@ -146,7 +146,7 @@ session the answer is 401. A session ends 24 hours after its last use and 30 day
 | ✓ `POST /devices/{id}/rescue` | `RescueCodeRequest`, `RescueCode`: a code for a boot stick, once and for an hour, see below. 403 `wrong_password`, 401 `code_needed` or `code` with the second factor on, 429 as at the sign-in, 409 `no_backup` when the device has no image, 404. A new code ends the earlier one and the session it opened |
 | ✓ `DELETE /devices/{id}/rescue` | none; the code and the session of the stick end at once. 204, also when there is none |
 | ✓ `GET /jobs`, `POST /devices/{id}/jobs` | `ListedJob` (a `Job` with `held` when a move keeps it off), `JobSettings`; a job with `image: { source }` backs up the image of a file or device of the device, named by an absolute path (no `paths`, no `excludes`, full schedules only, 422 `job` otherwise), 409 `unsupported` when its agent cannot read images; with `disk` in `image` it is a whole disk, found by serial number and size wherever it is, 409 `unsupported` for an agent without `disks` |
-| ✓ `PUT /jobs/{id}`, `DELETE /jobs/{id}` | `JobSettings`, 409 `method` when that is another one, 409 `content` when it would turn files into an image or back, or name another `disk`, one more or none (`source` may change), 409 `restoring_files` when it would turn the job on while the files it was moved with come back; with its backups, 409 `restoring` while one is being restored; an open trial is withdrawn instead |
+| ✓ `PUT /jobs/{id}`, `DELETE /jobs/{id}` | `JobSettings`, 409 `method` when that is another one, 409 `content` when it would turn files into an image or back, or name another `disk`, one more or none (`source` may change), 409 `restoring_files` when it would turn the job on while the files it was moved with come back; with its backups, 409 `restoring` while one is being restored; an open trial is withdrawn instead. `PUT` with the password when it keeps fewer backups, see [below](#asking-for-the-password-again) |
 | ✓ `POST /jobs/{id}/run` | `RunJobRequest`, `CommandStatus`; 409 while the job runs, 409 `method` for the kind it does not make (an image only makes full ones), 409 `paused`, 409 `quota` while the backups of the device take as much as they may, 409 `restoring_files` while the files it was moved with come back; open until the backup begins, withdrawn after a day without the device |
 | ✓ `GET /runs?device_id=&job_id=&before=&limit=` | `Run`, newest first; `image` is set for a run of a job with an image, whose snapshot has blocks and no files |
 | ✓ `GET /runs/{id}`, `POST /runs/{id}/cancel` | `RunDetails`; the device hears of it with its next progress |
@@ -164,9 +164,9 @@ session the answer is 401. A session ends 24 hours after its last use and 30 day
 | ✓ `GET /commands/{id}`, `POST /commands/{id}/cancel` | `CommandStatus`, kept for 7 days after the answer; withdraws the command, the device hears of it with its next request, and its result is `cancelled`. An `update_agent` order can only be withdrawn until a poll handed it out, 409 `handed_out` from then on: the agent would not hear of it |
 | ✓ `GET /second-factor`, `POST /second-factor/begin` | `SecondFactor`; `PasswordRequest`, `SecondFactorSecret`: nothing is on yet, 409 `already_on` |
 | ✓ `POST /second-factor/confirm`, `POST /second-factor/disable` | `SecondFactorCode`, `RecoveryCodes` (10, shown once), 401 `code`, 409 `not_begun` more than 15 minutes after `begin` or after a restart; other sessions end. `LoginRequest`: password and a code, 401 as for `/login` |
-| ✓ `GET /notices`, `PUT /notices`, `POST /notices/test` | `NoticeSettings`, secrets as `SECRET_KEPT`; `NoticeSettings`: `SECRET_KEPT` keeps the secret only for the same place and user, a webhook goes by its hidden address; `NoticeSettings`, `NoticeTest`: one trial notice per channel, nothing is saved. 422 `notices`. With the password when a channel goes or changes, or fewer events are told. Saving may send a last word to the channels of before, 429 `notices_waiting` when too many of them wait, see below |
+| ✓ `GET /notices`, `PUT /notices`, `POST /notices/test` | `NoticeSettings`, secrets as `SECRET_KEPT`; `NoticeSettings`: `SECRET_KEPT` keeps the secret only for the same place and user, a webhook goes by its hidden address; `NoticeSettings`, `NoticeTest`: one trial notice per channel, nothing is saved. 422 `notices`. With the password when a channel goes or changes, or somebody hears of less than before. Saving may send a last word to the channels of before, 429 `notices_waiting` when too many of them wait, see below |
 | ✓ `GET /check`, `PUT /check`, `POST /check/start` | `CheckStatus`, `CheckSettings`, none; 422 `check` for days other than 1 to 365, 409 `running`. `last.damaged` and `last.snapshots` go down as soon as something came back or no backup needs it any more; while `running`, `total` is an estimate until the lists are read |
-| ✓ `GET /copy`, `PUT /copy` | `CopyStatus`, the secret as `SECRET_KEPT`; `CopySettings`: `SECRET_KEPT` only for the same endpoint, bucket and access key. 422 `copy_target`, also for `folder` without `HANGAR_BACKUP_COPY`. With the password for another place or none, and for fewer `keep_deleted_days` than before: those hold only once the days of before have passed, and `lowering` says how many still hold and up to when (`from`, seconds). A new place ends a copying that is going on; nothing is deleted at the old one. In `running`, `checked` and `total` are lists of files |
+| ✓ `GET /copy`, `PUT /copy` | `CopyStatus`, the secret as `SECRET_KEPT`; `CopySettings`: `SECRET_KEPT` only for the same endpoint, bucket and access key. 422 `copy_target`, also for `folder` without `HANGAR_BACKUP_COPY`. With the password for any change of a place that is there and for another number of `keep_deleted_days`. Fewer hold only once the days of before have passed, and `lowering` says how many still hold and up to when (`from`, seconds). A new place ends a copying that is going on; nothing is deleted at the old one. In `running`, `checked` and `total` are lists of files |
 | ✓ `POST /copy/prepare` | none; makes the folder or bucket the place of the copy, and does nothing when it is already. The copy of another server with the same key, of a clone of this one, or of this one before `rebuild-database`, is taken over; the other server stops. 409 `foreign` when a copy with another key, or a store or files without a marker, lie there, 409 `running`, 422 `copy_target` without a target, 502 `copy_place` when the place does not answer or refuses. A bucket needs it too. Copying begins by itself afterwards |
 | ✓ `POST /copy/start` | none; 409 `running`, 422 `copy_target` without a target |
 | ✓ `POST /alarms/{id}/dismiss` | none; retention of the job goes on. `Overview.alarms` lists the open ones |
@@ -195,7 +195,8 @@ session the answer is 401. A session ends 24 hours after its last use and 30 day
 | ✓ `GET /members`, `POST /members` | `Member`; `MemberSettings` with the password, see [below](#asking-for-the-password-again), `MemberInvite`; 422 `member` for a name or device that is none, 409 `name` when somebody has it, 409 `too_many` |
 | ✓ `PUT /members/{id}`, `DELETE /members/{id}` | `MemberSettings`, with the password when a device is added, none; in force at once; removing ends the sessions and withdraws the restores that have not begun |
 | ✓ `POST /members/{id}/invite` | `LoginRequest` (`password`, `code`), 401 and 403 as below, `MemberInvite`: a new password; the old one, the second factor and all sessions end at once; one that is locked stays so, and joins only once unlocked |
-| ✓ `PUT /members/{id}/locked`, `DELETE /members/{id}/second-factor` | `MemberLock`, none; locking ends the sessions and withdraws the restores no device has begun |
+| ✓ `PUT /members/{id}/locked` | `MemberLock`; locking ends the sessions and withdraws the restores no device has begun, unlocking takes the password |
+| ✓ `POST /members/{id}/second-factor/disable` | `LoginRequest` with the password of the admin and the code; 204, also when the member has none; 404 for an unknown member. The password of the member stays |
 | ✓ `POST /join` | `JoinRequest`, no session needed; signs in. 403 `invite` for a code that is unknown, used or too old, 422 `password_length` and `password_common`; counts like a sign-in |
 | ✓ `GET /activity?before=&limit=` | `Activity`, newest first, 50 by default and 200 at most; `role` is `admin`, `member` or `stick`; `member` without a `member` is a sign-in with a name nobody has; failed sign-ins, and downloads from the backups of one device, once an hour for each person; what else a member does again within an hour is counted in `count` of the one entry; of the admin and of the boot sticks at most the newest 5000 entries of each deed |
 | ✓ `POST /devices/{id}/hooks` | `{}`, `HookList`; 409 `unsupported`, 504 `silent`. The agent answers the command `list_hooks` with `browsed`: first the folder, then the programs that may start now; names that are none are left out |
@@ -260,24 +261,38 @@ a jump of it lets a backup go early. It does not guard against somebody with acc
 The event `lock_lowering` tells that a shorter period was asked for, and that it is in force or withdrawn; `lock_raised` that
 the period was made longer or turned on; `clock_jumped` that the clock of the server jumped by more than a day while it ran.
 
-**Asking for the password again.** <a id="asking-for-the-password-again"></a>`PUT /copy`, `PUT /notices`, `POST /members` and
-`PUT /members/{id}` take the fields `password` and `code` beside their own. The first request goes without them. When it would
+**Asking for the password again.** <a id="asking-for-the-password-again"></a>`PUT /copy`, `PUT /notices`, `PUT /jobs/{id}`, `POST /members`,
+`PUT /members/{id}` and `PUT /members/{id}/locked` take the fields `password` and `code` beside their own. The first request goes without them. When it would
 take protection away or let somebody in, the answer is 403 `wrong_password` and nothing is changed: then ask for the password, and
 for the code when 401 `code_needed` comes, and send the same again with both. What is wrong with the settings themselves is told
-first. A request that needs neither ignores them. Answers: 403 `wrong_password`, 401 `code_needed` and `code`, 429 `too_many_attempts` and `code_paused`.
+first. A request that needs neither ignores them. `POST /members/{id}/invite` and `POST /members/{id}/second-factor/disable`
+always need them. They are needed for:
+
+| Route | When |
+| --- | --- |
+| `PUT /jobs/{id}` | its rule for old backups keeps fewer than before |
+| `PUT /members/{id}/locked` | `locked` is `false` and the member is locked |
+| `POST /members` | always |
+| `PUT /members/{id}` | there is a device more than before |
+| `PUT /copy` | another number of days than before (30 before the first time), also a larger one: it cannot be taken back until they have passed. Any change of a place that is there, also only its keys |
+| `PUT /notices` | a channel goes or changes; or, while there is a channel, an event or the weekly report goes or `overdue_days` grows |
+
+Answers: 403 `wrong_password`, 401 `code_needed` and `code`, 429 `too_many_attempts` and `code_paused`.
 
 **What the admin is told of access.** `password_known`: somebody showed the right password and then five wrong codes, told once a day
 at most; `member_name` is the member or `admin`. `member_added`: a member was added or invited again. `backups_deleted`: backups,
 a job or a computer were deleted in the web interface, with `device_name` or `job_name`. `copy_weakened`: the second copy got
-another place or none, or keeps what was deleted for fewer days. They have no end, are told within a minute, and the same
-several times in one minute is told once. Settings saved before there were these events have all four turned on.
+another place or none, or keeps what was deleted for fewer days. `backups_weakened`: with `job_name`, a job keeps fewer backups, backs up
+less than before or was turned off; with `device_name`, the access of a computer was ended. `member_access`: a member was unlocked, or the admin removed
+their second factor; `member_name` is the member. They have no end, are told within a minute, and the same
+several times in one minute is told once. Settings saved before there were these events have all six turned on.
 `GET /activity` also lists `code_missing` (`role` and `member` are the person whose password it was, `count` the wrong codes, none when no code came at all
-within ten minutes), `copy_changed`, `copy_weakened`, `retention_shortened`, `job_off`, `device_paused`, `quota_set`, `check_changed`,
+within ten minutes), `copy_changed`, `copy_weakened`, `retention_shortened`, `job_narrowed` (a folder gone from the job, an exclude more, another image file, or no schedule any more), `job_off`, `device_paused`, `quota_set`, `check_changed`,
 `alarm_dismissed` and `backup_released`.
 
 **The last word to a channel.** Nobody makes the server silent without a word. A channel that `PUT /notices` takes out or changes, also only its
 password, still gets the event `notices_changed` with its old settings, and before it what waits for it about the lock period, rescue codes and access. When
-`lock_lowering`, `lock_raised`, `rescue_code`, `rescue_used`, `password_known`, `member_added`, `backups_deleted` or `copy_weakened` is turned off, every channel gets `notices_changed`. It cannot be chosen: in `events` it is 422 `notices`.
+`lock_lowering`, `lock_raised`, `rescue_code`, `rescue_used`, `password_known`, `member_added`, `backups_deleted`, `copy_weakened`, `backups_weakened` or `member_access` is turned off, every channel gets `notices_changed`. It cannot be chosen: in `events` it is 422 `notices`.
 Such a channel is kept sealed until that is sent, or for 3 days when it takes nothing; other notices that wait for it go. At most 20 are
 kept: a `PUT /notices` that would add one more is 429 `notices_waiting` and changes nothing, until one of them has its notice or is given up.
 At most 8 channels are sent to at the same time, those of the settings first. `GET /activity` lists

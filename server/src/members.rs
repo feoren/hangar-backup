@@ -274,7 +274,14 @@ impl Members {
         })
     }
 
-    pub async fn set_locked(&self, id: i64, locked: bool, now_ms: i64) -> Result<(), MemberError> {
+    /// Letting somebody in again needs more than a session.
+    pub async fn set_locked(
+        &self,
+        id: i64,
+        locked: bool,
+        asked: Asked<'_>,
+        now_ms: i64,
+    ) -> Result<(), MemberError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let row: Option<(String, bool)> =
             sqlx::query_as("SELECT name, locked FROM members WHERE id = ?")
@@ -284,6 +291,9 @@ impl Members {
         let (name, before) = row.ok_or(MemberError::Unknown)?;
         if before == locked {
             return Ok(());
+        }
+        if !locked {
+            require(asked, &mut tx).await?;
         }
         sqlx::query("UPDATE members SET locked = ? WHERE id = ?")
             .bind(locked)
@@ -303,13 +313,19 @@ impl Members {
     }
 
     /// For a member who lost both the phone and the recovery codes. The password stays.
-    pub async fn remove_second_factor(&self, id: i64, now_ms: i64) -> Result<(), MemberError> {
+    pub async fn remove_second_factor(
+        &self,
+        id: i64,
+        asked: Asked<'_>,
+        now_ms: i64,
+    ) -> Result<(), MemberError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let name: Option<String> = sqlx::query_scalar("SELECT name FROM members WHERE id = ?")
             .bind(id)
             .fetch_optional(&mut *tx)
             .await?;
         let name = name.ok_or(MemberError::Unknown)?;
+        require(asked, &mut tx).await?;
         if second_factor::remove(&mut tx, Person::Member(id)).await? {
             let deed = Deed::SecondFactorOff;
             note(&mut tx, Person::Admin, deed, Some(&name), None, now_ms).await?;

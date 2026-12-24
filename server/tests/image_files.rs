@@ -104,6 +104,41 @@ fn list() -> List {
     lines.map(line).collect()
 }
 
+/// The image holds what only the system may read, so the files of its computer are all a member gets.
+#[tokio::test]
+async fn a_member_opens_and_restores_no_image() {
+    let setup = Setup::new("image-member").await;
+    let (server, admin) = (&setup.server, &setup.cookie);
+    let devices = server.get("/devices", admin).await.body;
+    let device = devices[0]["id"].as_i64().unwrap();
+    let (_, anna) = server.member(admin, "Anna", &[device]).await;
+    let base = format!("/snapshots/{}", setup.snapshot);
+    for path in [
+        "image/partitions",
+        "image/entries?partition=1",
+        "image/file?partition=1&path=/a.txt",
+        "image/zip?partition=1",
+        "entries",
+        "entries?path=/",
+        "file?path=/",
+        "preview?path=/",
+        "zip",
+        "search?q=a",
+    ] {
+        let answer = server.get(&format!("{base}/{path}"), &anna).await;
+        assert!(
+            answer.status >= 400,
+            "{path}: {} {}",
+            answer.status,
+            answer.text
+        );
+    }
+    let target = json!({ "device_id": device, "target": "/dev/sdb" });
+    let restore = format!("{base}/restore-image");
+    assert_eq!(server.post(&restore, &anna, target).await.status, 403);
+    setup.server.stop().await;
+}
+
 #[tokio::test]
 async fn folders_and_files_come_out_of_the_image_of_a_disk() {
     let setup = Setup::new("image-files").await;

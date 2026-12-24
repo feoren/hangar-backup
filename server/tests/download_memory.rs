@@ -74,7 +74,12 @@ async fn ask(
 #[tokio::test(flavor = "multi_thread")]
 async fn one_member_cannot_fill_the_memory_with_downloads() {
     let hold = Duration::from_millis(50);
-    let server = Server::start_in(&root("download-memory"), false, hold).await;
+    let folder = root("download-memory");
+    // Measuring the backups reads lists as well, which is not what is counted here.
+    let server = Server::start_fully(&folder, false, None, hold, |app| {
+        app.housekeeping = Duration::from_secs(60 * 60);
+    })
+    .await;
     let admin = server.set_up().await;
     let store = &server.app.store;
     let job = add_job(store, 1).await;
@@ -94,6 +99,24 @@ async fn one_member_cannot_fill_the_memory_with_downloads() {
     store.put_page(run, 0, entries).await.unwrap();
     store
         .finish_run(run, end(RunState::Succeeded, 1))
+        .await
+        .unwrap();
+    // As many parts as an agent makes of a file at most, whose list alone is 25 MB.
+    let crumbs = start(store, job).await;
+    put(store, crumbs, b"x").await.unwrap();
+    let mut entries = home();
+    store
+        .put_page(crumbs, 0, std::mem::take(&mut entries))
+        .await
+        .unwrap();
+    let parts: Vec<&[u8]> = vec![b"x"; 600_000];
+    store
+        .put_page(crumbs, 1, vec![file("/home/me/crumbs", &parts)])
+        .await
+        .unwrap();
+    drop(parts);
+    store
+        .finish_run(crumbs, end(RunState::Succeeded, 2))
         .await
         .unwrap();
     let (_, member) = server.member(&admin, "Anna", &[job.device]).await;
@@ -138,6 +161,30 @@ async fn one_member_cannot_fill_the_memory_with_downloads() {
         let mut whole = Vec::new();
         stream.read_to_end(&mut whole).await.unwrap();
         assert!(whole == contents.concat(), "it is not the file");
+    }
+
+    // Whoever waits for room keeps the place of the list that is in memory meanwhile.
+    for (route, more) in [("file", 40), ("preview", 10)] {
+        let path = format!("/snapshots/{}/{route}?path=/home/me/crumbs", crumbs.run);
+        let before = NOW.load(Relaxed);
+        PEAK.store(before, Relaxed);
+        let first = open(&server, "GET", &path, &member).await;
+        assert_eq!(first.0, 200);
+        let one = PEAK.load(Relaxed).saturating_sub(before) >> 20;
+        let mut asking = JoinSet::new();
+        for _ in 0..more {
+            let (address, path, member) = (server.address, path.clone(), member.clone());
+            asking.spawn(async move { ask(address, "GET", &path, &member).await });
+        }
+        let all = asking.join_all().await;
+        let peak = PEAK.load(Relaxed).saturating_sub(before) >> 20;
+        let begun = all.iter().filter(|(status, ..)| *status == 200).count();
+        println!("{route} of many parts: {one} MiB for one, {begun} of {more} more and {peak} MiB");
+        assert!(peak <= 3 * one + 25, "{peak} MiB, {one} for one");
+        drop((first, all));
+        while server.app.downloads.free() < 75 * 1024 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     // Nor all ZIPs: one is what a member has, and the last place is the admin's.

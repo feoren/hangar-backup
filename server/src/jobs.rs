@@ -14,7 +14,7 @@ use hangar_backup_protocol::ease::HeldJob;
 use hangar_backup_protocol::people::Deed;
 use hangar_backup_protocol::watch::{JobStorage, StorageDay, StorageFigures};
 use hangar_backup_protocol::{
-    reason, BackupKind, Job, JobError, JobSettings, Reason, Retention, Trigger,
+    is_below, reason, BackupKind, Job, JobError, JobSettings, Reason, Retention, Trigger,
 };
 use sqlx::SqlitePool;
 
@@ -22,6 +22,7 @@ use crate::activity::note;
 use crate::clock::now_ms;
 use crate::commands::trials::newest;
 use crate::commands::Commands;
+use crate::confirmed::Asked;
 use crate::devices::{has_feature, limits_of, PauseRow};
 use crate::names::{from_json, is_whole, parse, to_json};
 use crate::person::{in_scope, Person};
@@ -75,6 +76,9 @@ pub enum JobsError {
     Settings(#[from] JobError),
     #[error("there is no such device, job, run or command")]
     Unknown,
+    /// A session alone does not have the retention delete what it kept.
+    #[error("keeping fewer backups needs the password")]
+    Unconfirmed,
     #[error("a job keeps to the incremental or the differential backups it was made with")]
     Method,
     #[error("a job backs up files or an image, as it was made")]
@@ -208,6 +212,27 @@ fn keeps_less(before: &Retention, after: &Retention) -> bool {
             || less(before.keep_days, after.keep_days))
 }
 
+/// Whether something that a job backed up by itself is no longer in its backups to come.
+fn holds_less(before: &JobSettings, after: &JobSettings) -> bool {
+    let is_in = |path: &String| {
+        let mut folders = after.paths.iter();
+        folders.any(|folder| path == folder || is_below(path, folder))
+    };
+    // Where a whole disk was seen last says nothing about what is read.
+    let file = |job: &JobSettings| {
+        let image = job.image.as_ref().filter(|image| image.disk.is_none());
+        image.map(|image| image.source.clone())
+    };
+    let stops = runs_by_itself(before) && after.enabled && !runs_by_itself(after);
+    !before.paths.iter().all(is_in)
+        || after
+            .excludes
+            .iter()
+            .any(|one| !before.excludes.contains(one))
+        || file(before) != file(after)
+        || stops
+}
+
 impl Jobs {
     pub fn new(pool: SqlitePool, lock_clock: Arc<LockClock>) -> Self {
         Self { pool, lock_clock }
@@ -295,7 +320,18 @@ impl Jobs {
         })
     }
 
+    /// For whoever answers for it, not for a request: see [`Jobs::change_asked`].
     pub async fn change(&self, id: i64, settings: &JobSettings) -> Result<(), JobsError> {
+        self.change_asked(id, settings, Asked::Trusted).await
+    }
+
+    /// Keeping fewer backups deletes some with the next cleaning, so it needs more than a session.
+    pub async fn change_asked(
+        &self,
+        id: i64,
+        settings: &JobSettings,
+        asked: Asked<'_>,
+    ) -> Result<(), JobsError> {
         settings.validate()?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let (device, before) = current(&mut tx, id).await?;
@@ -318,6 +354,11 @@ impl Jobs {
         }
         if !is_detached(&mut tx, device).await? {
             check_features(&mut tx, device, settings).await?;
+        }
+        // Last, so that nobody types a password for what does not work anyway.
+        let shorter = keeps_less(&before.retention, &settings.retention);
+        if shorter && !asked.is_enough(&mut tx).await? {
+            return Err(JobsError::Unconfirmed);
         }
         let chosen_anew = before.paths != settings.paths || before.excludes != settings.excludes;
         // Under a new plan nothing was due before now.
@@ -343,10 +384,8 @@ impl Jobs {
                 .await?;
         }
         for (deed, happened) in [
-            (
-                Deed::RetentionShortened,
-                keeps_less(&before.retention, &settings.retention),
-            ),
+            (Deed::RetentionShortened, shorter),
+            (Deed::JobNarrowed, holds_less(&before, settings)),
             (Deed::JobOff, before.enabled && !settings.enabled),
         ] {
             if happened {

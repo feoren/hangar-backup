@@ -135,12 +135,18 @@ pub(super) fn has_room(
 }
 
 /// The whole file. Damage in its first chunk is an error, further on the download breaks off, also
-/// when whoever reads it may no longer.
-pub async fn answer(app: Arc<App>, reading: Reading, entry: Entry) -> ApiResult<Response> {
+/// when whoever reads it may no longer. `listed` is given back once there is room.
+pub async fn answer(
+    app: Arc<App>,
+    reading: Reading,
+    entry: Entry,
+    listed: Place,
+) -> ApiResult<Response> {
     let EntryKind::File { size, chunks } = entry.kind else {
         return Err(StoreError::NotListed.into());
     };
     let place = room(&app, reading.session.person(), &chunks, 0).await?;
+    drop(listed);
     let mut response = stream(app, reading, size, chunks, place).await?;
     set_headers(&mut response, &entry.path);
     Ok(response)

@@ -23,6 +23,14 @@ Custom → Releases** and **Security alerts**).
   runs, such as that of a website: do not give such a device to somebody who may not write there.
   Locking or removing a member, or a new invite, ends their sessions at once. A restore the device
   has already begun goes on.
+- Whole disk images can be opened and restored by the admin only. A member who is given a computer can
+  read everything its file backups hold, including files that only the system can read on that
+  computer.
+- A member cannot fill the server's memory and cannot keep the admin from downloads. The limit: members
+  can keep each other waiting. They have one ZIP of a folder at a time among them and a fixed room for
+  files, so whoever loads slowly or very much holds up the other members for as long as that lasts. Only
+  a download slower than 16 KiB a second is broken off: a time limit would also hit honest slow lines,
+  and a ZIP cannot go on where it stopped.
 - The server holds that key: its admin, and anyone who takes over the running server, can read the
   backups.
 - A device reaches only its own jobs and backups, and cannot delete any. Nor can it make the
@@ -57,10 +65,15 @@ Custom → Releases** and **Security alerts**).
 - The admin, and anyone who takes over the running server, can write files to every connected device
   through a restore, with the rights of the agent. That can be enough to run a program there. Only
   the agent's own folders are closed to restores.
-- A session of the admin alone, without the password and the second factor, adds no member, gives
-  nobody more computers, does not weaken the second copy and does not silence a channel of the
-  notices. It can delete backups the lock period does not hold; the activity and a notice say so, and
-  the second copy keeps them for its days.
+- A session of the admin alone, without the password and the second factor, adds no member, lets no
+  locked one in again, removes nobody's second factor and gives nobody more computers. It has no job
+  keep fewer backups, changes neither the place nor the days of a second copy that is set up, and
+  silences no channel of the notices and makes none of them hear later. The limit: it can read and
+  restore the backups, delete those the lock period does not hold, and stop new ones: have a job back up
+  less or nothing, turn it off, pause a computer, give it a small limit or end its access. The activity
+  lists each of these changes, and a notice tells of deleted backups, of a job that backs up less or is
+  off, and of an ended access; of a pause it tells once the backups of a planned job are overdue. The
+  second copy keeps what was deleted for its days.
 - While the lock period is on, nobody can delete a backup before its time through the web interface,
   the API or a rule, not even the admin. A shorter period waits until the present one has passed; a
   longer one holds at once and needs the password and the second factor again. A notice tells of

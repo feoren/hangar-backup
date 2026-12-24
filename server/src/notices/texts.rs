@@ -41,6 +41,9 @@ pub struct Texts {
     deleted: Words,
     /// The second copy.
     weakened: Words,
+    /// A job or a computer.
+    less: Words,
+    unlocked: Words,
     silenced: Words,
     /// Instead of the hint when a job is overdue because its device is paused.
     pub paused: &'static str,
@@ -98,6 +101,8 @@ impl Texts {
             NoticeEvent::MemberAdded => &self.joined,
             NoticeEvent::BackupsDeleted => &self.deleted,
             NoticeEvent::CopyWeakened => &self.weakened,
+            NoticeEvent::BackupsWeakened => &self.less,
+            NoticeEvent::MemberAccess => &self.unlocked,
             NoticeEvent::NoticesChanged => &self.silenced,
             NoticeEvent::TrialFailed if milder => &self.untried,
             NoticeEvent::TrialFailed => &self.tried,
@@ -225,6 +230,16 @@ const EN: Texts = Texts {
         wrong: "The protection by the second copy was reduced",
         over: "The second copy protects as before",
         hint: "It got another place, was turned off, or keeps deleted backups for fewer days. Fewer days hold only once the days of before are over. If that was not you, set it back in the settings of the web interface and change your password.",
+    },
+    less: Words {
+        wrong: "A computer is backed up less well than before",
+        over: "The computer is backed up as before",
+        hint: "A job keeps fewer backups, holds fewer files or was turned off, or the access of a computer was ended. If that was not you, set it back in the web interface and change your password.",
+    },
+    unlocked: Words {
+        wrong: "A user was unlocked or needs no code any more",
+        over: "The user is locked again",
+        hint: "Somebody signed in as the admin unlocked the user or removed the second step of their sign-in. If that was not you, lock the user under “Users” and change your password.",
     },
     silenced: Words {
         wrong: "The settings of the notices were changed",
@@ -357,6 +372,16 @@ const DE: Texts = Texts {
         over: "Die zweite Kopie schützt wie zuvor",
         hint: "Sie hat ein anderes Ziel, ist abgeschaltet oder behält gelöschte Backups weniger Tage. Weniger Tage gelten erst, wenn die bisherigen vorbei sind. Warst du das nicht, stelle es in den Einstellungen der Weboberfläche zurück und ändere dein Passwort.",
     },
+    less: Words {
+        wrong: "Ein Computer wird schlechter gesichert als zuvor",
+        over: "Der Computer wird gesichert wie zuvor",
+        hint: "Ein Auftrag behält weniger Backups, sichert weniger Dateien oder ist abgeschaltet, oder der Zugang eines Computers wurde beendet. Warst du das nicht, stelle es in der Weboberfläche zurück und ändere dein Passwort.",
+    },
+    unlocked: Words {
+        wrong: "Ein Benutzer wurde entsperrt oder braucht keinen Code mehr",
+        over: "Der Benutzer ist wieder gesperrt",
+        hint: "Jemand mit Admin-Zugang hat den Benutzer entsperrt oder den zweiten Schritt seiner Anmeldung entfernt. Warst du das nicht, sperre ihn unter „Benutzer“ und ändere dein Passwort.",
+    },
     silenced: Words {
         wrong: "Die Einstellungen der Benachrichtigungen wurden geändert",
         over: "Die Einstellungen der Benachrichtigungen bleiben, wie sie sind",
@@ -487,6 +512,16 @@ const EL: Texts = Texts {
         wrong: "Η προστασία από το δεύτερο αντίγραφο μειώθηκε",
         over: "Το δεύτερο αντίγραφο προστατεύει όπως πριν",
         hint: "Έχει άλλη θέση, απενεργοποιήθηκε ή κρατά τα διαγραμμένα αντίγραφα για λιγότερες ημέρες. Οι λιγότερες ημέρες ισχύουν μόνο αφού περάσουν οι προηγούμενες. Αν δεν ήσουν εσύ, επανάφερέ το στις ρυθμίσεις της διεπαφής ιστού και άλλαξε τον κωδικό πρόσβασής σου.",
+    },
+    less: Words {
+        wrong: "Ένας υπολογιστής προστατεύεται λιγότερο από πριν",
+        over: "Ο υπολογιστής προστατεύεται όπως πριν",
+        hint: "Μια εργασία κρατά λιγότερα αντίγραφα, περιέχει λιγότερα αρχεία ή απενεργοποιήθηκε, ή τερματίστηκε η πρόσβαση ενός υπολογιστή. Αν δεν ήσουν εσύ, επανάφερέ το στη διεπαφή ιστού και άλλαξε τον κωδικό πρόσβασής σου.",
+    },
+    unlocked: Words {
+        wrong: "Ένας χρήστης ξεκλειδώθηκε ή δεν χρειάζεται πια κωδικό δεύτερου βήματος",
+        over: "Ο χρήστης είναι ξανά κλειδωμένος",
+        hint: "Κάποιος με πρόσβαση διαχειριστή ξεκλείδωσε τον χρήστη ή αφαίρεσε το δεύτερο βήμα της σύνδεσής του. Αν δεν ήσουν εσύ, κλείδωσε τον χρήστη και άλλαξε τον κωδικό πρόσβασής σου.",
     },
     silenced: Words {
         wrong: "Οι ρυθμίσεις των ειδοποιήσεων άλλαξαν",
@@ -619,6 +654,16 @@ const ES: Texts = Texts {
         over: "La segunda copia protege como antes",
         hint: "Tiene otro destino, está desactivada o conserva lo eliminado menos días. Los días más cortos solo valen cuando hayan pasado los anteriores. Si no has sido tú, restáuralo en los ajustes de la interfaz web y cambia tu contraseña.",
     },
+    less: Words {
+        wrong: "Un equipo está peor protegido que antes",
+        over: "El equipo está protegido como antes",
+        hint: "Una tarea conserva menos copias, incluye menos archivos o está desactivada, o se ha retirado el acceso de un equipo. Si no has sido tú, restáuralo en la interfaz web y cambia tu contraseña.",
+    },
+    unlocked: Words {
+        wrong: "Se ha desbloqueado a un usuario o ya no necesita código",
+        over: "El usuario vuelve a estar bloqueado",
+        hint: "Alguien con acceso de administrador ha desbloqueado al usuario o ha quitado el segundo paso de su inicio de sesión. Si no has sido tú, bloquea al usuario y cambia tu contraseña.",
+    },
     silenced: Words {
         wrong: "Se han cambiado los ajustes de los avisos",
         over: "Los ajustes de los avisos siguen igual",
@@ -749,6 +794,16 @@ const FR: Texts = Texts {
         wrong: "La protection par la deuxième copie a été réduite",
         over: "La deuxième copie protège comme avant",
         hint: "Elle a une autre destination, est désactivée ou garde ce qui a été supprimé moins de jours. La durée plus courte ne vaut qu'une fois la précédente écoulée. Si ce n'était pas toi, rétablis-la dans les paramètres de l'interface web et change ton mot de passe.",
+    },
+    less: Words {
+        wrong: "Un ordinateur est moins bien sauvegardé qu'avant",
+        over: "L'ordinateur est sauvegardé comme avant",
+        hint: "Une tâche garde moins de sauvegardes, contient moins de fichiers ou est désactivée, ou l'accès d'un ordinateur a été retiré. Si ce n'était pas toi, rétablis-la dans l'interface web et change ton mot de passe.",
+    },
+    unlocked: Words {
+        wrong: "Un utilisateur a été débloqué ou n'a plus besoin de code",
+        over: "L'utilisateur est de nouveau bloqué",
+        hint: "Une personne avec l'accès administrateur a débloqué l'utilisateur ou retiré la deuxième étape de sa connexion. Si ce n'était pas toi, bloque l'utilisateur et change ton mot de passe.",
     },
     silenced: Words {
         wrong: "Les réglages des notifications ont été modifiés",
@@ -881,6 +936,16 @@ const IT: Texts = Texts {
         over: "La seconda copia protegge come prima",
         hint: "Ha un'altra destinazione, è disattivata o conserva ciò che è stato eliminato per meno giorni. I giorni ridotti valgono solo quando sono passati quelli di prima. Se non sei stato tu, ripristinala nelle impostazioni dell'interfaccia web e cambia la password.",
     },
+    less: Words {
+        wrong: "Un computer è protetto meno di prima",
+        over: "Il computer è protetto come prima",
+        hint: "Un'attività conserva meno backup, contiene meno file o è disattivata, oppure l'accesso di un computer è stato revocato. Se non sei stato tu, ripristina tutto nell'interfaccia web e cambia la password.",
+    },
+    unlocked: Words {
+        wrong: "Un utente è stato sbloccato o non ha più bisogno del codice",
+        over: "L'utente è di nuovo bloccato",
+        hint: "Qualcuno con accesso di amministratore ha sbloccato l'utente o rimosso il secondo passaggio del suo accesso. Se non sei stato tu, blocca l'utente e cambia la password.",
+    },
     silenced: Words {
         wrong: "Le impostazioni delle notifiche sono state modificate",
         over: "Le impostazioni delle notifiche restano come sono",
@@ -1011,6 +1076,16 @@ const JA: Texts = Texts {
         wrong: "2 つ目のコピーによる保護が弱められました",
         over: "2 つ目のコピーは以前と同じように保護しています",
         hint: "保存先が変わったか、オフになったか、削除されたバックアップを残す日数が短くなりました。短い日数は、これまでの日数が過ぎてから有効になります。心当たりがない場合は、Web 画面の設定で元に戻し、パスワードを変更してください。",
+    },
+    less: Words {
+        wrong: "コンピューターのバックアップが以前より弱められました",
+        over: "コンピューターは以前と同じようにバックアップされています",
+        hint: "ジョブが残すバックアップや対象のファイルが減ったか、ジョブがオフになったか、コンピューターのアクセスが取り消されました。心当たりがない場合は、Web 画面で元に戻し、パスワードを変更してください。",
+    },
+    unlocked: Words {
+        wrong: "ユーザーのロックが解除されたか、コードが不要になりました",
+        over: "ユーザーは再びロックされています",
+        hint: "管理者の権限で、ユーザーのロックが解除されたか、サインインの 2 段階目が削除されました。心当たりがない場合は、そのユーザーをロックし、パスワードを変更してください。",
     },
     silenced: Words {
         wrong: "通知の設定が変更されました",
@@ -1143,6 +1218,16 @@ const PL: Texts = Texts {
         over: "Druga kopia chroni jak wcześniej",
         hint: "Ma inne miejsce, jest wyłączona albo zachowuje usunięte kopie przez mniej dni. Mniejsza liczba dni obowiązuje dopiero po upływie dotychczasowej. Jeśli to nie ty, przywróć ją w ustawieniach interfejsu WWW i zmień hasło.",
     },
+    less: Words {
+        wrong: "Komputer jest chroniony słabiej niż wcześniej",
+        over: "Komputer jest chroniony jak wcześniej",
+        hint: "Zadanie zachowuje mniej kopii, obejmuje mniej plików albo jest wyłączone, lub odebrano dostęp komputerowi. Jeśli to nie ty, przywróć to w interfejsie WWW i zmień hasło.",
+    },
+    unlocked: Words {
+        wrong: "Odblokowano użytkownika lub nie potrzebuje on już kodu",
+        over: "Użytkownik jest znowu zablokowany",
+        hint: "Ktoś z dostępem administratora odblokował użytkownika albo usunął drugi krok jego logowania. Jeśli to nie ty, zablokuj użytkownika i zmień hasło.",
+    },
     silenced: Words {
         wrong: "Zmieniono ustawienia powiadomień",
         over: "Ustawienia powiadomień pozostają bez zmian",
@@ -1273,6 +1358,16 @@ const PT: Texts = Texts {
         wrong: "A proteção da segunda cópia foi reduzida",
         over: "A segunda cópia protege como antes",
         hint: "Tem outro destino, está desligada ou guarda o que foi eliminado durante menos dias. Os dias mais curtos só contam depois de passarem os anteriores. Se não foste tu, repõe-na nas definições da interface web e muda a tua palavra-passe.",
+    },
+    less: Words {
+        wrong: "Um computador está menos protegido do que antes",
+        over: "O computador está protegido como antes",
+        hint: "Uma tarefa guarda menos cópias, inclui menos ficheiros ou está desligada, ou o acesso de um computador foi retirado. Se não foste tu, repõe tudo na interface web e muda a tua palavra-passe.",
+    },
+    unlocked: Words {
+        wrong: "Um utilizador foi desbloqueado ou já não precisa de código",
+        over: "O utilizador está de novo bloqueado",
+        hint: "Alguém com acesso de administrador desbloqueou o utilizador ou removeu o segundo passo do início de sessão dele. Se não foste tu, bloqueia o utilizador e muda a tua palavra-passe.",
     },
     silenced: Words {
         wrong: "As definições das notificações foram alteradas",
@@ -1405,6 +1500,16 @@ const RU: Texts = Texts {
         over: "Вторая копия защищает как раньше",
         hint: "У неё другое место, она выключена или хранит удалённое меньше дней. Меньший срок начнёт действовать, только когда пройдёт прежний. Если это был не ты, верни всё в настройках веб-интерфейса и смени пароль.",
     },
+    less: Words {
+        wrong: "Компьютер защищён хуже, чем раньше",
+        over: "Компьютер защищён как раньше",
+        hint: "Задание хранит меньше копий, охватывает меньше файлов или выключено, либо у компьютера отозван доступ. Если это был не ты, верни всё в веб-интерфейсе и смени пароль.",
+    },
+    unlocked: Words {
+        wrong: "Пользователь разблокирован или ему больше не нужен код",
+        over: "Пользователь снова заблокирован",
+        hint: "Кто-то с доступом администратора разблокировал пользователя или убрал второй шаг его входа. Если это был не ты, заблокируй пользователя и смени пароль.",
+    },
     silenced: Words {
         wrong: "Настройки уведомлений изменены",
         over: "Настройки уведомлений остаются прежними",
@@ -1535,6 +1640,16 @@ const TR: Texts = Texts {
         wrong: "İkinci kopyanın sağladığı koruma azaltıldı",
         over: "İkinci kopya önceki gibi koruyor",
         hint: "Yeri değişti, kapatıldı veya silinen yedekleri daha az gün saklıyor. Daha kısa süre ancak önceki süre dolunca geçerli olur. Bunu sen yapmadıysan web arayüzündeki ayarlardan geri al ve parolanı değiştir.",
+    },
+    less: Words {
+        wrong: "Bir bilgisayar öncekinden daha az korunuyor",
+        over: "Bilgisayar önceki gibi korunuyor",
+        hint: "Bir görev daha az yedek saklıyor, daha az dosya içeriyor veya kapatıldı ya da bir bilgisayarın erişimi kaldırıldı. Bunu sen yapmadıysan web arayüzünden geri al ve parolanı değiştir.",
+    },
+    unlocked: Words {
+        wrong: "Bir kullanıcının kilidi açıldı veya artık koda ihtiyacı yok",
+        over: "Kullanıcı yeniden kilitli",
+        hint: "Yönetici erişimi olan biri kullanıcının kilidini açtı veya oturum açmasının ikinci adımını kaldırdı. Bunu sen yapmadıysan kullanıcıyı kilitle ve parolanı değiştir.",
     },
     silenced: Words {
         wrong: "Bildirim ayarları değiştirildi",
@@ -1667,6 +1782,16 @@ const ZH: Texts = Texts {
         over: "第二份副本的保护与之前相同",
         hint: "它更换了位置、被关闭，或保留已删除备份的天数变少。较短的天数要等之前的天数过去后才生效。如果不是你本人操作，请在网页界面的设置中改回，并更改密码。",
     },
+    less: Words {
+        wrong: "一台电脑的备份保护比以前减弱了",
+        over: "该电脑的备份保护与之前相同",
+        hint: "某个任务保留的备份变少、包含的文件变少或被关闭，或者某台电脑的访问权限被取消。如果不是你本人操作，请在网页界面中改回，并更改密码。",
+    },
+    unlocked: Words {
+        wrong: "一个用户被解锁，或不再需要验证码",
+        over: "该用户已再次被锁定",
+        hint: "有人以管理员身份解锁了该用户，或移除了其登录的第二步验证。如果不是你本人操作，请锁定该用户并更改密码。",
+    },
     silenced: Words {
         wrong: "通知设置已更改",
         over: "通知设置保持不变",
@@ -1721,6 +1846,8 @@ mod tests {
                 &texts.joined,
                 &texts.deleted,
                 &texts.weakened,
+                &texts.less,
+                &texts.unlocked,
                 &texts.silenced,
             ];
             for (index, words) in kinds.iter().enumerate() {

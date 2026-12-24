@@ -41,7 +41,10 @@ pub(super) async fn untold(tx: &mut SqliteConnection) -> Result<Vec<News>, sqlx:
         "SELECT deed, member, about FROM activity
          WHERE id > (SELECT last FROM activity_told)
            AND (deed IN ('member_added', 'member_invited', 'backups_deleted', 'job_deleted',
-                         'device_deleted', 'copy_weakened')
+                         'device_deleted', 'copy_weakened', 'retention_shortened', 'job_narrowed',
+                         'job_off', 'device_detached', 'member_unlocked')
+                -- Of a member. Whoever turns off their own needs the code for it.
+                OR (deed = 'second_factor_off' AND about IS NOT NULL)
                 OR (deed = 'code_missing' AND count >= ?))
          ORDER BY id",
     )
@@ -63,6 +66,18 @@ pub(super) async fn untold(tx: &mut SqliteConnection) -> Result<Vec<News>, sqlx:
             Deed::JobDeleted => News {
                 job: about,
                 ..News::new(NoticeEvent::BackupsDeleted)
+            },
+            Deed::MemberUnlocked | Deed::SecondFactorOff => News {
+                member: about,
+                ..News::new(NoticeEvent::MemberAccess)
+            },
+            Deed::RetentionShortened | Deed::JobNarrowed | Deed::JobOff => News {
+                job: about,
+                ..News::new(NoticeEvent::BackupsWeakened)
+            },
+            Deed::DeviceDetached => News {
+                device: about,
+                ..News::new(NoticeEvent::BackupsWeakened)
             },
             Deed::CopyWeakened => News::new(NoticeEvent::CopyWeakened),
             Deed::CodeMissing => News {

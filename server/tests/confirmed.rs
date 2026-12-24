@@ -253,11 +253,10 @@ async fn weakening_the_second_copy_needs_the_password_and_time() {
         204,
         "a new one"
     );
-    assert_eq!(
-        save(settings(there.clone(), 40)).await.status,
-        204,
-        "longer"
-    );
+    // Longer cannot be taken back until the days have passed: so nobody fills the place for a year.
+    let longer = settings(there.clone(), 40);
+    assert_eq!(save(longer.clone()).await.code(), "wrong_password");
+    assert_eq!(save(proven(longer)).await.status, 204);
     assert!(told(&server, &web, now_ms()).await.is_empty());
     assert_eq!(deeds(&server, &admin, "copy_changed").await.len(), 2);
 
@@ -315,10 +314,18 @@ async fn silencing_the_notices_needs_the_password() {
     let two = json!([hook(&web, "/one"), hook(&web, "/two")]);
     assert_eq!(save(notices(one.clone(), both.clone())).await.status, 204);
     assert_eq!(
-        save(notices(two, both.clone())).await.status,
+        save(notices(two.clone(), both.clone())).await.status,
         204,
         "one more"
     );
+    let mut later = notices(two.clone(), both.clone());
+    later["overdue_days"] = json!(90);
+    assert_eq!(save(later).await.code(), "wrong_password", "much later");
+    let mut weekly = notices(two.clone(), both.clone());
+    weekly["weekly"] = json!({ "weekday": 1, "hour": 8, "offset_minutes": 0 });
+    assert_eq!(save(weekly).await.status, 204, "a report more");
+    let without = notices(two, both.clone());
+    assert_eq!(save(without).await.code(), "wrong_password", "none");
     let mut other = notices(one.clone(), both.clone());
     assert_eq!(save(other.clone()).await.code(), "wrong_password", "gone");
     other["channels"] = json!([hook(&web, "/one"), hook(&web, "/three")]);
@@ -384,7 +391,12 @@ async fn whatever_weakens_the_backups_stands_in_the_activity() {
         format!("/devices/{}", job.device),
     );
     // From "everything" to some days, then to more, which is no loss.
-    put("PUT", path.clone(), settings(30, true)).await;
+    let refused = server.web("PUT", &path, &admin, settings(30, true)).await;
+    assert_eq!((refused.status, refused.code()), (403, "wrong_password"));
+    assert!(deeds(&server, &admin, "retention_shortened")
+        .await
+        .is_empty());
+    put("PUT", path.clone(), proven(settings(30, true))).await;
     put("PUT", path.clone(), settings(60, true)).await;
     put("PUT", path, settings(60, false)).await;
     put("PUT", format!("{device}/pause"), json!({ "minutes": null })).await;
@@ -425,6 +437,186 @@ async fn whatever_weakens_the_backups_stands_in_the_activity() {
     assert_eq!(got.len(), 1);
     assert_eq!(got[0].body["event"], "backups_deleted");
     assert_eq!(got[0].body["device_name"], "d");
+    server.stop().await;
+}
+
+/// A session alone must not have the retention delete the backups, and what a job no longer holds is told.
+#[tokio::test]
+async fn a_weaker_job_or_computer_is_told() {
+    let server = Server::start("confirmed-weaker").await;
+    let admin = server.set_up().await;
+    let web = Web::start().await;
+    let settings = notices(json!([hook(&web, "/a")]), json!(["backups_weakened"]));
+    let saved = server.web("PUT", "/notices", &admin, settings).await;
+    assert_eq!(saved.status, 204, "{}", saved.text);
+    let store = &server.app.store;
+    let job = backups::add_job(store, 1).await;
+    for content in [b"one", b"two"] {
+        backups::back_up(store, job, &[content]).await;
+    }
+    let settings = |paths: Value, excludes: Value, keep_last: Value| {
+        json!({
+            "name": "Documents", "enabled": true, "method": "incremental", "paths": paths,
+            "excludes": excludes, "schedules": [],
+            "retention": { "keep_last": keep_last, "keep_days": null }
+        })
+    };
+    let path = format!("/jobs/{}", job.job);
+    let change = |body: Value| server.web("PUT", &path, &admin, body);
+    let heard = async || -> Vec<(Value, Value)> {
+        server.app.notify(now_ms()).await;
+        let got = web.take().into_iter().map(|got| {
+            assert_eq!(got.body["event"], "backups_weakened");
+            (
+                got.body["job_name"].clone(),
+                got.body["device_name"].clone(),
+            )
+        });
+        got.collect()
+    };
+    let of_job = [(json!("Documents"), Value::Null)];
+
+    let all = json!(["/"]);
+    let one = json!(1);
+    let refused = change(settings(all.clone(), json!([]), one.clone())).await;
+    assert_eq!((refused.status, refused.code()), (403, "wrong_password"));
+    // What is wrong with the rest is said before anybody types a password.
+    let nameless = change(settings(json!(["../x"]), json!([]), one.clone())).await;
+    assert_eq!(nameless.status, 422, "{}", nameless.text);
+    assert!(heard().await.is_empty());
+    let shorter = settings(all.clone(), json!([]), one.clone());
+    assert_eq!(change(proven(shorter)).await.status, 204);
+    assert_eq!(heard().await, of_job);
+
+    // More is no loss; less is an everyday change, but one that is told.
+    for (paths, excludes, narrowed) in [
+        (json!(["/", "/home"]), json!([]), false),
+        (json!(["/"]), json!([]), false),
+        (json!(["/"]), json!(["*"]), true),
+        (json!(["/"]), json!([]), false),
+        (json!(["/nothing"]), json!([]), true),
+    ] {
+        let before = deeds(&server, &admin, "job_narrowed").await.len();
+        let changed = change(settings(paths.clone(), excludes, one.clone())).await;
+        assert_eq!(changed.status, 204, "{}", changed.text);
+        let noted = deeds(&server, &admin, "job_narrowed").await.len() - before;
+        assert_eq!(noted, usize::from(narrowed), "{paths}");
+        assert_eq!(heard().await.len(), usize::from(narrowed), "{paths}");
+    }
+    let mut off = settings(json!(["/nothing"]), json!([]), one);
+    off["enabled"] = json!(false);
+    assert_eq!(change(off).await.status, 204);
+    assert_eq!(heard().await, of_job);
+
+    let access = format!("/devices/{}/access", job.device);
+    for _ in 0..2 {
+        let ended = server.web("DELETE", &access, &admin, Value::Null).await;
+        assert_eq!(ended.status, 204);
+    }
+    assert_eq!(heard().await, [(Value::Null, json!("d"))]);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn letting_a_locked_member_in_needs_the_password() {
+    let server = Server::start("confirmed-unlock").await;
+    let admin = server.set_up().await;
+    let web = Web::start().await;
+    let settings = notices(json!([hook(&web, "/a")]), json!(["member_access"]));
+    let saved = server.web("PUT", "/notices", &admin, settings).await;
+    assert_eq!(saved.status, 204, "{}", saved.text);
+    let (id, anna) = server.member(&admin, "Anna", &[]).await;
+    server.turn_on(&anna, MEMBER_PASSWORD).await;
+    let lock = format!("/members/{id}/locked");
+    let lock = |body: Value| server.web("PUT", &lock, &admin, body);
+    assert_eq!(lock(json!({ "locked": false })).await.status, 204, "is not");
+    assert_eq!(lock(json!({ "locked": true })).await.status, 204);
+    let refused = lock(json!({ "locked": false })).await;
+    assert_eq!((refused.status, refused.code()), (403, "wrong_password"));
+    assert_eq!(
+        server.get("/members", &admin).await.body[0]["state"],
+        "locked"
+    );
+    let unlocked = lock(proven(json!({ "locked": false }))).await;
+    assert_eq!(unlocked.status, 204, "{}", unlocked.text);
+    let anna = [("member_access".to_owned(), json!("Anna"))];
+    assert_eq!(told(&server, &web, now_ms()).await, anna);
+
+    let factor = |id: i64| format!("/members/{id}/second-factor/disable");
+    let wrong = json!({ "password": "a wrong guess" });
+    let refused = server.post(&factor(id), &admin, wrong).await;
+    assert_eq!((refused.status, refused.code()), (403, "wrong_password"));
+    let needed = server.sign_in("Anna", MEMBER_PASSWORD).await;
+    assert_eq!(needed.code(), "code_needed", "it is still on");
+    let gone = factor(id + 1);
+    let unknown = server.post(&gone, &admin, proven(json!({}))).await;
+    assert_eq!(unknown.status, 404);
+    for _ in 0..2 {
+        let removed = server.post(&factor(id), &admin, proven(json!({}))).await;
+        assert_eq!(removed.status, 204, "{}", removed.text);
+    }
+    assert_eq!(told(&server, &web, now_ms()).await, anna);
+    assert_eq!(deeds(&server, &admin, "second_factor_off").await.len(), 1);
+
+    // Their own is their own affair.
+    server.turn_on(&admin, PASSWORD).await;
+    let mine = json!({ "password": PASSWORD, "code": "000000" });
+    assert_eq!(
+        server
+            .post("/second-factor/disable", &admin, mine)
+            .await
+            .code(),
+        "code"
+    );
+    assert!(told(&server, &web, now_ms()).await.is_empty());
+    server.stop().await;
+}
+
+/// Every change of a place that is there: with other keys it copies nothing any more.
+#[tokio::test]
+async fn other_keys_for_the_second_copy_need_the_password() {
+    let server = Server::start("confirmed-keys").await;
+    let admin = server.set_up().await;
+    let settings = |access_key: &str, secret: &str, days: u32| {
+        json!({
+            "target": {
+                "type": "s3", "endpoint": "https://s3.example.org", "region": "eu",
+                "bucket": "copy", "prefix": "", "access_key": access_key, "secret_key": secret
+            },
+            "keep_deleted_days": days
+        })
+    };
+    let save = |body: Value| server.web("PUT", "/copy", &admin, body);
+    // Also after `rebuild-database`, which forgets how many days there were.
+    for days in [0, 29, 365] {
+        let refused = save(settings("one", "secret", days)).await;
+        assert_eq!(refused.code(), "wrong_password", "{days}");
+    }
+    let first = save(settings("one", "secret", 30)).await;
+    assert_eq!(first.status, 204, "{}", first.text);
+    assert_eq!(save(settings("one", "********", 30)).await.status, 204);
+    for (key, secret) in [("one", "another"), ("two", "secret")] {
+        let other = settings(key, secret, 30);
+        assert_eq!(save(other.clone()).await.code(), "wrong_password");
+        assert_eq!(save(proven(other)).await.status, 204);
+    }
+    server.stop().await;
+}
+
+/// A recovery code that is none is as much a sign of a known password as no code at all.
+#[tokio::test]
+async fn a_right_password_with_a_wrong_recovery_code_is_noted() {
+    let server = Server::start("confirmed-bogus").await;
+    let admin = server.set_up().await;
+    server.turn_on(&admin, PASSWORD).await;
+    for n in 0..5 {
+        let body = json!({ "password": PASSWORD, "code": format!("aaaa-bbbb-cccc-ddd{n}") });
+        assert_eq!(from(&server, n, "", &body).await.code(), "code");
+    }
+    server.app.notify(now_ms() + HOUR).await;
+    let entries = deeds(&server, &admin, "code_missing").await;
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0]["role"], "admin");
     server.stop().await;
 }
 

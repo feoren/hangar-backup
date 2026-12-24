@@ -233,15 +233,17 @@ pub(super) struct FileQuery {
     path: String,
 }
 
+/// With the place among the file lists, which stays taken until there is room for the download or
+/// none: else any number of requests waited for it with their lists in memory.
 async fn read_entry(
     app: &App,
     session: Session,
     snapshot: i64,
     path: &str,
-) -> ApiResult<(Reading, Entry)> {
-    let _place = list_place(app, session).await?;
+) -> ApiResult<(Reading, Entry, Place)> {
+    let place = list_place(app, session).await?;
     let entry = app.store.entry(session.person(), snapshot, path).await?;
-    Ok((Reading { session, snapshot }, entry))
+    Ok((Reading { session, snapshot }, entry, place))
 }
 
 pub(super) async fn note_download(app: &App, reading: Reading) {
@@ -259,11 +261,11 @@ pub(super) async fn file(
     path: Result<Path<i64>, PathRejection>,
     query: Result<Query<FileQuery>, QueryRejection>,
 ) -> ApiResult<Response> {
-    let (reading, entry) = read_entry(&app, session, path?.0, &query?.path).await?;
+    let (reading, entry, listed) = read_entry(&app, session, path?.0, &query?.path).await?;
     if method == Method::HEAD {
         return download::head(&app, reading, &entry).await;
     }
-    let response = download::answer(app.clone(), reading, entry).await?;
+    let response = download::answer(app.clone(), reading, entry, listed).await?;
     note_download(&app, reading).await;
     Ok(response)
 }
@@ -275,9 +277,9 @@ pub(super) async fn preview(
     path: Result<Path<i64>, PathRejection>,
     query: Result<Query<FileQuery>, QueryRejection>,
 ) -> ApiResult<Response> {
-    let (reading, entry) = read_entry(&app, session, path?.0, &query?.path).await?;
+    let (reading, entry, listed) = read_entry(&app, session, path?.0, &query?.path).await?;
     let is_head = method == Method::HEAD;
-    let response = show::answer(app.clone(), reading, entry, method).await?;
+    let response = show::answer(app.clone(), reading, entry, method, listed).await?;
     if !is_head {
         note_download(&app, reading).await;
     }

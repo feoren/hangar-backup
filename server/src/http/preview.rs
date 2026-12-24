@@ -14,7 +14,7 @@ use super::error::{ApiError, ApiResult};
 use super::reading::Reading;
 use crate::app::App;
 use crate::preview::{media_type, text, HEAD_BYTES, PDF};
-use crate::room::bytes_with;
+use crate::room::{bytes_with, Place};
 use crate::store::StoreError;
 
 /// Says that only the beginning of a text was sent.
@@ -32,12 +32,13 @@ const POLICY: &str = "default-src 'none'; frame-ancestors 'self'; sandbox";
 /// this origin, and the page of the web interface needs nothing for an `iframe` of its own origin.
 const PDF_POLICY: &str = "default-src 'none'; frame-ancestors 'self'";
 
-/// Room is refused to HEAD without waiting for any and without taking it.
+/// Room is refused to HEAD without waiting for any. `listed` is given back once there is some.
 pub async fn answer(
     app: Arc<App>,
     reading: Reading,
     entry: Entry,
     method: Method,
+    listed: Place,
 ) -> ApiResult<Response> {
     let EntryKind::File { size, chunks: all } = entry.kind else {
         return Err(StoreError::NotListed.into());
@@ -47,6 +48,7 @@ pub async fn answer(
         has_room(&app, person, &all, BESIDE)?;
     }
     let place = room(&app, person, &all, BESIDE).await?;
+    drop(listed);
     let most = usize::try_from(MAX_PREVIEW_TEXT).unwrap_or(usize::MAX);
     let mut begin = Vec::new();
     // Of a chunk only what belongs to the text that can be shown.

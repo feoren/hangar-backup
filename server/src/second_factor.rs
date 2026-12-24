@@ -165,8 +165,8 @@ impl SecondFactors {
         match right {
             true => wrong_codes::succeeded(&mut tx, line).await?,
             false if of_app => wrong_codes::failed(&mut tx, line, now_ms).await?,
-            // Too long to be guessed.
-            false => {}
+            // Too long to be guessed, but whoever tries it knows the password.
+            false => wrong_codes::asked(&mut tx, line, now_ms).await?,
         }
         tx.commit().await?;
         right.then_some(true).ok_or(FactorError::Code)

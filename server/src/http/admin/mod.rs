@@ -36,8 +36,8 @@ use jobs::{
     remove_job, restore_status, restores, run, run_job, runs, save_trials, trials, try_job,
 };
 use members::{
-    activity, add_member, change_member, invite_member, join, lock_member, members, remove_member,
-    remove_member_factor,
+    activity, add_member, change_member, disable_member_factor, invite_member, join, lock_member,
+    members, remove_member,
 };
 use overview::{overview, resume_retention, statistics, storage};
 use rescue::{disks, end_rescue, make_rescue_code};
@@ -166,7 +166,10 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/members/{id}", put(change_member).delete(remove_member))
         .route("/members/{id}/invite", post(invite_member))
         .route("/members/{id}/locked", put(lock_member))
-        .route("/members/{id}/second-factor", delete(remove_member_factor))
+        .route(
+            "/members/{id}/second-factor/disable",
+            post(disable_member_factor),
+        )
         .route("/activity", get(activity))
         .route_layer(from_fn_with_state(app.clone(), require_admin));
     Router::new()

@@ -137,12 +137,15 @@ pub enum Deed {
     /// Somebody showed the right password and no right code of the second factor after it; the count
     /// says how many wrong ones. One entry a day from the fifth on.
     CodeMissing,
-    /// The second copy got a place, or keeps what was deleted for longer.
+    /// The second copy got a place or other keys for it, or keeps what was deleted for longer.
     CopyChanged,
     /// It got another place or none, or keeps what was deleted for fewer days.
     CopyWeakened,
     /// A job keeps fewer backups than before.
     RetentionShortened,
+    /// A job lost a folder or its schedule, got one more pattern to leave out, or reads another image
+    /// file.
+    JobNarrowed,
     JobOff,
     /// By the admin, not at the device.
     DevicePaused,

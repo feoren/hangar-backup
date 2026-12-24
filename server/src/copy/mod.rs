@@ -62,8 +62,8 @@ pub enum CopyingError {
     /// Only what is wrong, never the value.
     #[error("the place of the second copy is not valid: {0}")]
     Target(&'static str),
-    /// A session alone does not take away what the copy still has.
-    #[error("another place, none, and fewer days need the password")]
+    /// A session alone does not take away what the copy still has, nor fill its place for a year.
+    #[error("a change of the place that is there, and of the days, needs the password")]
     Unconfirmed,
     #[error("the second copy is being made")]
     Running,
@@ -312,7 +312,10 @@ impl SecondCopy {
         let moved = place_of(&old.target) != place_of(&new.target);
         let shorter = !is_first && new.keep_deleted_days < old.keep_deleted_days;
         let weaker = shorter || (moved && old.target.is_some());
-        if weaker && matches!(asked, Asked::Session) {
+        // Against the usual days also the first time: a database made anew forgot those of before.
+        let needs_more = new.keep_deleted_days != old.keep_deleted_days
+            || (old.target.is_some() && old.target != new.target);
+        if needs_more && matches!(asked, Asked::Session) {
             return Err(CopyingError::Unconfirmed);
         }
         let changed = old != new;
@@ -325,7 +328,7 @@ impl SecondCopy {
         let state = self.state().await?;
         let clock_ms = self.lock_clock.now_ms();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        if weaker && !asked.is_enough(&mut tx).await? {
+        if needs_more && !asked.is_enough(&mut tx).await? {
             return Err(CopyingError::Unconfirmed);
         }
         if shorter {

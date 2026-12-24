@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
 use hangar_backup_protocol::admin::{CommandStatus, Restore, Run, RunDetails, RunJobRequest};
 use hangar_backup_protocol::ease::{
@@ -14,12 +14,15 @@ use hangar_backup_protocol::ease::{
 use hangar_backup_protocol::{Job, JobSettings, RunState};
 use serde::Deserialize;
 
+use super::confirming::Confirming;
+use super::sign_in::confirm_with;
 use crate::admin::{AdminSession, Session};
 use crate::app::App;
 use crate::clock::now_ms;
+use crate::confirmed::Asked;
 use crate::http::error::{ApiError, ApiResult};
-use crate::http::Body;
-use crate::jobs::RunFilter;
+use crate::http::{Body, Client};
+use crate::jobs::{JobsError, RunFilter};
 
 pub(super) async fn jobs(
     session: Session,
@@ -113,12 +116,22 @@ pub(super) async fn create_job(
 }
 
 pub(super) async fn change_job(
-    _: AdminSession,
+    session: AdminSession,
     State(app): State<Arc<App>>,
+    client: Client,
+    headers: HeaderMap,
     path: Result<Path<i64>, PathRejection>,
-    Body(settings): Body<JobSettings>,
+    Body(Confirming { settings, shown }): Body<Confirming<JobSettings>>,
 ) -> ApiResult<StatusCode> {
-    app.jobs.change(path?.0, &settings).await?;
+    let id = path?.0;
+    let change = async |asked: Asked<'_>| app.jobs.change_asked(id, &settings, asked).await;
+    match change(Asked::Session).await {
+        Err(JobsError::Unconfirmed) => {
+            let confirmed = confirm_with(&app, session, client, &headers, shown).await?;
+            change(Asked::Confirmed(&confirmed)).await?;
+        }
+        answer => answer?,
+    }
     app.changes.send_replace(());
     Ok(StatusCode::NO_CONTENT)
 }

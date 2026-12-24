@@ -132,7 +132,7 @@ const CLOSED: [&str; 67] = [
     "DELETE /members/{id}",
     "POST /members/{id}/invite",
     "PUT /members/{id}/locked",
-    "DELETE /members/{id}/second-factor",
+    "POST /members/{id}/second-factor/disable",
     "GET /activity",
     "GET /lock",
     "PUT /lock",
@@ -839,7 +839,7 @@ async fn the_rights_are_looked_at_again_when_the_device_takes_the_order() {
     let snapshot = setup.own_backups[0];
     let locked = async |locked: bool| {
         let path = format!("/members/{}/locked", setup.anna_id);
-        let body = json!({ "locked": locked });
+        let body = json!({ "locked": locked, "password": PASSWORD });
         server.web("PUT", &path, &setup.admin, body).await
     };
     let order = async |target: Value| {
