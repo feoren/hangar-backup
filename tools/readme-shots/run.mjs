@@ -62,11 +62,11 @@ const tick = (row, name) => `(() => {
  * The scenes, in README order. `file`: the image name without scheme; `address`: the page;
  * `ready`: what must be true once it is there; `steps`: what to run then, each with what must be
  * true before the next; `top`: the element the page is scrolled to; `width` and `height`: the
- * window, if not the usual one.
+ * window, if not the usual one; `state`: what the invented server starts with.
  */
 const SCENES = [
   {
-    // The hero: what needs a look, then four computers with their last 30 days.
+    // The hero: what needs a look, then the computers with their last 30 days.
     name: "overview",
     file: "hangar-backup",
     address: "/",
@@ -90,10 +90,10 @@ const SCENES = [
     ],
   },
   {
-    // A new job: two folders chosen on the computer, then the plan.
+    // A new job: what was found on the computer, and two folders chosen there.
     name: "job",
     file: "hangar-backup-job",
-    height: 828,
+    height: 750,
     address: "/devices/1/new-job",
     ready: shows(".job-form button", "Choose"),
     steps: [
@@ -148,6 +148,24 @@ const SCENES = [
     address: "/statistics",
     ready: `document.querySelectorAll(".charts .chart").length === 5`,
     height: 884,
+  },
+  {
+    // What is different in a backup from the one before.
+    name: "changes",
+    file: "hangar-backup-changes",
+    address: `/backups/${DATA.opened}/changes`,
+    ready: shows(".entries li"),
+    height: 712,
+  },
+  {
+    // The users with the computers each of them sees.
+    name: "users",
+    file: "hangar-backup-users",
+    address: "/settings",
+    ready: `document.querySelectorAll(".members > li").length === 3`,
+    state: { members: true },
+    top: ".settings-group:has(.members)",
+    height: 684,
   },
   {
     // What was kept of one file, from the newest version on.
@@ -311,14 +329,16 @@ async function main() {
   const { scenes, out } = readArguments(process.argv.slice(2));
   const { version } = JSON.parse(readFileSync(path.join(REPO, "web/package.json"), "utf8"));
   const browser = findBrowser();
-  const server = await startServer(REPO, version);
+  let server = null;
   let page = null;
+  const problems = [];
   try {
     removeWork();
     mkdirSync(WORK, { recursive: true });
     mkdirSync(out, { recursive: true });
     page = await launchBrowser(browser, path.join(WORK, "profile"));
     for (const scene of scenes) {
+      server = await startServer(REPO, version, scene.state);
       for (const scheme of SCHEMES) {
         try {
           save(await render(page, server.url, scene, scheme), scene, scheme, out);
@@ -331,15 +351,15 @@ async function main() {
           throw error;
         }
       }
+      problems.push(...server.unknown.map((request) => `no answer for ${request}`));
+      await server.close();
+      server = null;
     }
-    const problems = [
-      ...page.logs.filter((line) => /^(error|exception)/i.test(line)),
-      ...server.unknown.map((request) => `no answer for ${request}`),
-    ];
+    problems.push(...page.logs.filter((line) => /^(error|exception)/i.test(line)));
     if (problems.length > 0) throw new Error(`The pages reported:\n  ${problems.join("\n  ")}`);
   } finally {
     await page?.close().catch(() => undefined);
-    await server.close();
+    await server?.close();
     removeWork();
   }
 }

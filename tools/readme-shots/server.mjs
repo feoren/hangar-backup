@@ -37,9 +37,10 @@ async function readJson(request) {
 
 /**
  * Starts the server on a free port. `unknown` collects requests nothing answers: a scene with one
- * shows an error message instead of what it should. Without `alarms` no backup looks wrong.
+ * shows an error message instead of what it should. `state` is what the invented server starts with
+ * (createBackend): without `alarms` no backup looks wrong, without `members` there is only the admin.
  */
-export async function startServer(repo, version, { alarms = false } = {}) {
+export async function startServer(repo, version, state = {}) {
   const dist = path.join(repo, "web/dist");
   if (!existsSync(path.join(dist, "index.html"))) {
     throw new Error("web/dist is missing. Build the web interface first: cd web && pnpm build");
@@ -49,7 +50,7 @@ export async function startServer(repo, version, { alarms = false } = {}) {
     ...filesBelow(path.join(repo, "tray/src/window"), "/tray/"),
     ["/tray/logo.svg", path.join(repo, "web/public/logo.svg")],
   ]);
-  const backend = createBackend({ clock: () => NOW, version, alarms });
+  const backend = createBackend({ clock: () => NOW, version, ...state });
   const unknown = [];
   const handle = async (request, response) => {
     // The pages take the time from here.

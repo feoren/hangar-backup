@@ -33,7 +33,7 @@ hardware and is open source under the MIT license.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-light.png">
-  <img alt="The overview of Hangar Backup in the browser. At the top it says Jobs you should look at: 1, Family files on Family laptop, The last backup is missing files. Below it four computers: Office PC with the jobs Documents and Photos, Family laptop, offline and last seen 2 hours ago, MacBook Air and Home server. Each job shows its folder, a bar for each of the last 30 days, tall for a full backup, when the last backup ran and how it ended, and the buttons Get files back and Back up now" src="docs/images/hangar-backup-dark.png">
+  <img alt="The overview of Hangar Backup in the browser. At the top it says One job needs a look: Family files on Family laptop, The last backup is missing files. Below it two computers: Office PC, online, with the jobs Documents and Photos, and Family laptop, offline and last seen 2 hours ago. Each job shows its folder, a bar for each of the last 30 days, tall for a full backup, how the last backup ended and when, and the buttons Get files back and Back up now" src="docs/images/hangar-backup-dark.png">
 </picture>
 
 <a id="status"></a>
@@ -159,16 +159,16 @@ is in the [order of work](docs/wiki/pages/decisions/0002-roadmap.md).
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-add-computer-light.png">
-        <img alt="The dialog Add computer with the tabs Windows, Linux and macOS. Linux is chosen and shows one line for the terminal that downloads the agent from backup.example.org and installs it with the invite, a Copy button, the note that the invite works once until 3:05 PM, and Waiting for the computer" src="docs/images/hangar-backup-add-computer-dark.png">
+        <img alt="The dialog Add computer with the tabs Windows, Linux and macOS. Linux is chosen and shows one line for the terminal that downloads the agent from backup.example.org and installs it with the invite, a Copy button, the note that the invite works once until December 17, 3:05 PM, and Waiting for the computer" src="docs/images/hangar-backup-add-computer-dark.png">
       </picture>
       <br><sub>Add a computer: an installer for Windows, one line for the terminal on Linux and macOS.</sub>
     </td>
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-job-light.png">
-        <img alt="The page New backup job for Office PC. Step 1, What is backed up: Files and folders is chosen instead of Image, with the folders D:\Music and D:\Videos. Step 2, When to back up: Every day is chosen, Monday to Saturday what changed and Sunday everything, at 12:00 PM; the other choices are Once a week, Only by hand and Own plan" src="docs/images/hangar-backup-job-dark.png">
+        <img alt="The page New backup job for Office PC. Step 1, What do you want to back up: Files and folders is chosen instead of Image. Found on the computer and ticked are Documents, Pictures and Desktop; Browser and Saved games are not. Below them are the folders D:\Music and D:\Videos, chosen by hand, and the button Choose other folders" src="docs/images/hangar-backup-job-dark.png">
       </picture>
-      <br><sub>A new job in a few steps: what is backed up, and when.</sub>
+      <br><sub>A new job proposes what is on the computer. Often two clicks are enough.</sub>
     </td>
   </tr>
   <tr>
@@ -191,7 +191,7 @@ is in the [order of work](docs/wiki/pages/decisions/0002-roadmap.md).
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-statistics-light.png">
-        <img alt="The statistics of the last 30 days: 352 GB of storage used and 2.7 TB free, 347 backups kept, 98% of the space saved because equal data is stored only once, and 135 of 137 backups successful. Below them a line chart of the new data per day compared with the 30 days before, columns of the backups per day by result, and the new data of each of the four computers" src="docs/images/hangar-backup-statistics-dark.png">
+        <img alt="The statistics of the last 30 days: 97% of the backups successful, 347 backups kept, and 98% of the space saved because equal data is stored only once. Below them the storage used over time, now 352 GB, with 508 GB free and the note that the storage is full in 13 months if this goes on, then the new data and the backups per day" src="docs/images/hangar-backup-statistics-dark.png">
       </picture>
       <br><sub>How much is stored, how much space is saved and how the backups went.</sub>
     </td>
@@ -201,6 +201,22 @@ is in the [order of work](docs/wiki/pages/decisions/0002-roadmap.md).
         <img alt="The window of the icon beside the clock: Everything is backed up, last backup 2 hours ago, and the button Back up now. Below it the jobs Documents and Photos, each complete and with a start button of its own, then the history with 30 of 30 succeeded, 12.1 GB new, a chart of the new data and the last four backups" src="docs/images/hangar-backup-tray-dark.png">
       </picture>
       <br><sub>The icon beside the clock opens this window on Windows and macOS.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-changes-light.png">
+        <img alt="The page What has changed for the job Documents of Office PC, comparing the backup of yesterday, 12:00 PM, with the one of today, 12:00 PM. Of five files one is new, three are changed and one is deleted; each shows its folder, its size now and before and a download button. Changed and deleted files have a box to tick, and one box selects them all" src="docs/images/hangar-backup-changes-dark.png">
+      </picture>
+      <br><sub>Compare two backups and get back what was changed or deleted.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-users-light.png">
+        <img alt="The section Users of the settings: Mara sees Office PC and Family laptop, Jonas is invited to MacBook Air with a link that is valid until December 18, and Studio help is locked. Below them are the buttons Add user and Activity, then signing in with two steps" src="docs/images/hangar-backup-users-dark.png">
+      </picture>
+      <br><sub>Invite others: each sees only the computers you share.</sub>
     </td>
   </tr>
 </table>
