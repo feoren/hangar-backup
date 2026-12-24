@@ -474,14 +474,11 @@ export const es: Messages = {
   "image.of": "Imagen de {source}",
   "image.hint":
     "Cada copia vuelve a leer todo el archivo y guarda solo los bloques que el servidor aún no tiene. Una imagen se restaura entera.",
-  "image.backup":
-    "Esta copia es una imagen de {size}. Todavía no se pueden sacar archivos sueltos de ella. Se restaura entera, en un archivo.",
+  "image.backup": "Esta copia es una imagen de {size}. Se restaura entera, en un archivo.",
   "image.restore": "Escribir de vuelta",
   "image.target": "Archivo de destino",
-  "image.target.hint":
-    "La ruta completa de un archivo en {device}, por ejemplo {example}. Una unidad todavía no puede ser el destino.",
-  "image.target.drive":
-    "Todavía no se puede escribir en una unidad. Escribe la ruta de un archivo.",
+  "image.target.hint": "La ruta completa de un archivo en {device}, por ejemplo {example}.",
+  "image.target.drive": "Esto es una unidad. Escribe aquí la ruta de un archivo.",
   "image.path.wrong": "No es una ruta completa en este equipo.",
   "image.overwrite": "Sobrescribir el archivo si ya existe",
   "image.overwrite.hint":
@@ -507,8 +504,7 @@ export const es: Messages = {
   "job.source": "Archivo",
   "job.source.hint":
     "La ruta completa, por ejemplo {file}. Nada debe escribir en el archivo durante la copia, así que apaga antes la máquina virtual. Si no, la imagen puede quedar inservible.",
-  "job.source.drive":
-    "Todavía no se puede copiar una unidad entera. Escribe la ruta de un archivo.",
+  "job.source.drive": "Esto es una unidad. Escribe aquí la ruta de un archivo.",
   "image.progress": "{size} escritos",
   "image.cancelled": "La escritura se canceló. El archivo de destino no ha cambiado.",
   "job.missing.source": "Escribe primero la ruta de lo que se copia.",
@@ -990,6 +986,7 @@ export const es: Messages = {
   "move.summary.image": "Imagen, sin archivos: {jobs}.",
   "move.summary.empty": "Aún sin copia, por eso sin archivos: {jobs}.",
   "move.summary.now": "Siguen su horario desde ahora: {jobs}.",
+  "move.summary.disk": "Llegan desactivadas, sin archivos: {jobs}.",
   "move.summary.off": "Siguen en pausa: {jobs}.",
   "move.missing.looking": "Todavía se busca la carpeta de usuario.",
   "move.missing.choice": "Indica cómo se llama allí la carpeta de usuario.",
@@ -1147,4 +1144,153 @@ export const es: Messages = {
   "deed.lock_raised": "Periodo de bloqueo alargado",
   "deed.lock_lowering": "Reducción del periodo de bloqueo solicitada",
   "deed.lock_lowering_withdrawn": "Reducción del periodo de bloqueo retirada",
+
+  // Whole disks and the rescue stick
+  disk: "Disco entero",
+  "job.content.disk.hint":
+    "Todo lo que contiene, también el sistema y los programas. Por si el disco falla.",
+  "disk.needs_update":
+    "Actualiza primero el programa en este equipo. Después podrá copiar y escribir discos enteros.",
+  "job.missing.disk": "Elige primero un disco.",
+  "disk.looking": "Consultando los discos de {device} …",
+  "disk.none": "Este equipo no indica ningún disco.",
+  "disk.none.open": "Ahora mismo no se puede elegir ningún disco.",
+  "disk.which": "Qué disco",
+  "disk.target": "En qué disco",
+  "disk.refused": "No se puede elegir",
+  "disk.system": "Sistema",
+  "disk.removable": "Extraíble",
+  "disk.origin": "La copia es de aquí",
+  "disk.unnamed": "Disco sin nombre",
+  "disk.serial": "Número de serie {serial}",
+  "disk.partition": "Partición {number}",
+  "disk.of": "Disco entero, {size}",
+  "disk.seen": "visto por última vez como {path}",
+  "disk.other": "Elegir otro disco",
+  "disk.linux":
+    "En Linux solo se pueden elegir discos que no se estén usando. El disco desde el que funciona el sistema no se puede elegir.",
+  "disk.note.slow":
+    "Cada copia vuelve a leer el disco entero y puede tardar horas. Solo se guarda lo nuevo.",
+  "disk.note.bitlocker":
+    "Las unidades con BitLocker quedan descifradas en la copia. El servidor las cifra por su cuenta. Después de escribirlas de vuelta tienes que activar BitLocker otra vez.",
+  "disk.no.no_identity": "No tiene un número de serie único y podría confundirse con otro.",
+  "disk.no.in_use": "Se está usando. Desmóntalo y cierra los programas que lo usan.",
+  "disk.no.system.backup": "El sistema funciona desde él.",
+  "disk.no.system.restore":
+    "El sistema funciona desde él. Solo se puede escribir con el USB de arranque.",
+  "disk.no.read_only": "Está protegido contra escritura.",
+  "disk.no.unsupported": "Este tipo de disco no es compatible.",
+  "disk.no.encrypted_locked":
+    "Una unidad del disco está cifrada y bloqueada. Desbloquéala primero.",
+  "disk.no.no_rights": "El programa del equipo no tiene permiso para acceder a él.",
+  "disk.no.partition_table": "No se puede leer su tabla de particiones.",
+  "disk.no.small": "Es demasiado pequeño. La copia necesita {size}.",
+  "disk.move":
+    "Disco entero: la tarea llega desactivada, porque pertenece al disco del equipo antiguo. Si cambias ese disco de equipo, actívala allí. Si no, crea una nueva.",
+  "disk.ways": "Aquí hay un disco entero de {size}. ¿Qué necesitas?",
+  "disk.files": "Sacar archivos sueltos",
+  "disk.files.text": "Abre una unidad y descarga archivos o carpetas.",
+  "disk.files.unreadable":
+    "Aquí no se pueden sacar archivos sueltos. El disco entero se recupera igualmente completo.",
+  "disk.files.none":
+    "En esta copia no se reconoce ninguna partición. El disco entero se recupera igualmente completo.",
+  "disk.partition.closed": "Aquí no hay archivos sueltos.",
+  "disk.entry.closed": "Lo que no se puede leer aquí solo vuelve con el disco entero.",
+  "disk.entry.compressed": "Comprimido, no se puede leer por separado",
+  "disk.entry.encrypted": "Cifrado, no se puede leer por separado",
+  "disk.entry.link": "Enlace, no se puede leer por separado",
+  "disk.entry.damaged": "Dañado",
+  "disk.entry.unsupported": "No se puede leer por separado",
+  "disk.write": "Escribir en otro disco",
+  "disk.write.text":
+    "Para un disco nuevo o un segundo disco conectado a uno de tus equipos. Lo que contiene se pierde.",
+  "disk.write.start": "Elegir disco",
+  "disk.write.nowhere":
+    "Ahora mismo ninguno de tus equipos puede escribir en un disco. Actualiza el programa en uno con Windows o Linux, o usa el USB de arranque.",
+  "disk.write.device": "En qué equipo",
+  "disk.write.submit": "Borrar y escribir",
+  "disk.write.lost": "Se perderá todo lo que hay en {disk} ({size}) en {device}.",
+  "disk.write.lost.text":
+    "Se sustituyen todas sus particiones y archivos. Esto no se puede deshacer.",
+  "disk.write.larger":
+    "El disco es más grande que el antiguo. El resto queda libre y puedes usarlo más tarde desde la administración de discos.",
+  "disk.write.bitlocker":
+    "Si una unidad estaba cifrada con BitLocker, después queda sin cifrar. Activa BitLocker allí otra vez.",
+  "disk.confirm": "Para confirmar",
+  "disk.confirm.serial": "Escribe {serial}, el final del número de serie.",
+  "disk.confirm.both": "Escribe {model} o {serial}, el final del número de serie.",
+  "disk.partial":
+    "Puede que el disco solo esté escrito en parte. Vuelve a escribir la copia entera antes de usarlo.",
+  "disk.restored": "Si una unidad estaba cifrada con BitLocker, vuelve a activarlo ahora.",
+  "disk.error.target": "Este disco ya no está o no sirve. Cierra esta ventana y elige de nuevo.",
+  "disk.error.in_use": "Este disco se está usando ahora mismo. Espera a que termine o elige otro.",
+  rescue: "USB de arranque",
+  "rescue.why": "¿El equipo ya no arranca?",
+  "rescue.why.text":
+    "Con un USB de arranque se inicia desde la memoria USB y recupera su disco del servidor.",
+  "rescue.open": "Al USB de arranque",
+  "rescue.no_job":
+    "El USB de arranque escribe de vuelta la copia de un disco entero. De este equipo todavía no hay ninguna. Crea para ello una tarea con «Disco entero».",
+  "rescue.intro":
+    "En cuatro pasos vuelves a tener un equipo que arranca. Los dos primeros los haces en otro equipo, mejor antes de que pase algo.",
+  "rescue.no_backup":
+    "Todavía no hay ninguna copia terminada de un disco entero. Ya puedes preparar la memoria USB.",
+  "rescue.load": "Descargar el archivo",
+  "rescue.load.text": "Descarga {file}. Lo encuentras al final de la página, en «Assets».",
+  "rescue.load.open": "Abrir la descarga de la versión {version}",
+  "rescue.make": "Escribirlo en una memoria USB",
+  "rescue.make.text":
+    "La memoria necesita al menos 1 GB. No basta con copiar el archivo: usa uno de estos programas gratuitos:",
+  "rescue.make.etcher":
+    "{program} para Windows, macOS y Linux: elige el archivo, elige la memoria y escribe.",
+  "rescue.make.rufus": "{program} para Windows: cuando pregunte, elige el modo {mode}.",
+  "rescue.make.lost":
+    "Se pierde todo lo que hay en la memoria. Si después Windows ofrece formatearla, recházalo.",
+  "rescue.boot": "Arrancar el equipo desde la memoria",
+  "rescue.boot.cable": "Conecta la memoria y un cable de red. El wifi no sirve.",
+  "rescue.boot.menu":
+    "Enciende el equipo y pulsa enseguida varias veces la tecla del menú de arranque. Según el equipo es {keys}. Elige allí la memoria.",
+  "rescue.boot.secure": "Secure Boot puede quedarse activado.",
+  "rescue.type": "Escribir la dirección y el código",
+  "rescue.type.text":
+    "La memoria pide ambos. No se escribe nada hasta que confirmes allí el disco.",
+  "rescue.address": "Dirección del servidor",
+  "rescue.local":
+    "Esta dirección solo funciona en el equipo en el que se ejecuta el servidor. Abre esta página con la dirección de red del servidor y aquí aparecerá la correcta.",
+  "rescue.code": "Código",
+  "rescue.code.make": "Crear código",
+  "rescue.code.again": "Crear un código nuevo",
+  "rescue.code.text":
+    "Con el código, la memoria lee las copias de {device}. Un código anterior y una memoria que siga conectada pierden el acceso.",
+  "rescue.code.expires":
+    "El código sirve una vez, hasta {when}. Después la memoria sigue conectada 24 horas.",
+  "rescue.code.letters":
+    "Da igual mayúsculas o minúsculas. Lo redondo es siempre un cero y un palo es siempre un uno.",
+  "rescue.end": "Terminar el acceso",
+  "rescue.end.title": "¿Terminar el acceso de la memoria?",
+  "rescue.end.text":
+    "Un código abierto deja de servir y una memoria conectada pierde el acceso. Si está escribiendo, se detiene y el disco queda incompleto.",
+  "rescue.end.why":
+    "¿Has terminado o alguien ha visto el código? Termina el acceso. Puedes hacerlo siempre, aunque no haya ninguno abierto.",
+  "rescue.ended": "Ya no hay ningún acceso abierto.",
+  "rescue.guide": "Guía detallada en GitHub (en inglés)",
+
+  // What the server says about them
+  "disk.fixed": "Una tarea se queda con su disco. Para otro, crea una tarea nueva.",
+  "disk.not_listed": "El equipo no pudo mostrar sus discos. Inténtalo de nuevo.",
+  "rescue.running":
+    "El USB de arranque está escribiendo y después comprueba cada bloque. La pantalla del equipo muestra cuánto falta.",
+  "restore.by_stick": "con el USB de arranque",
+  "error.image_limit":
+    "Esta carpeta es demasiado grande para abrirla aquí. Se recupera con el disco entero.",
+  "error.image_damaged": "Esta parte de la unidad está dañada y no se puede leer aquí.",
+  "error.image_unsupported":
+    "Esto no se puede leer aquí por separado. Se recupera con el disco entero.",
+  "deed.rescue_code": "Código para el USB de arranque creado",
+  "deed.rescue_session": "USB de arranque conectado",
+  "deed.rescue_read": "El USB de arranque lee una imagen",
+  "deed.rescue_restored": "Disco escrito de vuelta con el USB de arranque",
+  "deed.rescue_failed": "Error al escribir de vuelta con el USB de arranque",
+  "deed.rescue_ended": "Acceso del USB de arranque terminado",
+  "notices.event.rescue_code": "Se ha creado un código para el USB de arranque",
 };

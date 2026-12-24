@@ -470,13 +470,11 @@ export const en = {
   "image.of": "Image of {source}",
   "image.hint":
     "Every backup reads the whole file again and stores only blocks the server does not have yet. An image goes back as a whole.",
-  "image.backup":
-    "This backup is an image of {size}. Single files cannot be taken out of it yet. It goes back as a whole, into a file.",
+  "image.backup": "This backup is an image of {size}. It goes back as a whole, into a file.",
   "image.restore": "Write back",
   "image.target": "Target file",
-  "image.target.hint":
-    "The full path of a file on {device}, for example {example}. A drive cannot be the target yet.",
-  "image.target.drive": "Writing back to a drive is not possible yet. Type the path of a file.",
+  "image.target.hint": "The full path of a file on {device}, for example {example}.",
+  "image.target.drive": "This is a drive. Type the path of a file here.",
   "image.path.wrong": "This is not a full path on this computer.",
   "image.overwrite": "Overwrite the file if it exists",
   "image.overwrite.hint":
@@ -502,7 +500,7 @@ export const en = {
   "job.source": "File",
   "job.source.hint":
     "The full path, for example {file}. Nothing may write to the file during the backup, so shut down a virtual machine first. Otherwise the image may be unusable.",
-  "job.source.drive": "Backing up a whole drive is not possible yet. Type the path of a file.",
+  "job.source.drive": "This is a drive. Type the path of a file here.",
   "image.progress": "{size} written",
   "image.cancelled": "Writing back was cancelled. The target file is unchanged.",
   "job.missing.source": "First type the path of what to back up.",
@@ -979,6 +977,7 @@ export const en = {
   "move.summary.image": "Image, without files: {jobs}.",
   "move.summary.empty": "No backup yet, so without files: {jobs}.",
   "move.summary.now": "Runs on schedule from now on: {jobs}.",
+  "move.summary.disk": "Arrives turned off, without files: {jobs}.",
   "move.summary.off": "Stays paused: {jobs}.",
   "move.missing.looking": "Still looking for the user folder.",
   "move.missing.choice": "Say what the user folder is called there.",
@@ -1136,4 +1135,149 @@ export const en = {
   "deed.lock_raised": "Lock period lengthened",
   "deed.lock_lowering": "Shorter lock period requested",
   "deed.lock_lowering_withdrawn": "Shorter lock period withdrawn",
+
+  // Whole disks and the rescue stick
+  disk: "Whole disk",
+  "job.content.disk.hint":
+    "Everything on it, including the system and programs. For the day the disk fails.",
+  "disk.needs_update":
+    "Update the program on this computer first. Then it can back up and write whole disks.",
+  "job.missing.disk": "First choose a disk.",
+  "disk.looking": "Asking {device} for its disks …",
+  "disk.none": "This computer names no disks.",
+  "disk.none.open": "No disk can be chosen right now.",
+  "disk.which": "Which disk",
+  "disk.target": "To which disk",
+  "disk.refused": "Cannot be chosen",
+  "disk.system": "System",
+  "disk.removable": "Removable",
+  "disk.origin": "The backup is from here",
+  "disk.unnamed": "Disk without a name",
+  "disk.serial": "Serial number {serial}",
+  "disk.partition": "Partition {number}",
+  "disk.of": "Whole disk, {size}",
+  "disk.seen": "last seen as {path}",
+  "disk.other": "Choose another disk",
+  "disk.linux":
+    "On Linux only disks that are not in use can be chosen. The disk the system runs from cannot.",
+  "disk.note.slow":
+    "Every backup reads the whole disk again, which can take hours. Only what is new is stored.",
+  "disk.note.bitlocker":
+    "Drives with BitLocker are decrypted in the backup. The server encrypts them itself. After writing them back you have to switch BitLocker on again.",
+  "disk.no.no_identity": "It has no unique serial number and could be mistaken for another.",
+  "disk.no.in_use": "It is in use. Unmount it and close programs that use it.",
+  "disk.no.system.backup": "The system runs from it.",
+  "disk.no.system.restore": "The system runs from it. Only the rescue stick can write to it.",
+  "disk.no.read_only": "It is write-protected.",
+  "disk.no.unsupported": "This kind of disk is not supported.",
+  "disk.no.encrypted_locked": "A drive on it is encrypted and locked. Unlock it first.",
+  "disk.no.no_rights": "The program on the computer may not access it.",
+  "disk.no.partition_table": "Its partition table cannot be read.",
+  "disk.no.small": "It is too small. The backup needs {size}.",
+  "disk.move":
+    "Whole disk: the job arrives turned off, because it belongs to the disk in the old computer. If you move that disk over, turn the job on there. Otherwise create a new one.",
+  "disk.ways": "This is a whole disk of {size}. What do you need?",
+  "disk.files": "Get single files",
+  "disk.files.text": "Open a drive and download files or folders.",
+  "disk.files.unreadable":
+    "Single files cannot be taken out here. The whole disk still goes back completely.",
+  "disk.files.none":
+    "No partitions can be found in this backup. The whole disk still goes back completely.",
+  "disk.partition.closed": "No single files from here.",
+  "disk.entry.closed": "What cannot be read here only comes back with the whole disk.",
+  "disk.entry.compressed": "Compressed, cannot be read on its own",
+  "disk.entry.encrypted": "Encrypted, cannot be read on its own",
+  "disk.entry.link": "Link, cannot be read on its own",
+  "disk.entry.damaged": "Damaged",
+  "disk.entry.unsupported": "Cannot be read on its own",
+  "disk.write": "Write to another disk",
+  "disk.write.text":
+    "For a new or a second disk connected to one of your computers. What is on it is lost.",
+  "disk.write.start": "Choose a disk",
+  "disk.write.nowhere":
+    "None of your computers can write a disk right now. Update the program on one with Windows or Linux, or use the rescue stick.",
+  "disk.write.device": "At which computer",
+  "disk.write.submit": "Erase and write",
+  "disk.write.lost": "Everything on {disk} ({size}) at {device} will be lost.",
+  "disk.write.lost.text": "All partitions and files on it are replaced. This cannot be undone.",
+  "disk.write.larger":
+    "The disk is larger than the old one. The rest stays free, and you can use it later in the disk management.",
+  "disk.write.bitlocker":
+    "If a drive was encrypted with BitLocker, it is not encrypted after that. Switch BitLocker on again there.",
+  "disk.confirm": "To confirm",
+  "disk.confirm.serial": "Type {serial}, the end of the serial number.",
+  "disk.confirm.both": "Type {model} or {serial}, the end of the serial number.",
+  "disk.partial":
+    "The disk may be written only in part. Write the whole backup to it again before you use it.",
+  "disk.restored": "If a drive was encrypted with BitLocker, switch it on again now.",
+  "disk.error.target": "This disk is gone or does not fit. Close this window and choose again.",
+  "disk.error.in_use": "This disk is in use right now. Wait until that is done, or choose another.",
+  rescue: "Rescue stick",
+  "rescue.why": "Computer no longer starts?",
+  "rescue.why.text":
+    "With a rescue stick it starts from USB and gets its disk back from the server.",
+  "rescue.open": "To the rescue stick",
+  "rescue.no_job":
+    "The rescue stick writes the backup of a whole disk back. There is none of this computer yet. Create a job with “Whole disk” for it.",
+  "rescue.intro":
+    "Four steps back to a computer that starts. You do the first two on another computer, best before anything happens.",
+  "rescue.no_backup":
+    "No backup of a whole disk is finished yet. You can already prepare the stick.",
+  "rescue.load": "Download the file",
+  "rescue.load.text": "Download {file}. You find it at the bottom of the page under “Assets”.",
+  "rescue.load.open": "Open the download for version {version}",
+  "rescue.make": "Write it to a USB stick",
+  "rescue.make.text":
+    "The stick needs at least 1 GB. Just copying the file to it is not enough, so use one of these free programs:",
+  "rescue.make.etcher":
+    "{program} for Windows, macOS and Linux: choose the file, choose the stick, write.",
+  "rescue.make.rufus": "{program} for Windows: when it asks, choose {mode} mode.",
+  "rescue.make.lost":
+    "Everything on the stick is lost. If Windows then offers to format it, decline.",
+  "rescue.boot": "Start the computer from the stick",
+  "rescue.boot.cable": "Plug in the stick and a network cable. Wi-Fi does not work.",
+  "rescue.boot.menu":
+    "Switch the computer on and press the key for the boot menu several times right away. Depending on the computer it is {keys}. Choose the stick there.",
+  "rescue.boot.secure": "Secure Boot can stay on.",
+  "rescue.type": "Type the address and the code",
+  "rescue.type.text":
+    "The stick asks for both. Nothing is written until you confirm the disk there.",
+  "rescue.address": "Address of the server",
+  "rescue.local":
+    "This address only works on the computer the server runs on. Open this page with the network address of the server, and the right one is shown here.",
+  "rescue.code": "Code",
+  "rescue.code.make": "Create code",
+  "rescue.code.again": "Create a new code",
+  "rescue.code.text":
+    "With the code the stick reads the backups of {device}. An earlier code and a stick that is still connected lose their access.",
+  "rescue.code.expires":
+    "The code works once, until {when}. After that the stick stays connected for 24 hours.",
+  "rescue.code.letters":
+    "Capital or small does not matter. A round one is always a zero, a stroke always a one.",
+  "rescue.end": "End access",
+  "rescue.end.title": "End the access of the stick?",
+  "rescue.end.text":
+    "An open code no longer works, and a connected stick loses its access. If it is writing, it stops and the disk stays incomplete.",
+  "rescue.end.why":
+    "Done, or did somebody see the code? End the access. You can do so at any time, even if none is open.",
+  "rescue.ended": "No access is open any more.",
+  "rescue.guide": "Detailed guide on GitHub (in English)",
+
+  // What the server says about them
+  "disk.fixed": "A job stays with its disk. Create a new job for another one.",
+  "disk.not_listed": "The computer could not list its disks. Try again.",
+  "rescue.running":
+    "The rescue stick is writing and then checks every block. The screen of the computer shows how far it is.",
+  "restore.by_stick": "with the rescue stick",
+  "error.image_limit": "This folder is too large to open here. It comes back with the whole disk.",
+  "error.image_damaged": "This part of the drive is damaged and cannot be read here.",
+  "error.image_unsupported":
+    "This cannot be read on its own here. It comes back with the whole disk.",
+  "deed.rescue_code": "Code for the rescue stick created",
+  "deed.rescue_session": "Rescue stick connected",
+  "deed.rescue_read": "Rescue stick reads an image",
+  "deed.rescue_restored": "Disk written back with the rescue stick",
+  "deed.rescue_failed": "Writing back with the rescue stick failed",
+  "deed.rescue_ended": "Access of the rescue stick ended",
+  "notices.event.rescue_code": "A code for the rescue stick was created",
 };

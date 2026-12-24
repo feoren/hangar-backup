@@ -87,11 +87,17 @@ function Restores() {
                   job: restore.jobName,
                   when: dateTime(restore.snapshotAt * 1000),
                 })}
-                <small>{text("restore.on", { device: restore.deviceName })}</small>
+                <small>
+                  {text("restore.on", { device: restore.deviceName })}
+                  {restore.rescue && `, ${text("restore.by_stick")}`}
+                </small>
               </span>
               <span className="row-state">
                 {restore.state === "running" ? (
-                  <StateMark state="running" label={text("restore.open")} />
+                  <StateMark
+                    state="running"
+                    label={text(restore.rescue ? "state.running" : "restore.open")}
+                  />
                 ) : (
                   <StateMark state={restore.state} />
                 )}
@@ -279,8 +285,8 @@ const deletable = (run: Run, nowMs: number) =>
 /** What kind of backup a run made; an image is always read whole, so it names itself instead. */
 const kindOf = (run: Run) => text(run.image ? "image" : `kind.${run.kind}`);
 
-/** Where a backup that restores leads: into its files, or for an image to writing it back. */
-const openKey = (run: Run) => (run.image ? "image.restore" : "browse.open");
+/** Where a backup that restores leads: into its files, or for an image to the ways back. */
+const openKey = (run: Run) => (run.image ? "restore" : "browse.open");
 
 interface RunRowProps {
   run: Run;
@@ -522,7 +528,16 @@ export function JobPage({ id }: { id: number }) {
           <JobRow job={job} device={device} all={value} reload={reload} alone />
         </ul>
         <h2>{text("job.paths")}</h2>
-        {job.image ? (
+        {job.image?.disk ? (
+          <p>
+            {text("disk.of", { size: bytes(job.image.disk.bytes) })}
+            <br />
+            <small className="muted">
+              {text("disk.serial", { serial: plain(job.image.disk.serial.trim()) })},{" "}
+              {text("disk.seen", { path: plain(job.image.source) })}
+            </small>
+          </p>
+        ) : job.image ? (
           <p>
             {text("image")}: <code>{plain(job.image.source)}</code>
           </p>
@@ -544,7 +559,9 @@ export function JobPage({ id }: { id: number }) {
         <ScheduleText job={job} />
         {!device.detached && <Pausing job={job} reload={reload} />}
         {job.hooks && <HooksText hooks={job.hooks} />}
-        <p className="muted">{text(job.image ? "image.hint" : "kind.hint")}</p>
+        <p className="muted">
+          {text(job.image?.disk ? "disk.note.slow" : job.image ? "image.hint" : "kind.hint")}
+        </p>
       </div>
       {manage && !job.image && (
         <Trial

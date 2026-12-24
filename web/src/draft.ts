@@ -3,16 +3,38 @@
 // A job holds no secrets: folders or the name of an image's source, a name, times and how long
 // backups stay.
 
-import { KINDS, METHODS, type Hooks, type JobSettings, type Retention, type Schedule } from "./api";
+import {
+  diskId,
+  KINDS,
+  METHODS,
+  type DiskId,
+  type Hooks,
+  type JobSettings,
+  type Retention,
+  type Schedule,
+} from "./api";
 import { field, list, number, oneOf, optional, text, type Check } from "./check";
 
 type Typed = "enabled" | "excludes" | "image" | "hooks" | "onConnect";
 
+/** What a job can back up: files, a whole disk, or the image of one large file. */
+const CONTENTS = ["files", "disk", "image"] as const;
+export type Content = (typeof CONTENTS)[number];
+
+/** A disk as it was seen when it was chosen. */
+export interface ChosenDisk {
+  path: string;
+  id: DiskId;
+}
+
 /** What the job form holds; the excluded patterns as typed, one per line. */
 export interface JobDraft extends Omit<JobSettings, Typed> {
   excludes: string;
-  /** The source of an image as typed, `null` for a job of files. */
+  content: Content;
+  /** The file of an image as typed, `null` for everything else. */
   image: string | null;
+  /** The whole disk, `null` until one is chosen and for everything else. */
+  disk: ChosenDisk | null;
   hooks: Hooks;
   /** With the hours as typed; `null` when connecting a drive starts nothing. */
   connect: ConnectDraft | null;
@@ -48,15 +70,22 @@ export function releaseDrafts() {
 
 export const draftsKept = () => kept;
 
+/** What a job backs up. That never changes. */
+export const contentOf = ({ image }: Pick<JobSettings, "image">): Content =>
+  image === undefined ? "files" : image.disk ? "disk" : "image";
+
 /** The same fields in the same order every time, so two drafts compare as text. */
 export function draftOf(settings: JobSettings, suggested: string | null): JobDraft {
+  const { image } = settings;
   return {
     name: settings.name,
     suggested,
     method: settings.method,
     paths: settings.paths,
     excludes: settings.excludes.join("\n"),
-    image: settings.image?.source ?? null,
+    content: contentOf(settings),
+    image: image && !image.disk ? image.source : null,
+    disk: image?.disk ? { path: image.source, id: image.disk } : null,
     schedules: settings.schedules.map(({ kind, weekdays, minute }) => ({ kind, weekdays, minute })),
     retention: { keepLast: settings.retention.keepLast, keepDays: settings.retention.keepDays },
     hooks: { before: settings.hooks?.before ?? null, after: settings.hooks?.after ?? null },
@@ -87,6 +116,11 @@ const connect: Check<ConnectDraft> = (value) => ({
   hours: field(value, "hours", text),
 });
 
+const chosenDisk: Check<ChosenDisk> = (value) => ({
+  path: field(value, "path", text),
+  id: field(value, "id", diskId),
+});
+
 const draft: Check<JobDraft> = (value) => ({
   name: field(value, "name", text),
   suggested: field(value, "suggested", optional(text)),
@@ -95,6 +129,11 @@ const draft: Check<JobDraft> = (value) => ({
   excludes: field(value, "excludes", text),
   // A draft from before images had no such field: it was one of files.
   image: field(value, "image", optional(text)),
+  // One from before whole disks says it with the image alone.
+  content:
+    field(value, "content", optional(oneOf(CONTENTS))) ??
+    (field(value, "image", optional(text)) === null ? "files" : "image"),
+  disk: field(value, "disk", optional(chosenDisk)),
   schedules: field(value, "schedules", list(schedule)),
   retention: field(value, "retention", retention),
   // A draft from before scripts had no such field either.

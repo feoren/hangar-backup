@@ -69,6 +69,8 @@ const DETAILS: Partial<Record<string, keyof Sentences>> = {
   folder_open_to_all: "detail.folder",
   folder_of_another: "detail.folder",
   hook_after_owed: "detail.script",
+  disk_locked: "detail.volume",
+  disk_volume_live: "detail.volume",
 };
 
 const isKnown = (code: string, sentences: Sentences): code is keyof Sentences =>

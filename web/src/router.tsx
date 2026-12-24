@@ -4,12 +4,13 @@ import { useSyncExternalStore, type ReactNode } from "react";
 
 export type Route =
   | { page: "overview" | "runs" | "statistics" | "settings" | "activity" | "missing" }
-  | { page: "device" | "job" | "edit_job" | "run" | "restore"; id: number }
+  | { page: "device" | "job" | "edit_job" | "run" | "restore" | "rescue"; id: number }
   /** With folders the job starts with. */
   | { page: "new_job"; id: number; paths: string[] }
   /** What takes the most space in a job. */
   | { page: "large"; id: number; path: string | null }
-  | { page: "snapshot"; id: number; path: string | null }
+  /** With a partition it is a folder inside the image of a disk. */
+  | { page: "snapshot"; id: number; path: string | null; partition: number | null }
   /** The earlier states of one file of a device. */
   | { page: "versions"; id: number; path: string }
   /** What is different in a backup from an older one, by default from the one before. */
@@ -32,6 +33,8 @@ const PATTERNS = [
   ["versions", /^\/devices\/(\d{1,15})\/versions$/],
   ["changes", /^\/backups\/(\d{1,15})\/changes$/],
   ["search", /^\/devices\/(\d{1,15})\/search$/],
+  /** The boot stick, for a computer that no longer starts. */
+  ["rescue", /^\/devices\/(\d{1,15})\/rescue$/],
   ["move", /^\/devices\/(\d{1,15})\/move$/],
   ["moved", /^\/devices\/(\d{1,15})\/moved$/],
 ] as const;
@@ -56,6 +59,7 @@ export function parseRoute(address: string): Route {
       case "new_job":
         return { page, id, paths: values.getAll("path") };
       case "snapshot":
+        return { page, id, path, partition: ids(values.get("partition"))[0] ?? null };
       case "large":
         return { page, id, path };
       case "versions":
@@ -75,6 +79,15 @@ export function parseRoute(address: string): Route {
 
 export const snapshotAddress = (id: number, path: string | null) =>
   `/backups/${String(id)}${path === null ? "" : `?${new URLSearchParams({ path }).toString()}`}`;
+
+/** A folder in the image of a disk; without a path the top of the partition. */
+export const imageAddress = (id: number, partition: number, path: string | null) =>
+  `/backups/${String(id)}?${new URLSearchParams({
+    partition: String(partition),
+    ...(path !== null && { path }),
+  }).toString()}`;
+
+export const rescueAddress = (device: number) => `/devices/${String(device)}/rescue`;
 
 export const largeAddress = (job: number, path: string | null) =>
   `/jobs/${String(job)}/large${path === null ? "" : `?${new URLSearchParams({ path }).toString()}`}`;

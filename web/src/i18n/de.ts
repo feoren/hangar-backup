@@ -485,13 +485,11 @@ export const de: Messages = {
   "image.hint":
     "Jedes Backup liest die ganze Datei neu und speichert nur Blöcke, die der Server noch nicht hat. Ein Abbild kommt als Ganzes zurück.",
   "image.backup":
-    "Dieses Backup ist ein Abbild mit {size}. Einzelne Dateien lassen sich daraus noch nicht holen. Es kommt als Ganzes zurück, in eine Datei.",
+    "Dieses Backup ist ein Abbild mit {size}. Es kommt als Ganzes zurück, in eine Datei.",
   "image.restore": "Zurückschreiben",
   "image.target": "Zieldatei",
-  "image.target.hint":
-    "Der vollständige Pfad einer Datei auf {device}, zum Beispiel {example}. Ein Laufwerk geht als Ziel noch nicht.",
-  "image.target.drive":
-    "Auf ein Laufwerk zurückschreiben geht noch nicht. Gib den Pfad einer Datei ein.",
+  "image.target.hint": "Der vollständige Pfad einer Datei auf {device}, zum Beispiel {example}.",
+  "image.target.drive": "Das ist ein Laufwerk. Gib hier den Pfad einer Datei ein.",
   "image.path.wrong": "Das ist kein vollständiger Pfad auf diesem Computer.",
   "image.overwrite": "Datei überschreiben, falls es sie schon gibt",
   "image.overwrite.hint":
@@ -518,7 +516,7 @@ export const de: Messages = {
   "job.source": "Datei",
   "job.source.hint":
     "Der vollständige Pfad, zum Beispiel {file}. Während des Backups darf nichts in die Datei schreiben, schalte eine virtuelle Maschine also vorher aus. Sonst ist das Abbild womöglich unbrauchbar.",
-  "job.source.drive": "Ein ganzes Laufwerk sichern geht noch nicht. Gib den Pfad einer Datei ein.",
+  "job.source.drive": "Das ist ein Laufwerk. Gib hier den Pfad einer Datei ein.",
   "image.progress": "{size} geschrieben",
   "image.cancelled": "Das Zurückschreiben wurde abgebrochen. Die Zieldatei ist unverändert.",
   "job.missing.source": "Gib zuerst den Pfad ein, der gesichert wird.",
@@ -1009,6 +1007,7 @@ export const de: Messages = {
   "move.summary.image": "Abbild, ohne Dateien: {jobs}.",
   "move.summary.empty": "Noch kein Backup, daher ohne Dateien: {jobs}.",
   "move.summary.now": "Läuft ab jetzt nach Zeitplan: {jobs}.",
+  "move.summary.disk": "Kommt ausgeschaltet an, ohne Dateien: {jobs}.",
   "move.summary.off": "Bleibt pausiert: {jobs}.",
   "move.missing.looking": "Der Benutzerordner wird noch gesucht.",
   "move.missing.choice": "Sag noch, wie der Benutzerordner dort heißt.",
@@ -1168,4 +1167,159 @@ export const de: Messages = {
   "deed.lock_raised": "Schutzfrist erhöht",
   "deed.lock_lowering": "Senkung der Schutzfrist beantragt",
   "deed.lock_lowering_withdrawn": "Senkung der Schutzfrist zurückgenommen",
+
+  // Whole disks and the rescue stick
+  disk: "Ganze Festplatte",
+  "job.content.disk.hint":
+    "Alles, was darauf ist, auch System und Programme. Für den Fall, dass die Festplatte ausfällt.",
+  "disk.needs_update":
+    "Aktualisiere zuerst das Programm auf diesem Computer. Dann kann er ganze Festplatten sichern und beschreiben.",
+  "job.missing.disk": "Wähle zuerst eine Festplatte.",
+  "disk.looking": "{device} zeigt gleich seine Festplatten …",
+  "disk.none": "Dieser Computer nennt keine Festplatten.",
+  "disk.none.open": "Gerade lässt sich keine Festplatte wählen.",
+  "disk.which": "Welche Festplatte",
+  "disk.target": "Auf welche Festplatte",
+  "disk.refused": "Nicht wählbar",
+  "disk.system": "System",
+  "disk.removable": "Wechseldatenträger",
+  "disk.origin": "Von hier ist das Backup",
+  "disk.unnamed": "Festplatte ohne Namen",
+  "disk.serial": "Seriennummer {serial}",
+  "disk.partition": "Partition {number}",
+  "disk.of": "Ganze Festplatte, {size}",
+  "disk.seen": "zuletzt gesehen als {path}",
+  "disk.other": "Andere Festplatte wählen",
+  "disk.linux":
+    "Unter Linux gehen nur Festplatten, die gerade nicht benutzt werden. Die Festplatte, von der das System läuft, geht nicht.",
+  "disk.note.slow":
+    "Jedes Backup liest die ganze Festplatte neu, das kann Stunden dauern. Gespeichert wird nur, was neu ist.",
+  "disk.note.bitlocker":
+    "Laufwerke mit BitLocker liegen entschlüsselt im Backup. Der Server verschlüsselt sie selbst. Nach dem Zurückschreiben musst du BitLocker neu einschalten.",
+  "disk.no.no_identity": "Sie hat keine eindeutige Seriennummer und ließe sich verwechseln.",
+  "disk.no.in_use":
+    "Sie wird gerade benutzt. Hänge sie aus und schließe Programme, die darauf zugreifen.",
+  "disk.no.system.backup": "Von ihr läuft das System.",
+  "disk.no.system.restore":
+    "Von ihr läuft das System. Sie lässt sich nur mit dem Boot-Stick beschreiben.",
+  "disk.no.read_only": "Sie ist schreibgeschützt.",
+  "disk.no.unsupported": "Diese Art von Festplatte geht nicht.",
+  "disk.no.encrypted_locked":
+    "Ein Laufwerk darauf ist verschlüsselt und gesperrt. Entsperre es zuerst.",
+  "disk.no.no_rights": "Das Programm auf dem Computer darf nicht auf sie zugreifen.",
+  "disk.no.partition_table": "Ihre Aufteilung in Partitionen ist nicht lesbar.",
+  "disk.no.small": "Sie ist zu klein. Das Backup braucht {size}.",
+  "disk.move":
+    "Ganze Festplatte: Der Auftrag kommt ausgeschaltet an, denn er gehört zu der Festplatte im alten Computer. Baust du sie um, schalte ihn dort ein. Sonst lege einen neuen an.",
+  "disk.ways": "Hier ist eine ganze Festplatte mit {size}. Was brauchst du?",
+  "disk.files": "Einzelne Dateien holen",
+  "disk.files.text": "Öffne ein Laufwerk und lade Dateien oder Ordner herunter.",
+  "disk.files.unreadable":
+    "Einzelne Dateien lassen sich hier nicht holen. Die ganze Festplatte kommt trotzdem vollständig zurück.",
+  "disk.files.none":
+    "In diesem Backup sind keine Partitionen zu erkennen. Die ganze Festplatte kommt trotzdem vollständig zurück.",
+  "disk.partition.closed": "Einzelne Dateien gehen hier nicht.",
+  "disk.entry.closed": "Was hier nicht lesbar ist, kommt nur mit der ganzen Festplatte zurück.",
+  "disk.entry.compressed": "Komprimiert, einzeln nicht lesbar",
+  "disk.entry.encrypted": "Verschlüsselt, einzeln nicht lesbar",
+  "disk.entry.link": "Verknüpfung, einzeln nicht lesbar",
+  "disk.entry.damaged": "Beschädigt",
+  "disk.entry.unsupported": "Einzeln nicht lesbar",
+  "disk.write": "Auf eine andere Festplatte schreiben",
+  "disk.write.text":
+    "Für eine neue oder eine zweite Festplatte, die an einem deiner Computer hängt. Was darauf ist, geht verloren.",
+  "disk.write.start": "Festplatte wählen",
+  "disk.write.nowhere":
+    "Keiner deiner Computer kann gerade eine Festplatte beschreiben. Aktualisiere das Programm auf einem mit Windows oder Linux, oder nimm den Boot-Stick.",
+  "disk.write.device": "An welchem Computer",
+  "disk.write.submit": "Löschen und beschreiben",
+  "disk.write.lost": "Alles auf {disk} ({size}) an {device} geht verloren.",
+  "disk.write.lost.text":
+    "Alle Partitionen und Dateien darauf werden ersetzt. Das lässt sich nicht rückgängig machen.",
+  "disk.write.larger":
+    "Die Festplatte ist größer als die alte. Der Rest bleibt frei, du kannst ihn später in der Datenträgerverwaltung nutzen.",
+  "disk.write.bitlocker":
+    "War ein Laufwerk mit BitLocker verschlüsselt, ist es danach unverschlüsselt. Schalte BitLocker dort neu ein.",
+  "disk.confirm": "Zur Bestätigung",
+  "disk.confirm.serial": "Tippe {serial}, so endet die Seriennummer.",
+  "disk.confirm.both": "Tippe {model} oder {serial}, so endet die Seriennummer.",
+  "disk.partial":
+    "Die Festplatte ist vielleicht nur zum Teil beschrieben. Schreibe das Backup noch einmal ganz zurück, bevor du sie benutzt.",
+  "disk.restored": "War ein Laufwerk mit BitLocker verschlüsselt, schalte es jetzt neu ein.",
+  "disk.error.target":
+    "Diese Festplatte ist nicht mehr da oder passt nicht. Schließe das Fenster und wähle noch einmal.",
+  "disk.error.in_use":
+    "Diese Festplatte wird gerade benutzt. Warte, bis das fertig ist, oder wähle eine andere.",
+  rescue: "Boot-Stick",
+  "rescue.why": "Computer startet nicht mehr?",
+  "rescue.why.text":
+    "Mit einem Boot-Stick startet er vom USB-Stick und holt seine Festplatte vom Server zurück.",
+  "rescue.open": "Zum Boot-Stick",
+  "rescue.no_job":
+    "Der Boot-Stick schreibt das Backup einer ganzen Festplatte zurück. Von diesem Computer gibt es noch keins. Lege dafür einen Auftrag mit „Ganze Festplatte“ an.",
+  "rescue.intro":
+    "In vier Schritten zurück zu einem Computer, der startet. Die ersten beiden machst du an einem anderen Computer, am besten schon, bevor etwas passiert.",
+  "rescue.no_backup":
+    "Noch ist kein Backup einer ganzen Festplatte fertig. Den Stick kannst du schon vorbereiten.",
+  "rescue.load": "Datei herunterladen",
+  "rescue.load.text": "Lade {file} herunter. Du findest sie unten auf der Seite unter „Assets“.",
+  "rescue.load.open": "Download für Version {version} öffnen",
+  "rescue.make": "Auf einen USB-Stick schreiben",
+  "rescue.make.text":
+    "Der Stick braucht mindestens 1 GB. Die Datei nur darauf zu kopieren reicht nicht, nimm eines dieser kostenlosen Programme:",
+  "rescue.make.etcher":
+    "{program} für Windows, macOS und Linux: Datei wählen, Stick wählen, schreiben.",
+  "rescue.make.rufus": "{program} für Windows: Wähle auf Nachfrage den {mode}-Modus.",
+  "rescue.make.lost":
+    "Alles auf dem Stick geht verloren. Bietet Windows danach an, ihn zu formatieren, lehne ab.",
+  "rescue.boot": "Computer vom Stick starten",
+  "rescue.boot.cable": "Stecke Stick und Netzwerkkabel ein. WLAN geht nicht.",
+  "rescue.boot.menu":
+    "Schalte den Computer ein und drücke sofort mehrmals die Taste für das Startmenü. Je nach Gerät ist es {keys}. Wähle dort den Stick.",
+  "rescue.boot.secure": "Secure Boot kann eingeschaltet bleiben.",
+  "rescue.type": "Adresse und Code eintippen",
+  "rescue.type.text":
+    "Der Stick fragt nach beidem. Geschrieben wird erst, wenn du dort die Festplatte bestätigst.",
+  "rescue.address": "Adresse des Servers",
+  "rescue.local":
+    "Diese Adresse gilt nur auf dem Computer, auf dem der Server läuft. Öffne diese Seite mit der Netzwerkadresse des Servers, dann steht hier die richtige.",
+  "rescue.code": "Code",
+  "rescue.code.make": "Code erzeugen",
+  "rescue.code.again": "Neuen Code erzeugen",
+  "rescue.code.text":
+    "Mit dem Code liest der Stick die Backups von {device}. Ein früherer Code und ein Stick, der noch verbunden ist, verlieren den Zugang.",
+  "rescue.code.expires":
+    "Der Code gilt einmal, bis {when}. Danach bleibt der Stick 24 Stunden verbunden.",
+  "rescue.code.letters":
+    "Groß oder klein ist egal. Rund ist immer eine Null, ein Strich immer eine Eins.",
+  "rescue.end": "Zugang beenden",
+  "rescue.end.title": "Zugang des Sticks beenden?",
+  "rescue.end.text":
+    "Ein offener Code gilt nicht mehr, und ein verbundener Stick verliert den Zugang. Schreibt er gerade, bricht er ab, und die Festplatte bleibt unvollständig.",
+  "rescue.end.why":
+    "Fertig oder Code verraten? Beende den Zugang. Das geht jederzeit, auch wenn gerade keiner offen ist.",
+  "rescue.ended": "Jetzt ist kein Zugang mehr offen.",
+  "rescue.guide": "Ausführliche Anleitung auf GitHub (englisch)",
+
+  // What the server says about them
+  "disk.fixed":
+    "Ein Auftrag bleibt bei seiner Festplatte. Für eine andere lege einen neuen Auftrag an.",
+  "disk.not_listed":
+    "Der Computer konnte seine Festplatten nicht auflisten. Versuche es noch einmal.",
+  "rescue.running":
+    "Der Boot-Stick schreibt gerade und prüft danach jeden Block. Wie weit er ist, steht auf dem Bildschirm des Computers.",
+  "restore.by_stick": "mit dem Boot-Stick",
+  "error.image_limit":
+    "Dieser Ordner ist zu groß, um ihn hier zu öffnen. Er kommt mit der ganzen Festplatte zurück.",
+  "error.image_damaged":
+    "Dieser Teil des Laufwerks ist beschädigt und lässt sich hier nicht lesen.",
+  "error.image_unsupported":
+    "Das lässt sich hier nicht einzeln lesen. Es kommt mit der ganzen Festplatte zurück.",
+  "deed.rescue_code": "Code für den Boot-Stick erzeugt",
+  "deed.rescue_session": "Boot-Stick verbunden",
+  "deed.rescue_read": "Boot-Stick liest ein Abbild",
+  "deed.rescue_restored": "Festplatte mit dem Boot-Stick zurückgeschrieben",
+  "deed.rescue_failed": "Zurückschreiben mit dem Boot-Stick fehlgeschlagen",
+  "deed.rescue_ended": "Zugang des Boot-Sticks beendet",
+  "notices.event.rescue_code": "Ein Code für den Boot-Stick wurde erzeugt",
 };

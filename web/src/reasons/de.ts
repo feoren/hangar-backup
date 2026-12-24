@@ -117,4 +117,28 @@ export const de: Sentences = {
   "detail.file": "Datei: {detail}",
   "detail.folder": "Ordner: {detail}",
   "detail.script": "Skript: {detail}",
+
+  // Whole disks
+  disk_missing:
+    "Die Festplatte ist nicht da oder nicht eindeutig zu erkennen. Schließe sie an und versuche es noch einmal.",
+  disk_in_use:
+    "Die Festplatte wird gerade benutzt. Hänge sie aus, schließe Programme, die darauf zugreifen, und versuche es noch einmal.",
+  disk_system:
+    "Von dieser Festplatte läuft das System, deshalb wurde sie nicht beschrieben. Das geht nur mit dem Boot-Stick.",
+  disk_no_rights:
+    "Das Programm auf dem Computer darf nicht auf die Festplatte zugreifen. Installiere es dort noch einmal als Dienst.",
+  disk_locked:
+    "Ein Laufwerk auf der Festplatte ist mit BitLocker gesperrt. Entsperre es und versuche es noch einmal.",
+  disk_partition_table:
+    "Die Aufteilung der Festplatte in Partitionen ist beschädigt und lässt sich nicht lesen.",
+  disk_unsupported: "Diese Art von Festplatte geht nicht.",
+  disk_too_small:
+    "Die Festplatte ist kleiner als die im Backup. Nimm eine, die mindestens so groß ist.",
+  disk_sector:
+    "Die Festplatte ist anders aufgebaut als die im Backup, ihre Sektoren haben eine andere Größe. Nimm eine andere.",
+  disk_changed:
+    "Die Festplatte wurde währenddessen verändert oder benutzt. Schließe Programme, die darauf zugreifen, und versuche es noch einmal.",
+  disk_volume_live:
+    "Dieses Laufwerk wurde gelesen, während es benutzt wurde. Dateien, die gerade offen waren, können darin unvollständig sein.",
+  "detail.volume": "Laufwerk: {detail}",
 };

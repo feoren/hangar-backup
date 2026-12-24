@@ -481,13 +481,11 @@ export const ja: Messages = {
   "image.of": "{source} のイメージ",
   "image.hint":
     "バックアップのたびにファイル全体を読み直し、サーバーにまだないブロックだけを保存します。イメージは丸ごと書き戻します。",
-  "image.backup":
-    "このバックアップは {size} のイメージです。個々のファイルを取り出すことはまだできません。丸ごと 1 つのファイルに書き戻します。",
+  "image.backup": "このバックアップは {size} のイメージです。丸ごと 1 つのファイルに書き戻します。",
   "image.restore": "書き戻す",
   "image.target": "書き込み先のファイル",
-  "image.target.hint":
-    "{device} 上のファイルの完全なパス。例: {example}。ドライブはまだ書き込み先にできません。",
-  "image.target.drive": "ドライブへの書き戻しはまだできません。ファイルのパスを入力してください。",
+  "image.target.hint": "{device} 上のファイルの完全なパス。例: {example}。",
+  "image.target.drive": "これはドライブです。ここにはファイルのパスを入力してください。",
   "image.path.wrong": "このコンピューターの完全なパスではありません。",
   "image.overwrite": "ファイルがあれば上書きする",
   "image.overwrite.hint":
@@ -515,8 +513,7 @@ export const ja: Messages = {
   "job.source": "ファイル",
   "job.source.hint":
     "完全なパス。例: {file}。バックアップ中はファイルに何も書き込まれないようにしてください。仮想マシンは先にシャットダウンします。そうしないと、イメージが使えないことがあります。",
-  "job.source.drive":
-    "ドライブ全体のバックアップはまだできません。ファイルのパスを入力してください。",
+  "job.source.drive": "これはドライブです。ここにはファイルのパスを入力してください。",
   "image.progress": "{size} 書き込み済み",
   "image.cancelled": "書き戻しはキャンセルされました。書き込み先のファイルは変わっていません。",
   "job.missing.source": "まずバックアップするもののパスを入力してください。",
@@ -1003,6 +1000,7 @@ export const ja: Messages = {
   "move.summary.image": "イメージのためファイルなし: {jobs}。",
   "move.summary.empty": "まだバックアップがないためファイルなし: {jobs}。",
   "move.summary.now": "今からスケジュールどおりに実行: {jobs}。",
+  "move.summary.disk": "オフの状態で移動、ファイルなし: {jobs}。",
   "move.summary.off": "一時停止のまま: {jobs}。",
   "move.missing.looking": "ユーザーフォルダーをまだ探しています。",
   "move.missing.choice": "新しいコンピューターでのユーザーフォルダー名を指定してください。",
@@ -1159,4 +1157,154 @@ export const ja: Messages = {
   "deed.lock_raised": "削除禁止期間を延長",
   "deed.lock_lowering": "削除禁止期間の短縮を申請",
   "deed.lock_lowering_withdrawn": "削除禁止期間の短縮を取り消し",
+
+  // Whole disks and the rescue stick
+  disk: "ディスク全体",
+  "job.content.disk.hint":
+    "システムやプログラムも含めて、ディスク上のすべて。ディスクが故障したときのために。",
+  "disk.needs_update":
+    "まずこのコンピューターのプログラムを更新してください。そうすればディスク全体のバックアップと書き込みができます。",
+  "job.missing.disk": "まずディスクを選んでください。",
+  "disk.looking": "{device} のディスクを確認しています …",
+  "disk.none": "このコンピューターからはディスクが報告されていません。",
+  "disk.none.open": "今は選べるディスクがありません。",
+  "disk.which": "どのディスク",
+  "disk.target": "書き込み先のディスク",
+  "disk.refused": "選べないディスク",
+  "disk.system": "システム",
+  "disk.removable": "リムーバブル",
+  "disk.origin": "バックアップ元",
+  "disk.unnamed": "名前のないディスク",
+  "disk.serial": "シリアル番号 {serial}",
+  "disk.partition": "パーティション {number}",
+  "disk.of": "ディスク全体、{size}",
+  "disk.seen": "最後に確認した場所 {path}",
+  "disk.other": "別のディスクを選ぶ",
+  "disk.linux":
+    "Linux では、使われていないディスクだけを選べます。システムが動いているディスクは選べません。",
+  "disk.note.slow":
+    "毎回ディスク全体を読み直すため、数時間かかることがあります。保存されるのは新しい部分だけです。",
+  "disk.note.bitlocker":
+    "BitLocker のドライブは、復号された状態でバックアップに入ります。暗号化はサーバーが行います。書き戻した後は BitLocker をもう一度有効にする必要があります。",
+  "disk.no.no_identity": "固有のシリアル番号がなく、別のディスクと間違えるおそれがあります。",
+  "disk.no.in_use": "使用中です。マウントを解除し、使っているプログラムを閉じてください。",
+  "disk.no.system.backup": "システムがこのディスクで動いています。",
+  "disk.no.system.restore":
+    "システムがこのディスクで動いています。書き込めるのは起動用 USB だけです。",
+  "disk.no.read_only": "書き込み禁止になっています。",
+  "disk.no.unsupported": "この種類のディスクには対応していません。",
+  "disk.no.encrypted_locked":
+    "暗号化されてロックされたドライブがあります。先にロックを解除してください。",
+  "disk.no.no_rights": "コンピューターのプログラムにアクセス権がありません。",
+  "disk.no.partition_table": "パーティションテーブルを読み取れません。",
+  "disk.no.small": "小さすぎます。バックアップには {size} が必要です。",
+  "disk.move":
+    "ディスク全体: このジョブは元のコンピューターのディスクのものなので、オフの状態で移ります。そのディスクを移し替える場合は、移動先でオンにしてください。それ以外は新しく作成してください。",
+  "disk.ways": "{size} のディスク全体です。何が必要ですか?",
+  "disk.files": "ファイルを取り出す",
+  "disk.files.text": "ドライブを開いて、ファイルやフォルダーをダウンロードします。",
+  "disk.files.unreadable":
+    "ここから個々のファイルは取り出せません。ディスク全体は完全に元に戻せます。",
+  "disk.files.none":
+    "このバックアップにはパーティションが見つかりません。ディスク全体は完全に元に戻せます。",
+  "disk.partition.closed": "個々のファイルは取り出せません。",
+  "disk.entry.closed": "ここで読めないものは、ディスク全体を書き戻したときだけ戻ります。",
+  "disk.entry.compressed": "圧縮されているため、単独では読めません",
+  "disk.entry.encrypted": "暗号化されているため、単独では読めません",
+  "disk.entry.link": "リンクのため、単独では読めません",
+  "disk.entry.damaged": "破損しています",
+  "disk.entry.unsupported": "単独では読めません",
+  "disk.write": "別のディスクに書き込む",
+  "disk.write.text":
+    "コンピューターにつないだ新しいディスクや 2 台目のディスクに。そのディスクの内容は失われます。",
+  "disk.write.start": "ディスクを選ぶ",
+  "disk.write.nowhere":
+    "今ディスクに書き込めるコンピューターがありません。Windows か Linux のコンピューターでプログラムを更新するか、起動用 USB を使ってください。",
+  "disk.write.device": "どのコンピューターで",
+  "disk.write.submit": "消去して書き込む",
+  "disk.write.lost": "{device} の {disk} ({size}) の内容はすべて失われます。",
+  "disk.write.lost.text":
+    "すべてのパーティションとファイルが置き換えられます。元に戻すことはできません。",
+  "disk.write.larger":
+    "元のディスクより大きいディスクです。残りは空いたままになり、後でディスクの管理から使えます。",
+  "disk.write.bitlocker":
+    "BitLocker で暗号化されていたドライブは、書き込み後は暗号化されていません。そこで BitLocker をもう一度有効にしてください。",
+  "disk.confirm": "確認",
+  "disk.confirm.serial": "シリアル番号の末尾 {serial} を入力してください。",
+  "disk.confirm.both": "{model} またはシリアル番号の末尾 {serial} を入力してください。",
+  "disk.partial":
+    "ディスクは一部しか書き込まれていないかもしれません。使う前に、バックアップ全体をもう一度書き戻してください。",
+  "disk.restored": "BitLocker で暗号化されていたドライブがあれば、今もう一度有効にしてください。",
+  "disk.error.target":
+    "このディスクは見つからないか、条件に合いません。ウィンドウを閉じて選び直してください。",
+  "disk.error.in_use":
+    "このディスクは今使われています。終わるまで待つか、別のディスクを選んでください。",
+  rescue: "起動用 USB",
+  "rescue.why": "コンピューターが起動しなくなりましたか?",
+  "rescue.why.text": "起動用 USB から起動すれば、サーバーからディスクを取り戻せます。",
+  "rescue.open": "起動用 USB へ",
+  "rescue.no_job":
+    "起動用 USB は、ディスク全体のバックアップを書き戻します。このコンピューターのものはまだありません。「ディスク全体」のジョブを作成してください。",
+  "rescue.intro":
+    "4 つの手順で、また起動するコンピューターに戻ります。最初の 2 つは別のコンピューターで行います。何か起きる前に済ませておくのが一番です。",
+  "rescue.no_backup":
+    "ディスク全体のバックアップはまだ完了していません。USB メモリの準備は今からできます。",
+  "rescue.load": "ファイルをダウンロードする",
+  "rescue.load.text": "{file} をダウンロードします。ページの下の「Assets」にあります。",
+  "rescue.load.open": "バージョン {version} のダウンロードを開く",
+  "rescue.make": "USB メモリに書き込む",
+  "rescue.make.text":
+    "1 GB 以上の USB メモリが必要です。ファイルをコピーするだけでは起動しません。次の無料プログラムのどちらかを使ってください。",
+  "rescue.make.etcher":
+    "{program} (Windows、macOS、Linux): ファイルを選び、USB メモリを選んで、書き込みます。",
+  "rescue.make.rufus": "{program} (Windows): 聞かれたら {mode} モードを選びます。",
+  "rescue.make.lost":
+    "USB メモリの内容はすべて失われます。その後 Windows がフォーマットを勧めても、断ってください。",
+  "rescue.boot": "USB メモリからコンピューターを起動する",
+  "rescue.boot.cable": "USB メモリとネットワークケーブルをつなぎます。Wi-Fi は使えません。",
+  "rescue.boot.menu":
+    "コンピューターの電源を入れ、すぐに起動メニューのキーを何度か押します。機種によって {keys} のいずれかです。そこで USB メモリを選びます。",
+  "rescue.boot.secure": "Secure Boot は有効のままで大丈夫です。",
+  "rescue.type": "アドレスとコードを入力する",
+  "rescue.type.text":
+    "USB メモリの画面で両方を聞かれます。そこでディスクを確認するまで、何も書き込まれません。",
+  "rescue.address": "サーバーのアドレス",
+  "rescue.local":
+    "このアドレスは、サーバーが動作しているコンピューターでしか使えません。サーバーのネットワークアドレスでこのページを開くと、正しいアドレスが表示されます。",
+  "rescue.code": "コード",
+  "rescue.code.make": "コードを作成",
+  "rescue.code.again": "新しいコードを作成",
+  "rescue.code.text":
+    "このコードで、USB メモリは {device} のバックアップを読み取ります。以前のコードと、まだ接続中の USB メモリは使えなくなります。",
+  "rescue.code.expires":
+    "コードは 1 回だけ、{when} まで使えます。その後 24 時間、USB メモリは接続されたままです。",
+  "rescue.code.letters":
+    "大文字と小文字は区別しません。丸い文字は必ず数字のゼロ、縦棒は必ず数字の 1 です。",
+  "rescue.end": "アクセスを終了",
+  "rescue.end.title": "USB メモリのアクセスを終了しますか?",
+  "rescue.end.text":
+    "未使用のコードは無効になり、接続中の USB メモリはアクセスできなくなります。書き込み中なら中断し、ディスクは不完全なままになります。",
+  "rescue.end.why":
+    "作業が終わったとき、またはコードを誰かに見られたときは、アクセスを終了してください。開いているアクセスがなくても、いつでも実行できます。",
+  "rescue.ended": "開いているアクセスはもうありません。",
+  "rescue.guide": "GitHub の詳しい手順 (英語)",
+
+  // What the server says about them
+  "disk.fixed":
+    "ジョブのディスクは変えられません。別のディスクには新しいジョブを作成してください。",
+  "disk.not_listed": "コンピューターがディスクの一覧を出せませんでした。もう一度試してください。",
+  "rescue.running":
+    "起動用 USB が書き込んでいます。その後、すべてのブロックを確認します。進み具合はコンピューターの画面に表示されます。",
+  "restore.by_stick": "起動用 USB で",
+  "error.image_limit":
+    "このフォルダーは大きすぎて、ここでは開けません。ディスク全体と一緒に戻ります。",
+  "error.image_damaged": "ドライブのこの部分は破損していて、ここでは読めません。",
+  "error.image_unsupported": "ここでは単独で読めません。ディスク全体と一緒に戻ります。",
+  "deed.rescue_code": "起動用 USB のコードを作成",
+  "deed.rescue_session": "起動用 USB が接続",
+  "deed.rescue_read": "起動用 USB がイメージを読み取り",
+  "deed.rescue_restored": "起動用 USB でディスクを書き戻し",
+  "deed.rescue_failed": "起動用 USB での書き戻しに失敗",
+  "deed.rescue_ended": "起動用 USB のアクセスを終了",
+  "notices.event.rescue_code": "起動用 USB のコードが作成されました",
 };

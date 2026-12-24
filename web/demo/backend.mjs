@@ -81,7 +81,8 @@ const CODES = [
  * `clock` gives the seconds since 1970, `alarms` whether there is something to look at when it
  * starts: a backup that looks wrong, a pause, a limit that is nearly reached and newer agents,
  * `damaged` the backups the last check found damaged, `members` whether there are users beside the
- * admin, `as` the name of the one who is signed in, `lockDays` the lock period.
+ * admin, `as` the name of the one who is signed in, `lockDays` the lock period,
+ * `disks` whether a whole disk is backed up.
  * `answer` returns `undefined` for a request this server does not know; `file` stands for bytes.
  */
 export function createBackend({
@@ -93,8 +94,9 @@ export function createBackend({
   members: withMembers = false,
   as = null,
   lockDays = null,
+  disks = false,
 }) {
-  const made = data.makeData({ now: clock(), offsetMinutes, version });
+  const made = data.makeData({ now: clock(), offsetMinutes, version, disks });
   const { devices, jobs, opened } = made;
   let { runs, restores } = made;
   let signedIn = true;
@@ -167,6 +169,7 @@ export function createBackend({
       "lock_raised",
       "lock_lowering",
       "clock_jumped",
+      "rescue_code",
     ],
     overdue_days: 3,
     language: "en",
@@ -292,8 +295,8 @@ export function createBackend({
   function backUp(job, kind) {
     const device = deviceOf(job.device_id);
     const last = runs.find((run) => run.job_id === job.id && run.restorable);
-    const size = last?.stats.bytes ?? 3.2 * GB;
-    const files = last?.stats.files ?? 4_120;
+    const size = last?.stats.bytes ?? job.image?.disk?.bytes ?? 3.2 * GB;
+    const files = last?.stats.files ?? (job.image ? 1 : 4_120);
     const read = kind === "full" ? size : 340 * MB;
     const run = {
       id: (nextId += 1),
@@ -315,7 +318,8 @@ export function createBackend({
         bytes_uploaded: 0,
         files_skipped: 0,
       },
-      current_path: `${job.paths[0] ?? "Disk"}/Notes.docx`,
+      current_path: job.image?.source ?? `${job.paths[0]}/Notes.docx`,
+      ...(job.image && { image: true }),
       message: null,
       restorable: false,
       warnings: [],
@@ -324,7 +328,7 @@ export function createBackend({
       files: Math.round(files * part),
       folders: Math.round((files / 14) * part),
       bytes: Math.round(size * part),
-      files_read: Math.round((kind === "full" ? files : 210) * part),
+      files_read: Math.round((kind === "full" ? files : Math.min(files, 210)) * part),
       bytes_read: Math.round(read * part),
       bytes_uploaded: Math.round((last ? 210 * MB : size * 0.8) * part),
       files_skipped: 0,
@@ -432,6 +436,20 @@ export function createBackend({
     return ok({ id: command, result: null });
   }
 
+  /** An image, or a whole disk, goes back in one piece. */
+  function restoreImage(run, body) {
+    if (!run.image) return refused(409, "not_image");
+    const device = deviceOf(body.device_id);
+    if (!device?.can_disks) return refused(409, "unsupported");
+    if (body.disk) {
+      const disk = data.DISKS[device.id]?.find(({ id }) => id.serial === body.disk.serial);
+      if (!disk || disk.no_restore || disk.id.bytes < run.stats.bytes || !body.overwrite) {
+        return refused(422, "target");
+      }
+    }
+    return restoreFrom(run, { device_id: device.id });
+  }
+
   /** New jobs on another device, off until the files of the newest backups are there. */
   function move(from, { to_device: to, jobs: moved, folder, restore }) {
     const old = moved.map(jobOf);
@@ -444,8 +462,11 @@ export function createBackend({
     const answered = { jobs: [], restores: [] };
     for (const job of old) {
       const id = (nextId += 1);
-      const newest = restore && runs.find((run) => run.job_id === job.id && run.restorable);
+      const newest =
+        restore && !job.image && runs.find((run) => run.job_id === job.id && run.restorable);
       const copied = { ...structuredClone(job), id, device_id: to, paths: job.paths.map(there) };
+      // The disk it names is one of the old computer.
+      if (job.image?.disk) copied.enabled = false;
       if (newest) {
         const order = restoreFrom(newest, { device_id: to }).body.id;
         const entry = going.find(({ command }) => command === order);
@@ -742,6 +763,22 @@ export function createBackend({
         return ok(HOOKS[deviceOf(id).platform]);
       case "POST /devices/#/browse":
         return found(data.browse(body.path));
+      case "POST /devices/#/disks":
+        if (!deviceOf(id).online) return refused(504, "silent");
+        return ok({ disks: data.DISKS[id] ?? [] });
+      case "POST /devices/#/rescue":
+        if (!runs.some((run) => run.device_id === id && run.image && run.restorable)) {
+          return refused(409, "no_backup");
+        }
+        if (codeMissing(body)) return codeMissing(body);
+        note("rescue_code", deviceOf(id).name);
+        return ok({
+          code: "7QXM-4KTB-9HRC-2WNP-6VJD-8FAG-3YAS-5EVZ",
+          expires_ms: (clock() + 3_600) * 1000,
+        });
+      case "DELETE /devices/#/rescue":
+        note("rescue_ended", deviceOf(id).name);
+        return ok();
       case "GET /devices/#/versions":
         return ok(data.versionsOf(runs, id, query.get("path") ?? ""));
       case "GET /devices/#/search":
@@ -847,7 +884,22 @@ export function createBackend({
         const { message, reason, warnings } = run ?? {};
         return run ? ok({ ...listed(run), message, reason, warnings }) : NOT_FOUND;
       }
+      case "GET /snapshots/#/image/partitions":
+        return runOf(id)?.image
+          ? ok({ partitions: data.IMAGE_PARTITIONS })
+          : refused(409, "not_image");
+      case "GET /snapshots/#/image/entries":
+        return found(
+          runOf(id)?.image &&
+            data.imageFolder(
+              runOf(id),
+              Number(query.get("partition")),
+              query.get("path") ?? "",
+              query.get("cursor"),
+            ),
+        );
       case "GET /snapshots/#/entries":
+        if (runOf(id)?.image) return refused(409, "image");
         return found(runOf(id) && data.snapshotFolder(runOf(id), query.get("path")));
       case "GET /snapshots/#/search":
         return found(
@@ -873,6 +925,8 @@ export function createBackend({
         return ok();
       case "POST /snapshots/#/restore":
         return restoreFrom(runOf(id), body);
+      case "POST /snapshots/#/restore-image":
+        return restoreImage(runOf(id), body);
       case "GET /restores":
         return ok(restores.filter((one) => user === null || ordered.get(one.id) === user.id));
       case "GET /restores/#":

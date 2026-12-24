@@ -22,13 +22,16 @@ import { FileIcon } from "./FileIcon";
 import { FileRow, PickBox, SaveLink } from "./FileRow";
 import { bytes, count, dateTime } from "./format";
 import { Icon } from "./Icon";
-import { ImageRestoreDialog } from "./ImageRestore";
+import type { ImagePlace } from "./disks";
+import { ImageFiles } from "./ImageFiles";
+import { ImageWays } from "./ImageWays";
 import { isBelow, lastName, parentOf, placeOf, shownPath, wayTo } from "./paths";
 import { PreviewDialog, type PreviewFile } from "./Preview";
 import { RestoreDialog } from "./RestoreDialog";
 import { useRights } from "./rights";
 import {
   changesAddress,
+  imageAddress,
   Link,
   navigate,
   searchAddress,
@@ -83,7 +86,14 @@ async function fetchBackup(id: number): Promise<Answer<Backup>> {
   };
 }
 
-export function SnapshotPage({ id, path }: { id: number; path: string | null }) {
+interface SnapshotPageProps {
+  id: number;
+  path: string | null;
+  /** Of the image of a disk: then `path` is a folder in there. */
+  partition?: number | null;
+}
+
+export function SnapshotPage({ id, path, partition = null }: SnapshotPageProps) {
   const load = useCallback(() => fetchBackup(id), [id]);
   const { value, error, reload } = useLoaded(load, null);
   const [chosen, setChosen] = useState<Picked[]>([]);
@@ -92,7 +102,10 @@ export function SnapshotPage({ id, path }: { id: number; path: string | null }) 
     null,
   );
   if (!value) return <Waiting error={error} retry={reload} />;
-  if (value.run.image) return <ImageBackup backup={value} reload={reload} />;
+  if (value.run.image) {
+    const place = partition === null ? null : { partition, path };
+    return <ImageBackup backup={value} place={place} reload={reload} />;
+  }
   const { run, source, devices, tops, moments, nowMs } = value;
   const steps = path === null ? [] : wayTo(path);
   const preview = (entries: SnapshotEntry[], entry: SnapshotEntry) => {
@@ -124,7 +137,12 @@ export function SnapshotPage({ id, path }: { id: number; path: string | null }) 
         <OpenedMenu run={run} nowMs={nowMs} reload={reload} />
       </PageTitle>
       <About run={run} source={source} nowMs={nowMs} />
-      <Moments run={run} moments={moments} path={path} nowMs={nowMs} />
+      <Moments
+        run={run}
+        moments={moments}
+        address={(other) => snapshotAddress(other, path)}
+        nowMs={nowMs}
+      />
       {run.state !== "succeeded" && (
         <p className="backup-state">
           <StateMark state={shownState(run)} />
@@ -238,18 +256,33 @@ function OpenedMenu({ run, nowMs, reload }: OpenedMenuProps) {
   );
 }
 
-/** A backup of an image: no files to open or download, it goes back as a whole into a file. */
-function ImageBackup({ backup, reload }: { backup: Backup; reload: () => Promise<void> }) {
+interface ImageBackupProps {
+  backup: Backup;
+  /** The folder that is open inside the image of a disk. */
+  place: ImagePlace | null;
+  reload: () => Promise<void>;
+}
+
+/** A backup of an image: it goes back as a whole, and of a disk files come out of it as well. */
+function ImageBackup({ backup, place, reload }: ImageBackupProps) {
   const { run, source, devices, moments, nowMs } = backup;
   const { manage } = useRights();
-  const [restoring, setRestoring] = useState(false);
   return (
     <>
       <PageTitle title={run.jobName}>
         <OpenedMenu run={run} nowMs={nowMs} reload={reload} />
       </PageTitle>
       <About run={run} source={source} nowMs={nowMs} />
-      <Moments run={run} moments={moments} path={null} nowMs={nowMs} />
+      <Moments
+        run={run}
+        moments={moments}
+        address={(id) =>
+          place && manage
+            ? imageAddress(id, place.partition, place.path)
+            : snapshotAddress(id, null)
+        }
+        nowMs={nowMs}
+      />
       {run.state !== "succeeded" && (
         <p className="backup-state">
           <StateMark state={shownState(run)} />
@@ -257,33 +290,14 @@ function ImageBackup({ backup, reload }: { backup: Backup; reload: () => Promise
         </p>
       )}
       {run.damaged && <DamagedBackup />}
-      <section className="card image-backup" aria-label={text("image")}>
-        <p>{text("image.backup", { size: bytes(run.stats.bytes) })}</p>
-        {manage ? (
-          <div className="actions">
-            <button
-              type="button"
-              onClick={() => {
-                setRestoring(true);
-              }}
-            >
-              <FileIcon name="restore" />
-              {text("image.restore")}
-            </button>
-          </div>
-        ) : (
+      {!manage ? (
+        <section className="card image-backup" aria-label={text("image")}>
           <p className="muted">{text("given.image")}</p>
-        )}
-      </section>
-      {restoring && (
-        <ImageRestoreDialog
-          run={run}
-          source={source}
-          devices={devices}
-          close={() => {
-            setRestoring(false);
-          }}
-        />
+        </section>
+      ) : place ? (
+        <ImageFiles run={run} place={place} />
+      ) : (
+        <ImageWays run={run} source={source} devices={devices} />
       )}
     </>
   );
@@ -293,16 +307,17 @@ function ImageBackup({ backup, reload }: { backup: Backup; reload: () => Promise
 interface MomentsProps {
   run: Run;
   moments: Run[];
-  path: string | null;
+  /** The same folder in another backup. */
+  address: (id: number) => string;
   nowMs: number;
 }
 
-function Moments({ run, moments, path, nowMs: now }: MomentsProps) {
+function Moments({ run, moments, address, nowMs: now }: MomentsProps) {
   const id = useId();
   const at = moments.findIndex((other) => other.id === run.id);
   const [newer, older] = [moments[at - 1], moments[at + 1]];
   const go = (other: Run | undefined) => {
-    if (other) navigate(snapshotAddress(other.id, path));
+    if (other) navigate(address(other.id));
   };
   if (moments.length < 2) {
     return (

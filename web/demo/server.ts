@@ -17,6 +17,7 @@ export function installServer(version: string) {
     alarms: true,
     members: true,
     lockDays: 3,
+    disks: true,
   });
 
   // Without a server there is no address for a picture of a backup: these stand in for all.

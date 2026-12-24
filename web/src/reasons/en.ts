@@ -110,4 +110,25 @@ export const en = {
   "detail.file": "File: {detail}",
   "detail.folder": "Folder: {detail}",
   "detail.script": "Script: {detail}",
+
+  // Whole disks
+  disk_missing:
+    "The disk is not there or cannot be told apart from another. Connect it and try again.",
+  disk_in_use: "The disk is in use. Unmount it, close programs that use it and try again.",
+  disk_system:
+    "The system runs from this disk, so it was not written. Only the rescue stick can do that.",
+  disk_no_rights:
+    "The program on the computer may not access the disk. Install it there again as a service.",
+  disk_locked: "A drive on the disk is locked with BitLocker. Unlock it and try again.",
+  disk_partition_table: "The partition table of the disk is damaged and cannot be read.",
+  disk_unsupported: "This kind of disk is not supported.",
+  disk_too_small:
+    "The disk is smaller than the one in the backup. Use one that is at least as large.",
+  disk_sector:
+    "The disk is built differently from the one in the backup, its sectors have another size. Use another one.",
+  disk_changed:
+    "The disk was changed or used in the meantime. Close programs that use it and try again.",
+  disk_volume_live:
+    "This drive was read while it was in use. Files that were open may be incomplete in it.",
+  "detail.volume": "Drive: {detail}",
 };

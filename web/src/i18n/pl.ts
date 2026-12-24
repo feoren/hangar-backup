@@ -472,13 +472,11 @@ export const pl: Messages = {
   "image.of": "Obraz {source}",
   "image.hint":
     "Każda kopia czyta cały plik od nowa i zapisuje tylko bloki, których serwer jeszcze nie ma. Obraz przywraca się w całości.",
-  "image.backup":
-    "Ta kopia to obraz o rozmiarze {size}. Nie można jeszcze wyjmować z niego pojedynczych plików. Przywraca się go w całości, do pliku.",
+  "image.backup": "Ta kopia to obraz o rozmiarze {size}. Przywraca się go w całości, do pliku.",
   "image.restore": "Zapisz z powrotem",
   "image.target": "Plik docelowy",
-  "image.target.hint":
-    "Pełna ścieżka pliku na komputerze {device}, na przykład {example}. Dysk nie może jeszcze być celem.",
-  "image.target.drive": "Zapis na dysk nie jest jeszcze możliwy. Wpisz ścieżkę pliku.",
+  "image.target.hint": "Pełna ścieżka pliku na komputerze {device}, na przykład {example}.",
+  "image.target.drive": "To jest dysk. Wpisz tutaj ścieżkę pliku.",
   "image.path.wrong": "To nie jest pełna ścieżka na tym komputerze.",
   "image.overwrite": "Nadpisz plik, jeśli istnieje",
   "image.overwrite.hint":
@@ -505,7 +503,7 @@ export const pl: Messages = {
   "job.source": "Plik",
   "job.source.hint":
     "Pełna ścieżka, na przykład {file}. Podczas kopii nic nie może zapisywać do tego pliku, więc najpierw wyłącz maszynę wirtualną. W przeciwnym razie obraz może być bezużyteczny.",
-  "job.source.drive": "Kopia całego dysku nie jest jeszcze możliwa. Wpisz ścieżkę pliku.",
+  "job.source.drive": "To jest dysk. Wpisz tutaj ścieżkę pliku.",
   "image.progress": "Zapisano {size}",
   "image.cancelled": "Zapisywanie z powrotem zostało anulowane. Plik docelowy pozostał bez zmian.",
   "job.missing.source": "Najpierw wpisz ścieżkę tego, co ma być kopiowane.",
@@ -989,6 +987,7 @@ export const pl: Messages = {
   "move.summary.image": "Obraz, bez plików: {jobs}.",
   "move.summary.empty": "Nie ma jeszcze kopii, więc bez plików: {jobs}.",
   "move.summary.now": "Od teraz według harmonogramu: {jobs}.",
+  "move.summary.disk": "Trafią tam wyłączone, bez plików: {jobs}.",
   "move.summary.off": "Pozostają wstrzymane: {jobs}.",
   "move.missing.looking": "Trwa szukanie folderu użytkownika.",
   "move.missing.choice": "Podaj, jak nazywa się tam folder użytkownika.",
@@ -1143,4 +1142,150 @@ export const pl: Messages = {
   "deed.lock_raised": "Wydłużono okres ochronny",
   "deed.lock_lowering": "Wniosek o skrócenie okresu ochronnego",
   "deed.lock_lowering_withdrawn": "Wycofano skrócenie okresu ochronnego",
+
+  // Whole disks and the rescue stick
+  disk: "Cały dysk",
+  "job.content.disk.hint":
+    "Wszystko, co na nim jest, także system i programy. Na wypadek awarii dysku.",
+  "disk.needs_update":
+    "Najpierw zaktualizuj program na tym komputerze. Potem będzie mógł kopiować i zapisywać całe dyski.",
+  "job.missing.disk": "Najpierw wybierz dysk.",
+  "disk.looking": "Pytamy {device} o dyski …",
+  "disk.none": "Ten komputer nie podaje żadnych dysków.",
+  "disk.none.open": "W tej chwili nie można wybrać żadnego dysku.",
+  "disk.which": "Który dysk",
+  "disk.target": "Na który dysk",
+  "disk.refused": "Nie do wyboru",
+  "disk.system": "System",
+  "disk.removable": "Wymienny",
+  "disk.origin": "Kopia jest stąd",
+  "disk.unnamed": "Dysk bez nazwy",
+  "disk.serial": "Numer seryjny {serial}",
+  "disk.partition": "Partycja {number}",
+  "disk.of": "Cały dysk, {size}",
+  "disk.seen": "ostatnio widziany jako {path}",
+  "disk.other": "Wybierz inny dysk",
+  "disk.linux":
+    "W systemie Linux można wybrać tylko dyski, które nie są używane. Dysku, z którego działa system, wybrać nie można.",
+  "disk.note.slow":
+    "Każda kopia czyta cały dysk od nowa, co może trwać godzinami. Zapisywane jest tylko to, co nowe.",
+  "disk.note.bitlocker":
+    "Dyski z funkcją BitLocker są w kopii odszyfrowane. Serwer szyfruje je sam. Po zapisaniu z powrotem trzeba ponownie włączyć BitLocker.",
+  "disk.no.no_identity": "Nie ma niepowtarzalnego numeru seryjnego i można go pomylić z innym.",
+  "disk.no.in_use": "Jest używany. Odmontuj go i zamknij programy, które z niego korzystają.",
+  "disk.no.system.backup": "Z niego działa system.",
+  "disk.no.system.restore":
+    "Z niego działa system. Zapisać go można tylko za pomocą pendrive'a ratunkowego.",
+  "disk.no.read_only": "Jest chroniony przed zapisem.",
+  "disk.no.unsupported": "Ten rodzaj dysku nie jest obsługiwany.",
+  "disk.no.encrypted_locked":
+    "Wolumin na tym dysku jest zaszyfrowany i zablokowany. Najpierw go odblokuj.",
+  "disk.no.no_rights": "Program na komputerze nie ma do niego dostępu.",
+  "disk.no.partition_table": "Nie można odczytać jego tablicy partycji.",
+  "disk.no.small": "Jest za mały. Kopia potrzebuje {size}.",
+  "disk.move":
+    "Cały dysk: zadanie trafi tam wyłączone, bo należy do dysku w starym komputerze. Jeśli przełożysz ten dysk, włącz je tam. W przeciwnym razie utwórz nowe.",
+  "disk.ways": "To jest cały dysk o rozmiarze {size}. Czego potrzebujesz?",
+  "disk.files": "Pobierz pojedyncze pliki",
+  "disk.files.text": "Otwórz dysk i pobierz pliki lub foldery.",
+  "disk.files.unreadable":
+    "Nie można stąd wyjąć pojedynczych plików. Cały dysk i tak wróci w komplecie.",
+  "disk.files.none": "W tej kopii nie widać żadnych partycji. Cały dysk i tak wróci w komplecie.",
+  "disk.partition.closed": "Bez pojedynczych plików.",
+  "disk.entry.closed": "To, czego nie da się tu odczytać, wraca tylko z całym dyskiem.",
+  "disk.entry.compressed": "Skompresowane, nie do odczytania osobno",
+  "disk.entry.encrypted": "Zaszyfrowane, nie do odczytania osobno",
+  "disk.entry.link": "Dowiązanie, nie do odczytania osobno",
+  "disk.entry.damaged": "Uszkodzone",
+  "disk.entry.unsupported": "Nie do odczytania osobno",
+  "disk.write": "Zapisz na inny dysk",
+  "disk.write.text":
+    "Na nowy lub drugi dysk podłączony do jednego z twoich komputerów. To, co na nim jest, przepadnie.",
+  "disk.write.start": "Wybierz dysk",
+  "disk.write.nowhere":
+    "Żaden z twoich komputerów nie może teraz zapisać dysku. Zaktualizuj program na komputerze z systemem Windows lub Linux albo użyj pendrive'a ratunkowego.",
+  "disk.write.device": "Przy którym komputerze",
+  "disk.write.submit": "Wymaż i zapisz",
+  "disk.write.lost": "Wszystko na {disk} ({size}) przy {device} przepadnie.",
+  "disk.write.lost.text":
+    "Wszystkie partycje i pliki na nim zostaną zastąpione. Tego nie można cofnąć.",
+  "disk.write.larger":
+    "Dysk jest większy niż stary. Reszta pozostanie wolna, możesz jej użyć później w zarządzaniu dyskami.",
+  "disk.write.bitlocker":
+    "Jeśli dysk był zaszyfrowany funkcją BitLocker, potem już nie będzie. Włącz tam BitLocker ponownie.",
+  "disk.confirm": "Aby potwierdzić",
+  "disk.confirm.serial": "Wpisz {serial}, końcówkę numeru seryjnego.",
+  "disk.confirm.both": "Wpisz {model} albo {serial}, końcówkę numeru seryjnego.",
+  "disk.partial":
+    "Dysk może być zapisany tylko częściowo. Zanim go użyjesz, zapisz na nim całą kopię jeszcze raz.",
+  "disk.restored": "Jeśli dysk był zaszyfrowany funkcją BitLocker, włącz ją teraz ponownie.",
+  "disk.error.target": "Tego dysku już nie ma albo nie pasuje. Zamknij to okno i wybierz ponownie.",
+  "disk.error.in_use":
+    "Ten dysk jest teraz używany. Poczekaj, aż to się skończy, albo wybierz inny.",
+  rescue: "Pendrive ratunkowy",
+  "rescue.why": "Komputer już się nie uruchamia?",
+  "rescue.why.text": "Z pendrive'em ratunkowym uruchomi się z USB i pobierze swój dysk z serwera.",
+  "rescue.open": "Do pendrive'a ratunkowego",
+  "rescue.no_job":
+    "Pendrive ratunkowy zapisuje z powrotem kopię całego dysku. Tego komputera jeszcze takiej nie ma. Utwórz w tym celu zadanie z opcją „Cały dysk”.",
+  "rescue.intro":
+    "Cztery kroki do komputera, który znowu się uruchamia. Dwa pierwsze robisz na innym komputerze, najlepiej zanim coś się stanie.",
+  "rescue.no_backup":
+    "Żadna kopia całego dysku nie jest jeszcze gotowa. Pendrive możesz przygotować już teraz.",
+  "rescue.load": "Pobierz plik",
+  "rescue.load.text": "Pobierz {file}. Znajdziesz go na dole strony, w części „Assets”.",
+  "rescue.load.open": "Otwórz pobieranie dla wersji {version}",
+  "rescue.make": "Zapisz go na pendrivie",
+  "rescue.make.text":
+    "Pendrive musi mieć co najmniej 1 GB. Samo skopiowanie pliku nie wystarczy, użyj jednego z tych darmowych programów:",
+  "rescue.make.etcher":
+    "{program} dla systemów Windows, macOS i Linux: wybierz plik, wybierz pendrive, zapisz.",
+  "rescue.make.rufus": "{program} dla systemu Windows: na pytanie wybierz tryb {mode}.",
+  "rescue.make.lost":
+    "Wszystko na pendrivie przepadnie. Jeśli Windows zaproponuje potem formatowanie, odmów.",
+  "rescue.boot": "Uruchom komputer z pendrive'a",
+  "rescue.boot.cable": "Podłącz pendrive i kabel sieciowy. Wi-Fi nie działa.",
+  "rescue.boot.menu":
+    "Włącz komputer i od razu kilka razy naciśnij klawisz menu startowego. Zależnie od komputera jest to {keys}. Wybierz tam pendrive.",
+  "rescue.boot.secure": "Secure Boot może pozostać włączony.",
+  "rescue.type": "Wpisz adres i kod",
+  "rescue.type.text":
+    "Pendrive zapyta o jedno i drugie. Nic nie zostanie zapisane, dopóki nie potwierdzisz tam dysku.",
+  "rescue.address": "Adres serwera",
+  "rescue.local":
+    "Ten adres działa tylko na komputerze, na którym działa serwer. Otwórz tę stronę pod adresem sieciowym serwera, a pojawi się tu właściwy.",
+  "rescue.code": "Kod",
+  "rescue.code.make": "Utwórz kod",
+  "rescue.code.again": "Utwórz nowy kod",
+  "rescue.code.text":
+    "Z tym kodem pendrive czyta kopie komputera {device}. Wcześniejszy kod i wciąż połączony pendrive tracą dostęp.",
+  "rescue.code.expires":
+    "Kod działa raz, do {when}. Potem pendrive pozostaje połączony przez 24 godziny.",
+  "rescue.code.letters":
+    "Wielkość liter nie ma znaczenia. Okrągły znak to zawsze zero, kreska to zawsze jedynka.",
+  "rescue.end": "Zakończ dostęp",
+  "rescue.end.title": "Zakończyć dostęp pendrive'a?",
+  "rescue.end.text":
+    "Otwarty kod przestaje działać, a połączony pendrive traci dostęp. Jeśli właśnie zapisuje, przerwie, a dysk pozostanie niekompletny.",
+  "rescue.end.why":
+    "Gotowe albo ktoś widział kod? Zakończ dostęp. Możesz to zrobić zawsze, nawet gdy żaden nie jest otwarty.",
+  "rescue.ended": "Żaden dostęp nie jest już otwarty.",
+  "rescue.guide": "Szczegółowa instrukcja na GitHubie (po angielsku)",
+
+  // What the server says about them
+  "disk.fixed": "Zadanie pozostaje przy swoim dysku. Dla innego utwórz nowe zadanie.",
+  "disk.not_listed": "Komputer nie mógł podać swoich dysków. Spróbuj ponownie.",
+  "rescue.running":
+    "Pendrive ratunkowy zapisuje, a potem sprawdza każdy blok. Postęp widać na ekranie komputera.",
+  "restore.by_stick": "z pendrive'a ratunkowego",
+  "error.image_limit": "Ten folder jest za duży, żeby go tu otworzyć. Wróci z całym dyskiem.",
+  "error.image_damaged": "Ta część dysku jest uszkodzona i nie da się jej tu odczytać.",
+  "error.image_unsupported": "Tego nie da się tu odczytać osobno. Wróci z całym dyskiem.",
+  "deed.rescue_code": "Utworzono kod dla pendrive'a ratunkowego",
+  "deed.rescue_session": "Połączono pendrive ratunkowy",
+  "deed.rescue_read": "Pendrive ratunkowy czyta obraz",
+  "deed.rescue_restored": "Dysk zapisany z powrotem z pendrive'a ratunkowego",
+  "deed.rescue_failed": "Zapis z pendrive'a ratunkowego nie powiódł się",
+  "deed.rescue_ended": "Zakończono dostęp pendrive'a ratunkowego",
+  "notices.event.rescue_code": "Utworzono kod dla pendrive'a ratunkowego",
 };

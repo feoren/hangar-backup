@@ -76,6 +76,9 @@ export const ERROR_CODES = [
   "lock",
   "detached",
   "notices_waiting",
+  "image_limit",
+  "image_damaged",
+  "image_unsupported",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number] | "unreachable" | "other";
 
@@ -241,6 +244,8 @@ export interface Device {
   canKeepBoth: boolean;
   /** Whether its agent can back up and write back images (feature `image`); known likewise. */
   canImage: boolean;
+  /** Whether its agent backs up and writes back whole disks (feature `disks`); known likewise. */
+  canDisks: boolean;
   /** Whether its agent keeps to limits, and whether it can run hooks; both known likewise. */
   canLimit: boolean;
   canHooks: boolean;
@@ -346,6 +351,7 @@ const device: Check<Device> = (value) => ({
   online: field(value, "online", flag),
   canKeepBoth: field(value, "can_keep_both", optional(flag)) ?? false,
   canImage: field(value, "can_image", optional(flag)) ?? false,
+  canDisks: field(value, "can_disks", optional(flag)) ?? false,
   canLimit: field(value, "can_limit", optional(flag)) ?? false,
   canHooks: field(value, "can_hooks", optional(flag)) ?? false,
   canTry: field(value, "can_try", optional(flag)) ?? false,
@@ -516,10 +522,18 @@ export interface Retention {
   keepDays: number | null;
 }
 
+/** What a disk is recognized by, also after its path changed with a restart. */
+export interface DiskId {
+  serial: string;
+  bytes: number;
+}
+
 /** What a job backs up when it is the image of a source (ADR 0005), instead of files. */
 export interface ImageSettings {
   /** A file or a device of the device, in its own form: `\\.\PhysicalDrive1`, `/dev/sdb`. */
   source: string;
+  /** Set for a whole disk: `source` is then only where the disk was seen last. */
+  disk?: DiskId;
 }
 
 /** Scripts of the device that run before and after each backup of a job. */
@@ -593,9 +607,15 @@ const retention: Check<Retention> = (value) => ({
   keepDays: field(value, "keep_days", optional(number)),
 });
 
-const imageSettings: Check<ImageSettings> = (value) => ({
-  source: field(value, "source", text),
+export const diskId: Check<DiskId> = (value) => ({
+  serial: field(value, "serial", text),
+  bytes: field(value, "bytes", number),
 });
+
+const imageSettings: Check<ImageSettings> = (value) => {
+  const disk = field(value, "disk", optional(diskId));
+  return { source: field(value, "source", text), ...(disk && { disk }) };
+};
 
 const job: Check<Job> = (value) => ({
   id: field(value, "id", number),
@@ -647,6 +667,8 @@ const onConnectOf = (value: unknown): { onConnect?: OnConnect } => {
   return onConnect === null ? {} : { onConnect };
 };
 
+const diskBody = ({ serial, bytes }: DiskId) => ({ serial, bytes });
+
 const jobBody = ({ retention, ...settings }: JobSettings) => ({
   name: settings.name,
   enabled: settings.enabled,
@@ -655,7 +677,14 @@ const jobBody = ({ retention, ...settings }: JobSettings) => ({
   excludes: settings.excludes,
   schedules: settings.schedules,
   retention: { keep_last: retention.keepLast, keep_days: retention.keepDays },
-  ...(settings.image ? { image: { source: settings.image.source } } : {}),
+  ...(settings.image
+    ? {
+        image: {
+          source: settings.image.source,
+          ...(settings.image.disk && { disk: diskBody(settings.image.disk) }),
+        },
+      }
+    : {}),
   ...(settings.hooks ? { hooks: settings.hooks } : {}),
   ...(settings.onConnect
     ? {
@@ -1026,6 +1055,8 @@ export interface Restore {
   kept: number;
   /** How far it is while it runs; `null` while it waits, when it is over, or without a word. */
   progress: RestoreProgress | null;
+  /** Whether a boot stick wrote it: nobody ordered it here, and it does not say how far it is. */
+  rescue: boolean;
 }
 
 /**
@@ -1062,6 +1093,7 @@ const restoreEntry: Check<Restore> = (value) => ({
   state: field(value, "state", oneOf(RUN_STATES)),
   kept: field(value, "kept", number),
   progress: field(value, "progress", optional(restoreProgress)),
+  rescue: field(value, "rescue", optional(flag)) ?? false,
 });
 
 export const fetchRestores = () => get("/restores", list(restoreEntry));
@@ -1311,6 +1343,8 @@ export interface ImageRestoreRequest {
   target: string;
   /** Whether a file that is there already may be replaced. */
   overwrite: boolean;
+  /** The whole disk it goes to; `target` is then where the disk was seen last. */
+  disk?: DiskId;
 }
 
 /**
@@ -1322,6 +1356,11 @@ export const restoreImage = (snapshot: number, request: ImageRestoreRequest) =>
   send(
     "POST",
     `/snapshots/${String(snapshot)}/restore-image`,
-    { device_id: request.deviceId, target: request.target, overwrite: request.overwrite },
+    {
+      device_id: request.deviceId,
+      target: request.target,
+      overwrite: request.overwrite,
+      ...(request.disk && { disk: diskBody(request.disk) }),
+    },
     commandStatus,
   );

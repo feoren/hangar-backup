@@ -111,4 +111,27 @@ export const es: Sentences = {
   "detail.file": "Archivo: {detail}",
   "detail.folder": "Carpeta: {detail}",
   "detail.script": "Script: {detail}",
+
+  // Whole disks
+  disk_missing:
+    "El disco no está o no se puede distinguir de otro. Conéctalo e inténtalo de nuevo.",
+  disk_in_use:
+    "El disco se está usando. Desmóntalo, cierra los programas que lo usan e inténtalo de nuevo.",
+  disk_system:
+    "El sistema funciona desde este disco, por eso no se ha escrito. Solo puede hacerlo el USB de arranque.",
+  disk_no_rights:
+    "El programa del equipo no tiene permiso para acceder al disco. Instálalo allí de nuevo como servicio.",
+  disk_locked:
+    "Una unidad del disco está bloqueada con BitLocker. Desbloquéala e inténtalo de nuevo.",
+  disk_partition_table: "La tabla de particiones del disco está dañada y no se puede leer.",
+  disk_unsupported: "Este tipo de disco no es compatible.",
+  disk_too_small:
+    "El disco es más pequeño que el de la copia. Usa uno que sea al menos igual de grande.",
+  disk_sector:
+    "El disco no está construido como el de la copia: sus sectores tienen otro tamaño. Usa otro.",
+  disk_changed:
+    "El disco se ha cambiado o usado mientras tanto. Cierra los programas que lo usan e inténtalo de nuevo.",
+  disk_volume_live:
+    "Esta unidad se leyó mientras se usaba. Los archivos que estaban abiertos pueden estar incompletos.",
+  "detail.volume": "Unidad: {detail}",
 };

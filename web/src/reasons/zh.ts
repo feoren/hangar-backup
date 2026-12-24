@@ -75,4 +75,18 @@ export const zh: Sentences = {
   "detail.file": "文件：{detail}",
   "detail.folder": "文件夹：{detail}",
   "detail.script": "脚本：{detail}",
+
+  // Whole disks
+  disk_missing: "硬盘不存在，或无法与其他硬盘区分。请连接它，然后重试。",
+  disk_in_use: "硬盘正在使用中。请卸载它，关闭使用它的程序，然后重试。",
+  disk_system: "系统正从这个硬盘运行，因此没有写入。只有启动 U 盘可以写入它。",
+  disk_no_rights: "电脑上的程序无权访问硬盘。请在那里重新将它安装为服务。",
+  disk_locked: "硬盘上有一个驱动器被 BitLocker 锁定。请解锁，然后重试。",
+  disk_partition_table: "硬盘的分区表已损坏，无法读取。",
+  disk_unsupported: "不支持这种硬盘。",
+  disk_too_small: "这个硬盘比备份中的硬盘小。请使用至少同样大的硬盘。",
+  disk_sector: "这个硬盘的结构与备份中的不同，扇区大小不一样。请使用其他硬盘。",
+  disk_changed: "期间硬盘被更改或使用过。请关闭使用它的程序，然后重试。",
+  disk_volume_live: "读取这个驱动器时它正在使用中。当时打开的文件可能不完整。",
+  "detail.volume": "驱动器：{detail}",
 };

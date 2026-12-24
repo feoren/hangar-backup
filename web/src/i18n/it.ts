@@ -476,13 +476,11 @@ export const it: Messages = {
   "image.of": "Immagine di {source}",
   "image.hint":
     "Ogni backup rilegge l'intero file e salva solo i blocchi che il server non ha ancora. Un'immagine si ripristina per intero.",
-  "image.backup":
-    "Questo backup è un'immagine di {size}. Per ora non se ne possono estrarre singoli file. Si ripristina per intero, in un file.",
+  "image.backup": "Questo backup è un'immagine di {size}. Si ripristina per intero, in un file.",
   "image.restore": "Riscrivi",
   "image.target": "File di destinazione",
-  "image.target.hint":
-    "Il percorso completo di un file su {device}, per esempio {example}. Un'unità non può ancora essere la destinazione.",
-  "image.target.drive": "Per ora non si può riscrivere su un'unità. Scrivi il percorso di un file.",
+  "image.target.hint": "Il percorso completo di un file su {device}, per esempio {example}.",
+  "image.target.drive": "Questa è un'unità. Scrivi qui il percorso di un file.",
   "image.path.wrong": "Non è un percorso completo su questo computer.",
   "image.overwrite": "Sovrascrivi il file se esiste",
   "image.overwrite.hint":
@@ -510,8 +508,7 @@ export const it: Messages = {
   "job.source": "File",
   "job.source.hint":
     "Il percorso completo, per esempio {file}. Nulla deve scrivere nel file durante il backup, quindi spegni prima una macchina virtuale. Altrimenti l'immagine potrebbe essere inutilizzabile.",
-  "job.source.drive":
-    "Il backup di un'intera unità non è ancora possibile. Scrivi il percorso di un file.",
+  "job.source.drive": "Questa è un'unità. Scrivi qui il percorso di un file.",
   "image.progress": "{size} scritti",
   "image.cancelled": "La riscrittura è stata annullata. Il file di destinazione è invariato.",
   "job.missing.source": "Scrivi prima il percorso di ciò di cui fare il backup.",
@@ -998,6 +995,7 @@ export const it: Messages = {
   "move.summary.image": "Immagine, senza file: {jobs}.",
   "move.summary.empty": "Ancora nessun backup, quindi senza file: {jobs}.",
   "move.summary.now": "Seguono da ora l'orario: {jobs}.",
+  "move.summary.disk": "Arrivano disattivate, senza file: {jobs}.",
   "move.summary.off": "Restano in pausa: {jobs}.",
   "move.missing.looking": "Si cerca ancora la cartella utente.",
   "move.missing.choice": "Indica come si chiama lì la cartella utente.",
@@ -1157,4 +1155,153 @@ export const it: Messages = {
   "deed.lock_raised": "Periodo di protezione allungato",
   "deed.lock_lowering": "Riduzione del periodo di protezione richiesta",
   "deed.lock_lowering_withdrawn": "Riduzione del periodo di protezione ritirata",
+
+  // Whole disks and the rescue stick
+  disk: "Disco intero",
+  "job.content.disk.hint":
+    "Tutto quello che contiene, anche sistema e programmi. Per quando il disco si guasta.",
+  "disk.needs_update":
+    "Aggiorna prima il programma su questo computer. Poi potrà fare il backup di dischi interi e riscriverli.",
+  "job.missing.disk": "Scegli prima un disco.",
+  "disk.looking": "Chiedo a {device} i suoi dischi …",
+  "disk.none": "Questo computer non indica nessun disco.",
+  "disk.none.open": "In questo momento non si può scegliere nessun disco.",
+  "disk.which": "Quale disco",
+  "disk.target": "Su quale disco",
+  "disk.refused": "Non selezionabile",
+  "disk.system": "Sistema",
+  "disk.removable": "Rimovibile",
+  "disk.origin": "Il backup viene da qui",
+  "disk.unnamed": "Disco senza nome",
+  "disk.serial": "Numero di serie {serial}",
+  "disk.partition": "Partizione {number}",
+  "disk.of": "Disco intero, {size}",
+  "disk.seen": "visto l'ultima volta come {path}",
+  "disk.other": "Scegli un altro disco",
+  "disk.linux":
+    "Su Linux si possono scegliere solo dischi non in uso. Il disco da cui gira il sistema non si può scegliere.",
+  "disk.note.slow":
+    "Ogni backup rilegge tutto il disco e può durare ore. Viene salvato solo ciò che è nuovo.",
+  "disk.note.bitlocker":
+    "Le unità con BitLocker sono decifrate nel backup. Il server le cifra per conto suo. Dopo la riscrittura devi riattivare BitLocker.",
+  "disk.no.no_identity": "Non ha un numero di serie univoco e si potrebbe confondere con un altro.",
+  "disk.no.in_use": "È in uso. Smontalo e chiudi i programmi che lo usano.",
+  "disk.no.system.backup": "Il sistema gira da qui.",
+  "disk.no.system.restore":
+    "Il sistema gira da qui. Si può riscrivere solo con la chiavetta di avvio.",
+  "disk.no.read_only": "È protetto da scrittura.",
+  "disk.no.unsupported": "Questo tipo di disco non è supportato.",
+  "disk.no.encrypted_locked": "Un'unità del disco è cifrata e bloccata. Sbloccala prima.",
+  "disk.no.no_rights": "Il programma sul computer non può accedervi.",
+  "disk.no.partition_table": "La sua tabella delle partizioni non è leggibile.",
+  "disk.no.small": "È troppo piccolo. Il backup richiede {size}.",
+  "disk.move":
+    "Disco intero: l'attività arriva disattivata, perché appartiene al disco del vecchio computer. Se sposti quel disco, attivala lì. Altrimenti creane una nuova.",
+  "disk.ways": "Qui c'è un disco intero di {size}. Di cosa hai bisogno?",
+  "disk.files": "Recuperare singoli file",
+  "disk.files.text": "Apri un'unità e scarica file o cartelle.",
+  "disk.files.unreadable":
+    "Qui non si possono estrarre singoli file. Il disco intero torna comunque completo.",
+  "disk.files.none":
+    "In questo backup non si riconoscono partizioni. Il disco intero torna comunque completo.",
+  "disk.partition.closed": "Nessun singolo file da qui.",
+  "disk.entry.closed": "Ciò che qui non è leggibile torna solo con il disco intero.",
+  "disk.entry.compressed": "Compresso, non leggibile singolarmente",
+  "disk.entry.encrypted": "Cifrato, non leggibile singolarmente",
+  "disk.entry.link": "Collegamento, non leggibile singolarmente",
+  "disk.entry.damaged": "Danneggiato",
+  "disk.entry.unsupported": "Non leggibile singolarmente",
+  "disk.write": "Scrivere su un altro disco",
+  "disk.write.text":
+    "Per un disco nuovo o un secondo disco collegato a uno dei tuoi computer. Quello che contiene va perso.",
+  "disk.write.start": "Scegli disco",
+  "disk.write.nowhere":
+    "In questo momento nessuno dei tuoi computer può scrivere un disco. Aggiorna il programma su uno con Windows o Linux, oppure usa la chiavetta di avvio.",
+  "disk.write.device": "Su quale computer",
+  "disk.write.submit": "Cancella e scrivi",
+  "disk.write.lost": "Tutto quello che c'è su {disk} ({size}) su {device} andrà perso.",
+  "disk.write.lost.text":
+    "Tutte le partizioni e i file che contiene vengono sostituiti. Non si può annullare.",
+  "disk.write.larger":
+    "Il disco è più grande di quello vecchio. Il resto rimane libero e potrai usarlo più tardi nella gestione dei dischi.",
+  "disk.write.bitlocker":
+    "Se un'unità era cifrata con BitLocker, dopo non lo è più. Riattiva lì BitLocker.",
+  "disk.confirm": "Per confermare",
+  "disk.confirm.serial": "Scrivi {serial}, la fine del numero di serie.",
+  "disk.confirm.both": "Scrivi {model} oppure {serial}, la fine del numero di serie.",
+  "disk.partial":
+    "Forse il disco è scritto solo in parte. Riscrivi tutto il backup prima di usarlo.",
+  "disk.restored": "Se un'unità era cifrata con BitLocker, riattivalo adesso.",
+  "disk.error.target":
+    "Questo disco non c'è più o non va bene. Chiudi la finestra e scegli di nuovo.",
+  "disk.error.in_use":
+    "Questo disco è in uso in questo momento. Aspetta che finisca o scegline un altro.",
+  rescue: "Chiavetta di avvio",
+  "rescue.why": "Il computer non si avvia più?",
+  "rescue.why.text":
+    "Con una chiavetta di avvio parte dalla USB e recupera il suo disco dal server.",
+  "rescue.open": "Alla chiavetta di avvio",
+  "rescue.no_job":
+    "La chiavetta di avvio riscrive il backup di un disco intero. Di questo computer non ce n'è ancora uno. Crea un'attività con «Disco intero».",
+  "rescue.intro":
+    "In quattro passi torni ad avere un computer che si avvia. I primi due li fai su un altro computer, meglio prima che succeda qualcosa.",
+  "rescue.no_backup":
+    "Non c'è ancora un backup finito di un disco intero. Puoi già preparare la chiavetta.",
+  "rescue.load": "Scarica il file",
+  "rescue.load.text": "Scarica {file}. Lo trovi in fondo alla pagina, sotto «Assets».",
+  "rescue.load.open": "Apri il download della versione {version}",
+  "rescue.make": "Scriverlo su una chiavetta USB",
+  "rescue.make.text":
+    "La chiavetta deve avere almeno 1 GB. Non basta copiarci il file: usa uno di questi programmi gratuiti:",
+  "rescue.make.etcher":
+    "{program} per Windows, macOS e Linux: scegli il file, scegli la chiavetta, scrivi.",
+  "rescue.make.rufus": "{program} per Windows: quando lo chiede, scegli la modalità {mode}.",
+  "rescue.make.lost":
+    "Tutto quello che c'è sulla chiavetta va perso. Se poi Windows propone di formattarla, rifiuta.",
+  "rescue.boot": "Avviare il computer dalla chiavetta",
+  "rescue.boot.cable": "Collega la chiavetta e un cavo di rete. Il Wi-Fi non funziona.",
+  "rescue.boot.menu":
+    "Accendi il computer e premi subito più volte il tasto del menu di avvio. A seconda del computer è {keys}. Scegli lì la chiavetta.",
+  "rescue.boot.secure": "Secure Boot può restare attivo.",
+  "rescue.type": "Scrivere indirizzo e codice",
+  "rescue.type.text":
+    "La chiavetta chiede entrambi. Non viene scritto nulla finché non confermi lì il disco.",
+  "rescue.address": "Indirizzo del server",
+  "rescue.local":
+    "Questo indirizzo vale solo sul computer su cui gira il server. Apri questa pagina con l'indirizzo di rete del server e qui comparirà quello giusto.",
+  "rescue.code": "Codice",
+  "rescue.code.make": "Crea codice",
+  "rescue.code.again": "Crea un nuovo codice",
+  "rescue.code.text":
+    "Con il codice la chiavetta legge i backup di {device}. Un codice precedente e una chiavetta ancora collegata perdono l'accesso.",
+  "rescue.code.expires":
+    "Il codice vale una volta, fino a {when}. Poi la chiavetta resta collegata per 24 ore.",
+  "rescue.code.letters":
+    "Maiuscole o minuscole non contano. Un tondo è sempre uno zero, un'asta è sempre un uno.",
+  "rescue.end": "Termina accesso",
+  "rescue.end.title": "Terminare l'accesso della chiavetta?",
+  "rescue.end.text":
+    "Un codice aperto non vale più e una chiavetta collegata perde l'accesso. Se sta scrivendo, si ferma e il disco resta incompleto.",
+  "rescue.end.why":
+    "Hai finito o qualcuno ha visto il codice? Termina l'accesso. Puoi farlo sempre, anche se non ce n'è uno aperto.",
+  "rescue.ended": "Non c'è più nessun accesso aperto.",
+  "rescue.guide": "Guida dettagliata su GitHub (in inglese)",
+
+  // What the server says about them
+  "disk.fixed": "Un'attività resta legata al suo disco. Per un altro crea una nuova attività.",
+  "disk.not_listed": "Il computer non è riuscito a elencare i suoi dischi. Riprova.",
+  "rescue.running":
+    "La chiavetta di avvio sta scrivendo e poi controlla ogni blocco. Lo schermo del computer mostra a che punto è.",
+  "restore.by_stick": "con la chiavetta di avvio",
+  "error.image_limit":
+    "Questa cartella è troppo grande per aprirla qui. Torna con il disco intero.",
+  "error.image_damaged": "Questa parte dell'unità è danneggiata e qui non si può leggere.",
+  "error.image_unsupported": "Qui non si può leggere singolarmente. Torna con il disco intero.",
+  "deed.rescue_code": "Codice per la chiavetta di avvio creato",
+  "deed.rescue_session": "Chiavetta di avvio collegata",
+  "deed.rescue_read": "La chiavetta di avvio legge un'immagine",
+  "deed.rescue_restored": "Disco riscritto con la chiavetta di avvio",
+  "deed.rescue_failed": "Riscrittura con la chiavetta di avvio non riuscita",
+  "deed.rescue_ended": "Accesso della chiavetta di avvio terminato",
+  "notices.event.rescue_code": "È stato creato un codice per la chiavetta di avvio",
 };
