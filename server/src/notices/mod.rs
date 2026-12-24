@@ -8,6 +8,7 @@
 mod former;
 mod look;
 mod mail;
+mod news;
 mod send;
 mod settings;
 mod texts;
@@ -24,6 +25,7 @@ use zeroize::Zeroizing;
 
 use crate::activity;
 use crate::clock::now_ms;
+use crate::confirmed::Asked;
 use crate::outgoing::Outgoing;
 use crate::person::Person;
 use crate::store::{Seal, SealError, Store};
@@ -39,7 +41,7 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const DEFAULT_OVERDUE_DAYS: u32 = 5;
 /// All that can be chosen: the weekly report has a setting of its own, and the last word to a channel
 /// is always sent.
-const EVENTS: [NoticeEvent; 14] = [
+const EVENTS: [NoticeEvent; 18] = [
     NoticeEvent::BackupFailed,
     NoticeEvent::BackupGaps,
     NoticeEvent::BackupOverdue,
@@ -54,10 +56,14 @@ const EVENTS: [NoticeEvent; 14] = [
     NoticeEvent::ClockJumped,
     NoticeEvent::RescueCode,
     NoticeEvent::RescueUsed,
+    NoticeEvent::PasswordKnown,
+    NoticeEvent::MemberAdded,
+    NoticeEvent::BackupsDeleted,
+    NoticeEvent::CopyWeakened,
 ];
 /// Those that settings from before them cannot name. They are on until somebody saves the settings
 /// without them, which the key in `meta` tells.
-const NEWER: [(&str, &[NoticeEvent]); 2] = [
+const NEWER: [(&str, &[NoticeEvent]); 3] = [
     (
         "notices_know_lock",
         &[
@@ -69,6 +75,15 @@ const NEWER: [(&str, &[NoticeEvent]); 2] = [
     (
         "notices_know_rescue",
         &[NoticeEvent::RescueCode, NoticeEvent::RescueUsed],
+    ),
+    (
+        "notices_know_access",
+        &[
+            NoticeEvent::PasswordKnown,
+            NoticeEvent::MemberAdded,
+            NoticeEvent::BackupsDeleted,
+            NoticeEvent::CopyWeakened,
+        ],
     ),
 ];
 
@@ -82,6 +97,9 @@ pub enum NoticeError {
     /// Nothing was saved.
     #[error("too many channels of before still wait for their last notice; try again later")]
     FormerChannels,
+    /// A session alone does not make the server silent.
+    #[error("a channel that goes or changes, and fewer events, need the password")]
+    Unconfirmed,
     #[error("encrypting the settings of the notices: {0}")]
     Seal(#[from] SealError),
     #[error("the database: {0}")]
@@ -104,6 +122,16 @@ fn is_same(one: &NoticeSettings, other: &NoticeSettings) -> bool {
         ..settings.clone()
     };
     events(one) == events(other) && rest(one) == rest(other)
+}
+
+/// Whether somebody who heard of something before does not any more.
+fn silences(old: &NoticeSettings, new: &NoticeSettings) -> bool {
+    let channel_goes = old
+        .channels
+        .iter()
+        .any(|channel| !new.channels.contains(channel));
+    let event_goes = old.events.iter().any(|event| !new.events.contains(event));
+    channel_goes || (event_goes && !old.channels.is_empty())
 }
 
 pub struct Notices {
@@ -175,8 +203,17 @@ impl Notices {
         Ok(settings)
     }
 
-    /// Also puts the last word to the channels of before into the outbox, see [`former`].
+    /// For whoever answers for it, not for a request: see [`Notices::save_asked`].
     pub async fn save(&self, settings: NoticeSettings) -> Result<(), NoticeError> {
+        self.save_asked(settings, Asked::Trusted).await
+    }
+
+    /// Also puts the last word to the channels of before into the outbox, see [`former`].
+    pub async fn save_asked(
+        &self,
+        settings: NoticeSettings,
+        asked: Asked<'_>,
+    ) -> Result<(), NoticeError> {
         let settings = self.completed(settings).await?;
         let plain = serde_json::to_vec(&settings).map(Zeroizing::new);
         let plain = plain.map_err(|_| NoticeError::Unreadable)?;
@@ -184,6 +221,9 @@ impl Notices {
         let now_ms = now_ms();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let before = self.stored_in(&mut tx).await?;
+        if silences(&before, &settings) && !asked.is_enough(&mut tx).await? {
+            return Err(NoticeError::Unconfirmed);
+        }
         self.take_leave(&mut tx, &before, &settings, now_ms).await?;
         if !is_same(&before, &settings) {
             let deed = Deed::NoticesChanged;
@@ -220,6 +260,7 @@ impl Notices {
             over: false,
             device: None,
             job: None,
+            member: None,
             at_ms: now_ms,
             days: None,
             trial: true,

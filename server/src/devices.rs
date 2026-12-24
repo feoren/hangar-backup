@@ -292,18 +292,23 @@ impl Devices {
     ) -> Result<(), DeviceError> {
         check_pause(request)?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let row: Option<(String, bool)> =
-            sqlx::query_as("SELECT features, pause_since_ms IS NOT NULL FROM devices WHERE id = ?")
-                .bind(id)
-                .fetch_optional(&mut *tx)
-                .await?;
-        let (features, paused) = row.ok_or(DeviceError::Unknown)?;
+        let row: Option<(String, bool, String)> = sqlx::query_as(
+            "SELECT features, pause_since_ms IS NOT NULL, name FROM devices WHERE id = ?",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let (features, paused, name) = row.ok_or(DeviceError::Unknown)?;
         // A pause from before the agent went back to an older version can always be ended.
         let ends = request.is_none() && paused;
         if !ends && !has_feature(&features, FEATURE_PAUSE) {
             return Err(DeviceError::Unsupported);
         }
         store_pause(&mut tx, id, request, PausedBy::Admin, now_ms, now_ms).await?;
+        if request.is_some() {
+            let deed = Deed::DevicePaused;
+            note(&mut tx, Person::Admin, deed, Some(&name), None, now_ms).await?;
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -376,13 +381,26 @@ impl Devices {
             return Err(DeviceError::Quota);
         }
         let bytes = bytes.map(i64::try_from).transpose();
-        let changed = sqlx::query("UPDATE devices SET quota_bytes = ? WHERE id = ?")
-            .bind(bytes.map_err(|_| DeviceError::Quota)?)
+        let bytes = bytes.map_err(|_| DeviceError::Quota)?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let row: Option<(String, Option<i64>)> =
+            sqlx::query_as("SELECT name, quota_bytes FROM devices WHERE id = ?")
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        let (name, before) = row.ok_or(DeviceError::Unknown)?;
+        if before == bytes {
+            return Ok(());
+        }
+        sqlx::query("UPDATE devices SET quota_bytes = ? WHERE id = ?")
+            .bind(bytes)
             .bind(id)
-            .execute(&self.pool)
-            .await?
-            .rows_affected();
-        (changed == 1).then_some(()).ok_or(DeviceError::Unknown)
+            .execute(&mut *tx)
+            .await?;
+        let deed = Deed::QuotaSet;
+        note(&mut tx, Person::Admin, deed, Some(&name), None, now_ms()).await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     /// The agent hears of it with its next poll.

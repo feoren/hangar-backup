@@ -16,6 +16,7 @@ use hangar_backup_protocol::watch::{
 };
 use zeroize::Zeroizing;
 
+use super::confirming::Shown;
 use super::cookies::{browser_cookie, cookie, cookie_values, current_session, with_cookies};
 use crate::admin::{AdminError, AdminSession, Claim, Session};
 use crate::app::App;
@@ -29,7 +30,7 @@ use crate::second_factor::FactorError;
 use crate::{browsers, VERSION};
 
 /// Who an attempt counts for: a browser this very person signed in with before, or else the address.
-fn guesser(app: &App, claim: &Claim, headers: &HeaderMap, client: Client) -> Guesser {
+fn guesser(app: &App, claim: &mut Claim, headers: &HeaderMap, client: Client) -> Guesser {
     // A cookie set with a longer path comes first, whoever set it: every one is looked at.
     let mut values: Vec<&str> = cookie_values(headers, browser_cookie(app)).collect();
     // Before the first sign-in after the update the browser has only the one without the prefix.
@@ -101,7 +102,9 @@ pub(super) async fn guarded<T>(
             AdminError::WrongPassword
             | AdminError::WrongCode
             | AdminError::Invite
-            | AdminError::Factor(FactorError::CodeNeeded | FactorError::Code),
+            | AdminError::Factor(
+                FactorError::CodeNeeded | FactorError::Code | FactorError::Paused(_),
+            ),
         ) => {}
         Err(_) => app.attempts.undo(guesser),
     }
@@ -135,9 +138,9 @@ pub(super) async fn log_in(
     headers: HeaderMap,
     Body(request): Body<SignInRequest>,
 ) -> ApiResult<Response> {
-    let claim = app.admin.claim(request.name.as_deref()).await?;
+    let mut claim = app.admin.claim(request.name.as_deref()).await?;
     let who = claim.who();
-    let guesser = guesser(&app, &claim, &headers, client);
+    let guesser = guesser(&app, &mut claim, &headers, client);
     let password = Zeroizing::new(request.password);
     let check = async {
         let code = request.code.as_deref();
@@ -174,8 +177,8 @@ pub(super) async fn begin_second_factor(
     Body(request): Body<PasswordRequest>,
 ) -> ApiResult<Json<SecondFactorSecret>> {
     let who = session.person();
-    let claim = app.admin.claim_of(who).await?;
-    let guesser = guesser(&app, &claim, &headers, client);
+    let mut claim = app.admin.claim_of(who).await?;
+    let guesser = guesser(&app, &mut claim, &headers, client);
     let password = Zeroizing::new(request.password);
     let check = app.admin.begin_second_factor(claim, password, now_ms());
     Ok(Json(guarded_for(&app, guesser, who, check).await?))
@@ -189,8 +192,8 @@ pub(super) async fn confirm_second_factor(
     Body(request): Body<SecondFactorCode>,
 ) -> ApiResult<Json<RecoveryCodes>> {
     let who = session.person();
-    let claim = app.admin.claim_of(who).await?;
-    let guesser = guesser(&app, &claim, &headers, client);
+    let mut claim = app.admin.claim_of(who).await?;
+    let guesser = guesser(&app, &mut claim, &headers, client);
     let check = app
         .admin
         .confirm_second_factor(session, &request.code, now_ms());
@@ -214,8 +217,8 @@ pub(super) async fn disable_second_factor(
     Body(request): Body<LoginRequest>,
 ) -> ApiResult<StatusCode> {
     let who = session.person();
-    let claim = app.admin.claim_of(who).await?;
-    let guesser = guesser(&app, &claim, &headers, client);
+    let mut claim = app.admin.claim_of(who).await?;
+    let guesser = guesser(&app, &mut claim, &headers, client);
     let password = Zeroizing::new(request.password);
     let code = request.code.as_deref();
     let check = app
@@ -240,11 +243,13 @@ pub(super) async fn change_password(
     Body(request): Body<PasswordChange>,
 ) -> ApiResult<Response> {
     let who = session.person();
-    let claim = app.admin.claim_of(who).await?;
-    let guesser = guesser(&app, &claim, &headers, client);
+    let mut claim = app.admin.claim_of(who).await?;
+    let guesser = guesser(&app, &mut claim, &headers, client);
     let (old, new) = (Zeroizing::new(request.old), Zeroizing::new(request.new));
     let code = request.code.as_deref();
-    let check = app.admin.change_password(session, old, new, code, now_ms());
+    let check = app
+        .admin
+        .change_password(session, claim, old, new, code, now_ms());
     guarded_for(&app, guesser, who, check).await?;
     cut_off_sticks(&app, who);
     // Every earlier cookie of a browser belonged to the old password.
@@ -262,12 +267,26 @@ pub(super) async fn confirm_again(
     code: Option<&str>,
 ) -> ApiResult<Confirmed> {
     let who = Person::Admin;
-    let claim = app.admin.claim_of(who).await?;
-    let guesser = guesser(app, &claim, headers, client);
+    let mut claim = app.admin.claim_of(who).await?;
+    let guesser = guesser(app, &mut claim, headers, client);
     let check = app
         .admin
         .confirm_again(session.session(), claim, password, code, now_ms());
     guarded_for(app, guesser, who, check).await
+}
+
+/// [`confirm_again`] with what came beside the settings. Without a password nobody guessed anything,
+/// so that is not counted.
+pub(super) async fn confirm_with(
+    app: &App,
+    session: AdminSession,
+    client: Client,
+    headers: &HeaderMap,
+    shown: Shown,
+) -> ApiResult<Confirmed> {
+    let password = shown.password.ok_or(AdminError::WrongPassword)?;
+    let code = shown.code.as_deref();
+    confirm_again(app, session, client, headers, password, code).await
 }
 
 /// Asks for the password and the code again.

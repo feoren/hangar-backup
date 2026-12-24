@@ -14,13 +14,13 @@ use axum::{Json, Router};
 use hangar_backup_protocol::disk::{
     RescueImages, RescueResult, RescueSession, RescueSessionRequest,
 };
-use hangar_backup_protocol::ChunkId;
+use hangar_backup_protocol::{ChunkId, MAX_CHUNK_BYTES};
 use zeroize::Zeroizing;
 
-use super::agent::{held, page_answer, stopping, PageQuery, Reader};
+use super::agent::{held, page_answer, room, PageQuery, Reader};
 use super::error::{ApiError, ApiResult};
 use super::{Body, Client};
-use crate::app::App;
+use crate::app::{App, PAGE_ROOM};
 use crate::attempts::Guesser;
 use crate::clock::now_ms;
 use crate::rescue::{RescueError, Stick};
@@ -108,7 +108,7 @@ async fn blocks(
     query: Result<Query<PageQuery>, QueryRejection>,
 ) -> ApiResult<Response> {
     let (snapshot, page) = (path?.0, query?.0.page);
-    let place = app.bodies.place(stick.device).await.ok_or_else(stopping)?;
+    let place = room(&app, stick.device, PAGE_ROOM).await?;
     let answer = app
         .rescue
         .page(&app.store, &app.commands, stick, snapshot, page, now_ms());
@@ -123,7 +123,7 @@ async fn chunk(
     query: Result<Query<PageQuery>, QueryRejection>,
 ) -> ApiResult<AnswerBody> {
     let ((snapshot, id), page) = (path?.0, query?.0.page);
-    let place = app.bodies.place(stick.device).await.ok_or_else(stopping)?;
+    let place = room(&app, stick.device, u64::from(MAX_CHUNK_BYTES)).await?;
     let answer = app.rescue.chunk(
         &app.store,
         &app.commands,

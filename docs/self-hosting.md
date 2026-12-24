@@ -12,7 +12,9 @@ loss. The short version is in the [README](../README.md#get-started).
   [`docker-compose.yml`](../docker-compose.yml). Raise `mem_limit` there if the server was stopped
   for lack of memory: `docker inspect` then shows `"OOMKilled": true` for its container. Cleaning up
   and listing the second copy need the most: reckon with 300 MB and 100 MB more for each million
-  chunks. 1 GiB is enough for about 7 million chunks, `2g` for about 15 million. A chunk is about
+  chunks. 1 GiB is enough for about 7 million chunks, `2g` for about 15 million. When every download,
+  ZIP and backup the server allows at once goes on as well, those take up to 600 MB more: then 1 GiB is
+  enough for about 1.5 million chunks and `2g` for about 12 million. A chunk is about
   1 MiB of a large file on average, and every small file is one of its own. To count them, with
   `$DATA` and `$ALPINE` from [Backing up the server](#backing-up-the-server):
 
@@ -194,7 +196,8 @@ does not take it.
 The server can keep a second copy of the backups in another place and does it by itself after every
 backup: a folder, such as a USB disk or a share of a NAS, or a bucket of any S3 storage. The copy
 holds the same encrypted files, so whoever has it can read nothing without the recovery key. What was
-deleted on the server stays there for 30 days more, or as many as you set. When the check of the
+deleted on the server stays there for 30 days more, or as many as you set. Fewer days, another place
+and turning the copy off need the password again, and fewer days hold only once those of before have passed. When the check of the
 store finds something damaged, it comes back from the copy.
 
 **A bucket** needs no change to the server: enter address, region, bucket and keys in the web
@@ -486,10 +489,10 @@ the days you choose there, but one that is planned more rarely only after the lo
 its planned backups and one day more: a weekly job after 8 days. A new plan starts the
 count anew, and a job without a schedule is never overdue. A mail goes out as soon as the mail server
 takes one of its recipients; **Send test message** names those it refuses. A job that fails and succeeds in turn is told of at most every 6 hours; alarms about unusually
-many changed files, about damaged backups, about the lock period, and about a new rescue code or its use are always sent.
+many changed files, about damaged backups, about the lock period, about a new rescue code or its use, about a known password, new members, deleted backups and a weaker second copy are always sent.
 
 A channel you take out or change gets one last message, and so does every channel when you turn off the
-messages about the lock period or about rescue codes. If one arrives that you did not cause, somebody
+messages about the lock period, rescue codes, a known password, new members, deleted backups or a weaker second copy. Taking out a channel or an event needs the password again. If one arrives that you did not cause, somebody
 else has your session: change the password, then check the notices and the lock period. For that message the server
 keeps the old channel, encrypted, for up to 3 days.
 
@@ -526,7 +529,7 @@ alerts**: a fix comes as a release, and only the latest release gets fixes.
 ## Signing in
 
 The admin signs in without a name, or as `admin`. Members have a name and a password of their own, which
-they set through an invite that works once within 24 hours. They see only the computers you gave them,
+they set through an invite that works once within 24 hours. Adding or inviting one, and giving one more computers, needs your password again. They see only the computers you gave them,
 restore each backup to the computer it is from, and change nothing else. A second factor belongs to one person; when a
 member has lost the phone and the recovery codes, you can take it away. What everybody did is listed
 for 180 days, without the names of files. What a member repeats within an hour is one entry.
@@ -543,8 +546,11 @@ person together have 200 as well, and use up nobody else's. A new password makes
 server forget every browser that person used. A member who signs in does not take back the wrong
 passwords counted for the address, so nobody buys guesses at the admin's password that way.
 
+Passwords that everybody tries first are refused, and so are the name of the member and of the program.
+
 With the second factor on, signing in also needs a code from an app on your phone. Wrong codes count
-like wrong passwords. Each of the ten recovery codes works once when the phone is lost. The codes
+like wrong passwords. After five wrong codes behind a right password the next one has to wait, up to an hour, from whatever address it
+comes, and a notice tells you that somebody knows the password. A browser you used before and the recovery codes still let you in. Each of the ten recovery codes works once when the phone is lost. The codes
 depend on the time: the clock of the server must be right to about half a minute.
 
 ## A boot stick and its rescue code

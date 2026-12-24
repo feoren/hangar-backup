@@ -114,7 +114,7 @@ async fn check(test: &str, count: usize, fits: bool) {
     } else {
         assert_eq!(status, "HTTP/1.1 409");
     }
-    // Two of each at once, and the container has 1 GiB for everything.
+    // One of each at once, and the container has 1 GiB for everything.
     assert!(list <= 110, "{list} MiB");
     assert!(zip <= 150, "{zip} MiB");
     setup.server.stop().await;

@@ -12,6 +12,7 @@ use hangar_backup_protocol::people::{
 use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::activity::note;
+use crate::confirmed::Asked;
 use crate::names::to_json;
 use crate::person::Person;
 use crate::second_factor;
@@ -31,6 +32,9 @@ pub enum MemberError {
     TooMany,
     #[error("there is no such member")]
     Unknown,
+    /// A session alone lets nobody in.
+    #[error("a new member, a new invite and more devices need the password")]
+    Unconfirmed,
     #[error(transparent)]
     Random(#[from] NoRandomness),
     #[error("the database: {0}")]
@@ -115,6 +119,7 @@ impl Members {
     pub async fn add(
         &self,
         settings: &MemberSettings,
+        asked: Asked<'_>,
         now_ms: i64,
     ) -> Result<MemberInvite, MemberError> {
         let name = checked_name(&settings.name)?;
@@ -141,6 +146,7 @@ impl Members {
         .map_err(taken)?
         .last_insert_rowid();
         give(&mut tx, id, &settings.devices).await?;
+        require(asked, &mut tx).await?;
         note(
             &mut tx,
             Person::Admin,
@@ -162,6 +168,7 @@ impl Members {
         &self,
         id: i64,
         settings: &MemberSettings,
+        asked: Asked<'_>,
         now_ms: i64,
     ) -> Result<(), MemberError> {
         let name = checked_name(&settings.name)?;
@@ -177,11 +184,20 @@ impl Members {
         if changed == 0 {
             return Err(MemberError::Unknown);
         }
-        sqlx::query("DELETE FROM member_devices WHERE member_id = ?")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
+        let before: Vec<i64> = sqlx::query_scalar(
+            "DELETE FROM member_devices WHERE member_id = ? RETURNING device_id",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
         give(&mut tx, id, &settings.devices).await?;
+        if settings
+            .devices
+            .iter()
+            .any(|device| !before.contains(device))
+        {
+            require(asked, &mut tx).await?;
+        }
         note(
             &mut tx,
             Person::Admin,
@@ -219,7 +235,12 @@ impl Members {
 
     /// Takes the password, the second factor and every session away and lets the member set a new
     /// password. An earlier invite ends. One that is locked stays so.
-    pub async fn invite(&self, id: i64, now_ms: i64) -> Result<MemberInvite, MemberError> {
+    pub async fn invite(
+        &self,
+        id: i64,
+        asked: Asked<'_>,
+        now_ms: i64,
+    ) -> Result<MemberInvite, MemberError> {
         let code = secret::token()?;
         let expires_ms = now_ms + INVITE_LIFE_MS;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -233,6 +254,7 @@ impl Members {
         .fetch_optional(&mut *tx)
         .await?;
         let name = name.ok_or(MemberError::Unknown)?;
+        require(asked, &mut tx).await?;
         end_sessions(&mut tx, id).await?;
         second_factor::remove(&mut tx, Person::Member(id)).await?;
         note(
@@ -295,6 +317,12 @@ impl Members {
         tx.commit().await?;
         Ok(())
     }
+}
+
+/// Last, so that nobody types a password for what does not work anyway.
+async fn require(asked: Asked<'_>, tx: &mut SqliteConnection) -> Result<(), MemberError> {
+    let enough = asked.is_enough(tx).await?;
+    enough.then_some(()).ok_or(MemberError::Unconfirmed)
 }
 
 async fn end_sessions(tx: &mut SqliteConnection, id: i64) -> Result<(), sqlx::Error> {

@@ -61,7 +61,7 @@ impl Server {
 
     /// The id and the code of the invite.
     pub async fn add_member(&self, admin: &str, name: &str, devices: &[i64]) -> (i64, String) {
-        let body = json!({ "name": name, "devices": devices });
+        let body = json!({ "name": name, "devices": devices, "password": super::PASSWORD });
         let answer = self.post("/members", admin, body).await;
         assert_eq!(answer.status, 200, "{}", answer.text);
         let code = answer.body["code"].as_str().unwrap().to_owned();

@@ -14,7 +14,7 @@ use crate::store::{ObjectError, StoreError};
 
 const BLOCK: u64 = IMAGE_BLOCK_BYTES as u64;
 /// Blocks kept by one reader, 1 MiB each: the file table and the data are read by turns.
-const MAX_KEPT_BLOCKS: usize = 16;
+const MAX_KEPT_BLOCKS: usize = 8;
 /// Pages kept by one reader, about 600 KiB each; one covers 16 GiB.
 const MAX_KEPT_PAGES: usize = 4;
 

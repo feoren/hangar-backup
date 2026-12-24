@@ -70,6 +70,44 @@ pub async fn note(
     Ok(())
 }
 
+/// Somebody showed the password of `who` and not the code, `wrong` codes after it. An entry of its
+/// own each time, whose id it returns: the notices go by new ones.
+pub async fn note_missing_code(
+    connection: &mut SqliteConnection,
+    who: Person,
+    wrong: i64,
+    now_ms: i64,
+) -> Result<i64, sqlx::Error> {
+    let entry = sqlx::query(
+        "INSERT INTO activity (at_ms, role, member_id, member, deed, count)
+         VALUES (?1, ?2, ?3, (SELECT name FROM members WHERE id = ?3), ?4, NULLIF(?5, 0))",
+    )
+    .bind(now_ms)
+    .bind(name(who.role())?)
+    .bind(who.member_id())
+    .bind(name(Deed::CodeMissing)?)
+    .bind(wrong)
+    .execute(&mut *connection)
+    .await?
+    .last_insert_rowid();
+    if who == Person::Admin {
+        drop_oldest(connection, Actor::Admin, Deed::CodeMissing).await?;
+    }
+    Ok(entry)
+}
+
+/// One more in an entry of [`note_missing_code`].
+pub async fn more_wrong_codes(
+    connection: &mut SqliteConnection,
+    entry: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE activity SET count = COALESCE(count, 0) + 1 WHERE id = ?")
+        .bind(entry)
+        .execute(connection)
+        .await?;
+    Ok(())
+}
+
 /// The same for a boot stick. `address`: where it asked from.
 pub async fn note_stick(
     connection: &mut SqliteConnection,
@@ -168,6 +206,50 @@ impl ActivityLog {
                 })
             })
             .collect()
+    }
+
+    /// The name of the job while the alarm of this run is open.
+    pub async fn open_alarm(&self, run: i64) -> Result<Option<String>, sqlx::Error> {
+        let name: Option<Option<String>> = sqlx::query_scalar(
+            "SELECT json_extract(settings, '$.name') FROM alarms
+               JOIN runs ON runs.id = run_id JOIN jobs ON jobs.id = job_id
+             WHERE run_id = ? AND dismissed_ms IS NULL",
+        )
+        .bind(run)
+        .fetch_optional(&self.pool)
+        .await?;
+        Ok(name.flatten())
+    }
+
+    /// The name of the device while the admin keeps this backup of it.
+    pub async fn kept_backup(&self, run: i64) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT devices.name FROM runs JOIN devices ON devices.id = device_id
+             WHERE runs.id = ? AND kept IS NOT NULL",
+        )
+        .bind(run)
+        .fetch_optional(&self.pool)
+        .await
+    }
+
+    /// What the admin did, where the change itself does not write the entry. It is done already, so
+    /// an entry that cannot be written is no error of the request.
+    pub async fn done(&self, deed: Deed, about: &str, now_ms: i64) {
+        let noted = async {
+            let mut connection = self.pool.acquire().await?;
+            note(
+                &mut connection,
+                Person::Admin,
+                deed,
+                Some(about),
+                None,
+                now_ms,
+            )
+            .await
+        };
+        if let Err(error) = noted.await {
+            eprintln!("error: noting what the admin did: {error}");
+        }
     }
 
     /// Something of a backup was sent to a browser. An entry that cannot be written is no reason to

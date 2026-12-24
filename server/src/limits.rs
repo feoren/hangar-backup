@@ -99,14 +99,16 @@ impl Default for Paces {
 
 /// Bodies above this need the one place for large ones and come at [`Paces::large_uploads`].
 pub const LARGE_BODY_BYTES: u64 = 8 * 1024 * 1024;
+const LARGE_BODY_SECONDS: u64 = 5 * 60;
 /// The least time a body or an answer gets, however small.
 pub const MIN_TRANSFER_TIME: Duration = Duration::from_secs(10 * 60);
 
 impl Paces {
-    /// The rate a body of `bytes` has to come at.
+    /// The rate a body of `bytes` has to come at. An agent gives a request up after five minutes, so
+    /// a large one that would take longer only keeps the others waiting.
     pub fn upload_rate(&self, bytes: u64) -> u64 {
         match bytes > LARGE_BODY_BYTES {
-            true => self.large_uploads,
+            true => self.large_uploads.max(bytes / LARGE_BODY_SECONDS),
             false => self.uploads,
         }
     }
@@ -262,9 +264,12 @@ mod tests {
         let paces = Paces::default();
         let mib = 1024 * 1024;
         assert_eq!(paces.upload_time(mib), MIN_TRANSFER_TIME);
-        // 8 MiB at 4 KiB/s, 64 MiB at 64 KiB/s, 64 MiB at 16 KiB/s.
+        // 8 MiB at 4 KiB/s, 9 and 64 MiB within five minutes, 64 MiB at 16 KiB/s.
         assert_eq!(paces.upload_time(8 * mib), Duration::from_secs(2048 + 30));
-        assert_eq!(paces.upload_time(64 * mib), Duration::from_secs(1024 + 30));
+        assert_eq!(paces.upload_time(9 * mib), MIN_TRANSFER_TIME);
+        assert_eq!(paces.upload_time(64 * mib), MIN_TRANSFER_TIME);
+        assert_eq!(paces.upload_rate(9 * mib), 64 * 1024);
+        assert_eq!(paces.upload_rate(60 * mib), 60 * mib / 300);
         assert_eq!(paces.answer_time(64 * mib), Duration::from_secs(4096 + 30));
         assert_eq!(paces.answer_time(0), MIN_TRANSFER_TIME);
     }

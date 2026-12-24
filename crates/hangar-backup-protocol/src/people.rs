@@ -56,7 +56,8 @@ pub struct Member {
     pub invited_until: Option<i64>,
 }
 
-/// `POST /members`, answer [`MemberInvite`], and `PUT /members/{id}`.
+/// `POST /members`, answer [`MemberInvite`], and `PUT /members/{id}`. With `password` and `code`
+/// beside the fields, see `docs/http-api.md`: always for a new member, and for more devices.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemberSettings {
@@ -133,6 +134,24 @@ pub enum Deed {
     RescueFailed,
     /// The code and the access of the stick were taken back.
     RescueEnded,
+    /// Somebody showed the right password and no right code of the second factor after it; the count
+    /// says how many wrong ones. One entry a day from the fifth on.
+    CodeMissing,
+    /// The second copy got a place, or keeps what was deleted for longer.
+    CopyChanged,
+    /// It got another place or none, or keeps what was deleted for fewer days.
+    CopyWeakened,
+    /// A job keeps fewer backups than before.
+    RetentionShortened,
+    JobOff,
+    /// By the admin, not at the device.
+    DevicePaused,
+    /// The limit of a device.
+    QuotaSet,
+    CheckChanged,
+    AlarmDismissed,
+    /// A backup that was kept may be deleted by the retention again.
+    BackupReleased,
 }
 
 /// Who did something. A boot stick is nobody who is signed in: whoever holds it may be somebody

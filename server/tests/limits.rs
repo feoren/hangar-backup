@@ -106,6 +106,49 @@ async fn a_slow_device_loses_the_place_for_large_pages_to_others() {
     server.stop().await;
 }
 
+/// One device keeps the place for large bodies as long as it can with one after the other. It still
+/// has only one of them in the queue, so another device is next.
+#[tokio::test]
+async fn a_device_with_many_large_pages_does_not_keep_the_others_waiting() {
+    let server = Server::start_changed("many-large", |app| {
+        app.paces.patience = Duration::from_secs(3);
+    })
+    .await;
+    let cookie = server.set_up().await;
+    let (greedy_token, greedy_run) = device_with_run(&server, &cookie).await;
+    let (token, run) = device_with_run(&server, &cookie).await;
+    let mut greedy = Vec::new();
+    for _ in 0..6 {
+        let mut stream = connect(&server).await;
+        let head = format!(
+            "POST /agent/v1/runs/{greedy_run}/entries HTTP/1.1\r\nHost: x\r\n\
+             hangar-backup-protocol: 1\r\nAuthorization: Bearer {greedy_token}\r\n\
+             Content-Length: {LARGE}\r\n\r\n"
+        );
+        stream.write_all(head.as_bytes()).await.unwrap();
+        stream.flush().await.unwrap();
+        // Nothing more comes, so each keeps the place for as long as the server is patient.
+        greedy.push(stream);
+    }
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let begin = Instant::now();
+    let headers = format!("hangar-backup-protocol: 1\r\nAuthorization: Bearer {token}\r\n");
+    let path = format!("/agent/v1/runs/{run}/entries");
+    let page = " ".repeat(LARGE);
+    // Small ones do not even wait for that.
+    let small = server.raw("POST", &path, &headers, "[]").await;
+    assert_eq!(small.status, 422);
+    assert!(begin.elapsed() < Duration::from_secs(2));
+    let answer = server.raw("POST", &path, &headers, &page).await;
+    assert_eq!((answer.status, answer.code()), (422, "bad_request"));
+    // After one of them, not after all six.
+    let waited = begin.elapsed();
+    assert!(waited < Duration::from_secs(8), "{waited:?}");
+    drop(greedy);
+    server.stop().await;
+}
+
 /// The value of the cookie of a known browser in an answer, as the browser sends it back.
 fn browser_cookie(answer: &Answer) -> String {
     let line = answer

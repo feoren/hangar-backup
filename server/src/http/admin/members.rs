@@ -4,23 +4,27 @@ use std::sync::Arc;
 
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::Response;
 use axum::Json;
 use hangar_backup_protocol::people::{
     Activity, JoinRequest, Member, MemberInvite, MemberLock, MemberSettings,
 };
+use hangar_backup_protocol::watch::LoginRequest;
 use serde::Deserialize;
 use zeroize::Zeroizing;
 
+use super::confirming::Confirming;
 use super::cookies::with_cookies;
-use super::sign_in::guarded;
+use super::sign_in::{confirm_again, confirm_with, guarded};
 use crate::admin::AdminSession;
 use crate::app::App;
 use crate::attempts::Guesser;
 use crate::clock::now_ms;
+use crate::confirmed::Asked;
 use crate::http::error::ApiResult;
 use crate::http::{Body, Client};
+use crate::members::MemberError;
 
 pub(super) async fn members(
     _: AdminSession,
@@ -30,20 +34,40 @@ pub(super) async fn members(
 }
 
 pub(super) async fn add_member(
-    _: AdminSession,
+    session: AdminSession,
     State(app): State<Arc<App>>,
-    Body(settings): Body<MemberSettings>,
+    client: Client,
+    headers: HeaderMap,
+    Body(Confirming { settings, shown }): Body<Confirming<MemberSettings>>,
 ) -> ApiResult<Json<MemberInvite>> {
-    Ok(Json(app.members.add(&settings, now_ms()).await?))
+    let add = async |asked: Asked<'_>| app.members.add(&settings, asked, now_ms()).await;
+    let answer = match add(Asked::Session).await {
+        Err(MemberError::Unconfirmed) => {
+            let confirmed = confirm_with(&app, session, client, &headers, shown).await?;
+            add(Asked::Confirmed(&confirmed)).await?
+        }
+        answer => answer?,
+    };
+    Ok(Json(answer))
 }
 
 pub(super) async fn change_member(
-    _: AdminSession,
+    session: AdminSession,
     State(app): State<Arc<App>>,
+    client: Client,
+    headers: HeaderMap,
     path: Result<Path<i64>, PathRejection>,
-    Body(settings): Body<MemberSettings>,
+    Body(Confirming { settings, shown }): Body<Confirming<MemberSettings>>,
 ) -> ApiResult<StatusCode> {
-    app.members.change(path?.0, &settings, now_ms()).await?;
+    let id = path?.0;
+    let change = async |asked: Asked<'_>| app.members.change(id, &settings, asked, now_ms()).await;
+    match change(Asked::Session).await {
+        Err(MemberError::Unconfirmed) => {
+            let confirmed = confirm_with(&app, session, client, &headers, shown).await?;
+            change(Asked::Confirmed(&confirmed)).await?;
+        }
+        answer => answer?,
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -60,11 +84,23 @@ pub(super) async fn remove_member(
 }
 
 pub(super) async fn invite_member(
-    _: AdminSession,
+    session: AdminSession,
     State(app): State<Arc<App>>,
+    client: Client,
+    headers: HeaderMap,
     path: Result<Path<i64>, PathRejection>,
+    Body(request): Body<LoginRequest>,
 ) -> ApiResult<Json<MemberInvite>> {
-    Ok(Json(app.members.invite(path?.0, now_ms()).await?))
+    let id = path?.0;
+    // Else a code is used up for a member who is gone.
+    if app.members.name(id).await?.is_none() {
+        return Err(MemberError::Unknown.into());
+    }
+    let password = Zeroizing::new(request.password);
+    let code = request.code.as_deref();
+    let confirmed = confirm_again(&app, session, client, &headers, password, code).await?;
+    let asked = Asked::Confirmed(&confirmed);
+    Ok(Json(app.members.invite(id, asked, now_ms()).await?))
 }
 
 pub(super) async fn lock_member(

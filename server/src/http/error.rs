@@ -54,6 +54,25 @@ impl ApiError {
         }
     }
 
+    fn code_paused(seconds: u64, error: &dyn std::fmt::Display) -> Self {
+        Self {
+            retry_after: Some(seconds),
+            ..Self::new(
+                StatusCode::TOO_MANY_REQUESTS,
+                "code_paused",
+                error.to_string(),
+            )
+        }
+    }
+
+    pub fn too_large() -> Self {
+        Self::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "bad_request",
+            "the request is too large",
+        )
+    }
+
     fn too_often(seconds: u64, error: &dyn std::fmt::Display) -> Self {
         Self {
             retry_after: Some(seconds),
@@ -129,12 +148,14 @@ impl From<AdminError> for ApiError {
             AdminError::WrongPassword => (StatusCode::FORBIDDEN, "wrong_password"),
             AdminError::Invite => (StatusCode::FORBIDDEN, "invite"),
             AdminError::PasswordLength => (StatusCode::UNPROCESSABLE_ENTITY, "password_length"),
+            AdminError::PasswordCommon => (StatusCode::UNPROCESSABLE_ENTITY, "password_common"),
             AdminError::AlreadySetUp => (StatusCode::CONFLICT, "already_set_up"),
             AdminError::NotSetUp => (StatusCode::CONFLICT, "not_set_up"),
             AdminError::SignedOut => (StatusCode::UNAUTHORIZED, "signed_out"),
             AdminError::Factor(error) => match error {
                 FactorError::CodeNeeded => (StatusCode::UNAUTHORIZED, "code_needed"),
                 FactorError::Code => (StatusCode::UNAUTHORIZED, "code"),
+                FactorError::Paused(seconds) => return Self::code_paused(*seconds, error),
                 FactorError::AlreadyOn => (StatusCode::CONFLICT, "already_on"),
                 FactorError::NotBegun => (StatusCode::CONFLICT, "not_begun"),
                 FactorError::SignedOut => (StatusCode::UNAUTHORIZED, "signed_out"),
@@ -159,6 +180,7 @@ impl From<MemberError> for ApiError {
             MemberError::Name | MemberError::Device => (StatusCode::UNPROCESSABLE_ENTITY, "member"),
             MemberError::NameTaken => (StatusCode::CONFLICT, "name"),
             MemberError::TooMany => (StatusCode::CONFLICT, "too_many"),
+            MemberError::Unconfirmed => (StatusCode::FORBIDDEN, "wrong_password"),
             MemberError::Unknown => (StatusCode::NOT_FOUND, "not_found"),
             MemberError::Random(_) | MemberError::Database(_) => return Self::internal(&error),
         };
@@ -181,6 +203,9 @@ impl From<NoticeError> for ApiError {
                 "notices",
                 error.to_string(),
             ),
+            NoticeError::Unconfirmed => {
+                Self::new(StatusCode::FORBIDDEN, "wrong_password", error.to_string())
+            }
             NoticeError::FormerChannels => Self::new(
                 StatusCode::TOO_MANY_REQUESTS,
                 "notices_waiting",
@@ -209,6 +234,7 @@ impl From<CopyingError> for ApiError {
     fn from(error: CopyingError) -> Self {
         let (status, code) = match error {
             CopyingError::Target(_) => (StatusCode::UNPROCESSABLE_ENTITY, "copy_target"),
+            CopyingError::Unconfirmed => (StatusCode::FORBIDDEN, "wrong_password"),
             CopyingError::Running => (StatusCode::CONFLICT, "running"),
             CopyingError::Foreign => (StatusCode::CONFLICT, "foreign"),
             // The web interface shows the kind; the cause stays here.

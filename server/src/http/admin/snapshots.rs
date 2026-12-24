@@ -1,10 +1,12 @@
 //! Backups: browsing, searching, downloading, restoring, keeping and deleting them.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::rejection::{PathRejection, QueryRejection};
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::{Method, StatusCode, Version};
+use axum::middleware::Next;
 use axum::response::Response;
 use axum::Json;
 use hangar_backup_protocol::admin::{
@@ -12,6 +14,7 @@ use hangar_backup_protocol::admin::{
     SnapshotSearch, DEFAULT_SEARCH_ENTRIES, MAX_SEARCH_CHARS, MAX_SEARCH_ENTRIES,
 };
 use hangar_backup_protocol::ease::{ChangesPage, DeviceSearch};
+use hangar_backup_protocol::people::Deed;
 use hangar_backup_protocol::watch::{DeleteSnapshots, DeletedSnapshots, KeepRequest};
 use hangar_backup_protocol::Entry;
 use serde::Deserialize;
@@ -22,6 +25,7 @@ use crate::clock::now_ms;
 use crate::http::error::{ApiError, ApiResult};
 use crate::http::reading::Reading;
 use crate::http::{download, preview as show, zip as archive, Body};
+use crate::room::Place;
 use crate::store::Search;
 
 pub(super) async fn remove_snapshot(
@@ -62,12 +66,38 @@ pub(super) async fn release(
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<StatusCode> {
-    app.store.release_snapshot(path?.0).await?;
+    let snapshot = path?.0;
+    let device = app.activity.kept_backup(snapshot).await?;
+    app.store.release_snapshot(snapshot).await?;
+    if let Some(device) = device {
+        let deed = Deed::BackupReleased;
+        app.activity.done(deed, &device, now_ms()).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
 /// Entries of a folder in one answer.
 const FOLDER_ENTRIES: usize = 1000;
+
+/// So long a request waits until others are through with their file lists.
+const LIST_PATIENCE: Duration = Duration::from_secs(20);
+
+/// File lists take memory while they are read, however many ask for them.
+async fn list_place(app: &App, session: Session) -> ApiResult<Place> {
+    let place = app.lists.take(session.person(), 1, LIST_PATIENCE).await;
+    place.ok_or_else(|| ApiError::busy(1))
+}
+
+/// For the routes that read file lists: one place among them until the answer is made.
+pub(super) async fn in_turn(
+    session: Session,
+    State(app): State<Arc<App>>,
+    request: Request,
+    next: Next,
+) -> ApiResult<Response> {
+    let _place = list_place(&app, session).await?;
+    Ok(next.run(request).await)
+}
 
 #[derive(Deserialize)]
 pub(super) struct FolderQuery {
@@ -209,6 +239,7 @@ async fn read_entry(
     snapshot: i64,
     path: &str,
 ) -> ApiResult<(Reading, Entry)> {
+    let _place = list_place(app, session).await?;
     let entry = app.store.entry(session.person(), snapshot, path).await?;
     Ok((Reading { session, snapshot }, entry))
 }
@@ -230,7 +261,7 @@ pub(super) async fn file(
 ) -> ApiResult<Response> {
     let (reading, entry) = read_entry(&app, session, path?.0, &query?.path).await?;
     if method == Method::HEAD {
-        return Ok(download::head(&app, &entry).await?);
+        return download::head(&app, reading, &entry).await;
     }
     let response = download::answer(app.clone(), reading, entry).await?;
     note_download(&app, reading).await;
@@ -239,13 +270,17 @@ pub(super) async fn file(
 
 pub(super) async fn preview(
     session: Session,
+    method: Method,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     query: Result<Query<FileQuery>, QueryRejection>,
 ) -> ApiResult<Response> {
     let (reading, entry) = read_entry(&app, session, path?.0, &query?.path).await?;
-    let response = show::answer(app.clone(), reading, entry).await?;
-    note_download(&app, reading).await;
+    let is_head = method == Method::HEAD;
+    let response = show::answer(app.clone(), reading, entry, method).await?;
+    if !is_head {
+        note_download(&app, reading).await;
+    }
     Ok(response)
 }
 

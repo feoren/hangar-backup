@@ -455,7 +455,7 @@ async fn both_events_are_told_at_once_also_with_settings_from_before() {
     let web = Web::start().await;
     let app = app(&folders).await;
     let hook = json!([{ "type": "webhook", "url": web.url("/hook") }]);
-    assert!(app.notices.settings().await.unwrap().events.len() == 14);
+    assert!(app.notices.settings().await.unwrap().events.len() == 18);
     let settings = json!({
         "channels": hook, "events": ["disk_low"], "overdue_days": 5, "language": "de"
     });
@@ -485,6 +485,17 @@ async fn both_events_are_told_at_once_also_with_settings_from_before() {
     settings = app.notices.settings().await.unwrap();
     assert_eq!(settings.events.last(), Some(&NoticeEvent::RescueUsed));
     assert_eq!(settings.events.len(), 6);
+    sql(&pool, "DELETE FROM meta WHERE key = 'notices_know_access'").await;
+    let events = app.notices.settings().await.unwrap().events;
+    assert_eq!(
+        events[6..],
+        [
+            NoticeEvent::PasswordKnown,
+            NoticeEvent::MemberAdded,
+            NoticeEvent::BackupsDeleted,
+            NoticeEvent::CopyWeakened
+        ]
+    );
 
     let told = async |app: &Arc<App>| -> Vec<(String, bool)> {
         app.notices.look(None, now_ms()).await.unwrap();
@@ -1114,7 +1125,8 @@ async fn channels_of_before_are_limited_and_sent_to_a_few_at_a_time() {
         let hook = |id| json!({ "type": "webhook", "url": format!("http://{address}/{id}") });
         let channels: Vec<Value> = channels.into_iter().map(hook).collect();
         let settings = json!({
-            "channels": channels, "events": ["lock_lowering"], "overdue_days": 5, "language": "en"
+            "channels": channels, "events": ["lock_lowering"], "overdue_days": 5, "language": "en",
+            "password": PASSWORD
         });
         test.web("PUT", "/notices", settings).await
     };

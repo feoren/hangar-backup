@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use hangar_backup_protocol::people::{Deed, ACTIVITY_DAYS};
 use hangar_backup_server::admin::AdminError;
+use hangar_backup_server::confirmed::Asked;
 use hangar_backup_server::person::Person;
 use hangar_backup_server::store::KEY_FILE;
 use serde_json::{json, Value};
@@ -116,7 +117,11 @@ async fn an_invite_ends_after_its_time_and_with_a_new_one() {
     let admin = server.set_up().await;
     let (id, first) = server.add_member(&admin, "Anna", &[]).await;
     let invite = format!("/members/{id}/invite");
-    let second = server.post(&invite, &admin, Value::Null).await.body["code"].clone();
+    let second = server
+        .post(&invite, &admin, json!({ "password": PASSWORD }))
+        .await
+        .body["code"]
+        .clone();
     let second = second.as_str().unwrap();
     assert_eq!(server.join(&first, MEMBER_PASSWORD).await.code(), "invite");
 
@@ -265,7 +270,11 @@ async fn locking_removing_and_a_new_invite_end_every_session_at_once() {
     let third = server.sign_in("Anna", MEMBER_PASSWORD).await.cookie();
     server.turn_on(&third, MEMBER_PASSWORD).await;
     let invite = format!("/members/{id}/invite");
-    let code = server.post(&invite, &admin, Value::Null).await.body["code"].clone();
+    let code = server
+        .post(&invite, &admin, json!({ "password": PASSWORD }))
+        .await
+        .body["code"]
+        .clone();
     signed_out(&[&third]).await;
     assert_eq!(server.sign_in("Anna", MEMBER_PASSWORD).await.status, 403);
     // One that is locked cannot come in through an invite either.
@@ -310,7 +319,7 @@ async fn signing_in_at_the_same_time_leaves_no_session() {
                 match way {
                     "lock" => members.set_locked(id, true, now_ms()).await.unwrap(),
                     "remove" => members.remove(id, now_ms()).await.unwrap(),
-                    _ => drop(members.invite(id, now_ms()).await.unwrap()),
+                    _ => drop(members.invite(id, Asked::Trusted, now_ms()).await.unwrap()),
                 }
             };
             let log_in = || log_in_past_limits(&server, Some(&name), MEMBER_PASSWORD);
@@ -495,13 +504,23 @@ async fn a_new_start_for_the_admin_ends_the_open_invites_of_members() {
     assert_eq!(server.join(&code, MEMBER_PASSWORD).await.status, 403);
 
     let (_, code) = server.add_member(&admin, "Bert", &[]).await;
-    server.turn_on(&admin, PASSWORD).await;
+    let (_, codes) = server.turn_on(&admin, PASSWORD).await;
     assert_eq!(server.join(&code, MEMBER_PASSWORD).await.status, 403);
 
-    let (id, code) = server.add_member(&admin, "Cleo", &[]).await;
+    let cleo = json!({ "name": "Cleo", "devices": [], "password": PASSWORD, "code": codes[0] });
+    let cleo = server.post("/members", &admin, cleo).await.body;
+    let (id, code) = (
+        cleo["member_id"].as_i64().unwrap(),
+        cleo["code"].as_str().unwrap(),
+    );
     server.app.admin.forget_password().await.unwrap();
-    assert_eq!(server.join(&code, MEMBER_PASSWORD).await.status, 403);
-    let invite = server.app.members.invite(id, now_ms()).await.unwrap();
+    assert_eq!(server.join(code, MEMBER_PASSWORD).await.status, 403);
+    let invite = server
+        .app
+        .members
+        .invite(id, Asked::Trusted, now_ms())
+        .await
+        .unwrap();
     let joined = server.join(&invite.code, MEMBER_PASSWORD).await;
     assert_eq!(joined.status, 204, "a new one works");
     server.stop().await;
@@ -536,7 +555,7 @@ async fn the_admin_gives_names_and_devices_that_there_are() {
     assert_eq!(listed[0]["devices"], json!([device]));
 
     let change = |name: &str, devices: &[i64]| {
-        let body = json!({ "name": name, "devices": devices });
+        let body = json!({ "name": name, "devices": devices, "password": PASSWORD });
         let path = format!("/members/{id}");
         let (server, admin) = (&server, &admin);
         async move { server.web("PUT", &path, admin, body).await }
@@ -787,6 +806,8 @@ async fn the_admin_stays_signed_in_through_the_update() {
         let body = json!({ "password": PASSWORD, "code": code });
         assert_eq!(server.post("/login", "", body).await.status, 204);
     }
-    server.member(&admin, "Anna", &[]).await;
+    let anna = json!({ "name": "Anna", "devices": [], "password": PASSWORD, "code": codes[4] });
+    let added = server.post("/members", &admin, anna).await;
+    assert_eq!(added.status, 200, "{}", added.text);
     server.stop().await;
 }

@@ -12,21 +12,22 @@ use axum::http::{header, HeaderValue, StatusCode, Version};
 use axum::response::Response;
 use hangar_backup_protocol::{fold_case, Entry, EntryKind};
 use hyper::body::Frame;
-use tokio::sync::{mpsc, OwnedSemaphorePermit};
+use tokio::sync::mpsc;
 
-use super::download::{attachment, piece};
+use super::download::{attachment, next_of, piece, BUSY_SECONDS};
 use super::error::{ApiError, ApiResult};
 use super::reading::Reading;
 use crate::app::App;
 use crate::archive::{self, Item};
 use crate::clock::now_ms;
+use crate::person::Person;
+use crate::room::{bytes_with, Place};
 use crate::store::StoreError;
 
-/// Asks a browser that finds both places taken to come again.
-pub(super) const BUSY_SECONDS: u64 = 30;
 /// Small files go out together in pieces of this size.
 pub(super) const PIECE: usize = 64 * 1024;
-const AHEAD: usize = 2;
+/// Each piece can have the size of a chunk.
+pub(super) const AHEAD: usize = 1;
 /// How much the text file tells of what is not in the archive as it was.
 const MAX_NOTES: usize = 10_000;
 const MAX_NOTES_BYTES: usize = 4 * 1024 * 1024;
@@ -64,11 +65,7 @@ pub fn needs_chunks(version: Version) -> ApiResult<()> {
 
 /// Damage at the beginning is an error, further on the download breaks off.
 pub async fn answer(app: Arc<App>, order: Order) -> ApiResult<Response> {
-    let place = app
-        .zip_downloads
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| ApiError::busy(BUSY_SECONDS))?;
+    let place = place(&app, order.reading.session.person())?;
     let name = check(&app, &order).await?;
     let (pieces, received) = mpsc::channel(AHEAD);
     tokio::spawn(send(app, order, pieces, place));
@@ -77,14 +74,21 @@ pub async fn answer(app: Arc<App>, order: Order) -> ApiResult<Response> {
 
 /// What [`answer`] would say before the archive, with the same reasons to refuse it. Takes no place.
 pub async fn head(app: &App, order: &Order) -> ApiResult<Response> {
-    has_place(app)?;
+    has_place(app, order.reading.session.person())?;
     Ok(head_of(&check(app, order).await?))
 }
 
-pub(super) fn has_place(app: &App) -> ApiResult<()> {
-    match app.zip_downloads.available_permits() {
-        0 => Err(ApiError::busy(BUSY_SECONDS)),
-        _ => Ok(()),
+/// At most one for a member, and never the last one: that is the admin's.
+pub(super) fn place(app: &App, person: Person) -> ApiResult<Place> {
+    app.zips
+        .try_take(person, 1)
+        .ok_or_else(|| ApiError::busy(BUSY_SECONDS))
+}
+
+pub(super) fn has_place(app: &App, person: Person) -> ApiResult<()> {
+    match app.zips.has(person, 1) {
+        true => Ok(()),
+        false => Err(ApiError::busy(BUSY_SECONDS)),
     }
 }
 
@@ -113,7 +117,10 @@ async fn check(app: &App, order: &Order) -> ApiResult<String> {
 }
 
 pub(super) fn response(name: &str, pieces: mpsc::Receiver<Piece>) -> Response {
-    let mut response = Response::new(Body::new(Archive { pieces }));
+    let mut response = Response::new(Body::new(Archive {
+        pieces,
+        rest: Bytes::new(),
+    }));
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_TYPE,
@@ -135,6 +142,8 @@ pub(super) enum Piece {
 
 struct Archive {
     pieces: mpsc::Receiver<Piece>,
+    /// Of the last piece, what did not go out yet.
+    rest: Bytes,
 }
 
 impl HttpBody for Archive {
@@ -145,13 +154,16 @@ impl HttpBody for Archive {
         mut self: Pin<&mut Self>,
         context: &mut Context<'_>,
     ) -> Poll<Option<Result<Frame<Bytes>, StoreError>>> {
-        Poll::Ready(match ready!(self.pieces.poll_recv(context)) {
-            Some(Piece::Bytes(bytes)) => Some(Ok(Frame::data(bytes))),
-            Some(Piece::End) => None,
-            Some(Piece::Broken(error)) => Some(Err(error)),
-            // Without a length the browser takes only an error for a download that failed.
-            None => Some(Err(StoreError::Stopping)),
-        })
+        while self.rest.is_empty() {
+            match ready!(self.pieces.poll_recv(context)) {
+                Some(Piece::Bytes(bytes)) => self.rest = bytes,
+                Some(Piece::End) => return Poll::Ready(None),
+                Some(Piece::Broken(error)) => return Poll::Ready(Some(Err(error))),
+                // Without a length the browser takes only an error for a download that failed.
+                None => return Poll::Ready(Some(Err(StoreError::Stopping))),
+            }
+        }
+        Poll::Ready(Some(Ok(Frame::data(next_of(&mut self.rest)))))
     }
 }
 
@@ -168,14 +180,10 @@ impl From<StoreError> for Stop {
     }
 }
 
-async fn send(
-    app: Arc<App>,
-    order: Order,
-    pieces: mpsc::Sender<Piece>,
-    _place: OwnedSemaphorePermit,
-) {
+async fn send(app: Arc<App>, order: Order, pieces: mpsc::Sender<Piece>, place: Place) {
     let mut out = Out {
         app: &app,
+        place: Arc::new(place),
         reading: order.reading,
         pieces: &pieces,
         waiting: Vec::new(),
@@ -194,6 +202,8 @@ async fn send(
 
 struct Out<'a> {
     app: &'a App,
+    /// Goes along with every piece until the client has it.
+    place: Arc<Place>,
     reading: Reading,
     pieces: &'a mpsc::Sender<Piece>,
     waiting: Vec<u8>,
@@ -218,7 +228,7 @@ impl Out<'_> {
         }
         self.reading.go_on(self.app).await?;
         self.pieces
-            .send(Piece::Bytes(bytes.into()))
+            .send(Piece::Bytes(bytes_with(bytes, self.place.clone())))
             .await
             .map_err(|_| Stop::Gone)
     }

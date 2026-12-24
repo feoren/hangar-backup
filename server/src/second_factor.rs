@@ -22,6 +22,7 @@ use crate::jobs::JobsError;
 use crate::person::Person;
 use crate::secret::{self, NoRandomness};
 use crate::store::{Seal, SealError, Store};
+use crate::wrong_codes::{self, Line};
 
 const STEP_MS: i64 = 30 * 1000;
 /// Clocks differ: one step before and one after count as well.
@@ -43,6 +44,9 @@ pub enum FactorError {
     CodeNeeded,
     #[error("the code is wrong or was used before")]
     Code,
+    /// Seconds to wait.
+    #[error("too many wrong codes; wait, use a recovery code, or sign in from a browser you used before")]
+    Paused(u64),
     #[error("the second factor is on already")]
     AlreadyOn,
     #[error("start again: the secret was shown too long ago")]
@@ -107,13 +111,14 @@ impl SecondFactors {
         .await?)
     }
 
-    /// Uses the code up. `false` when the second factor is off and nothing was asked for.
+    /// Uses the code up; wrong ones are counted, see [`crate::wrong_codes`]. `false` when the second factor is off and nothing was asked for.
     pub async fn check(
         &self,
-        who: Person,
+        line: Line,
         code: Option<&str>,
         now_ms: i64,
     ) -> Result<bool, FactorError> {
+        let who = line.who;
         let sealed: Option<Vec<u8>> =
             sqlx::query_scalar("SELECT sealed_key FROM second_factors WHERE member_id IS ?")
                 .bind(who.member_id())
@@ -123,36 +128,48 @@ impl SecondFactors {
             return Ok(false);
         };
         let code = code.map(secret::normalized).unwrap_or_default();
+        // One transaction for the count and the code, so many at once are looked at one by one.
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         if code.is_empty() {
+            wrong_codes::asked(&mut tx, line, now_ms).await?;
+            tx.commit().await?;
             return Err(FactorError::CodeNeeded);
         }
-        let used = if is_app_code(&code) {
+        let of_app = is_app_code(&code);
+        let used = if of_app {
+            if let Some(seconds) = wrong_codes::paused(&mut tx, line, now_ms).await? {
+                return Err(FactorError::Paused(seconds));
+            }
             let secret = self
                 .seal
                 .open(&context(who), &sealed, SECRET_BYTES)
                 .map(Zeroizing::new)
                 .ok_or(FactorError::Unreadable)?;
-            let Some(step) = step_of(&secret, &code, now_ms) else {
-                return Err(FactorError::Code);
-            };
+            // 0 is before every step there was.
+            let step = step_of(&secret, &code, now_ms).unwrap_or(0);
             sqlx::query(
                 "UPDATE second_factors SET last_step = ?1
-                 WHERE member_id IS ?2 AND last_step < ?1",
+                 WHERE member_id IS ?2 AND last_step < ?1 AND ?1 > 0",
             )
             .bind(step)
             .bind(who.member_id())
-            .execute(&self.pool)
+            .execute(&mut *tx)
         } else {
             let hash = self.recovery_hash(&code);
             sqlx::query("DELETE FROM recovery_codes WHERE code_hash = ? AND member_id IS ?")
                 .bind(hash)
                 .bind(who.member_id())
-                .execute(&self.pool)
+                .execute(&mut *tx)
         };
-        match used.await?.rows_affected() {
-            0 => Err(FactorError::Code),
-            _ => Ok(true),
+        let right = used.await?.rows_affected() > 0;
+        match right {
+            true => wrong_codes::succeeded(&mut tx, line).await?,
+            false if of_app => wrong_codes::failed(&mut tx, line, now_ms).await?,
+            // Too long to be guessed.
+            false => {}
         }
+        tx.commit().await?;
+        right.then_some(true).ok_or(FactorError::Code)
     }
 
     /// A new secret, in base32. It counts from [`SecondFactors::confirm`] on.
@@ -330,8 +347,9 @@ pub async fn remove(tx: &mut SqliteConnection, who: Person) -> Result<bool, sqlx
         .rows_affected();
     sqlx::query("DELETE FROM recovery_codes WHERE member_id IS ?")
         .bind(who.member_id())
-        .execute(tx)
+        .execute(&mut *tx)
         .await?;
+    wrong_codes::forget(tx, who).await?;
     Ok(removed > 0)
 }
 

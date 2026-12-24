@@ -42,8 +42,18 @@ pub enum NoticeEvent {
     RescueCode,
     /// A boot stick used the code and reads the images from now on. It has no end.
     RescueUsed,
-    /// The last word to a channel before it is taken out or changed, and to all when nothing is told
-    /// of the lock period or of rescue codes any more. Always sent and never one of [`NoticeSettings::events`].
+    /// Somebody showed the right password and then several wrong codes. Told once a day at most. It has
+    /// no end.
+    PasswordKnown,
+    /// A member was added, or invited to set a new password. It has no end.
+    MemberAdded,
+    /// The admin deleted backups, a job or a computer. It has no end.
+    BackupsDeleted,
+    /// The second copy got another place or none, or keeps what was deleted for fewer days. It has no
+    /// end.
+    CopyWeakened,
+    /// The last word to a channel before it is taken out or changed, and to all when one of the
+    /// events from [`NoticeEvent::LockLowering`] on is told of no more, but for the clock. Always sent and never one of [`NoticeSettings::events`].
     NoticesChanged,
     /// The report of the week. Set with [`NoticeSettings::weekly`] and never one of
     /// [`NoticeSettings::events`].
@@ -110,6 +120,9 @@ pub struct WebhookNotice {
     pub text: String,
     pub device_name: Option<String>,
     pub job_name: Option<String>,
+    /// The member it is about, or `admin`.
+    #[serde(default)]
+    pub member_name: Option<String>,
     pub at: i64,
     /// The trouble is over.
     #[serde(default)]
@@ -196,10 +209,20 @@ pub struct CopySettings {
     pub keep_deleted_days: u32,
 }
 
+/// What was deleted still stays in the copy for `days`, up to `from` (seconds since 1970). Then
+/// [`CopySettings::keep_deleted_days`] holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CopyLowering {
+    pub days: u32,
+    pub from: i64,
+}
+
 /// `GET /api/v1/copy`. `POST /api/v1/copy/start` begins one now.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CopyStatus {
     pub settings: CopySettings,
+    /// Fewer days wait until those of before have passed.
+    pub lowering: Option<CopyLowering>,
     /// Whether the server has a folder for [`CopyTarget::Folder`].
     pub folder_available: bool,
     pub running: Option<CheckProgress>,

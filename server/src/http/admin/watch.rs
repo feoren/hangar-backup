@@ -6,19 +6,23 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::Json;
-use hangar_backup_protocol::people::{LockRequest, LockStatus};
+use hangar_backup_protocol::people::{Deed, LockRequest, LockStatus};
 use hangar_backup_protocol::watch::{
     CheckSettings, CheckStatus, CopySettings, CopyStatus, NoticeSettings, NoticeTest,
 };
 
 use zeroize::Zeroizing;
 
-use super::sign_in::confirm_again;
+use super::confirming::Confirming;
+use super::sign_in::{confirm_again, confirm_with};
 use crate::admin::{AdminError, AdminSession};
 use crate::app::App;
 use crate::clock::now_ms;
+use crate::confirmed::Asked;
+use crate::copy::CopyingError;
 use crate::http::error::ApiResult;
 use crate::http::{Body, Client};
+use crate::notices::NoticeError;
 use crate::store::StoreError;
 
 pub(super) async fn notices(
@@ -29,11 +33,21 @@ pub(super) async fn notices(
 }
 
 pub(super) async fn save_notices(
-    _: AdminSession,
+    session: AdminSession,
     State(app): State<Arc<App>>,
-    Body(settings): Body<NoticeSettings>,
+    client: Client,
+    headers: HeaderMap,
+    Body(Confirming { settings, shown }): Body<Confirming<NoticeSettings>>,
 ) -> ApiResult<StatusCode> {
-    app.notices.save(settings).await?;
+    let saved = app.notices.save_asked(settings.clone(), Asked::Session);
+    match saved.await {
+        Err(NoticeError::Unconfirmed) => {
+            let confirmed = confirm_with(&app, session, client, &headers, shown).await?;
+            let asked = Asked::Confirmed(&confirmed);
+            app.notices.save_asked(settings, asked).await?;
+        }
+        answer => answer?,
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -88,11 +102,21 @@ pub(super) async fn copy(
 }
 
 pub(super) async fn save_copy(
-    _: AdminSession,
+    session: AdminSession,
     State(app): State<Arc<App>>,
-    Body(settings): Body<CopySettings>,
+    client: Client,
+    headers: HeaderMap,
+    Body(Confirming { settings, shown }): Body<Confirming<CopySettings>>,
 ) -> ApiResult<StatusCode> {
-    app.copy.save(settings).await?;
+    let saved = app.copy.save_asked(settings.clone(), Asked::Session);
+    match saved.await {
+        Err(CopyingError::Unconfirmed) => {
+            let confirmed = confirm_with(&app, session, client, &headers, shown).await?;
+            let asked = Asked::Confirmed(&confirmed);
+            app.copy.save_asked(settings, asked).await?;
+        }
+        answer => answer?,
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -117,7 +141,13 @@ pub(super) async fn dismiss_alarm(
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<StatusCode> {
-    app.store.dismiss_alarm(path?.0).await?;
+    let run = path?.0;
+    let job = app.activity.open_alarm(run).await?;
+    app.store.dismiss_alarm(run).await?;
+    if let Some(job) = job {
+        let deed = Deed::AlarmDismissed;
+        app.activity.done(deed, &job, now_ms()).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

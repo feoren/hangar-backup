@@ -22,15 +22,19 @@ use axum::middleware::{from_fn, from_fn_with_state, map_response, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use http_body_util::BodyExt as _;
 use serde::de::DeserializeOwned;
 
 pub use admin::Health;
-use error::ApiError;
+use error::{ApiError, ApiResult};
 
 use crate::app::App;
 use crate::web;
 
 const MAX_BODY_BYTES: usize = 256 * 1024;
+/// Of a body that is refused before it is read.
+const MAX_UNREAD_BYTES: usize = 1024 * 1024;
+const UNREAD_TIME: Duration = Duration::from_secs(5);
 /// Longer than a poll is held.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -42,6 +46,7 @@ pub fn router(app: Arc<App>) -> Router {
         .layer(from_fn(|request, next| {
             deadline(REQUEST_TIMEOUT, request, next)
         }))
+        .layer(from_fn(announced))
         .merge(
             Router::new()
                 .nest("/agent/v1", agent::uploads(&app))
@@ -131,6 +136,29 @@ async fn deadline(limit: Duration, request: Request, next: Next) -> Response {
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     response
+}
+
+/// Whoever says beforehand that the body is too large need not send it. Some of it is still taken and
+/// thrown away beside the answer: a connection that ends while the other side writes takes the answer
+/// along.
+async fn announced(request: Request, next: Next) -> ApiResult<Response> {
+    let length = request.headers().get(header::CONTENT_LENGTH);
+    let length = length.and_then(|length| length.to_str().ok()?.parse::<u64>().ok());
+    if length.is_some_and(|length| length > MAX_BODY_BYTES as u64) {
+        let mut body = request.into_body();
+        let rest = async move {
+            let mut left = MAX_UNREAD_BYTES;
+            while let Some(Ok(piece)) = body.frame().await {
+                left = match left.checked_sub(piece.data_ref().map_or(0, |data| data.len())) {
+                    Some(left) => left,
+                    None => break,
+                };
+            }
+        };
+        tokio::spawn(tokio::time::timeout(UNREAD_TIME, rest));
+        return Err(ApiError::too_large());
+    }
+    Ok(next.run(request).await)
 }
 
 /// For chunks and pages: a slow line may take its time, as long as a body at the pace needs.
