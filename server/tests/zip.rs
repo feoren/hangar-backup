@@ -416,8 +416,9 @@ async fn names_that_differ_only_in_case_are_spoken_of() {
 #[tokio::test]
 async fn a_download_nobody_takes_gives_its_place_back() {
     let root = common::root("zip-stalled");
+    let patience = Duration::from_secs(2);
     let server = Server::start_fully(&root, false, None, Duration::ZERO, |app| {
-        app.paces.patience = Duration::from_secs(2);
+        app.paces.patience = patience;
     })
     .await;
     // Far more than the buffers on the way hold.
@@ -445,6 +446,7 @@ async fn a_download_nobody_takes_gives_its_place_back() {
     let begin = Instant::now();
     let _zips = [stand_still("zip").await, stand_still("zip").await];
     let mut single = stand_still("file?path=/home/me/large").await;
+    let single_began = Instant::now();
     let small = "?path=/home/me/small";
     assert_eq!(setup.get(small).await.status, 503);
     loop {
@@ -454,6 +456,9 @@ async fn a_download_nobody_takes_gives_its_place_back() {
         }
         assert!(begin.elapsed() < Duration::from_secs(20), "still taken");
     }
+    // It began after the ZIPs, so its own patience ends later than theirs. Reading before that would
+    // only set it going again.
+    tokio::time::sleep((patience * 3).saturating_sub(single_began.elapsed())).await;
     let mut rest = Vec::new();
     let _ = single.read_to_end(&mut rest).await;
     assert!(
