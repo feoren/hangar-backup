@@ -310,6 +310,9 @@ const EXPOSED: &str = if cfg!(windows) {
     "The folder was there and belongs to another user, who can change what is in it."
 };
 
+/// Whoever may write above a folder can give it the name of another one, see [`Lacking::rights`].
+const RIGHTS_LEFT: &str = "The folder was there and may not be the one that was backed up, so it keeps its owner, permissions and time.";
+
 impl Note {
     fn add(&mut self, path: &str) {
         if self.count == 0 {
@@ -924,6 +927,7 @@ impl Restorer {
 
     /// `finish` is for a folder that was there; one that this restore made gets everything.
     fn push(&mut self, entry: &Entry, dir: Dir, new: bool, finish: Finish) -> Result<(), Trouble> {
+        let new = new && dir.is_fresh();
         let marked = if new {
             dir.create(MARKER)?;
             true
@@ -1224,9 +1228,13 @@ impl Restorer {
             let finished = match frame.finish {
                 Finish::Nothing => Ok(Lacking::default()),
                 Finish::Time => frame.dir.finish_time(&entry).map(|()| Lacking::default()),
-                Finish::Everything => frame.dir.finish(&entry, self.handover()),
+                Finish::Everything => frame.dir.finish(&entry, self.handover(), frame.marked),
             };
             match finished {
+                Ok(lacking) if lacking.rights => {
+                    let said = Said::new(reason::ATTRIBUTES_NOT_SET, RIGHTS_LEFT);
+                    self.tally.warn(&entry.path, said);
+                }
                 Ok(lacking) => self.tally.note(&entry.path, lacking),
                 Err(_) => {
                     let text = "The folder's time or permissions could not be set.";
