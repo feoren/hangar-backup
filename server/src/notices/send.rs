@@ -9,7 +9,7 @@ use hyper::header::{AUTHORIZATION, CONTENT_TYPE};
 use hyper::Request;
 use serde_json::json;
 use sqlx::SqlitePool;
-use tokio::task::JoinSet;
+use tokio::task::{JoinError, JoinSet};
 use zeroize::Zeroizing;
 
 use super::look::Notice;
@@ -29,6 +29,8 @@ const MAX_NTFY_BYTES: usize = 3900;
 const RETRY_MS: i64 = 60 * 1000;
 const MAX_RETRY_MS: i64 = 6 * 60 * 60 * 1000;
 const GIVE_UP_MS: i64 = 3 * DAY_MS;
+/// Channels that are sent to at the same time.
+const AT_ONCE: usize = 8;
 
 #[derive(Debug, thiserror::Error)]
 pub(super) enum SendError {
@@ -84,6 +86,9 @@ impl Notices {
             let to = (row.channel.clone(), row.former.clone());
             queues.entry(to).or_default().push(row);
         }
+        // Those of the settings first: many of before that do not answer must not hold them up.
+        let mut queues: Vec<_> = queues.into_iter().collect();
+        queues.sort_by_key(|((_, former), _)| former.is_some());
         let mut sending = JoinSet::new();
         for ((id, former), queue) in queues {
             let mut settings = settings.clone();
@@ -106,19 +111,27 @@ impl Notices {
                     .await?;
                 continue;
             };
+            if sending.len() >= AT_ONCE {
+                sent(sending.join_next().await)?;
+            }
             let (out, pool) = (out.clone(), self.pool.clone());
             sending.spawn(async move {
                 deliver_queue(&out, &pool, &channel, &settings, queue, now_ms).await
             });
         }
-        while let Some(done) = sending.join_next().await {
-            match done {
-                Ok(result) => result?,
-                Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
-                Err(_) => {}
-            }
+        while !sending.is_empty() {
+            sent(sending.join_next().await)?;
         }
         Ok(())
+    }
+}
+
+/// What came of one of the queues.
+fn sent(done: Option<Result<Result<(), sqlx::Error>, JoinError>>) -> Result<(), sqlx::Error> {
+    match done {
+        Some(Ok(result)) => result,
+        Some(Err(error)) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        Some(Err(_)) | None => Ok(()),
     }
 }
 
