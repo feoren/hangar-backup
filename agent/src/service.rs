@@ -34,7 +34,7 @@ use crate::ask::{Asked, Channel, PauseFor, Wish};
 use crate::backup::{self, Order, RunError};
 use crate::control::Control;
 use crate::pause::Book;
-use crate::place::Private;
+use crate::place::{holds_other_files, Private};
 use crate::power::{self, Conditions};
 use crate::schedule::{thoroughness, Clock};
 use crate::status::{write_server, Board, Held, Outcome, Paused, Server};
@@ -56,6 +56,15 @@ pub enum ServiceError {
     /// Ends the program with a failure, so the system starts the one now in its place.
     #[error("the agent was replaced and starts again")]
     Restart,
+}
+
+/// Told, not refused: installations that run must go on.
+pub(crate) fn other_files(dir: &std::path::Path) -> String {
+    format!(
+        "\"{}\", the agent's folder, holds other files: choose an empty one. The agent keeps its \
+         own files there, deletes \"trial\" and \"hive-\" folders and writes no restore into it",
+        dir.display()
+    )
 }
 
 /// Holds the lock of the agent's folder for as long as it lives: two agents with the same access
@@ -1007,6 +1016,9 @@ pub async fn run(
     let (access, readers) = Access::load_protected(&settings.dir)?;
     if readers == Readers::Others {
         log("the access file can be read by others than the system and the administrators".into());
+    }
+    if holds_other_files(&settings.dir) {
+        log(other_files(&settings.dir));
     }
     // Told, not refused: a folder of one's own choice on a second drive is often such a one.
     if let Some(above) = parent_weakness(&settings.dir) {

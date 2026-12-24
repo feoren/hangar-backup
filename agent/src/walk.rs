@@ -25,7 +25,7 @@ use crate::device::platform;
 use crate::earlier::Earlier;
 use crate::numbers::Numbers;
 use crate::paths;
-use crate::place::{hooks_folder, Private};
+use crate::place::{own_file, own_folder, Private};
 use crate::read::{self, describe, Attrs, Failure, FileId, Outcome};
 use crate::restore::is_own_name;
 use crate::shadow::Shadow;
@@ -96,11 +96,17 @@ struct Frame {
     system: PathBuf,
     id: Option<FileId>,
     names: std::vec::IntoIter<String>,
-    /// One of the agent's own folders, of which only the hooks are read.
+    /// One of the agent's folders, in which its own names are left out.
     own: bool,
-    /// Who owns the folder, for files with a second name.
+    /// Who owns the folder and its mode, for files with a second name.
     #[cfg(unix)]
-    owner: u32,
+    owner: (u32, u32),
+}
+
+#[cfg(unix)]
+fn owner_and_mode(meta: &Metadata) -> (u32, u32) {
+    use std::os::unix::fs::MetadataExt as _;
+    (meta.uid(), meta.mode())
 }
 
 /// What a visit found.
@@ -289,6 +295,15 @@ impl<'a, S: Sink> Walker<'a, S> {
             );
             return Ok(false);
         }
+        if meta.is_dir() && self.is_private_top(&system, &meta) {
+            self.warn(
+                path,
+                Said::new(
+                    reason::PATH_EXCLUDED,
+                    "Holds the Hangar Backup agent's own files, which are not backed up.",
+                ),
+            );
+        }
         let seen = self.visit(path, &system, &meta)?;
         self.drain()?;
         let reason = match seen {
@@ -356,11 +371,8 @@ impl<'a, S: Sink> Walker<'a, S> {
         if self.excludes.matches(name, path) || self.virtual_folder(path) {
             return Ok(());
         }
-        // By the folder, so that also what was made since the run began is left out.
+        // By the folder and the name, so that also what was made since the run began is left out.
         let own = self.stack.last().is_some_and(|frame| frame.own);
-        if own && !hooks_folder(name) {
-            return Ok(());
-        }
         match self.within().and_then(|within| within.look(system)) {
             // The files of Windows' memory can never be backed up, which is no loss, so they are
             // passed over like an excluded path: a run over a whole drive must not end with warnings
@@ -380,6 +392,8 @@ impl<'a, S: Sink> Walker<'a, S> {
                 }
                 Ok(())
             }
+            Ok(meta) if own && meta.is_dir() && own_folder(name) => Ok(()),
+            Ok(meta) if own && !meta.is_dir() && own_file(name) => Ok(()),
             Ok(meta) if self.is_private(system, &meta) => Ok(()),
             Ok(meta) => self.visit(path, system, &meta).map(drop),
             Err(Failure::Gone) => {
@@ -518,7 +532,7 @@ impl<'a, S: Sink> Walker<'a, S> {
             names: names.into_iter(),
             own: self.is_private_top(system, meta),
             #[cfg(unix)]
-            owner: std::os::unix::fs::MetadataExt::uid(meta),
+            owner: owner_and_mode(meta),
         };
         if listed.is_empty() && error.is_none() {
             self.close(&frame);
@@ -553,20 +567,22 @@ impl<'a, S: Sink> Walker<'a, S> {
         }
         self.shared.set_current(path);
         #[cfg(unix)]
-        let folder_owner = {
+        let folder = {
             use std::os::unix::fs::MetadataExt as _;
             let owner = self.stack.last().map(|frame| frame.owner).or_else(|| {
                 let above = system.parent()?;
-                std::fs::metadata(above).ok().map(|meta| meta.uid())
+                std::fs::metadata(above)
+                    .ok()
+                    .map(|meta| owner_and_mode(&meta))
             });
             // Unknown is nobody's: then no second name of a file that not all may read.
-            let owner = owner.unwrap_or(u32::MAX);
+            let (owner, mode) = owner.unwrap_or((u32::MAX, 0));
             // Also for what is taken over from an earlier run without being opened.
-            if read::second_name_of_another(meta.nlink(), meta.uid(), meta.mode(), owner) {
+            if read::second_name_of_another(meta.nlink(), meta.uid(), meta.mode(), owner, mode) {
                 self.warn(path, read::foreign());
                 return Ok(Seen::Failed);
             }
-            owner
+            (owner, mode)
         };
         let within = self.within.as_ref();
         let same = |entry: &Entry| {
@@ -597,7 +613,8 @@ impl<'a, S: Sink> Walker<'a, S> {
         #[cfg(unix)]
         let opened_from = &read::OwnNames {
             inner: within,
-            folder_owner,
+            folder_owner: folder.0,
+            folder_mode: folder.1,
         };
         #[cfg(not(unix))]
         let opened_from = within;
@@ -876,7 +893,7 @@ mod tests {
     fn with_agent_folder(name: &str) -> (TempDir, String, Private) {
         let dir = TempDir::new(name);
         let data = dir.path().join("source").join("agent data");
-        for folder in ["hooks", "trial/restored"] {
+        for folder in ["hooks", "trial/restored", "export/sqlite", "Documents"] {
             fs::create_dir_all(data.join(folder)).unwrap();
         }
         for file in [
@@ -885,6 +902,9 @@ mod tests {
             "journal.json",
             "trial/restored/x",
             "hooks/dump.ps1",
+            "export/sqlite/1.db",
+            "Documents/tax.pdf",
+            "thesis.docx",
         ] {
             fs::write(data.join(file), format!("secret of {file}")).unwrap();
         }
@@ -918,11 +938,19 @@ mod tests {
         }
     }
 
-    const KEPT: [&str; 5] = [
+    /// The agent's folder may be one of the operator's own, `D:\` or `/srv/data`: only what the
+    /// agent writes is left out of it.
+    const KEPT: [&str; 11] = [
         "",
         "/agent data",
+        "/agent data/Documents",
+        "/agent data/Documents/tax.pdf",
+        "/agent data/export",
+        "/agent data/export/sqlite",
+        "/agent data/export/sqlite/1.db",
         "/agent data/hooks",
         "/agent data/hooks/dump.ps1",
+        "/agent data/thesis.docx",
         "/mine.txt",
     ];
 
@@ -933,15 +961,18 @@ mod tests {
         assert_eq!(names(&walked, &root), KEPT);
         assert!(walked.shared.warnings().is_empty());
         assert_eq!(walked.summary.readable, 1);
+        // The folder itself named by the job: said, for not all of it is taken.
+        let data = protocol(&dir.path().join("source/agent data"));
+        let walked = walk_keeping_out(&data, &private);
+        assert_eq!(walked.shared.warnings().len(), 1);
+        assert!(!names(&walked, &data).contains(&"/access.json".to_owned()));
+        assert!(names(&walked, &data).contains(&"/thesis.docx".to_owned()));
         // Named by the job itself, or through a folder below: said, and nothing taken.
         for inside in ["source/agent data/trial", "source/copy.json"] {
             let walked = walk_keeping_out(&protocol(&dir.path().join(inside)), &private);
             assert!(walked.sink.entries.is_empty(), "{inside}");
             assert_eq!(walked.shared.warnings().len(), 1, "{inside}");
         }
-        let data = protocol(&dir.path().join("source/agent data"));
-        let walked = walk_keeping_out(&data, &private);
-        assert_eq!(names(&walked, &data), ["", "/hooks", "/hooks/dump.ps1"]);
     }
 
     /// The path says nothing: a link above the job leads to the same folder.
@@ -966,7 +997,20 @@ mod tests {
             .success());
         let root = protocol(&link.join("agent data"));
         let walked = walk_keeping_out(&root, &private);
-        assert_eq!(names(&walked, &root), ["", "/hooks", "/hooks/dump.ps1"]);
+        assert_eq!(
+            names(&walked, &root),
+            [
+                "",
+                "/Documents",
+                "/Documents/tax.pdf",
+                "/export",
+                "/export/sqlite",
+                "/export/sqlite/1.db",
+                "/hooks",
+                "/hooks/dump.ps1",
+                "/thesis.docx",
+            ]
+        );
     }
 
     /// Another program holds the file, so it would be read from the shadow copy, which is another
