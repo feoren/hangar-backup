@@ -1,12 +1,14 @@
 //! Partitions, folders and files out of the stored image of a disk. Closed to members.
 
+use std::collections::{HashSet, VecDeque};
 use std::io::{Read as _, Write as _};
 use std::sync::Arc;
+use std::time::Instant;
 
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
-use axum::http::{header, HeaderValue, StatusCode, Version};
+use axum::http::{Method, StatusCode, Version};
 use axum::response::Response;
 use axum::Json;
 use hangar_backup_protocol::disk::{ImageEntries, ImagePartitions, ImageUnreadable};
@@ -18,14 +20,16 @@ use super::snapshots::note_download;
 use crate::admin::{AdminSession, Session};
 use crate::app::App;
 use crate::archive::{self, Item};
-use crate::http::download::{attachment, set_headers, Download, AHEAD};
+use crate::http::download::{head_of as head_of_file, set_headers, Download, AHEAD};
 use crate::http::error::{ApiError, ApiResult};
 use crate::http::reading::Reading;
 use crate::http::zip::{
-    needs_chunks, Archive, Names, Notes, Piece, BUSY_SECONDS, MAX_OFFSET_MINUTES, PIECE as SMALL,
+    has_place, head_of as head_of_zip, needs_chunks, response as zip_response, Names, Notes, Piece,
+    BUSY_SECONDS, MAX_OFFSET_MINUTES, PIECE as SMALL,
 };
 use crate::image_files::{
-    self as images, Content, Files, Found, ImageFileError, Name, NodeKind, MAX_DEPTH,
+    self as images, Content, Disk, Failure, Files, Found, ImageFileError, Name, NodeKind, Watch,
+    MAX_DEPTH,
 };
 use crate::store::StoreError;
 
@@ -33,6 +37,11 @@ use crate::store::StoreError;
 const PIECE: u64 = 1024 * 1024;
 /// Names in one ZIP. The largest system disks have about a million files.
 const MAX_ZIP_NAMES: usize = 4_000_000;
+/// Folders in one, which are remembered.
+const MAX_ZIP_FOLDERS: usize = 1_000_000;
+/// The list at the end of a ZIP, packed: about 40 bytes for each file.
+const MAX_LIST_BYTES: usize = 64 * 1024 * 1024;
+const LIST_PART: usize = 1024 * 1024;
 
 #[derive(Deserialize)]
 pub(super) struct FolderQuery {
@@ -71,6 +80,7 @@ impl From<ImageFileError> for ApiError {
             }
             ImageFileError::Query => (StatusCode::UNPROCESSABLE_ENTITY, "query"),
             ImageFileError::Limit => (StatusCode::CONFLICT, "image_limit"),
+            ImageFileError::Gone => return StoreError::Stopping.into(),
             ImageFileError::Unreadable(why) => {
                 let code = match why {
                     ImageUnreadable::Compressed => "image_compressed",
@@ -118,10 +128,34 @@ fn begun<T>(
     answer.unwrap_or(Err(ImageFileError::Unreadable(ImageUnreadable::Damaged)))
 }
 
+/// Ends the reading of a download that nobody takes any more, or no longer may, also while there is
+/// nothing to send.
+fn watch(
+    app: &Arc<App>,
+    runtime: &Handle,
+    reading: Reading,
+    is_gone: impl Fn() -> bool + Send + 'static,
+) -> Watch {
+    let (app, runtime) = (app.clone(), runtime.clone());
+    let mut asked = Instant::now();
+    Box::new(move || {
+        if is_gone() {
+            return Some(Failure::Gone);
+        }
+        if asked.elapsed() < app.image_files.check_every {
+            return None;
+        }
+        let answer = runtime.block_on(reading.go_on(&app));
+        asked = Instant::now();
+        answer.err().map(Failure::Store)
+    })
+}
+
 /// A download that broke off, for the log. The names in the image do not belong there.
 fn broken(error: ImageFileError, snapshot: i64) -> StoreError {
     let error = match error {
         ImageFileError::Store(error) => error,
+        ImageFileError::Gone => return StoreError::Stopping,
         _ => StoreError::Incomplete(snapshot),
     };
     eprintln!("error: a download breaks off: {error}");
@@ -129,9 +163,12 @@ fn broken(error: ImageFileError, snapshot: i64) -> StoreError {
 }
 
 /// The whole file. Damage at its beginning is an error, further on the download breaks off.
+/// HEAD tells what GET would, without a place among the downloads, the content or a line in the
+/// activity.
 pub(super) async fn file(
     _: AdminSession,
     session: Session,
+    method: Method,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     query: Result<Query<FileQuery>, QueryRejection>,
@@ -139,6 +176,13 @@ pub(super) async fn file(
     let (snapshot, Query(query)) = (path?.0, query?);
     images::check(&app, snapshot).await?;
     let places = app.image_files.downloads.clone();
+    if method == Method::HEAD {
+        if places.available_permits() == 0 {
+            return Err(ApiError::busy(BUSY_SECONDS));
+        }
+        let file = images::ask(&app, snapshot, move |disk| BegunFile::open(disk, &query)).await?;
+        return Ok(head_of_file(&file.name, file.content.bytes));
+    }
     let place = places
         .try_acquire_owned()
         .map_err(|_| ApiError::busy(BUSY_SECONDS))?;
@@ -160,6 +204,34 @@ pub(super) async fn file(
     Ok(response)
 }
 
+/// A file up to its first piece.
+struct BegunFile {
+    files: Files,
+    name: String,
+    content: Content,
+    first: Vec<u8>,
+}
+
+impl BegunFile {
+    fn open(disk: Disk, query: &FileQuery) -> Result<Self, ImageFileError> {
+        let mut files = Files::open(disk, query.partition)?;
+        let found = files.find(&query.path)?;
+        let content = match files.node(&found)?.kind {
+            NodeKind::File { content, .. } => content.map_err(ImageFileError::Unreadable)?,
+            NodeKind::Link => return Err(ImageFileError::Unreadable(ImageUnreadable::Link)),
+            NodeKind::Folder => return Err(ImageFileError::NotFound),
+        };
+        let first = piece(&mut files, &content, 0)?;
+        files.give(None);
+        Ok(Self {
+            files,
+            name: found.name,
+            content,
+            first,
+        })
+    }
+}
+
 fn send_file(
     app: &Arc<App>,
     runtime: &Handle,
@@ -169,19 +241,17 @@ fn send_file(
     sender: &mpsc::Sender<Result<Bytes, StoreError>>,
 ) {
     let open = || {
-        let disk = images::open(app.clone(), runtime.clone(), reading.snapshot)?;
-        let mut files = Files::open(disk, query.partition)?;
-        let found = files.find(&query.path)?;
-        let content = match files.node(&found)?.kind {
-            NodeKind::File { content, .. } => content.map_err(ImageFileError::Unreadable)?,
-            NodeKind::Link => return Err(ImageFileError::Unreadable(ImageUnreadable::Link)),
-            NodeKind::Folder => return Err(ImageFileError::NotFound),
-        };
-        let first = piece(&mut files, &content, 0)?;
-        files.without_deadline();
-        Ok((files, found.name, content, first))
+        let pieces = sender.clone();
+        let watch = watch(app, runtime, reading, move || pieces.is_closed());
+        let disk = images::open(app.clone(), runtime.clone(), reading.snapshot, watch)?;
+        BegunFile::open(disk, query)
     };
-    let (mut files, name, content, first) = match open() {
+    let BegunFile {
+        mut files,
+        name,
+        content,
+        first,
+    } = match open() {
         Ok(open) => open,
         Err(error) => {
             let _ = begin.send(Err(error));
@@ -216,9 +286,11 @@ fn piece(files: &mut Files, content: &Content, at: u64) -> Result<Vec<u8>, Image
 }
 
 /// A folder, made into a ZIP while it is sent, like that of a backup of files.
+/// HEAD as for a file.
 pub(super) async fn zip(
     _: AdminSession,
     session: Session,
+    method: Method,
     version: Version,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
@@ -227,6 +299,13 @@ pub(super) async fn zip(
     needs_chunks(version)?;
     let (snapshot, Query(query)) = (path?.0, query?);
     images::check(&app, snapshot).await?;
+    if method == Method::HEAD {
+        has_place(&app)?;
+        let name = images::ask(&app, snapshot, move |disk| {
+            BegunZip::open(disk, &query, snapshot).map(|zip| zip.name)
+        });
+        return Ok(head_of_zip(&name.await?));
+    }
     let places = app.zip_downloads.clone();
     let place = places
         .try_acquire_owned()
@@ -239,16 +318,7 @@ pub(super) async fn zip(
         send_zip(&owned, runtime, reading, &query, begin, &sender, place);
     });
     let name = begun(answer.await)?;
-    let mut response = Response::new(Body::new(Archive { pieces }));
-    let headers = response.headers_mut();
-    headers.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static("application/zip"),
-    );
-    headers.insert(
-        header::CONTENT_DISPOSITION,
-        attachment(&format!("{name}.zip")),
-    );
+    let response = zip_response(&name, pieces);
     note_download(&app, reading).await;
     Ok(response)
 }
@@ -272,6 +342,45 @@ impl From<StoreError> for Stop {
     }
 }
 
+/// A ZIP up to the names in the chosen folder.
+struct BegunZip {
+    files: Files,
+    /// The name of the archive, and the path of the folder.
+    name: String,
+    path: String,
+    top: Top,
+}
+
+impl BegunZip {
+    fn open(disk: Disk, query: &ZipQuery, snapshot: i64) -> Result<Self, ImageFileError> {
+        // As everywhere here, with a `/` before each name, or a first one could be taken for a drive.
+        let mut path = String::new();
+        for name in query.path.split('/').filter(|name| !name.is_empty()) {
+            path.push('/');
+            path.push_str(name);
+        }
+        let mut files = Files::open(disk, query.partition)?;
+        let folder = files.find(&path)?;
+        let modified = files.node(&folder)?.modified;
+        let names = files.folder(&folder)?;
+        let name = match archive::name_of(&path, archive::names_above(&path), false) {
+            Some((name, _)) => name,
+            None => format!("backup-{snapshot}"),
+        };
+        let top = Top {
+            number: folder.number,
+            modified_ns: images::modified_ns(modified),
+            names,
+        };
+        Ok(Self {
+            files,
+            name,
+            path,
+            top,
+        })
+    }
+}
+
 fn send_zip(
     app: &Arc<App>,
     runtime: Handle,
@@ -282,29 +391,22 @@ fn send_zip(
     _place: OwnedSemaphorePermit,
 ) {
     let open = || {
-        let disk = images::open(app.clone(), runtime.clone(), reading.snapshot)?;
-        let mut files = Files::open(disk, query.partition)?;
-        let folder = files.find(&query.path)?;
-        let modified = files.node(&folder)?.modified;
-        let names = files.folder(&folder)?;
-        files.without_deadline();
-        let top = Top {
-            number: folder.number,
-            modified_ns: images::modified_ns(modified),
-            names,
-        };
-        Ok((files, top))
+        let pieces = sender.clone();
+        let watch = watch(app, &runtime, reading, move || pieces.is_closed());
+        let disk = images::open(app.clone(), runtime.clone(), reading.snapshot, watch)?;
+        BegunZip::open(disk, query, reading.snapshot)
     };
-    let (files, top) = match open() {
+    let BegunZip {
+        files,
+        name,
+        path,
+        top,
+    } = match open() {
         Ok(open) => open,
         Err(error) => {
             let _ = begin.send(Err(error));
             return;
         }
-    };
-    let name = match archive::name_of(&query.path, archive::names_above(&query.path), false) {
-        Some((name, _)) => name,
-        None => format!("backup-{}", reading.snapshot),
     };
     if begin.send(Ok(name)).is_err() {
         return;
@@ -317,7 +419,7 @@ fn send_zip(
         waiting: Vec::new(),
         sent: 0,
     };
-    let last = match Zip::new(files, out, query).write(top) {
+    let last = match Zip::new(files, out, path, query.offset_minutes).write(top) {
         Ok(()) => Piece::End,
         Err(Stop::Gone) => return,
         Err(Stop::Broken(error)) => Piece::Broken(broken(error, reading.snapshot)),
@@ -359,15 +461,60 @@ impl Out<'_> {
 
 /// The list at the end of the archive, packed: that of a system disk has 150 MB.
 struct List {
-    packed: zstd::stream::write::Encoder<'static, Vec<u8>>,
+    packed: zstd::stream::write::Encoder<'static, Parts>,
     count: u64,
+}
+
+/// Bytes in pieces, so that they are never copied to make room for more.
+#[derive(Default)]
+struct Parts {
+    parts: VecDeque<Vec<u8>>,
+    /// Of the first one, already read.
+    read: usize,
+}
+
+impl std::io::Write for Parts {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        if self.parts.back().is_none_or(|part| part.len() == LIST_PART) {
+            if self.parts.len() == MAX_LIST_BYTES / LIST_PART {
+                return Err(std::io::ErrorKind::StorageFull.into());
+            }
+            self.parts.push_back(Vec::with_capacity(LIST_PART));
+        }
+        let Some(part) = self.parts.back_mut() else {
+            return Ok(0);
+        };
+        let len = bytes.len().min(LIST_PART - part.len());
+        part.extend(&bytes[..len]);
+        Ok(len)
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+impl std::io::Read for Parts {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        let Some(part) = self.parts.front() else {
+            return Ok(0);
+        };
+        let len = out.len().min(part.len() - self.read);
+        out[..len].copy_from_slice(&part[self.read..self.read + len]);
+        self.read += len;
+        if self.read == part.len() {
+            self.parts.pop_front();
+            self.read = 0;
+        }
+        Ok(len)
+    }
 }
 
 /// The chosen folder.
 struct Top {
     number: u64,
     modified_ns: i64,
-    names: Vec<Name>,
+    names: images::Names,
 }
 
 struct Zip<'a> {
@@ -380,10 +527,20 @@ struct Zip<'a> {
     notes: Notes,
     names: Names,
     /// Folders that are in the archive: one that names a folder above it would never end.
-    seen: std::collections::HashSet<u64>,
+    seen: HashSet<u64>,
     /// Names read so far.
     count: usize,
     with_streams: u64,
+    /// Entries that no folder shows, and memory the names of the open folders take.
+    hidden: u64,
+    held: usize,
+}
+
+/// A folder the archive is in: how long its path is, the names still to come, and their memory.
+struct Open {
+    path: usize,
+    names: std::vec::IntoIter<Name>,
+    bytes: usize,
 }
 
 /// A folder of the archive, still without its name.
@@ -397,49 +554,48 @@ fn folder(modified_ns: i64) -> Item {
     }
 }
 
-/// Memory does not fail; this only keeps the error of a library from becoming a panic.
+/// Memory fails only at its limit; else this only keeps the error of a library from becoming a panic.
 fn packing(error: std::io::Error) -> Stop {
+    if error.kind() == std::io::ErrorKind::StorageFull {
+        return ImageFileError::Limit.into();
+    }
     StoreError::Object(error.into()).into()
 }
 
 impl<'a> Zip<'a> {
-    fn new(files: Files, out: Out<'a>, query: &ZipQuery) -> Self {
-        let offset = query.offset_minutes;
-        let mut path = String::new();
-        for name in query.path.split('/').filter(|name| !name.is_empty()) {
-            path.push('/');
-            path.push_str(name);
-        }
+    fn new(files: Files, out: Out<'a>, path: String, offset: i32) -> Self {
         Self {
             files,
             out,
             offset_minutes: offset.clamp(-MAX_OFFSET_MINUTES, MAX_OFFSET_MINUTES),
+            above: archive::names_above(&path),
             path,
-            above: archive::names_above(&query.path),
             notes: Notes::default(),
             names: Names::default(),
-            seen: std::collections::HashSet::new(),
+            seen: HashSet::new(),
             count: 0,
             with_streams: 0,
+            hidden: 0,
+            held: 0,
         }
     }
 
     fn write(mut self, top: Top) -> Result<(), Stop> {
         let mut list = List {
-            packed: zstd::stream::write::Encoder::new(Vec::new(), 1).map_err(packing)?,
+            packed: zstd::stream::write::Encoder::new(Parts::default(), 1).map_err(packing)?,
             count: 0,
         };
         self.seen.insert(top.number);
-        self.count = top.names.len();
         // The chosen folder and those below it that are open.
         let mut above = std::mem::take(&mut self.path);
         if !above.is_empty() {
             self.add(&above, folder(top.modified_ns), None, &mut list)?;
         }
-        let mut open = vec![(above.len(), top.names.into_iter())];
-        while let Some((len, names)) = open.last_mut() {
-            above.truncate(*len);
-            let Some(name) = names.next() else {
+        let mut open = vec![self.enter(above.len(), top.names)?];
+        while let Some(folder) = open.last_mut() {
+            above.truncate(folder.path);
+            let Some(name) = folder.names.next() else {
+                self.held -= folder.bytes;
                 open.pop();
                 continue;
             };
@@ -449,10 +605,24 @@ impl<'a> Zip<'a> {
             above.push('/');
             above.push_str(&name.name);
             if let Some(names) = self.entry(&above, &name, open.len(), &mut list)? {
-                open.push((above.len(), names.into_iter()));
+                open.push(self.enter(above.len(), names)?);
             }
         }
         self.end(list)
+    }
+
+    fn enter(&mut self, path: usize, folder: images::Names) -> Result<Open, Stop> {
+        self.count += folder.names.len();
+        if self.count > MAX_ZIP_NAMES || self.seen.len() > MAX_ZIP_FOLDERS {
+            return Err(ImageFileError::Limit.into());
+        }
+        self.hidden += folder.hidden;
+        self.held += folder.bytes;
+        Ok(Open {
+            path,
+            names: folder.names.into_iter(),
+            bytes: folder.bytes,
+        })
     }
 
     /// The names in it, when it is a folder.
@@ -462,10 +632,19 @@ impl<'a> Zip<'a> {
         name: &Name,
         depth: usize,
         list: &mut List,
-    ) -> Result<Option<Vec<Name>>, Stop> {
-        let node = match self.files.look(name)? {
-            Ok(node) => node,
-            Err(why) => return self.leave_out(path, why),
+    ) -> Result<Option<images::Names>, Stop> {
+        if name.is_again {
+            self.notes
+                .add(&["Left out, the folder has this name twice: ", path]);
+            return Ok(None);
+        }
+        // For this entry alone: one that takes forever must not keep the others.
+        self.files.give(Some(self.out.app.image_files.patience));
+        let node = match self.files.look(name) {
+            Ok(Ok(node)) => node,
+            Ok(Err(why)) => return self.leave_out(path, why),
+            Err(ImageFileError::Limit) => return self.leave_out_large(path),
+            Err(error) => return Err(error.into()),
         };
         let modified_ns = images::modified_ns(node.modified);
         match node.kind {
@@ -502,25 +681,32 @@ impl<'a> Zip<'a> {
                     number: name.number,
                     sequence: name.sequence,
                 };
-                let names = match self.files.names(&found) {
+                let room = images::MAX_NAMES_BYTES.saturating_sub(self.held);
+                let names = match self.files.names(&found, room) {
                     Ok(names) => names,
                     Err(ImageFileError::Unreadable(why)) => return self.leave_out(path, why),
-                    Err(ImageFileError::Limit) => {
-                        return self.leave_out(path, ImageUnreadable::Unsupported)
-                    }
+                    Err(ImageFileError::Limit) => return self.leave_out_large(path),
                     Err(error) => return Err(error.into()),
                 };
-                self.count += names.len();
-                if self.count > MAX_ZIP_NAMES {
-                    return Err(ImageFileError::Limit.into());
-                }
                 self.add(path, folder(modified_ns), None, list)?;
                 Ok(Some(names))
             }
         }
     }
 
-    fn leave_out(&mut self, path: &str, why: ImageUnreadable) -> Result<Option<Vec<Name>>, Stop> {
+    fn leave_out_large(&mut self, path: &str) -> Result<Option<images::Names>, Stop> {
+        self.notes.add(&[
+            "Left out, too large or takes too long to read out of an image: ",
+            path,
+        ]);
+        Ok(None)
+    }
+
+    fn leave_out(
+        &mut self,
+        path: &str,
+        why: ImageUnreadable,
+    ) -> Result<Option<images::Names>, Stop> {
         let text = match why {
             ImageUnreadable::Compressed => "Left out, compressed by Windows: ",
             ImageUnreadable::Encrypted => "Left out, encrypted by Windows: ",
@@ -552,6 +738,8 @@ impl<'a> Zip<'a> {
         self.out.write(&archive::head(&item, self.offset_minutes))?;
         let mut check = crc32fast::Hasher::new();
         if let Some(content) = content.filter(|_| !item.is_empty()) {
+            // As long as it takes; whoever reads it is watched.
+            self.files.give(None);
             let mut at = 0;
             while at < content.bytes {
                 let bytes = piece(&mut self.files, content, at)?;
@@ -581,6 +769,13 @@ impl<'a> Zip<'a> {
             let text = " files have further contents (alternate data streams), which are left out.";
             self.notes.add(&[&count, text]);
         }
+        if self.hidden > 0 {
+            let count = self.hidden.to_string();
+            let text =
+                " entries that only the file system shows (a short name without a long one, or a \
+                        file of its own) are left out.";
+            self.notes.add(&[&count, text]);
+        }
         if let Some((item, text)) = std::mem::take(&mut self.notes).file() {
             let begin = self.out.sent;
             let mut packed = Vec::new();
@@ -594,7 +789,7 @@ impl<'a> Zip<'a> {
         }
         let begin = self.out.sent;
         let packed = list.packed.finish().map_err(packing)?;
-        let mut lines = zstd::stream::read::Decoder::new(&packed[..]).map_err(packing)?;
+        let mut lines = zstd::stream::read::Decoder::new(packed).map_err(packing)?;
         let mut part = vec![0; SMALL];
         loop {
             let len = lines.read(&mut part).map_err(packing)?;

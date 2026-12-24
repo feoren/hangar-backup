@@ -13,6 +13,7 @@ use tokio::sync::mpsc;
 
 use super::reading::Reading;
 use crate::app::App;
+use crate::archive::misleads;
 use crate::store::{ObjectError, StoreError};
 
 /// Chunks read ahead of the browser.
@@ -69,6 +70,28 @@ pub async fn answer(app: Arc<App>, reading: Reading, entry: Entry) -> Result<Res
     let mut response = stream(app, reading, entry.kind).await?;
     set_headers(&mut response, &entry.path);
     Ok(response)
+}
+
+/// What [`answer`] would say before the content, with the same reasons to refuse it.
+pub async fn head(app: &App, entry: &Entry) -> Result<Response, StoreError> {
+    let EntryKind::File { size, chunks } = &entry.kind else {
+        return Err(StoreError::NotListed);
+    };
+    if let Some(chunk) = chunks.first() {
+        piece(app, *chunk).await?;
+    }
+    Ok(head_of(&entry.path, *size))
+}
+
+/// The answer to HEAD for a file, whose content nobody takes.
+pub(super) fn head_of(path: &str, bytes: u64) -> Response {
+    let (_, pieces) = mpsc::channel(1);
+    let mut response = Response::new(Body::new(Download {
+        pieces,
+        left: bytes,
+    }));
+    set_headers(&mut response, path);
+    response
 }
 
 /// Says that the answer is a file to be saved, with the last name of `path`.
@@ -144,11 +167,18 @@ pub(super) fn inline(path: &str) -> HeaderValue {
 fn disposition(kind: &'static str, path: &str) -> HeaderValue {
     let name = path.rsplit('/').next().unwrap_or_default();
     let mut text = format!("{kind}; filename*=UTF-8''");
-    for byte in name.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-._".contains(&byte) {
-            text.push(char::from(byte));
+    // What turns the name around would hide its ending from whoever saves it.
+    let plain = name.chars().map(|letter| match misleads(letter) {
+        true => '_',
+        false => letter,
+    });
+    for letter in plain {
+        if letter.is_ascii_alphanumeric() || "-._".contains(letter) {
+            text.push(letter);
         } else {
-            text.push_str(&format!("%{byte:02X}"));
+            for byte in letter.encode_utf8(&mut [0; 4]).bytes() {
+                text.push_str(&format!("%{byte:02X}"));
+            }
         }
     }
     HeaderValue::from_str(&text).unwrap_or(HeaderValue::from_static(kind))
@@ -162,7 +192,11 @@ mod tests {
     fn a_name_cannot_break_out_of_its_header() {
         assert_eq!(
             attachment("/home/me/Ä \"x\"\r\nSet-Cookie: a;.txt"),
-            "attachment; filename*=UTF-8''%C3%84%20%22x%22%0D%0ASet-Cookie%3A%20a%3B.txt"
+            "attachment; filename*=UTF-8''%C3%84%20%22x%22__Set-Cookie%3A%20a%3B.txt"
+        );
+        assert_eq!(
+            attachment("/home/photo\u{202E}gpj.exe"),
+            "attachment; filename*=UTF-8''photo_gpj.exe"
         );
     }
 }

@@ -108,8 +108,8 @@ fn walk(files: &mut Files, most: u64) -> Result<BTreeMap<String, Line>, ImageFil
     let mut seen = HashSet::new();
     let mut open = vec![(String::new(), files.find("/")?)];
     while let Some((above, folder)) = open.pop() {
-        let names = match files.names(&folder) {
-            Ok(names) => names,
+        let names = match files.names(&folder, MAX_NAMES_BYTES) {
+            Ok(names) => names.names,
             Err(ImageFileError::Unreadable(_)) => continue,
             Err(error) => return Err(error),
         };
@@ -562,4 +562,21 @@ fn large_images_of_a_container_are_read_whole() {
         count += 1;
     }
     assert!(count > 0);
+}
+
+/// Also while everything comes out of the blocks that are kept, which asks nobody else.
+#[test]
+fn reading_ends_when_the_watch_says_so() {
+    use hangar_backup_disk::ReadAt as _;
+    let asked = Arc::new(AtomicU32::new(0));
+    let count = asked.clone();
+    let mut disk = disk(small(), Vec::new()).watched_by(Box::new(move || {
+        (count.fetch_add(1, Ordering::Relaxed) >= 3).then_some(Failure::Gone)
+    }));
+    let reads = (0..10_000)
+        .take_while(|_| disk.read_at(0, 1).is_ok())
+        .count();
+    assert!(reads < 1000, "{reads}");
+    assert_eq!(asked.load(Ordering::Relaxed), 4);
+    assert!(matches!(disk.take_failure(), Some(Failure::Gone)));
 }

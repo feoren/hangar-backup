@@ -109,13 +109,22 @@ pub enum Failure {
     Store(StoreError),
     /// The time for the question is over.
     Late,
+    /// Nobody waits for the answer any more.
+    Gone,
 }
+
+/// Says why to stop reading, if there is a reason. Asked often, also while nothing is fetched.
+pub type Watch = Box<dyn FnMut() -> Option<Failure> + Send>;
+/// Pieces read between two questions. Each is one block at most.
+const READS_PER_WATCH: u32 = 64;
 
 pub struct Disk {
     blocks: Box<dyn Blocks>,
     /// The last used one first.
     kept: Vec<(u64, Option<Vec<u8>>)>,
     deadline: Option<Instant>,
+    watch: Option<Watch>,
+    reads: u32,
     /// The first one. What reads through an [`io::Error`] only sees that there was one.
     failure: Option<Failure>,
 }
@@ -127,8 +136,15 @@ impl Disk {
             blocks,
             kept: Vec::with_capacity(MAX_KEPT_BLOCKS),
             deadline,
+            watch: None,
+            reads: 0,
             failure: None,
         }
+    }
+
+    pub fn watched_by(mut self, watch: Watch) -> Self {
+        self.watch = Some(watch);
+        self
     }
 
     pub fn set_deadline(&mut self, deadline: Option<Instant>) {
@@ -173,6 +189,12 @@ impl Disk {
         if self.deadline.is_some_and(|end| Instant::now() > end) {
             return Err(self.fail(Failure::Late));
         }
+        if self.reads.is_multiple_of(READS_PER_WATCH) {
+            if let Some(failure) = self.watch.as_mut().and_then(|watch| watch()) {
+                return Err(self.fail(failure));
+            }
+        }
+        self.reads = self.reads.wrapping_add(1);
         if let Some(at) = self.kept.iter().position(|(kept, _)| *kept == number) {
             self.kept[..=at].rotate_right(1);
         } else {

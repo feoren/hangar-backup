@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
-use axum::http::{StatusCode, Version};
+use axum::http::{Method, StatusCode, Version};
 use axum::response::Response;
 use axum::Json;
 use hangar_backup_protocol::admin::{
@@ -220,13 +220,18 @@ pub(super) async fn note_download(app: &App, reading: Reading) {
         .await;
 }
 
+/// HEAD tells what GET would, without a place, the content or a line in the activity.
 pub(super) async fn file(
     session: Session,
+    method: Method,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     query: Result<Query<FileQuery>, QueryRejection>,
 ) -> ApiResult<Response> {
     let (reading, entry) = read_entry(&app, session, path?.0, &query?.path).await?;
+    if method == Method::HEAD {
+        return Ok(download::head(&app, &entry).await?);
+    }
     let response = download::answer(app.clone(), reading, entry).await?;
     note_download(&app, reading).await;
     Ok(response)
@@ -251,8 +256,10 @@ pub(super) struct ZipQuery {
     offset_minutes: i32,
 }
 
+/// HEAD as for a file.
 pub(super) async fn zip(
     session: Session,
+    method: Method,
     version: Version,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
@@ -268,6 +275,9 @@ pub(super) async fn zip(
         folder: query.path,
         offset_minutes: query.offset_minutes,
     };
+    if method == Method::HEAD {
+        return archive::head(&app, &order).await;
+    }
     let response = archive::answer(app.clone(), order).await?;
     note_download(&app, reading).await;
     Ok(response)

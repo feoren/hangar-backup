@@ -2,7 +2,7 @@
 //! inside the server go to its log only.
 
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use hangar_backup_protocol::admin::ErrorBody;
@@ -110,6 +110,9 @@ impl IntoResponse for ApiError {
             until: self.until,
         };
         let mut response = (self.status, Json(body)).into_response();
+        // The answer to HEAD has no body to read it from.
+        let code = HeaderValue::from_static(self.code);
+        response.headers_mut().insert("x-error-code", code);
         if let Some(seconds) = self.retry_after {
             response
                 .headers_mut()

@@ -5,6 +5,7 @@
 //! programs that read a ZIP from the front get along too, and the server does not compress for
 //! somebody who only wants the files. Sizes above 4 GiB and long lists use ZIP64.
 
+use hangar_backup_protocol::{fold_case, is_invisible};
 use sha2::{Digest as _, Sha256};
 
 /// Written with more than 32 bits from here on; a little early, because of what the packing adds.
@@ -268,8 +269,13 @@ pub fn name_of(path: &str, above: usize, is_folder: bool) -> Option<(String, boo
     let mut names = Vec::new();
     for (index, name) in parts(path).enumerate() {
         // A drive is a folder of that letter, as with a restore into a folder.
-        let is_drive = index == 0 && !path.starts_with('/') && name.len() == 2;
-        let name = if is_drive { &name[..1] } else { name };
+        let letter = name.strip_suffix(':').filter(|letter| {
+            letter.len() == 1 && letter.starts_with(|letter: char| letter.is_ascii_alphabetic())
+        });
+        let name = match letter {
+            Some(letter) if index == 0 && !path.starts_with('/') => letter,
+            _ => name,
+        };
         if index < above {
             continue;
         }
@@ -299,6 +305,18 @@ fn parts(path: &str) -> impl Iterator<Item = &str> {
 /// The file in the archive that names what is not in it as it was.
 pub const NOTES: &str = "hangar-backup-notes.txt";
 
+/// Turns a name around, hides a part of it or breaks its line, so that a program looks like a
+/// picture. What joins letters or chooses the look of a sign belongs to usual names: Persian ones, and
+/// many with an emoji.
+pub fn misleads(letter: char) -> bool {
+    let is_part_of_a_sign = matches!(
+        letter,
+        '\u{200C}' | '\u{200D}' | '\u{180B}'..='\u{180F}' | '\u{FE00}'..='\u{FE0F}'
+            | '\u{E0020}'..='\u{E007F}' | '\u{E0100}'..='\u{E01EF}'
+    );
+    is_invisible(letter) && !is_part_of_a_sign
+}
+
 /// A name Windows also takes as a plain one. A changed one gets a piece of the hash of the old one, so
 /// that no two of them meet.
 fn safe_name(name: &str) -> String {
@@ -306,7 +324,7 @@ fn safe_name(name: &str) -> String {
         .chars()
         .map(|letter| match letter {
             '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
-            letter if letter.is_control() => '_',
+            letter if misleads(letter) => '_',
             letter => letter,
         })
         .collect();
@@ -314,7 +332,7 @@ fn safe_name(name: &str) -> String {
         safe.pop();
         safe.push('_');
     }
-    if is_device(&safe) || safe == NOTES {
+    if is_device(&safe) || fold_case(&safe) == fold_case(NOTES) {
         safe.insert(0, '_');
     }
     if safe == name {
@@ -391,6 +409,10 @@ mod tests {
             "CONIN$",
             "?",
             NOTES,
+            "Hangar-Backup-Notes.TXT",
+            "photo\u{202E}gpj.exe",
+            "a\u{2066}b",
+            "a\u{200B}.txt",
         ] {
             let (told, changed) = name_of(&format!("/top/{wrong}"), 1, false).unwrap();
             assert!(changed, "{wrong}");
@@ -399,7 +421,7 @@ mod tests {
                 "{told}"
             );
             assert!(!is_device(&told) && !told.ends_with(['.', ' ']), "{told}");
-            assert_ne!(told, NOTES);
+            assert!(!told.eq_ignore_ascii_case(NOTES) && !told.contains(misleads));
         }
         for fine in [
             "a.txt",
@@ -409,9 +431,22 @@ mod tests {
             ".profile",
             "a~1",
             "日本",
+            "❤\u{FE0F}.txt",
+            "👨\u{200D}👩\u{200D}👧.jpg",
+            "می\u{200C}خواهم.txt",
         ] {
             assert_eq!(name(&format!("/{fine}"), 0), fine);
         }
+    }
+
+    #[test]
+    fn only_a_letter_with_a_colon_is_a_drive() {
+        for short in ["é", "ab", "1:", "::", ":"] {
+            let (told, _) = name_of(short, 0, false).unwrap();
+            assert_eq!(told, name(&format!("/{short}"), 0), "{short}");
+        }
+        assert_eq!(name("é/ü", 0), "é/ü");
+        assert_eq!(name("d:/a", 0), "d/a");
     }
 
     #[test]
