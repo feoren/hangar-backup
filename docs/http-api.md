@@ -122,9 +122,9 @@ session the answer is 401. A session ends 24 hours after its last use and 30 day
 | Route | Body, answer |
 | --- | --- |
 | ✓ `GET /health` | the protocol, no sign-in |
-| ✓ `GET /session` | `SessionInfo`, no sign-in; the server's version only with one |
-| ✓ `POST /setup`, `POST /login`, `POST /logout` | `SetupRequest`, `LoginRequest`, none; signing in is 401 `code_needed` or `code` with the second factor on, see below |
-| ✓ `POST /password` | `PasswordChange`; ends other sessions and open invites. 401 `code_needed` or `code` with the second factor on |
+| ✓ `GET /session` | `SessionInfo`, no sign-in; the server's version, `role` and `name` only with one; `recovery_key_saved` is always false for a member |
+| ✓ `POST /setup`, `POST /login`, `POST /logout` | `SetupRequest`, `SignInRequest`, none; signing in is 401 `code_needed` or `code` with the second factor on, see below |
+| ✓ `POST /password` | `PasswordChange`; ends the other sessions of the same person, and with the admin's the open invites for devices. 401 `code_needed` or `code` with the second factor on |
 | ✓ `POST /recovery-key`, `POST /recovery-key/saved` | `LoginRequest`, `RecoveryKey`, 401 `code_needed` or `code` with the second factor on; none |
 | ✓ `GET /overview` | `Overview`; what the store takes on the disk is measured in the background; `sweep_blocked` is set while the server cannot delete anything, with the damaged snapshot when deleting that one helps; `retention_held` while old backups stay until `POST /retention/resume` |
 | ✓ `GET /statistics?days=&offset_minutes=` | `DayFigures` per day and device, at most 366 days; the days are those of a clock so many minutes ahead of UTC |
@@ -177,12 +177,12 @@ session the answer is 401. A session ends 24 hours after its last use and 30 day
 | ✓ `POST /notices/weekly/test` | none; sends the report of the last 7 days now to every saved channel; answers like `POST /notices/test`. The one of the week still comes |
 | `GET /lock`, `PUT /lock`, `DELETE /lock/lowering` | `LockStatus`; `LockRequest`, `LockStatus`; none: the lowering is withdrawn. 422 `lock` for days other than 1 to 365. See below |
 | `DELETE /devices/{id}/access` | none: the token of the device ends at once, its jobs are turned off, its backups stay; `Device.detached` |
-| `GET /members`, `POST /members` | `Member`; `MemberSettings`, `MemberInvite`; 422 `member` for a name or device that is none, 409 `name` when somebody has it, 409 `too_many` |
-| `PUT /members/{id}`, `DELETE /members/{id}` | `MemberSettings`, none; in force at once; removing ends the sessions and withdraws the restores that have not begun |
-| `POST /members/{id}/invite` | none, `MemberInvite`: a new password; the old one, the second factor and all sessions end at once |
-| `PUT /members/{id}/locked`, `DELETE /members/{id}/second-factor` | `MemberLock`, none; locking ends the sessions |
-| `POST /join` | `JoinRequest`, no session needed; signs in. 403 `invite` for a code that is unknown, used or too old, 422 `password_length`; counts like a sign-in |
-| `GET /activity?before=&limit=` | `Activity`, 50 by default and 200 at most |
+| ✓ `GET /members`, `POST /members` | `Member`; `MemberSettings`, `MemberInvite`; 422 `member` for a name or device that is none, 409 `name` when somebody has it, 409 `too_many` |
+| ✓ `PUT /members/{id}`, `DELETE /members/{id}` | `MemberSettings`, none; in force at once; removing ends the sessions and withdraws the restores that have not begun |
+| ✓ `POST /members/{id}/invite` | none, `MemberInvite`: a new password; the old one, the second factor and all sessions end at once; one that is locked stays so, and joins only once unlocked |
+| ✓ `PUT /members/{id}/locked`, `DELETE /members/{id}/second-factor` | `MemberLock`, none; locking ends the sessions |
+| ✓ `POST /join` | `JoinRequest`, no session needed; signs in. 403 `invite` for a code that is unknown, used or too old, 422 `password_length`; counts like a sign-in |
+| ✓ `GET /activity?before=&limit=` | `Activity`, newest first, 50 by default and 200 at most; failed sign-ins and downloads of the same backup once an hour for each person, at most the newest 5000 entries of each |
 | ✓ `POST /devices/{id}/hooks` | `{}`, `HookList`; 409 `unsupported`, 504 `silent`. The agent answers the command `list_hooks` with `browsed`: first the folder, then the programs that may start now; names that are none are left out |
 
 **Members.** `POST /login` takes `SignInRequest`. The session says who is signed in (`SessionInfo.role`, `name`). Every route
@@ -196,6 +196,9 @@ is 404 like one that does not exist, and no count, size, name or hint of it is i
 ordered themselves. A member restores to the original place of the device the backup is from, or with `keep` or `keep_both` into a folder in or below a
 path of a job with files on a device given to them, else 422 `target`; the order says `no_links`, and a device whose
 agent does not know that is 409 `unsupported`. Their rights are looked at again when the device takes the order: one that has lost them is `cancelled`.
+`GET /runs` with a `device_id` or `job_id` of others is an empty list, as with one that does not exist. The same order counts once for each person, and
+a member has at most 10 open for a device, then 409 `too_many_restores`. A download, a preview and a ZIP end before the next piece once the session
+or the device is gone, so at most the few pieces read ahead still come.
 
 **Lock period.** While it is on, no backup is deleted before it is so many days old: by hand and in `POST /snapshots/delete` it is 409
 `locked`, a job or device with one cannot be deleted, 409 `locked`, both with `until`, and no rule, limit or move takes one. `Run.locked_until`
@@ -205,7 +208,7 @@ of their own that never goes faster than time passes while the server runs, and 
 a jump of it lets a backup go early. It does not guard against somebody with access to the disk or the database.
 
 **Second factor.** The admin and every member have one of their own. While it is on, `POST /login`, `/password`, `/recovery-key` and `/second-factor/disable` take the optional
-field `code`: from the app, or a recovery code. `POST /second-factor/confirm` ends every other session and every open invite.
+field `code`: from the app, or a recovery code. `POST /second-factor/confirm` ends every other session of that person, and with the admin's every open invite for a device.
 `POST /login` answers 401 `code_needed` when the password is right and the code is missing: that
 neither clears the count of wrong attempts nor gives the browser its cookie. Wrong codes, 401 `code`, count like wrong
 passwords, and only a right one clears the count, never the password alone. A code works once, a recovery code too.

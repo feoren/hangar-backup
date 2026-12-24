@@ -3,41 +3,32 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use axum::extract::{Extension, Request, State};
+use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
-use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use hangar_backup_protocol::admin::{
     PasswordChange, PasswordRequest, RecoveryKey, SessionInfo, SessionState, SetupRequest,
 };
+use hangar_backup_protocol::people::SignInRequest;
 use hangar_backup_protocol::watch::{
     LoginRequest, RecoveryCodes, SecondFactor, SecondFactorCode, SecondFactorSecret,
 };
 use zeroize::Zeroizing;
 
 use super::cookies::{browser_cookie, cookie, cookie_values, current_session, with_cookies};
-use crate::admin::{AdminError, Session};
+use crate::admin::{AdminError, AdminSession, Claim, Session};
 use crate::app::App;
 use crate::attempts::Guesser;
 use crate::clock::now_ms;
 use crate::http::error::{ApiError, ApiResult};
 use crate::http::{Body, Client};
+use crate::person::Person;
 use crate::second_factor::FactorError;
 use crate::{browsers, VERSION};
 
-pub(super) async fn require_session(
-    State(app): State<Arc<App>>,
-    mut request: Request,
-    next: Next,
-) -> ApiResult<Response> {
-    let session = current_session(&app, request.headers()).await?;
-    request.extensions_mut().insert(session);
-    Ok(next.run(request).await)
-}
-
-/// Who an attempt counts for: a browser the admin signed in with before, or else the address.
-async fn guesser(app: &App, headers: &HeaderMap, client: Client) -> ApiResult<Guesser> {
+/// Who an attempt counts for: a browser this very person signed in with before, or else the address.
+fn guesser(app: &App, claim: &Claim, headers: &HeaderMap, client: Client) -> Guesser {
     // A cookie set with a longer path comes first, whoever set it: every one is looked at.
     let mut values: Vec<&str> = cookie_values(headers, browser_cookie(app)).collect();
     // Before the first sign-in after the update the browser has only the one without the prefix.
@@ -46,49 +37,66 @@ async fn guesser(app: &App, headers: &HeaderMap, client: Client) -> ApiResult<Gu
     if app.is_https() {
         values.extend(cookie_values(headers, browsers::COOKIE));
     }
-    let known = app.admin.known_browser(&values).await?;
-    Ok(known.map_or(Guesser::Address(client.0), Guesser::Browser))
+    let known = app.admin.known_browser(claim, &values);
+    known.map_or(Guesser::Address(client.0), Guesser::Browser)
 }
 
 pub(super) async fn session(
     State(app): State<Arc<App>>,
     headers: HeaderMap,
 ) -> ApiResult<Json<SessionInfo>> {
-    let state = match current_session(&app, &headers).await {
-        Ok(_) => SessionState::SignedIn,
-        Err(AdminError::SignedOut) if app.admin.is_set_up().await? => SessionState::SignedOut,
-        Err(AdminError::SignedOut) => SessionState::Setup,
+    let session = match current_session(&app, &headers).await {
+        Ok(session) => Some(session),
+        Err(AdminError::SignedOut) => None,
         Err(error) => return Err(error.into()),
+    };
+    let who = session.map(Session::person);
+    let state = match who {
+        Some(_) => SessionState::SignedIn,
+        None if app.admin.is_set_up().await? => SessionState::SignedOut,
+        None => SessionState::Setup,
     };
     Ok(Json(SessionInfo {
         state,
-        server_version: (state == SessionState::SignedIn).then(|| VERSION.to_owned()),
-        recovery_key_saved: state == SessionState::SignedIn
-            && app.admin.recovery_key_saved().await?,
-        role: None,
-        name: None,
-        has_members: false,
+        server_version: who.map(|_| VERSION.to_owned()),
+        // The recovery key is the admin's affair.
+        recovery_key_saved: who == Some(Person::Admin) && app.admin.recovery_key_saved().await?,
+        role: who.map(Person::role),
+        name: match who {
+            Some(Person::Member(id)) => app.members.name(id).await?,
+            Some(Person::Admin) | None => None,
+        },
+        has_members: app.members.any().await?,
     }))
 }
 
 /// Runs a check of a password or code under the limit for guessing. A check of the password alone
 /// must not succeed while the second factor is on: success clears the count.
-async fn guarded<T>(
+///
+/// `whose` says who has shown a password. The count of an address belongs to everybody behind it,
+/// so only the admin clears it: a member could otherwise guess at the admin's password for ever,
+/// with a sign-in of their own after every few. The count of a browser is its person's alone.
+pub(super) async fn guarded<T>(
     app: &App,
     guesser: Guesser,
     check: impl Future<Output = Result<T, AdminError>>,
+    whose: impl FnOnce(&T) -> Person,
 ) -> ApiResult<T> {
     app.attempts
         .begin(guesser, now_ms())
         .map_err(ApiError::too_many_attempts)?;
     let result = check.await;
-    match result {
-        Ok(_) => app.attempts.succeeded(guesser),
+    match &result {
+        Ok(done) => match (guesser, whose(done)) {
+            (Guesser::Browser(_), _) | (_, Person::Admin) => app.attempts.succeeded(guesser),
+            (Guesser::Address(_), Person::Member(_)) => app.attempts.undo(guesser),
+        },
         // A right password without its code does not take back what was counted: whoever knows it
         // would otherwise have endless guesses at the code.
         Err(
             AdminError::WrongPassword
             | AdminError::WrongCode
+            | AdminError::Invite
             | AdminError::Factor(FactorError::CodeNeeded | FactorError::Code),
         ) => {}
         Err(_) => app.attempts.undo(guesser),
@@ -96,123 +104,162 @@ async fn guarded<T>(
     Ok(result?)
 }
 
+/// [`guarded`] for a password of somebody known before.
+async fn guarded_for<T>(
+    app: &App,
+    guesser: Guesser,
+    who: Person,
+    check: impl Future<Output = Result<T, AdminError>>,
+) -> ApiResult<T> {
+    guarded(app, guesser, check, |_| who).await
+}
+
 pub(super) async fn set_up(
     State(app): State<Arc<App>>,
     client: Client,
-    headers: HeaderMap,
     Body(request): Body<SetupRequest>,
 ) -> ApiResult<Response> {
-    let guesser = guesser(&app, &headers, client).await?;
     let password = Zeroizing::new(request.password);
     let check = app.admin.set_up(&request.setup_code, password, now_ms());
-    let token = guarded(&app, guesser, check).await?;
-    with_cookies(&app, Some(&token)).await
+    let token = guarded_for(&app, Guesser::Address(client.0), Person::Admin, check).await?;
+    with_cookies(&app, Some(&token), Person::Admin).await
 }
 
 pub(super) async fn log_in(
     State(app): State<Arc<App>>,
     client: Client,
     headers: HeaderMap,
-    Body(request): Body<LoginRequest>,
+    Body(request): Body<SignInRequest>,
 ) -> ApiResult<Response> {
-    let guesser = guesser(&app, &headers, client).await?;
+    let claim = app.admin.claim(request.name.as_deref()).await?;
+    let who = claim.who();
+    let guesser = guesser(&app, &claim, &headers, client);
     let password = Zeroizing::new(request.password);
-    let check = app
-        .admin
-        .log_in(password, request.code.as_deref(), now_ms());
-    let token = guarded(&app, guesser, check).await?;
-    with_cookies(&app, Some(&token)).await
+    let check = async {
+        let code = request.code.as_deref();
+        let token = app.admin.log_in(claim, password, code, now_ms()).await;
+        if let Err(AdminError::WrongPassword | AdminError::Factor(FactorError::Code)) = token {
+            note_failure(&app, who);
+        }
+        // Whoever has a session is somebody.
+        Ok((token?, who.ok_or(AdminError::WrongPassword)?))
+    };
+    let (token, who) = guarded(&app, guesser, check, |(_, who)| *who).await?;
+    with_cookies(&app, Some(&token), who).await
 }
 
-pub(super) async fn second_factor(State(app): State<Arc<App>>) -> ApiResult<Json<SecondFactor>> {
-    Ok(Json(app.admin.second_factor().await?))
+/// The list of what happened hears of a failure after the answer has gone: how long that takes
+/// depends on whether somebody has the name.
+fn note_failure(app: &Arc<App>, who: Option<Person>) {
+    let app = app.clone();
+    tokio::spawn(async move { app.activity.sign_in_failed(who, now_ms()).await });
+}
+
+pub(super) async fn second_factor(
+    session: Session,
+    State(app): State<Arc<App>>,
+) -> ApiResult<Json<SecondFactor>> {
+    Ok(Json(app.admin.second_factor(session.person()).await?))
 }
 
 pub(super) async fn begin_second_factor(
+    session: Session,
     State(app): State<Arc<App>>,
     client: Client,
     headers: HeaderMap,
     Body(request): Body<PasswordRequest>,
 ) -> ApiResult<Json<SecondFactorSecret>> {
-    let guesser = guesser(&app, &headers, client).await?;
+    let who = session.person();
+    let claim = app.admin.claim_of(who).await?;
+    let guesser = guesser(&app, &claim, &headers, client);
     let password = Zeroizing::new(request.password);
-    let check = app.admin.begin_second_factor(password, now_ms());
-    Ok(Json(guarded(&app, guesser, check).await?))
+    let check = app.admin.begin_second_factor(claim, password, now_ms());
+    Ok(Json(guarded_for(&app, guesser, who, check).await?))
 }
 
 pub(super) async fn confirm_second_factor(
+    session: Session,
     State(app): State<Arc<App>>,
-    Extension(session): Extension<Session>,
     client: Client,
     headers: HeaderMap,
     Body(request): Body<SecondFactorCode>,
 ) -> ApiResult<Json<RecoveryCodes>> {
-    let guesser = guesser(&app, &headers, client).await?;
+    let who = session.person();
+    let claim = app.admin.claim_of(who).await?;
+    let guesser = guesser(&app, &claim, &headers, client);
     let check = app
         .admin
         .confirm_second_factor(session, &request.code, now_ms());
-    Ok(Json(guarded(&app, guesser, check).await?))
+    Ok(Json(guarded_for(&app, guesser, who, check).await?))
 }
 
 pub(super) async fn disable_second_factor(
+    session: Session,
     State(app): State<Arc<App>>,
     client: Client,
     headers: HeaderMap,
     Body(request): Body<LoginRequest>,
 ) -> ApiResult<StatusCode> {
-    let guesser = guesser(&app, &headers, client).await?;
+    let who = session.person();
+    let claim = app.admin.claim_of(who).await?;
+    let guesser = guesser(&app, &claim, &headers, client);
     let password = Zeroizing::new(request.password);
+    let code = request.code.as_deref();
     let check = app
         .admin
-        .disable_second_factor(password, request.code.as_deref(), now_ms());
-    guarded(&app, guesser, check).await?;
+        .disable_second_factor(claim, password, code, now_ms());
+    guarded_for(&app, guesser, who, check).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(super) async fn log_out(
-    State(app): State<Arc<App>>,
-    Extension(session): Extension<Session>,
-) -> ApiResult<Response> {
+pub(super) async fn log_out(session: Session, State(app): State<Arc<App>>) -> ApiResult<Response> {
     app.admin.log_out(session).await?;
     let cookie = cookie(&app, "", 0)?;
     Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response())
 }
 
 pub(super) async fn change_password(
+    session: Session,
     State(app): State<Arc<App>>,
-    Extension(session): Extension<Session>,
     client: Client,
     headers: HeaderMap,
     Body(request): Body<PasswordChange>,
 ) -> ApiResult<Response> {
-    let guesser = guesser(&app, &headers, client).await?;
+    let who = session.person();
+    let claim = app.admin.claim_of(who).await?;
+    let guesser = guesser(&app, &claim, &headers, client);
     let (old, new) = (Zeroizing::new(request.old), Zeroizing::new(request.new));
     let code = request.code.as_deref();
     let check = app.admin.change_password(session, old, new, code, now_ms());
-    guarded(&app, guesser, check).await?;
+    guarded_for(&app, guesser, who, check).await?;
     // Every earlier cookie of a browser belonged to the old password.
-    with_cookies(&app, None).await
+    with_cookies(&app, None, who).await
 }
 
 /// Asks for the password and the code again.
 pub(super) async fn recovery_key(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     client: Client,
     headers: HeaderMap,
     Body(request): Body<LoginRequest>,
 ) -> ApiResult<Json<RecoveryKey>> {
-    let guesser = guesser(&app, &headers, client).await?;
+    let who = Person::Admin;
+    let claim = app.admin.claim_of(who).await?;
+    let guesser = guesser(&app, &claim, &headers, client);
     let password = Zeroizing::new(request.password);
-    let check = app
-        .admin
-        .confirm_again(password, request.code.as_deref(), now_ms());
-    guarded(&app, guesser, check).await?;
+    let code = request.code.as_deref();
+    let check = app.admin.confirm_again(claim, password, code, now_ms());
+    guarded_for(&app, guesser, who, check).await?;
     Ok(Json(RecoveryKey {
         key: app.store.recovery_key().to_string(),
     }))
 }
 
-pub(super) async fn recovery_key_saved(State(app): State<Arc<App>>) -> ApiResult<StatusCode> {
+pub(super) async fn recovery_key_saved(
+    _: AdminSession,
+    State(app): State<Arc<App>>,
+) -> ApiResult<StatusCode> {
     app.admin.set_recovery_key_saved().await?;
     Ok(StatusCode::NO_CONTENT)
 }

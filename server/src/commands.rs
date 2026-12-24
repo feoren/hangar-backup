@@ -15,22 +15,27 @@ use hangar_backup_protocol::admin::{
 use hangar_backup_protocol::agent::{
     Action, BrowseEntry, Command, CommandResult, Existing, ImageRestoreOrder, Platform,
     RestoreOrder, RestoreTarget, FEATURE_FOLDERS, FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_KEEP_BOTH,
-    FEATURE_MOVED, FEATURE_TRIAL, FEATURE_UPDATE, MAX_BROWSE_ENTRIES, MAX_RESTORE_PATHS,
+    FEATURE_MOVED, FEATURE_NO_LINKS, FEATURE_TRIAL, FEATURE_UPDATE, MAX_BROWSE_ENTRIES,
+    MAX_RESTORE_PATHS,
 };
 use hangar_backup_protocol::copy::{copy_suffix, is_copy_label, is_copy_suffix};
 use hangar_backup_protocol::image::validate_image_path;
+use hangar_backup_protocol::people::Deed;
 use hangar_backup_protocol::{
-    is_hook_name, reason, validate_path, BackupKind, Reason, RunState, MAX_PATH_BYTES,
+    is_hook_name, reason, rest_below, validate_path, BackupKind, JobSettings, Reason, RunState,
+    MAX_PATH_BYTES,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use sqlx::{SqliteConnection, SqlitePool};
 use tokio::sync::oneshot;
 
+use crate::activity::{device_name, note};
 use crate::clock::now_ms;
 use crate::devices::{has_feature, is_paused};
 use crate::jobs::{current, is_being_filled, JobsError};
-use crate::names::{parse, to_json};
+use crate::names::{from_json, parse, to_json};
+use crate::person::{in_scope, Person};
 use crate::store::{is_over_quota, shortened, sound, Report, Seal};
 
 /// An order nobody took for so long is withdrawn: a device that comes back after weeks should not
@@ -38,8 +43,9 @@ use crate::store::{is_over_quota, shortened, sound, Report, Seal};
 pub const COMMAND_LIFE_MS: i64 = 24 * 60 * 60 * 1000;
 /// Answered commands stay this long for the interface to ask about.
 const ANSWER_LIFE_MS: i64 = 7 * COMMAND_LIFE_MS;
-/// Open orders to restore per device.
+/// Open orders to restore per device, those of the admin and those of each member.
 const MAX_RESTORES: usize = 50;
+const MAX_RESTORES_OF_MEMBER: usize = 10;
 /// Handed out with one poll.
 const MAX_HANDED_OUT: usize = 100;
 /// Of a sealed action or result. Larger ones never get in.
@@ -51,6 +57,24 @@ const MAX_LISTED_RESTORES: u32 = 20;
 const DEFAULT_COPY_LABEL: &str = "restored";
 /// How far a clock may be from UTC.
 const MAX_OFFSET_MINUTES: i32 = 14 * 60;
+
+/// In a query on `commands`: whether the person whose [`Person::member_id`] is bound as `$who` may
+/// know of an order. A member knows only those they gave, while both devices are still given to them.
+macro_rules! is_own {
+    ($who:literal) => {
+        concat!(
+            "(",
+            $who,
+            " IS NULL OR (commands.ordered_by = ",
+            $who,
+            " AND ",
+            in_scope!("commands.device_id", $who),
+            " AND (snapshot_id IS NULL OR snapshot_id IN (SELECT id FROM runs WHERE ",
+            in_scope!("device_id", $who),
+            "))))"
+        )
+    };
+}
 
 /// The restore a device was asked for.
 pub enum Opened {
@@ -157,12 +181,18 @@ impl Part {
     }
 }
 
+/// A command and who gave it.
+struct Ordered {
+    command: Command,
+    by: Person,
+}
+
 /// What was found for a poll.
 pub struct Found {
     device: i64,
     working: Vec<i64>,
     features: String,
-    commands: Vec<Command>,
+    commands: Vec<Ordered>,
     /// What the agent could not read.
     refused: Vec<Command>,
 }
@@ -224,14 +254,29 @@ impl Commands {
             return Err(JobsError::Running);
         }
         let action = Action::RunJob { job_id: job, kind };
-        let status = self.order(&mut tx, device, &action, now_ms).await?;
+        let status = self
+            .order(&mut tx, Person::Admin, device, &action, now_ms)
+            .await?;
         tx.commit().await?;
         Ok(status)
     }
 
-    /// Orders a restore, to the device the snapshot is from or to another one.
+    /// Orders a restore for the admin, see [`Commands::order_restore_as`].
     pub async fn order_restore(
         &self,
+        snapshot: i64,
+        request: RestoreRequest,
+        now_ms: i64,
+    ) -> Result<CommandStatus, JobsError> {
+        self.order_restore_as(Person::Admin, snapshot, request, now_ms)
+            .await
+    }
+
+    /// Orders a restore, to the device the snapshot is from or to another one. A member may only
+    /// restore between devices given to them and only to certain places, see [`is_open_to_members`].
+    pub async fn order_restore_as(
+        &self,
+        who: Person,
         snapshot: i64,
         request: RestoreRequest,
         now_ms: i64,
@@ -243,12 +288,14 @@ impl Commands {
             validate_path(path).map_err(|_| JobsError::Paths)?;
         }
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let source: Option<(i64, String, bool)> = sqlx::query_as(
+        let source: Option<(i64, String, bool)> = sqlx::query_as(concat!(
             "SELECT runs.device_id, platform, json_type(settings, '$.image') IS NOT NULL
              FROM runs JOIN devices ON devices.id = runs.device_id JOIN jobs ON jobs.id = job_id
-             WHERE runs.id = ? AND has_snapshot = 1",
-        )
+             WHERE runs.id = ?1 AND has_snapshot = 1 AND ",
+            in_scope!("runs.device_id", "?2")
+        ))
         .bind(snapshot)
+        .bind(who.member_id())
         .fetch_optional(&mut *tx)
         .await?;
         let (source, platform, image) = source.ok_or(JobsError::Unknown)?;
@@ -257,11 +304,14 @@ impl Commands {
         }
         let platform: Platform = parse(&platform)?;
         let device = request.device_id.unwrap_or(source);
-        let target: Option<(String, String)> =
-            sqlx::query_as("SELECT platform, features FROM devices WHERE id = ?")
-                .bind(device)
-                .fetch_optional(&mut *tx)
-                .await?;
+        let target: Option<(String, String)> = sqlx::query_as(concat!(
+            "SELECT platform, features FROM devices WHERE id = ?1 AND ",
+            in_scope!("id", "?2")
+        ))
+        .bind(device)
+        .bind(who.member_id())
+        .fetch_optional(&mut *tx)
+        .await?;
         let (target, features) = target.ok_or(JobsError::Unknown)?;
         let target: Platform = parse(&target)?;
         let copy_suffix = match request.existing {
@@ -286,7 +336,7 @@ impl Commands {
             // Only the move of a whole device makes it, after checks of its own.
             RestoreTarget::Moved { .. } => return Err(JobsError::Target),
         }
-        let action = Action::Restore(RestoreOrder {
+        let order = RestoreOrder {
             snapshot_id: snapshot,
             paths: request.paths,
             target: request.target,
@@ -294,9 +344,19 @@ impl Commands {
             platform,
             same_device: device == source,
             copy_suffix,
-            no_links: false,
-        });
-        let status = self.order(&mut tx, device, &action, now_ms).await?;
+            // Somebody else may have laid a link in the way, and the agent may write everywhere.
+            no_links: who != Person::Admin,
+        };
+        if who != Person::Admin {
+            if !is_open_to_members(&mut tx, device, target, &order).await? {
+                return Err(JobsError::Target);
+            }
+            if !has_feature(&features, FEATURE_NO_LINKS) {
+                return Err(JobsError::Unsupported);
+            }
+        }
+        let action = Action::Restore(order);
+        let status = self.order(&mut tx, who, device, &action, now_ms).await?;
         tx.commit().await?;
         Ok(status)
     }
@@ -362,7 +422,9 @@ impl Commands {
             target: request.target,
             overwrite: request.overwrite,
         });
-        let status = self.order(&mut tx, device, &action, now_ms).await?;
+        let status = self
+            .order(&mut tx, Person::Admin, device, &action, now_ms)
+            .await?;
         tx.commit().await?;
         Ok(status)
     }
@@ -450,12 +512,15 @@ impl Commands {
         Ok(())
     }
 
-    /// The backups ordered that have not begun.
-    pub async fn waiting(&self) -> Result<Vec<WaitingRun>, JobsError> {
-        let rows: Vec<(i64, Vec<u8>, bool)> = sqlx::query_as(
+    /// The backups ordered on the devices of a person that have not begun, whoever ordered them.
+    pub async fn waiting(&self, who: Person) -> Result<Vec<WaitingRun>, JobsError> {
+        let rows: Vec<(i64, Vec<u8>, bool)> = sqlx::query_as(concat!(
             "SELECT id, action, sign_ms IS NOT NULL FROM commands
-             WHERE result IS NULL AND snapshot_id IS NULL ORDER BY id",
-        )
+             WHERE result IS NULL AND snapshot_id IS NULL AND ",
+            in_scope!("device_id", "?1"),
+            " ORDER BY id"
+        ))
+        .bind(who.member_id())
         .fetch_all(&self.pool)
         .await?;
         Ok(rows
@@ -481,28 +546,34 @@ impl Commands {
             .collect())
     }
 
-    /// The newest restores, open or answered.
-    pub async fn restores(&self) -> Result<Vec<Restore>, JobsError> {
-        self.listed_restores(None).await
+    /// The newest restores a person may know of, open or answered.
+    pub async fn restores(&self, who: Person) -> Result<Vec<Restore>, JobsError> {
+        self.listed_restores(who, None).await
     }
 
-    /// One restore by the id of its command.
-    pub async fn restore_of(&self, id: i64) -> Result<Restore, JobsError> {
-        let mut restores = self.listed_restores(Some(id)).await?;
+    /// One of them by the id of its command.
+    pub async fn restore_of(&self, who: Person, id: i64) -> Result<Restore, JobsError> {
+        let mut restores = self.listed_restores(who, Some(id)).await?;
         restores.pop().ok_or(JobsError::Unknown)
     }
 
-    async fn listed_restores(&self, only: Option<i64>) -> Result<Vec<Restore>, JobsError> {
-        let rows: Vec<RestoreRow> = sqlx::query_as(
+    async fn listed_restores(
+        &self,
+        who: Person,
+        only: Option<i64>,
+    ) -> Result<Vec<Restore>, JobsError> {
+        let rows: Vec<RestoreRow> = sqlx::query_as(concat!(
             "SELECT commands.id, snapshot_id, json_extract(settings, '$.name') AS job_name,
                     started_ms, commands.device_id, devices.name AS device_name, created_ms, result
              FROM commands JOIN runs ON runs.id = snapshot_id JOIN jobs ON jobs.id = job_id
                JOIN devices ON devices.id = commands.device_id
-             WHERE trial = 0 AND (?1 IS NULL OR commands.id = ?1)
-             ORDER BY commands.id DESC LIMIT ?2",
-        )
+             WHERE trial = 0 AND (?1 IS NULL OR commands.id = ?1) AND ",
+            is_own!("?3"),
+            " ORDER BY commands.id DESC LIMIT ?2",
+        ))
         .bind(only)
         .bind(MAX_LISTED_RESTORES)
+        .bind(who.member_id())
         .fetch_all(&self.pool)
         .await?;
         Ok(rows
@@ -536,15 +607,20 @@ impl Commands {
             .collect())
     }
 
+    /// The same order of the same person that is still open counts for this one. Somebody else's does
+    /// not: they could withdraw it, or lose the right to it.
     async fn order(
         &self,
         tx: &mut SqliteConnection,
+        by: Person,
         device: i64,
         action: &Action,
         now_ms: i64,
     ) -> Result<CommandStatus, JobsError> {
-        let open = self.open(tx, device, &[], usize::MAX).await?;
-        if let Some(same) = open.iter().find(|command| command.action == *action) {
+        let mut open = self.open(tx, device, &[], usize::MAX).await?;
+        open.retain(|open| open.by == by);
+        let open = open.iter().map(|open| &open.command);
+        if let Some(same) = open.clone().find(|command| command.action == *action) {
             return Ok(CommandStatus {
                 id: same.id,
                 result: None,
@@ -565,25 +641,29 @@ impl Commands {
             Action::UpdateAgent { version } => Some(version),
             _ => None,
         };
-        let restores = open
-            .iter()
-            .filter(|command| {
-                matches!(command.action, Action::Restore(_) | Action::RestoreImage(_))
-            })
-            .count();
-        if snapshot.is_some() && !trial && restores >= MAX_RESTORES {
+        let restores = matches!(action, Action::Restore(_) | Action::RestoreImage(_));
+        let most = match by {
+            Person::Admin => MAX_RESTORES,
+            Person::Member(_) => MAX_RESTORES_OF_MEMBER,
+        };
+        let is_restore = |command: &&Command| {
+            matches!(command.action, Action::Restore(_) | Action::RestoreImage(_))
+        };
+        if restores && open.filter(is_restore).count() >= most {
             return Err(JobsError::TooMany);
         }
         // The id is part of the encryption, so the row comes first.
         let id = sqlx::query(
-            "INSERT INTO commands (device_id, action, snapshot_id, trial, created_ms, updates_to)
-             VALUES (?, x'', ?, ?, ?, ?)",
+            "INSERT INTO commands
+               (device_id, action, snapshot_id, trial, created_ms, updates_to, ordered_by)
+             VALUES (?, x'', ?, ?, ?, ?, ?)",
         )
         .bind(device)
         .bind(snapshot)
         .bind(trial)
         .bind(now_ms)
         .bind(updates_to)
+        .bind(by.member_id())
         .execute(&mut *tx)
         .await?
         .last_insert_rowid();
@@ -592,6 +672,10 @@ impl Commands {
             .bind(id)
             .execute(&mut *tx)
             .await?;
+        if restores {
+            let about = device_name(tx, device).await?;
+            note(tx, by, Deed::Restored, about.as_deref(), None, now_ms).await?;
+        }
         Ok(CommandStatus { id, result: None })
     }
 
@@ -603,19 +687,23 @@ impl Commands {
         device: i64,
         working: &[i64],
         limit: usize,
-    ) -> Result<Vec<Command>, JobsError> {
-        let rows: Vec<(i64, Vec<u8>)> = sqlx::query_as(
-            "SELECT id, action FROM commands WHERE device_id = ? AND result IS NULL ORDER BY id",
+    ) -> Result<Vec<Ordered>, JobsError> {
+        let rows: Vec<(i64, Vec<u8>, Option<i64>)> = sqlx::query_as(
+            "SELECT id, action, ordered_by FROM commands
+             WHERE device_id = ? AND result IS NULL ORDER BY id",
         )
         .bind(device)
         .fetch_all(connection)
         .await?;
         Ok(rows
             .into_iter()
-            .filter(|(id, _)| !working.contains(id))
-            .filter_map(|(id, action)| {
+            .filter(|(id, ..)| !working.contains(id))
+            .filter_map(|(id, action, by)| {
                 let action = self.unlock(Part::Action, id, &action).ok()?;
-                Some(Command { id, action })
+                Some(Ordered {
+                    command: Command { id, action },
+                    by: Person::from_member_id(by),
+                })
             })
             .take(limit)
             .collect())
@@ -641,11 +729,12 @@ impl Commands {
         let features = features.unwrap_or_default();
         let (refused, rest): (Vec<_>, Vec<_>) = commands
             .into_iter()
-            .partition(|command| lacks_feature(command, &features).is_some());
+            .partition(|ordered| lacks_feature(&ordered.command, &features).is_some());
         commands = rest;
+        let refused = refused.into_iter().map(|ordered| ordered.command).collect();
         // Backups and trials wait for the end of the pause. Whoever wants files back does not.
         if is_paused(&mut *connection, device, now_ms()).await? {
-            commands.retain(|command| !waits_in_pause(&command.action));
+            commands.retain(|ordered| !waits_in_pause(&ordered.command.action));
         }
         Ok(Found {
             device,
@@ -662,19 +751,23 @@ impl Commands {
             device,
             working,
             features,
-            mut commands,
+            commands: ordered,
             refused,
         } = found;
         // The last step before they go out, so that a withdrawal either comes before it or not at all.
-        let mut stopped = Vec::new();
-        for command in &commands {
-            if matches!(command.action, Action::UpdateAgent { .. })
-                && !self.hand_out(command.id, now_ms()).await?
-            {
-                stopped.push(command.id);
+        let mut commands = Vec::with_capacity(ordered.len());
+        for Ordered { command, by } in ordered {
+            let goes_out = match &command.action {
+                Action::UpdateAgent { .. } => self.hand_out(command.id, now_ms()).await?,
+                action => self.is_still_open_to(by, device, action).await?,
+            };
+            if goes_out {
+                commands.push(command);
+            } else if by != Person::Admin {
+                self.close(command.id, &CommandResult::Cancelled, now_ms())
+                    .await?;
             }
         }
-        commands.retain(|command| !stopped.contains(&command.id));
         for command in refused {
             if let Some(reason) = lacks_feature(&command, &features) {
                 self.close(command.id, &failed(reason), now_ms()).await?;
@@ -692,6 +785,54 @@ impl Commands {
             .filter(|command| lacks_feature(command, &features).is_none());
         commands.extend(asked.take(MAX_HANDED_OUT));
         Ok(commands)
+    }
+
+    /// Whether whoever gave an order may still give it. Between the order and the poll of a device days
+    /// can pass, in which a member was locked, lost a device, or a job was changed.
+    async fn is_still_open_to(
+        &self,
+        by: Person,
+        device: i64,
+        action: &Action,
+    ) -> Result<bool, JobsError> {
+        if by == Person::Admin {
+            return Ok(true);
+        }
+        let Action::Restore(order) = action else {
+            // Members give no other orders.
+            return Ok(false);
+        };
+        let mut tx = self.pool.begin().await?;
+        let platform: Option<String> = sqlx::query_scalar(concat!(
+            "SELECT platform FROM devices WHERE id = ?1 AND ",
+            in_scope!("id", "?3"),
+            " AND EXISTS (SELECT 1 FROM runs WHERE id = ?2 AND has_snapshot = 1 AND ",
+            in_scope!("device_id", "?3"),
+            ")"
+        ))
+        .bind(device)
+        .bind(order.snapshot_id)
+        .bind(by.member_id())
+        .fetch_optional(&mut *tx)
+        .await?;
+        let Some(platform) = platform else {
+            return Ok(false);
+        };
+        is_open_to_members(&mut tx, device, parse(&platform)?, order).await
+    }
+
+    /// Ends what a member who is gone ordered, unless a device works on it already.
+    pub async fn withdraw_of(&self, member: i64, now_ms: i64) -> Result<(), JobsError> {
+        let open: Vec<i64> = sqlx::query_scalar(
+            "SELECT id FROM commands WHERE ordered_by = ? AND result IS NULL AND sign_ms IS NULL",
+        )
+        .bind(member)
+        .fetch_all(&self.pool)
+        .await?;
+        for id in open {
+            self.close(id, &CommandResult::Cancelled, now_ms).await?;
+        }
+        Ok(())
     }
 
     /// Notes that a device still works on these.
@@ -765,12 +906,20 @@ impl Commands {
     }
 
     pub async fn status(&self, id: i64) -> Result<CommandStatus, JobsError> {
-        let result: Option<Vec<u8>> =
-            sqlx::query_scalar("SELECT result FROM commands WHERE id = ?")
-                .bind(id)
-                .fetch_optional(&self.pool)
-                .await?
-                .ok_or(JobsError::Unknown)?;
+        self.status_of(Person::Admin, id).await
+    }
+
+    /// Of an order the person may know of.
+    pub async fn status_of(&self, who: Person, id: i64) -> Result<CommandStatus, JobsError> {
+        let result: Option<Vec<u8>> = sqlx::query_scalar(concat!(
+            "SELECT result FROM commands WHERE id = ?1 AND ",
+            is_own!("?2")
+        ))
+        .bind(id)
+        .bind(who.member_id())
+        .fetch_optional(&self.pool)
+        .await?
+        .ok_or(JobsError::Unknown)?;
         Ok(CommandStatus {
             id,
             result: result
@@ -782,6 +931,12 @@ impl Commands {
     /// Takes a command back. A device in the middle of a restore notices with its next request. One
     /// that replaces its agent does not, so that order stays once it was handed out.
     pub async fn cancel(&self, id: i64, now_ms: i64) -> Result<(), JobsError> {
+        self.cancel_of(Person::Admin, id, now_ms).await
+    }
+
+    /// The same for an order the person may know of.
+    pub async fn cancel_of(&self, who: Person, id: i64, now_ms: i64) -> Result<(), JobsError> {
+        self.status_of(who, id).await?;
         if self.close(id, &CommandResult::Cancelled, now_ms).await? {
             return Ok(());
         }
@@ -934,6 +1089,38 @@ impl Commands {
     }
 }
 
+/// Whether members may restore to this place at all: the original one on the device the backup is
+/// from, or a folder in or below a path that a job backs up from that device, and there nothing is
+/// overwritten. Everything else on it, such as what starts with the system, stays the admin's.
+async fn is_open_to_members(
+    connection: &mut SqliteConnection,
+    device: i64,
+    platform: Platform,
+    order: &RestoreOrder,
+) -> Result<bool, JobsError> {
+    let path = match &order.target {
+        RestoreTarget::Original => return Ok(order.same_device),
+        RestoreTarget::Folder { .. } if order.existing == Existing::Overwrite => return Ok(false),
+        RestoreTarget::Folder { path } => path,
+        RestoreTarget::Moved { .. } => return Ok(false),
+    };
+    let jobs: Vec<String> = sqlx::query_scalar(
+        "SELECT settings FROM jobs
+         WHERE device_id = ? AND json_type(settings, '$.image') IS NULL",
+    )
+    .bind(device)
+    .fetch_all(connection)
+    .await?;
+    for settings in jobs {
+        let settings: JobSettings = from_json(&settings)?;
+        let mut paths = settings.paths.iter();
+        if paths.any(|below| rest_below(path, below, platform).is_some()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Why an agent with these features cannot be given the command: it would not read it, and then
 /// no poll at all. Such a command ends instead of being handed out.
 fn lacks_feature(command: &Command, features: &str) -> Option<&'static str> {
@@ -943,6 +1130,10 @@ fn lacks_feature(command: &Command, features: &str) -> Option<&'static str> {
                 && !has_feature(features, FEATURE_KEEP_BOTH) =>
         {
             Some("the agent cannot keep both versions; update it and give the order again")
+        }
+        // Asked to restore without following links, it would follow them and say nothing.
+        Action::Restore(order) if order.no_links && !has_feature(features, FEATURE_NO_LINKS) => {
+            Some("the agent cannot restore without following links; update it and give the order again")
         }
         Action::Restore(order)
             if matches!(order.target, RestoreTarget::Moved { .. })

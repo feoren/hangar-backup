@@ -14,16 +14,21 @@ use hangar_backup_protocol::ease::{
 use hangar_backup_protocol::{Job, JobSettings, RunState};
 use serde::Deserialize;
 
+use crate::admin::{AdminSession, Session};
 use crate::app::App;
 use crate::clock::now_ms;
 use crate::http::error::{ApiError, ApiResult};
 use crate::http::Body;
 use crate::jobs::RunFilter;
 
-pub(super) async fn jobs(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<ListedJob>>> {
+pub(super) async fn jobs(
+    session: Session,
+    State(app): State<Arc<App>>,
+) -> ApiResult<Json<Vec<ListedJob>>> {
+    let who = session.person();
     // First, so that a job that is turned on in between is not shown as off for no reason.
-    let held = app.jobs.held().await?;
-    let jobs = app.jobs.list().await?.into_iter();
+    let held = app.jobs.held(who).await?;
+    let jobs = app.jobs.list_of(who).await?.into_iter();
     let jobs = jobs.map(|job| ListedJob {
         held: held.get(&job.id).copied().filter(|_| !job.settings.enabled),
         job,
@@ -33,6 +38,7 @@ pub(super) async fn jobs(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<List
 
 /// Takes over jobs on another device.
 pub(super) async fn move_jobs(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     Body(request): Body<MoveRequest>,
@@ -45,11 +51,15 @@ pub(super) async fn move_jobs(
     Ok(Json(answer))
 }
 
-pub(super) async fn trials(State(app): State<Arc<App>>) -> ApiResult<Json<TrialStatus>> {
+pub(super) async fn trials(
+    _: AdminSession,
+    State(app): State<Arc<App>>,
+) -> ApiResult<Json<TrialStatus>> {
     Ok(Json(app.commands.trials().await?))
 }
 
 pub(super) async fn save_trials(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     Body(settings): Body<TrialSettings>,
 ) -> ApiResult<StatusCode> {
@@ -58,6 +68,7 @@ pub(super) async fn save_trials(
 }
 
 pub(super) async fn try_job(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<Json<CommandStatus>> {
@@ -79,6 +90,7 @@ const LARGE_LIMIT: Duration = Duration::from_secs(20);
 
 /// What takes most room in the newest backup.
 pub(super) async fn large(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     query: Result<Query<LargeQuery>, QueryRejection>,
@@ -90,6 +102,7 @@ pub(super) async fn large(
 }
 
 pub(super) async fn create_job(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     Body(settings): Body<JobSettings>,
@@ -100,6 +113,7 @@ pub(super) async fn create_job(
 }
 
 pub(super) async fn change_job(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     Body(settings): Body<JobSettings>,
@@ -110,6 +124,7 @@ pub(super) async fn change_job(
 }
 
 pub(super) async fn remove_job(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<StatusCode> {
@@ -121,6 +136,7 @@ pub(super) async fn remove_job(
 }
 
 pub(super) async fn run_job(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     Body(request): Body<RunJobRequest>,
@@ -141,8 +157,11 @@ fn with_progress(app: &App, mut restore: Restore) -> Restore {
     restore
 }
 
-pub(super) async fn restores(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<Restore>>> {
-    let restores = app.commands.restores().await?;
+pub(super) async fn restores(
+    session: Session,
+    State(app): State<Arc<App>>,
+) -> ApiResult<Json<Vec<Restore>>> {
+    let restores = app.commands.restores(session.person()).await?;
     let restores = restores
         .into_iter()
         .map(|restore| with_progress(&app, restore));
@@ -150,26 +169,32 @@ pub(super) async fn restores(State(app): State<Arc<App>>) -> ApiResult<Json<Vec<
 }
 
 pub(super) async fn restore_status(
+    session: Session,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<Json<Restore>> {
-    let restore = app.commands.restore_of(path?.0).await?;
+    let restore = app.commands.restore_of(session.person(), path?.0).await?;
     Ok(Json(with_progress(&app, restore)))
 }
 
 pub(super) async fn command(
+    session: Session,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<Json<CommandStatus>> {
-    Ok(Json(app.commands.status(path?.0).await?))
+    Ok(Json(
+        app.commands.status_of(session.person(), path?.0).await?,
+    ))
 }
 
 pub(super) async fn cancel_command(
+    session: Session,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<StatusCode> {
     let id = path?.0;
-    app.commands.cancel(id, now_ms()).await?;
+    let cancelled = app.commands.cancel_of(session.person(), id, now_ms());
+    cancelled.await?;
     app.restores.forget_command(id);
     Ok(StatusCode::NO_CONTENT)
 }
@@ -183,19 +208,18 @@ pub(super) struct RunsQuery {
 }
 
 pub(super) async fn runs(
+    session: Session,
     State(app): State<Arc<App>>,
     query: Result<Query<RunsQuery>, QueryRejection>,
 ) -> ApiResult<Json<Vec<Run>>> {
     let Query(query) = query?;
-    let mut runs = app
-        .jobs
-        .runs(RunFilter {
-            device: query.device_id,
-            job: query.job_id,
-            before: query.before,
-            limit: query.limit,
-        })
-        .await?;
+    let filter = RunFilter {
+        device: query.device_id,
+        job: query.job_id,
+        before: query.before,
+        limit: query.limit,
+    };
+    let mut runs = app.jobs.runs_of(session.person(), filter).await?;
     for run in &mut runs {
         run.current_path = app.path(run);
     }
@@ -203,11 +227,14 @@ pub(super) async fn runs(
 }
 
 pub(super) async fn run(
+    session: Session,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<Json<RunDetails>> {
-    let mut run = app.jobs.run(path?.0).await?;
+    let who = session.person();
+    let mut run = app.jobs.run_of(who, path?.0).await?;
     let report = app.store.report(run.id).await?;
+    let report = app.jobs.told(who, run.job_id, report).await?;
     run.current_path = app.path(&run);
     run.message = report.message;
     Ok(Json(RunDetails {
@@ -219,6 +246,7 @@ pub(super) async fn run(
 
 /// The device learns it with its next sign of life.
 pub(super) async fn cancel_run(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<StatusCode> {

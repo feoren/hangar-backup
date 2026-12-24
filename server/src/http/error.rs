@@ -13,6 +13,7 @@ use crate::check::CheckError;
 use crate::copy::CopyingError;
 use crate::devices::DeviceError;
 use crate::jobs::JobsError;
+use crate::members::MemberError;
 use crate::notices::NoticeError;
 use crate::restores::RestoreError;
 use crate::second_factor::FactorError;
@@ -101,6 +102,7 @@ impl From<AdminError> for ApiError {
         let (status, code) = match &error {
             AdminError::WrongCode => (StatusCode::FORBIDDEN, "wrong_code"),
             AdminError::WrongPassword => (StatusCode::FORBIDDEN, "wrong_password"),
+            AdminError::Invite => (StatusCode::FORBIDDEN, "invite"),
             AdminError::PasswordLength => (StatusCode::UNPROCESSABLE_ENTITY, "password_length"),
             AdminError::AlreadySetUp => (StatusCode::CONFLICT, "already_set_up"),
             AdminError::NotSetUp => (StatusCode::CONFLICT, "not_set_up"),
@@ -110,6 +112,7 @@ impl From<AdminError> for ApiError {
                 FactorError::Code => (StatusCode::UNAUTHORIZED, "code"),
                 FactorError::AlreadyOn => (StatusCode::CONFLICT, "already_on"),
                 FactorError::NotBegun => (StatusCode::CONFLICT, "not_begun"),
+                FactorError::SignedOut => (StatusCode::UNAUTHORIZED, "signed_out"),
                 FactorError::Unreadable
                 | FactorError::Random(_)
                 | FactorError::Seal(_)
@@ -121,6 +124,26 @@ impl From<AdminError> for ApiError {
             | AdminError::Stopping => return Self::internal(&error),
         };
         Self::new(status, code, error.to_string())
+    }
+}
+
+impl From<MemberError> for ApiError {
+    fn from(error: MemberError) -> Self {
+        let (status, code) = match &error {
+            MemberError::Name | MemberError::Device => (StatusCode::UNPROCESSABLE_ENTITY, "member"),
+            MemberError::NameTaken => (StatusCode::CONFLICT, "name"),
+            MemberError::TooMany => (StatusCode::CONFLICT, "too_many"),
+            MemberError::Unknown => (StatusCode::NOT_FOUND, "not_found"),
+            MemberError::Random(_) | MemberError::Database(_) => return Self::internal(&error),
+        };
+        Self::new(status, code, error.to_string())
+    }
+}
+
+/// Of the list of what happened, which has no errors of its own.
+impl From<sqlx::Error> for ApiError {
+    fn from(error: sqlx::Error) -> Self {
+        Self::internal(&error)
     }
 }
 
@@ -277,7 +300,7 @@ impl From<StoreError> for ApiError {
         }
         let (status, code) = match &error {
             error if error.is_damage() => return damaged(error),
-            StoreError::NotListed => (StatusCode::NOT_FOUND, "not_found"),
+            StoreError::NotListed | StoreError::Withdrawn => (StatusCode::NOT_FOUND, "not_found"),
             StoreError::NothingToTry => (StatusCode::CONFLICT, "no_backup"),
             StoreError::NotComparable => (StatusCode::UNPROCESSABLE_ENTITY, "snapshots"),
             StoreError::NoFiles => (StatusCode::CONFLICT, "content"),

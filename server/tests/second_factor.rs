@@ -1,36 +1,13 @@
 //! Signing in with a second factor.
 
-use aws_lc_rs::hmac;
 use hangar_backup_server::admin::AdminError;
+use hangar_backup_server::person::Person;
 use hangar_backup_server::second_factor::FactorError;
 use serde_json::{json, Value};
 
 mod common;
+use common::people::{app_code, now_ms};
 use common::*;
-
-/// What the app on the phone shows, worked out from the text the server gave it.
-fn app_code(secret: &str, at_ms: i64) -> String {
-    let letters = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-    let bits: String = secret
-        .chars()
-        .map(|letter| format!("{:05b}", letters.find(letter).unwrap()))
-        .collect();
-    let key: Vec<u8> = (0..bits.len() / 8)
-        .map(|at| u8::from_str_radix(&bits[at * 8..at * 8 + 8], 2).unwrap())
-        .collect();
-    assert_eq!(key.len(), 20);
-    let key = hmac::Key::new(hmac::HMAC_SHA1_FOR_LEGACY_USE_ONLY, &key);
-    let tag = hmac::sign(&key, &(at_ms / 30_000).to_be_bytes());
-    let tag = tag.as_ref();
-    let at = usize::from(tag[19] & 15);
-    let number = u32::from_be_bytes(tag[at..at + 4].try_into().unwrap()) & 0x7fff_ffff;
-    format!("{:06}", number % 1_000_000)
-}
-
-fn now_ms() -> i64 {
-    let since = std::time::UNIX_EPOCH.elapsed().unwrap();
-    i64::try_from(since.as_millis()).unwrap()
-}
 
 async fn post(server: &Server, path: &str, cookie: &str, body: Value) -> Answer {
     server.web("POST", path, cookie, body).await
@@ -38,19 +15,7 @@ async fn post(server: &Server, path: &str, cookie: &str, body: Value) -> Answer 
 
 /// The secret and the recovery codes.
 async fn turn_on(server: &Server, cookie: &str) -> (String, Vec<String>) {
-    let begun = post(
-        server,
-        "/second-factor/begin",
-        cookie,
-        json!({ "password": PASSWORD }),
-    );
-    let secret = begun.await.body["secret"].as_str().unwrap().to_owned();
-    // The step before, so the tests can still use the one of now.
-    let code = json!({ "code": app_code(&secret, now_ms() - 30_000) });
-    let confirmed = post(server, "/second-factor/confirm", cookie, code).await;
-    assert_eq!(confirmed.status, 200);
-    let codes = serde_json::from_value(confirmed.body["codes"].clone()).unwrap();
-    (secret, codes)
+    server.turn_on(cookie, PASSWORD).await
 }
 
 #[tokio::test]
@@ -230,7 +195,12 @@ async fn one_code_signs_in_once_also_at_the_same_time() {
     let now = now_ms();
     for code in [&app_code(&secret, now), &codes[0]] {
         let admin = &server.app.admin;
-        let log_in = || admin.log_in(PASSWORD.to_owned().into(), Some(code), now);
+        let log_in = async || {
+            let claim = admin.claim(None).await?;
+            admin
+                .log_in(claim, PASSWORD.to_owned().into(), Some(code), now)
+                .await
+        };
         let (one, two) = tokio::join!(log_in(), log_in());
         assert_ne!(one.is_ok(), two.is_ok());
         let refused = one.err().or(two.err());
@@ -247,7 +217,7 @@ async fn whoever_has_the_server_gets_back_in_and_the_database_holds_no_code() {
     let cookie = server.set_up().await;
     let (secret, codes) = turn_on(&server, &cookie).await;
     server.app.admin.forget_password().await.unwrap();
-    let left = server.app.admin.second_factor().await.unwrap();
+    let left = server.app.admin.second_factor(Person::Admin).await.unwrap();
     assert!(!left.enabled);
     assert_eq!(left.recovery_codes_left, 0);
     server.stop().await;

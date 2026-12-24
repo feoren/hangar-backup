@@ -163,7 +163,7 @@ empty folder.
   one stops and says so until you prepare the copy there. The same happens after you put an older
   database back: prepare the copy once. Give a second server a folder or bucket of its own.
 - The copy does not hold the recovery key, the certificate and what is only in the database: the
-  password, the second factor, and the settings of notices and of the copy. Save the recovery key, and
+  passwords, the second factors, the members, and the settings of notices and of the copy. Save the recovery key, and
   the copy of `/config` from the next section.
 - The files in the copy are not read again by the check of the store. Once in a while, set up a server
   from it as in [Restoring from the second copy](#restoring-from-the-second-copy) and restore a file.
@@ -341,8 +341,8 @@ If you put an older copy of the database back instead, do it while the server is
 `hangar-backup.db-wal` and `hangar-backup.db-shm` beside it first: they belong to the newer one. Check
 right after the start what each job keeps: the copy may hold older rules.
 
-The password, the second factor and the settings of notices and of the second copy are only in the
-database. After `rebuild-database` set them again and prepare the second copy once; the log shows a setup
+The passwords, the second factors, the members and the settings of notices and of the second copy are
+only in the database. After `rebuild-database` set them again and prepare the second copy once; the log shows a setup
 code.
 
 ## Notices and a certificate of your own
@@ -385,12 +385,19 @@ session (as the one to `__Host-` cookies does); then sign in again.
 
 ## Signing in
 
+The admin signs in without a name, or as `admin`. Members have a name and a password of their own, which
+they set through an invite that works once within 24 hours. They see only the computers you gave them,
+restore from and to those, and change nothing else. A second factor belongs to one person; when a
+member has lost the phone and the recovery codes, you can take it away. What everybody did is listed
+for 180 days, without the names of files.
+
 After 10 wrong passwords from one address the server takes no more from it for up to 10 minutes.
 Behind Docker Desktop or a proxy without `X-Forwarded-For` all clients look like one address. A
 browser that has signed in before keeps a count of its own, so somebody else guessing does not lock
 the admin out of a browser they used before. After 200 wrong passwords in 10 minutes from all
 addresses together, only such browsers are let in until the time is over. A new password makes the
-server forget every browser it knew.
+server forget every browser that person used. A member who signs in does not take back the wrong
+passwords counted for the address, so nobody buys guesses at the admin's password that way.
 
 With the second factor on, signing in also needs a code from an app on your phone. Wrong codes count
 like wrong passwords. Each of the ten recovery codes works once when the phone is lost. The codes
@@ -406,7 +413,8 @@ docker compose run --rm server reset-password
 docker compose up -d
 ```
 
-This also switches the second factor off.
+This also switches the admin's second factor off. Members keep their passwords and stay signed in. A
+member who forgot the password gets a new invite from the admin.
 
 ## Running it without Docker
 

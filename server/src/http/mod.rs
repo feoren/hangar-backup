@@ -6,6 +6,7 @@ mod agent;
 mod download;
 mod error;
 mod preview;
+mod reading;
 mod setup;
 mod zip;
 

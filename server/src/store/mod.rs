@@ -34,6 +34,7 @@ mod report;
 mod retention;
 mod runs;
 mod sample;
+mod scope;
 mod seal;
 mod seek;
 mod sweep;

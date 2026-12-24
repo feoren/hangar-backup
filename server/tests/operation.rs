@@ -1017,7 +1017,7 @@ async fn a_database_from_before_keeps_everything() {
     std::fs::write(&path, b"").unwrap();
     let pool = connect(&path).await;
     let all = sqlx::migrate!("./migrations");
-    assert_eq!(all.iter().map(|one| one.version).max(), Some(14));
+    assert!(all.iter().any(|one| one.version == 14));
     let mut before = sqlx::migrate!("./migrations");
     before.migrations = all.iter().filter(|one| one.version < 14).cloned().collect();
     before.run(&pool).await.unwrap();

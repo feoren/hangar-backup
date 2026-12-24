@@ -58,6 +58,9 @@ pub enum StoreError {
     NothingToTry,
     #[error("the snapshot has no such file or folder")]
     NotListed,
+    /// Whoever asked signed out in the meantime, or may no longer see the backup.
+    #[error("the backup is no longer open to whoever asked for it")]
+    Withdrawn,
     #[error("two backups of one job are compared, the older one first")]
     NotComparable,
     #[error("this is the backup of an image and has no files")]

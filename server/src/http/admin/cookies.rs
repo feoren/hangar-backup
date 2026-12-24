@@ -8,6 +8,7 @@ use crate::app::App;
 use crate::browsers;
 use crate::clock::now_ms;
 use crate::http::error::ApiResult;
+use crate::person::Person;
 
 /// The session's cookie over plain HTTP, which only a server on loopback may speak to browsers.
 pub(super) const COOKIE: &str = "hangar_backup_session";
@@ -90,8 +91,8 @@ fn set_cookie(
 
 /// The browser's own cookie for the limit on guessing, new after each right password. Only the
 /// routes below `/api/v1` see it.
-pub(super) async fn known_browser(app: &App) -> ApiResult<Option<HeaderValue>> {
-    match app.admin.browser_cookie().await? {
+pub(super) async fn known_browser(app: &App, who: Person) -> ApiResult<Option<HeaderValue>> {
+    match app.admin.browser_cookie(who).await? {
         Some(value) => Ok(Some(set_cookie(
             app,
             browser_cookie(app),
@@ -103,8 +104,12 @@ pub(super) async fn known_browser(app: &App) -> ApiResult<Option<HeaderValue>> {
     }
 }
 
-/// No content, with the session's cookie when there is one, and the browser's.
-pub(super) async fn with_cookies(app: &App, session: Option<&str>) -> ApiResult<Response> {
+/// No content, with the session's cookie when there is one, and the browser's for this person.
+pub(super) async fn with_cookies(
+    app: &App,
+    session: Option<&str>,
+    who: Person,
+) -> ApiResult<Response> {
     let mut response = StatusCode::NO_CONTENT.into_response();
     let headers = response.headers_mut();
     if let Some(token) = session {
@@ -113,7 +118,7 @@ pub(super) async fn with_cookies(app: &App, session: Option<&str>) -> ApiResult<
             cookie(app, token, SESSION_LIFE_MS / 1000)?,
         );
     }
-    if let Some(browser) = known_browser(app).await? {
+    if let Some(browser) = known_browser(app, who).await? {
         headers.append(header::SET_COOKIE, browser);
     }
     // Versions before the prefixes set these over HTTPS as well. Their sessions ended with the

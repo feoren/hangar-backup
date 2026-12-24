@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use hangar_backup_protocol::ease::FoundFile;
 use hangar_backup_protocol::{Entry, RunState};
+use hangar_backup_server::person::Person;
 use hangar_backup_server::store::{NewRun, Store, StoreError};
 use serde_json::Value;
 
@@ -43,7 +44,7 @@ async fn go_on(
 ) -> (Vec<FoundFile>, usize) {
     let (mut found, mut answers) = (Vec::new(), 0);
     loop {
-        let search = store.search_device(device, text, cursor.as_deref());
+        let search = store.search_device(Person::Admin, device, text, cursor.as_deref());
         let page = search.await.unwrap();
         assert!(page.found.len() <= 200 && page.searched <= page.total);
         found.extend(page.found);
@@ -96,10 +97,15 @@ async fn a_path_is_told_once_with_the_newest_backup_that_has_it() {
     );
     assert_eq!((found[0].job_id, found[3].job_id), (other.job, job.job));
     assert!(all(&store, job.device, "nothing").await.0.is_empty());
-    let unknown = store.search_device(99, "a", None).await.unwrap_err();
+    let unknown = store
+        .search_device(Person::Admin, 99, "a", None)
+        .await
+        .unwrap_err();
     assert!(matches!(unknown, StoreError::NotListed));
     for wrong in ["", "1.2", "a.b.c.d.e.f"] {
-        let error = store.search_device(job.device, "a", Some(wrong)).await;
+        let error = store
+            .search_device(Person::Admin, job.device, "a", Some(wrong))
+            .await;
         assert!(matches!(error.unwrap_err(), StoreError::Cursor), "{wrong}");
     }
     store.close().await;
@@ -146,7 +152,10 @@ async fn a_backup_deleted_or_made_in_between_breaks_nothing() {
     };
     let first = list(&store, job, pages(900)).await;
     let second = list(&store, job, pages(901)).await;
-    let begin = store.search_device(job.device, ".txt", None).await.unwrap();
+    let begin = store
+        .search_device(Person::Admin, job.device, ".txt", None)
+        .await
+        .unwrap();
     assert_eq!(begin.found.len(), 200);
     assert!(begin.found.iter().all(|found| found.snapshot_id == second));
     store.delete_snapshot(second).await.unwrap();
@@ -164,7 +173,7 @@ async fn a_backup_deleted_or_made_in_between_breaks_nothing() {
     assert_ne!(first, later);
 
     // Asked twice, the same answer comes twice.
-    let again = store.search_device(job.device, ".txt", begin.next.as_deref());
+    let again = store.search_device(Person::Admin, job.device, ".txt", begin.next.as_deref());
     let again = again.await.unwrap();
     assert_eq!(again.found, rest);
     store.close().await;
@@ -178,14 +187,20 @@ async fn a_damaged_list_is_passed_over_and_said() {
     list(&store, job, vec![[home(), files(0, 1)].concat()]).await;
     let sound = folders.files("pages");
     list(&store, job, vec![[home(), files(1, 2)].concat()]).await;
-    let search = store.search_device(job.device, "txt", None).await.unwrap();
+    let search = store
+        .search_device(Person::Admin, job.device, "txt", None)
+        .await
+        .unwrap();
     assert!(!search.incomplete);
     for page in folders.files("pages") {
         if !sound.contains(&page) {
             std::fs::write(page, [1; 60]).unwrap();
         }
     }
-    let search = store.search_device(job.device, "txt", None).await.unwrap();
+    let search = store
+        .search_device(Person::Admin, job.device, "txt", None)
+        .await
+        .unwrap();
     assert!(search.incomplete);
     assert_eq!(search.found.len(), 1);
     store.close().await;

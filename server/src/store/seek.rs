@@ -11,6 +11,7 @@ use hangar_backup_protocol::ease::{DeviceSearch, FoundFile};
 use super::browse::name_holds;
 use super::runs::object_name;
 use super::{ObjectError, Store, StoreError};
+use crate::person::Person;
 
 /// What one answer does at most, so no request holds the server for long.
 const MAX_LISTS_READ: usize = 50;
@@ -20,13 +21,17 @@ const MAX_FOUND: usize = 200;
 const MAX_SESSIONS: usize = 16;
 const MAX_TOLD: usize = 100_000;
 
-/// What each search has told, by the number in its cursor. Only in memory, because it is about names;
+/// What each search has told. Only in memory, because it is about names;
 /// after a restart a path may be told a second time, with an older backup.
 #[derive(Default)]
 pub(super) struct Sessions {
     /// The one used last is at the end.
-    open: Vec<(u64, Told)>,
+    open: Vec<(SearchId, Told)>,
 }
+
+/// Who searches which device, and the number in the cursor: a cursor of somebody else or of another
+/// device finds nothing here.
+type SearchId = (Person, i64, u64);
 
 #[derive(Default)]
 struct Told {
@@ -36,7 +41,7 @@ struct Told {
 }
 
 impl Sessions {
-    fn of(&mut self, id: u64) -> &mut Told {
+    fn of(&mut self, id: SearchId) -> &mut Told {
         let told = match self.open.iter().position(|(other, _)| *other == id) {
             Some(place) => self.open.remove(place).1,
             None => Told::default(),
@@ -118,17 +123,12 @@ impl Store {
     /// backups first and each path once.
     pub async fn search_device(
         &self,
+        who: Person,
         device: i64,
         text: &str,
         cursor: Option<&str>,
     ) -> Result<DeviceSearch, StoreError> {
-        let known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM devices WHERE id = ?)")
-            .bind(device)
-            .fetch_one(&self.db.pool)
-            .await?;
-        if !known {
-            return Err(StoreError::NotListed);
-        }
+        self.visible_device(who, device).await?;
         let _turn = self
             .searches
             .acquire()
@@ -150,8 +150,9 @@ impl Store {
             }
         };
         // Asked again, an answer is the same as before.
+        let search = (who, device, begin.session);
         self.told()
-            .of(begin.session)
+            .of(search)
             .steps
             .retain(|_, step| *step < begin.step);
         let (backups, total): (Vec<Backup>, i64) = {
@@ -249,7 +250,7 @@ impl Store {
                 };
                 let from = if page == first { skip } else { 0 };
                 let mut sessions = self.told();
-                let told = sessions.of(begin.session);
+                let told = sessions.of(search);
                 for (index, entry) in entries.into_iter().enumerate().skip(from) {
                     if !name_holds(&entry.path, &needle) || !told.is_new(&entry.path, begin.step) {
                         continue;
@@ -325,14 +326,19 @@ mod tests {
     #[test]
     fn only_the_last_searches_are_remembered() {
         let mut sessions = Sessions::default();
-        assert!(sessions.of(1).is_new("/a", 0));
+        let search = |id| (Person::Admin, 1, id);
+        assert!(sessions.of(search(1)).is_new("/a", 0));
         for id in 2..=MAX_SESSIONS as u64 {
-            sessions.of(id);
+            sessions.of(search(id));
         }
-        assert!(!sessions.of(1).is_new("/a", 1), "used again, so it stays");
-        sessions.of(99);
+        assert!(
+            !sessions.of(search(1)).is_new("/a", 1),
+            "used again, so it stays"
+        );
+        sessions.of(search(99));
         assert_eq!(sessions.open.len(), MAX_SESSIONS);
-        assert!(!sessions.of(1).is_new("/a", 1));
-        assert!(sessions.of(2).is_new("/a", 1));
+        assert!(!sessions.of(search(1)).is_new("/a", 1));
+        assert!(sessions.of(search(2)).is_new("/a", 1));
+        assert!(sessions.of((Person::Member(1), 1, 1)).is_new("/a", 1));
     }
 }

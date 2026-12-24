@@ -1,17 +1,23 @@
-//! The second factor for signing in: codes of an app on the phone (TOTP, RFC 6238, with SHA-1, six
-//! digits and 30 seconds, the only form every app knows) and recovery codes for a lost phone.
+//! The second factor for signing in, one for each person: codes of an app on the phone (TOTP, RFC
+//! 6238, with SHA-1, six digits and 30 seconds, the only form every app knows) and recovery codes
+//! for a lost phone.
 //!
 //! The secret rests sealed with the master key, recovery codes only as keyed hashes. Each code
 //! works once: of the app's codes the step of the last one is kept, a recovery code is deleted.
 
+use std::collections::HashMap;
+use std::fmt::Write as _;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use aws_lc_rs::hmac as sha1_hmac;
+use hangar_backup_protocol::people::{Deed, ADMIN_NAME};
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use sha2::Sha256;
-use sqlx::SqlitePool;
+use sqlx::{SqliteConnection, SqlitePool};
 use zeroize::Zeroizing;
 
+use crate::activity::note;
+use crate::person::Person;
 use crate::secret::{self, NoRandomness};
 use crate::store::{Seal, SealError, Store};
 
@@ -39,7 +45,9 @@ pub enum FactorError {
     AlreadyOn,
     #[error("start again: the secret was shown too long ago")]
     NotBegun,
-    #[error("the second factor cannot be read; `reset-password` takes it away")]
+    #[error("the session ended in the meantime")]
+    SignedOut,
+    #[error("the second factor cannot be read; `reset-password` takes it away from the admin, and the admin from a member")]
     Unreadable,
     #[error(transparent)]
     Random(#[from] NoRandomness),
@@ -54,12 +62,18 @@ struct Begun {
     at_ms: i64,
 }
 
+impl Begun {
+    fn is_open(&self, now_ms: i64) -> bool {
+        (self.at_ms..self.at_ms + BEGUN_MS).contains(&now_ms)
+    }
+}
+
 pub struct SecondFactors {
     pool: SqlitePool,
     seal: Seal,
     mac_key: Zeroizing<[u8; 32]>,
-    /// Shown to the admin and not confirmed yet. A restart drops it.
-    begun: Mutex<Option<Begun>>,
+    /// Shown and not confirmed yet, one for each person. A restart drops them.
+    begun: Mutex<HashMap<Person, Begun>>,
 }
 
 impl SecondFactors {
@@ -72,24 +86,33 @@ impl SecondFactors {
         }
     }
 
-    fn begun(&self) -> MutexGuard<'_, Option<Begun>> {
+    fn begun(&self) -> MutexGuard<'_, HashMap<Person, Begun>> {
         self.begun.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// The recovery codes left; `None` while the second factor is off.
-    pub async fn codes_left(&self) -> Result<Option<u32>, FactorError> {
-        Ok(
-            sqlx::query_scalar("SELECT (SELECT count(*) FROM recovery_codes) FROM second_factor")
-                .fetch_optional(&self.pool)
-                .await?,
+    pub async fn codes_left(&self, who: Person) -> Result<Option<u32>, FactorError> {
+        Ok(sqlx::query_scalar(
+            "SELECT (SELECT count(*) FROM recovery_codes WHERE member_id IS ?1)
+             FROM second_factors WHERE member_id IS ?1",
         )
+        .bind(who.member_id())
+        .fetch_optional(&self.pool)
+        .await?)
     }
 
     /// Uses the code up. `false` when the second factor is off and nothing was asked for.
-    pub async fn check(&self, code: Option<&str>, now_ms: i64) -> Result<bool, FactorError> {
-        let sealed: Option<Vec<u8>> = sqlx::query_scalar("SELECT sealed_key FROM second_factor")
-            .fetch_optional(&self.pool)
-            .await?;
+    pub async fn check(
+        &self,
+        who: Person,
+        code: Option<&str>,
+        now_ms: i64,
+    ) -> Result<bool, FactorError> {
+        let sealed: Option<Vec<u8>> =
+            sqlx::query_scalar("SELECT sealed_key FROM second_factors WHERE member_id IS ?")
+                .bind(who.member_id())
+                .fetch_optional(&self.pool)
+                .await?;
         let Some(sealed) = sealed else {
             return Ok(false);
         };
@@ -100,19 +123,24 @@ impl SecondFactors {
         let used = if is_app_code(&code) {
             let secret = self
                 .seal
-                .open(PURPOSE.as_bytes(), &sealed, SECRET_BYTES)
+                .open(&context(who), &sealed, SECRET_BYTES)
                 .map(Zeroizing::new)
                 .ok_or(FactorError::Unreadable)?;
             let Some(step) = step_of(&secret, &code, now_ms) else {
                 return Err(FactorError::Code);
             };
-            sqlx::query("UPDATE second_factor SET last_step = ?1 WHERE last_step < ?1")
-                .bind(step)
-                .execute(&self.pool)
+            sqlx::query(
+                "UPDATE second_factors SET last_step = ?1
+                 WHERE member_id IS ?2 AND last_step < ?1",
+            )
+            .bind(step)
+            .bind(who.member_id())
+            .execute(&self.pool)
         } else {
             let hash = self.recovery_hash(&code);
-            sqlx::query("DELETE FROM recovery_codes WHERE code_hash = ?")
+            sqlx::query("DELETE FROM recovery_codes WHERE code_hash = ? AND member_id IS ?")
                 .bind(hash)
+                .bind(who.member_id())
                 .execute(&self.pool)
         };
         match used.await?.rows_affected() {
@@ -122,33 +150,39 @@ impl SecondFactors {
     }
 
     /// A new secret, in base32. It counts from [`SecondFactors::confirm`] on.
-    pub async fn begin(&self, now_ms: i64) -> Result<Zeroizing<String>, FactorError> {
-        if self.codes_left().await?.is_some() {
+    pub async fn begin(&self, who: Person, now_ms: i64) -> Result<Zeroizing<String>, FactorError> {
+        if self.codes_left(who).await?.is_some() {
             return Err(FactorError::AlreadyOn);
         }
         let mut secret = Zeroizing::new(vec![0; SECRET_BYTES]);
         getrandom::fill(&mut secret).map_err(|_| NoRandomness)?;
         let text = base32(&secret);
-        *self.begun() = Some(Begun {
-            secret,
-            at_ms: now_ms,
-        });
+        let mut begun = self.begun();
+        begun.retain(|_, begun| begun.is_open(now_ms));
+        begun.insert(
+            who,
+            Begun {
+                secret,
+                at_ms: now_ms,
+            },
+        );
         Ok(text)
     }
 
     /// Turns it on, once a code shows that the app has the secret. The answer are the recovery
-    /// codes. Every session but `keep` and every open invite ends: the password alone was enough for
-    /// them.
+    /// codes. Every session of this person but `keep` ends, for the password alone was enough for
+    /// them, and with the admin's every open invite. Nothing changes once `keep` itself is over.
     pub async fn confirm(
         &self,
+        who: Person,
         code: &str,
         keep: &[u8; 32],
         now_ms: i64,
     ) -> Result<Vec<Zeroizing<String>>, FactorError> {
         let secret = self
             .begun()
-            .as_ref()
-            .filter(|begun| (begun.at_ms..begun.at_ms + BEGUN_MS).contains(&now_ms))
+            .get(&who)
+            .filter(|begun| begun.is_open(now_ms))
             .map(|begun| begun.secret.clone())
             .ok_or(FactorError::NotBegun)?;
         let code = secret::normalized(code);
@@ -157,12 +191,23 @@ impl SecondFactors {
         for _ in 0..RECOVERY_CODES {
             codes.push(secret::typed_code()?);
         }
-        let sealed = self.seal.seal(PURPOSE.as_bytes(), &secret)?;
+        let sealed = self.seal.seal(&context(who), &secret)?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let signed_in: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM sessions WHERE token_hash = ? AND member_id IS ?)",
+        )
+        .bind(keep.as_slice())
+        .bind(who.member_id())
+        .fetch_one(&mut *tx)
+        .await?;
+        if !signed_in {
+            return Err(FactorError::SignedOut);
+        }
         let inserted = sqlx::query(
-            "INSERT INTO second_factor (id, sealed_key, last_step) VALUES (1, ?, ?)
+            "INSERT INTO second_factors (member_id, sealed_key, last_step) VALUES (?, ?, ?)
              ON CONFLICT DO NOTHING",
         )
+        .bind(who.member_id())
         .bind(sealed)
         .bind(step)
         .execute(&mut *tx)
@@ -171,28 +216,29 @@ impl SecondFactors {
         if inserted == 0 {
             return Err(FactorError::AlreadyOn);
         }
-        sqlx::query("DELETE FROM recovery_codes")
+        sqlx::query("DELETE FROM recovery_codes WHERE member_id IS ?")
+            .bind(who.member_id())
             .execute(&mut *tx)
             .await?;
         for code in &codes {
-            sqlx::query("INSERT INTO recovery_codes (code_hash) VALUES (?)")
+            sqlx::query("INSERT INTO recovery_codes (code_hash, member_id) VALUES (?, ?)")
                 .bind(self.recovery_hash(&secret::normalized(code)))
+                .bind(who.member_id())
                 .execute(&mut *tx)
                 .await?;
         }
-        sqlx::query("DELETE FROM sessions WHERE token_hash <> ?")
-            .bind(keep.as_slice())
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("DELETE FROM invites").execute(&mut *tx).await?;
+        end_others(&mut tx, who, keep).await?;
+        note(&mut tx, who, Deed::SecondFactorOn, None, None, now_ms).await?;
         tx.commit().await?;
-        *self.begun() = None;
+        self.begun().remove(&who);
         Ok(codes)
     }
 
-    pub async fn remove(&self) -> Result<(), FactorError> {
+    pub async fn remove(&self, who: Person, now_ms: i64) -> Result<(), FactorError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        remove(&mut tx).await?;
+        if remove(&mut tx, who).await? {
+            note(&mut tx, who, Deed::SecondFactorOff, None, None, now_ms).await?;
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -206,19 +252,65 @@ impl SecondFactors {
     }
 }
 
-pub async fn remove(tx: &mut sqlx::SqliteConnection) -> Result<(), sqlx::Error> {
-    sqlx::query("DELETE FROM second_factor")
+/// What binds a sealed secret to its person, so none can take the place of another one.
+fn context(who: Person) -> Vec<u8> {
+    let mut context = PURPOSE.as_bytes().to_vec();
+    if let Person::Member(id) = who {
+        context.extend(id.to_be_bytes());
+    }
+    context
+}
+
+/// Ends every session of a person but `keep`, and with the admin's every open invite: whoever could
+/// sign in before may have made one.
+pub async fn end_others(
+    tx: &mut SqliteConnection,
+    who: Person,
+    keep: &[u8; 32],
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM sessions WHERE member_id IS ? AND token_hash <> ?")
+        .bind(who.member_id())
+        .bind(keep.as_slice())
         .execute(&mut *tx)
         .await?;
-    sqlx::query("DELETE FROM recovery_codes")
-        .execute(&mut *tx)
-        .await?;
+    if who == Person::Admin {
+        sqlx::query("DELETE FROM invites").execute(tx).await?;
+    }
     Ok(())
 }
 
+/// `false` when there was none.
+pub async fn remove(tx: &mut SqliteConnection, who: Person) -> Result<bool, sqlx::Error> {
+    let removed = sqlx::query("DELETE FROM second_factors WHERE member_id IS ?")
+        .bind(who.member_id())
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+    sqlx::query("DELETE FROM recovery_codes WHERE member_id IS ?")
+        .bind(who.member_id())
+        .execute(tx)
+        .await?;
+    Ok(removed > 0)
+}
+
 /// For a QR code (the Key URI format of Google Authenticator, which the other apps read as well).
-pub fn uri(secret: &str) -> String {
-    format!("otpauth://totp/{ISSUER}:admin?secret={secret}&issuer={ISSUER}")
+/// `member` is the name the app shows beside the code; `None` for the admin.
+pub fn uri(secret: &str, member: Option<&str>) -> String {
+    let name = percent_encoded(member.unwrap_or(ADMIN_NAME));
+    format!("otpauth://totp/{ISSUER}:{name}?secret={secret}&issuer={ISSUER}")
+}
+
+fn percent_encoded(text: &str) -> String {
+    let mut encoded = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~".contains(&byte) {
+            encoded.push(char::from(byte));
+        } else {
+            // Writing to a string cannot fail.
+            let _ = write!(encoded, "%{byte:02X}");
+        }
+    }
+    encoded
 }
 
 fn is_app_code(normalized: &str) -> bool {
@@ -286,6 +378,14 @@ mod tests {
             }
             assert_eq!(step_of(secret, code, (seconds + 60) * 1000), None);
         }
+    }
+
+    #[test]
+    fn the_uri_names_the_person() {
+        let admin = "otpauth://totp/Hangar%20Backup:admin?secret=AB&issuer=Hangar%20Backup";
+        assert_eq!(uri("AB", None), admin);
+        assert!(uri("AB", Some("Zoë & Co"))
+            .starts_with("otpauth://totp/Hangar%20Backup:Zo%C3%AB%20%26%20Co?"));
     }
 
     #[test]

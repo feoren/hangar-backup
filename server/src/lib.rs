@@ -1,8 +1,9 @@
-//! Hangar Backup server: the admin signs in ([`admin`]), devices connect with an invite
+//! Hangar Backup server: the admin and the members sign in ([`admin`], [`members`]), devices connect with an invite
 //! ([`devices`]), back up what their jobs say ([`jobs`]) into the encrypted store ([`store`]) and
 //! restore from it ([`commands`], [`restores`]). The order of work is in
 //! `docs/wiki/pages/decisions/0002-roadmap.md`.
 
+pub mod activity;
 pub mod admin;
 pub mod agents;
 pub mod app;
@@ -18,10 +19,12 @@ pub mod devices;
 pub mod http;
 pub mod jobs;
 mod limits;
+pub mod members;
 mod names;
 pub mod notices;
 pub mod outgoing;
 mod pace;
+pub mod person;
 mod preview;
 pub mod proxies;
 pub mod restores;

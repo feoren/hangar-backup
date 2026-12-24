@@ -3,6 +3,7 @@
 use hangar_backup_protocol::ease::{Change, ChangeKind, MAX_CHANGES};
 use hangar_backup_protocol::{Entry, EntryKind, RunState};
 use hangar_backup_server::app::App;
+use hangar_backup_server::person::Person;
 use hangar_backup_server::store::{NewRun, StoreError};
 use serde_json::{json, Value};
 
@@ -42,7 +43,10 @@ fn link(name: &str, target: &str) -> Entry {
 async fn all(app: &App, since: i64, snapshot: i64) -> (Vec<Change>, usize) {
     let (mut changes, mut answers, mut cursor) = (Vec::new(), 0, None);
     loop {
-        let page = app.store.changes(since, snapshot, cursor.as_deref()).await;
+        let page = app
+            .store
+            .changes(Person::Admin, since, snapshot, cursor.as_deref())
+            .await;
         let page = page.unwrap();
         assert!(page.changes.len() <= MAX_CHANGES);
         changes.extend(page.changes);
@@ -152,7 +156,11 @@ async fn one_answer_reads_a_bounded_part_of_the_lists() {
     };
     let first = list(&app, job, pages(0o600)).await;
     let second = list(&app, job, pages(0o644)).await;
-    let page = app.store.changes(first, second, None).await.unwrap();
+    let page = app
+        .store
+        .changes(Person::Admin, first, second, None)
+        .await
+        .unwrap();
     assert!(page.changes.is_empty() && page.next.is_some());
     let (changes, answers) = all(&app, first, second).await;
     assert_eq!((changes.len(), answers), (0, 3));
@@ -171,7 +179,7 @@ async fn only_an_older_and_a_newer_backup_of_one_job_are_compared() {
     let second = back_up(&app.store, job, &[b"b"]).await;
     let other = back_up(&app.store, add_job(&app.store, 2).await, &[b"c"]).await;
     let refused = async |since, snapshot| {
-        let changes = app.store.changes(since, snapshot, None);
+        let changes = app.store.changes(Person::Admin, since, snapshot, None);
         changes.await.unwrap_err()
     };
     for (since, snapshot) in [(second, first), (first, first), (first, other)] {

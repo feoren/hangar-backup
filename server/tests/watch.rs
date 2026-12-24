@@ -3,6 +3,7 @@
 use hangar_backup_protocol::watch::{RefusedDelete, RefusedReason};
 use hangar_backup_protocol::{Entry, RunState};
 use hangar_backup_server::app::App;
+use hangar_backup_server::person::Person;
 use hangar_backup_server::store::{Difference, NewRun, Store, StoreError};
 
 mod common;
@@ -349,7 +350,10 @@ async fn a_file_has_each_of_its_states_once() {
     }
     files.remove(7);
     back_up_named(&store, job, &files, 5).await;
-    let found = store.versions(job.device, "/home/me/00007").await.unwrap();
+    let found = store
+        .versions(Person::Admin, job.device, "/home/me/00007")
+        .await
+        .unwrap();
     let states: Vec<_> = found
         .versions
         .iter()
@@ -357,12 +361,23 @@ async fn a_file_has_each_of_its_states_once() {
         .collect();
     assert_eq!(states, [(ids[3], 3), (ids[2], 5), (ids[1], 3)]);
     assert!(!found.more);
-    let none = store.versions(job.device, "/home/me/nothing").await;
+    let none = store
+        .versions(Person::Admin, job.device, "/home/me/nothing")
+        .await;
     assert!(none.unwrap().versions.is_empty());
-    let folder = store.versions(job.device, "/home/me").await.unwrap();
+    let folder = store
+        .versions(Person::Admin, job.device, "/home/me")
+        .await
+        .unwrap();
     assert!(folder.versions.is_empty(), "a folder has no versions");
-    assert!(store.versions(99, "/home/me/00007").await.is_err());
-    assert!(store.versions(job.device, "/home/../me").await.is_err());
+    assert!(store
+        .versions(Person::Admin, 99, "/home/me/00007")
+        .await
+        .is_err());
+    assert!(store
+        .versions(Person::Admin, job.device, "/home/../me")
+        .await
+        .is_err());
 }
 
 /// The files of the pages that only the backup `run` names.

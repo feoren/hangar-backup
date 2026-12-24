@@ -13,15 +13,19 @@ use hangar_backup_protocol::admin::{
 };
 use hangar_backup_protocol::ease::{ChangesPage, DeviceSearch};
 use hangar_backup_protocol::watch::{DeleteSnapshots, DeletedSnapshots, KeepRequest};
+use hangar_backup_protocol::Entry;
 use serde::Deserialize;
 
+use crate::admin::{AdminSession, Session};
 use crate::app::App;
 use crate::clock::now_ms;
 use crate::http::error::{ApiError, ApiResult};
+use crate::http::reading::Reading;
 use crate::http::{download, preview as show, zip as archive, Body};
 use crate::store::Search;
 
 pub(super) async fn remove_snapshot(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<StatusCode> {
@@ -32,6 +36,7 @@ pub(super) async fn remove_snapshot(
 }
 
 pub(super) async fn remove_snapshots(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     Body(request): Body<DeleteSnapshots>,
 ) -> ApiResult<Json<DeletedSnapshots>> {
@@ -40,6 +45,7 @@ pub(super) async fn remove_snapshots(
 }
 
 pub(super) async fn keep(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     Body(request): Body<KeepRequest>,
@@ -49,6 +55,7 @@ pub(super) async fn keep(
 }
 
 pub(super) async fn release(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<StatusCode> {
@@ -65,7 +72,7 @@ pub(super) struct FolderQuery {
     after: Option<String>,
 }
 
-fn snapshot_entry(entry: hangar_backup_protocol::Entry) -> SnapshotEntry {
+fn snapshot_entry(entry: Entry) -> SnapshotEntry {
     SnapshotEntry {
         name: entry.path.rsplit('/').next().unwrap_or_default().to_owned(),
         kind: (&entry.kind).into(),
@@ -75,6 +82,7 @@ fn snapshot_entry(entry: hangar_backup_protocol::Entry) -> SnapshotEntry {
 }
 
 pub(super) async fn folder(
+    session: Session,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     query: Result<Query<FolderQuery>, QueryRejection>,
@@ -83,7 +91,7 @@ pub(super) async fn folder(
     let (path, after) = (query.path.as_deref(), query.after.as_deref());
     let folder = app
         .store
-        .folder(snapshot, path, after, FOLDER_ENTRIES)
+        .folder(session.person(), snapshot, path, after, FOLDER_ENTRIES)
         .await?;
     Ok(Json(SnapshotFolder {
         entries: folder.entries.into_iter().map(snapshot_entry).collect(),
@@ -120,6 +128,7 @@ pub(super) struct DeviceSearchQuery {
 
 /// Looks through all backups of a device, a piece with each request.
 pub(super) async fn device_search(
+    session: Session,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     query: Result<Query<DeviceSearchQuery>, QueryRejection>,
@@ -128,7 +137,7 @@ pub(super) async fn device_search(
     let text = searched_for(&query.q)?;
     let found = app
         .store
-        .search_device(device, text, query.cursor.as_deref());
+        .search_device(session.person(), device, text, query.cursor.as_deref());
     Ok(Json(found.await?))
 }
 
@@ -139,19 +148,24 @@ pub(super) struct ChangesQuery {
 }
 
 pub(super) async fn changes(
+    session: Session,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     query: Result<Query<ChangesQuery>, QueryRejection>,
 ) -> ApiResult<Json<ChangesPage>> {
     let (snapshot, Query(query)) = (path?.0, query?);
-    let changes = app
-        .store
-        .changes(query.since, snapshot, query.cursor.as_deref());
+    let changes = app.store.changes(
+        session.person(),
+        query.since,
+        snapshot,
+        query.cursor.as_deref(),
+    );
     Ok(Json(changes.await?))
 }
 
 /// Looks through a whole snapshot for names that hold a text.
 pub(super) async fn search(
+    session: Session,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     query: Result<Query<SearchQuery>, QueryRejection>,
@@ -165,6 +179,7 @@ pub(super) async fn search(
     let found = app
         .store
         .search(
+            session.person(),
             snapshot,
             Search {
                 text,
@@ -185,22 +200,45 @@ pub(super) struct FileQuery {
     path: String,
 }
 
+async fn read_entry(
+    app: &App,
+    session: Session,
+    snapshot: i64,
+    path: &str,
+) -> ApiResult<(Reading, Entry)> {
+    let entry = app.store.entry(session.person(), snapshot, path).await?;
+    Ok((Reading { session, snapshot }, entry))
+}
+
+async fn note_download(app: &App, reading: Reading) {
+    let who = reading.session.person();
+    app.activity
+        .downloaded(who, reading.snapshot, now_ms())
+        .await;
+}
+
 pub(super) async fn file(
+    session: Session,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     query: Result<Query<FileQuery>, QueryRejection>,
 ) -> ApiResult<Response> {
-    let entry = app.store.entry(path?.0, &query?.path).await?;
-    Ok(download::answer(app, entry).await?)
+    let (reading, entry) = read_entry(&app, session, path?.0, &query?.path).await?;
+    let response = download::answer(app.clone(), reading, entry).await?;
+    note_download(&app, reading).await;
+    Ok(response)
 }
 
 pub(super) async fn preview(
+    session: Session,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     query: Result<Query<FileQuery>, QueryRejection>,
 ) -> ApiResult<Response> {
-    let entry = app.store.entry(path?.0, &query?.path).await?;
-    show::answer(app, entry).await
+    let (reading, entry) = read_entry(&app, session, path?.0, &query?.path).await?;
+    let response = show::answer(app.clone(), reading, entry).await?;
+    note_download(&app, reading).await;
+    Ok(response)
 }
 
 #[derive(Deserialize)]
@@ -211,33 +249,41 @@ pub(super) struct ZipQuery {
 }
 
 pub(super) async fn zip(
+    session: Session,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     query: Result<Query<ZipQuery>, QueryRejection>,
 ) -> ApiResult<Response> {
     let (snapshot, Query(query)) = (path?.0, query?);
+    let reading = Reading { session, snapshot };
+    // Said here: further on a backup that is not theirs would be one that is no longer theirs.
+    app.store.visible(session.person(), snapshot).await?;
     let order = archive::Order {
-        snapshot,
+        reading,
         folder: query.path,
         offset_minutes: query.offset_minutes,
     };
-    archive::answer(app, order).await
+    let response = archive::answer(app.clone(), order).await?;
+    note_download(&app, reading).await;
+    Ok(response)
 }
 
 pub(super) async fn restore(
+    session: Session,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     Body(request): Body<RestoreRequest>,
 ) -> ApiResult<Json<CommandStatus>> {
     let status = app
         .commands
-        .order_restore(path?.0, request, now_ms())
+        .order_restore_as(session.person(), path?.0, request, now_ms())
         .await?;
     app.changes.send_replace(());
     Ok(Json(status))
 }
 
 pub(super) async fn restore_image(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
     Body(request): Body<ImageRestoreRequest>,

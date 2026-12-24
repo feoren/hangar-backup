@@ -7,6 +7,7 @@ use hangar_backup_protocol::{validate_path, ChunkRef, EntryKind};
 
 use super::runs::object_name;
 use super::{with_upper_drive, ObjectName, Store, StoreError};
+use crate::person::Person;
 
 /// Backups one answer looks into. Each takes a handful of pages, most of them none at all because
 /// it shares the page with the one before.
@@ -23,16 +24,15 @@ struct Last {
 }
 
 impl Store {
-    pub async fn versions(&self, device: i64, path: &str) -> Result<FileVersions, StoreError> {
+    pub async fn versions(
+        &self,
+        who: Person,
+        device: i64,
+        path: &str,
+    ) -> Result<FileVersions, StoreError> {
         validate_path(path)?;
         let path = with_upper_drive(path);
-        let known: bool = sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM devices WHERE id = ?)")
-            .bind(device)
-            .fetch_one(&self.db.pool)
-            .await?;
-        if !known {
-            return Err(StoreError::NotListed);
-        }
+        self.visible_device(who, device).await?;
         let _turn = self
             .searches
             .acquire()

@@ -9,6 +9,7 @@ use hangar_backup_protocol::{
     BackupKind, ChunkId, Entry, EntryKind, RunState, RunStats, Warning, MAX_PATH_BYTES,
     MAX_WARNINGS,
 };
+use hangar_backup_server::person::Person;
 use hangar_backup_server::store::{
     KeyError, NewRun, ObjectError, RunOf, Store, StoreError, Stored, Sweep,
 };
@@ -857,7 +858,10 @@ async fn folders_and_files_are_found_wherever_their_page_is() {
     store.finish_run(run, succeeded).await.unwrap();
 
     let list = async |path: Option<&str>, after: Option<&str>, limit: usize| {
-        let folder = store.folder(run.run, path, after, limit).await.unwrap();
+        let folder = store
+            .folder(Person::Admin, run.run, path, after, limit)
+            .await
+            .unwrap();
         let names: Vec<_> = folder.entries.into_iter().map(|entry| entry.path).collect();
         (names, folder.next)
     };
@@ -880,16 +884,24 @@ async fn folders_and_files_are_found_wherever_their_page_is() {
     assert_eq!(rest[0], "/a/deep/30");
 
     for entry in &entries {
-        assert_eq!(store.entry(run.run, &entry.path).await.unwrap(), *entry);
+        assert_eq!(
+            store
+                .entry(Person::Admin, run.run, &entry.path)
+                .await
+                .unwrap(),
+            *entry
+        );
     }
     for missing in ["/", "/a/deep/40", "/zzz", "/a/dee"] {
         assert!(matches!(
-            store.entry(run.run, missing).await,
+            store.entry(Person::Admin, run.run, missing).await,
             Err(StoreError::NotListed)
         ));
     }
     assert!(matches!(
-        store.folder(run.run, Some("/a/last"), None, 9).await,
+        store
+            .folder(Person::Admin, run.run, Some("/a/last"), None, 9)
+            .await,
         Err(StoreError::NotListed)
     ));
 }

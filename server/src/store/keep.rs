@@ -1,6 +1,7 @@
 //! Backups the admin keeps, whatever retention says (ADR 0006). The mark is in the database and in
 //! the manifest, so it survives the loss of the database.
 
+use hangar_backup_protocol::people::Deed;
 use hangar_backup_protocol::watch::{
     DeletedSnapshots, RefusedDelete, RefusedReason, MAX_DELETE, MAX_KEEP_CHARS,
 };
@@ -10,6 +11,10 @@ use sqlx::SqliteConnection;
 use super::manifest::describe;
 use super::runs::forget_snapshot;
 use super::{blocking, Store, StoreError};
+use crate::activity::note;
+use crate::clock::now_ms;
+use crate::names::to_json;
+use crate::person::Person;
 
 impl Store {
     pub async fn keep_snapshot(&self, snapshot: i64, label: &str) -> Result<(), StoreError> {
@@ -93,6 +98,7 @@ impl Store {
         if ids.len() > MAX_DELETE {
             return Err(StoreError::TooManyIds);
         }
+        let mut gone = Vec::new();
         let mut answer = DeletedSnapshots {
             deleted: Vec::new(),
             refused: Vec::new(),
@@ -103,7 +109,12 @@ impl Store {
                 continue;
             }
             let reason = match forget_snapshot(&mut tx, id).await {
-                Ok(()) | Err(StoreError::NoSnapshot(_)) => {
+                Ok(()) => {
+                    gone.push(id);
+                    answer.deleted.push(id);
+                    continue;
+                }
+                Err(StoreError::NoSnapshot(_)) => {
                     answer.deleted.push(id);
                     continue;
                 }
@@ -113,7 +124,30 @@ impl Store {
             };
             answer.refused.push(RefusedDelete { id, reason });
         }
+        note_deleted(&mut tx, &gone).await?;
         tx.commit().await?;
         Ok(answer)
     }
+}
+
+/// Notes that the admin deleted these backups, with the name of their device when it is one.
+pub(super) async fn note_deleted(
+    tx: &mut SqliteConnection,
+    snapshots: &[i64],
+) -> Result<(), StoreError> {
+    if snapshots.is_empty() {
+        return Ok(());
+    }
+    let mut devices: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM devices WHERE id IN
+           (SELECT device_id FROM runs WHERE id IN (SELECT value FROM json_each(?)))
+         LIMIT 2",
+    )
+    .bind(to_json(&snapshots)?)
+    .fetch_all(&mut *tx)
+    .await?;
+    let device = devices.pop().filter(|_| devices.is_empty());
+    let (deed, count) = (Deed::BackupsDeleted, Some(snapshots.len() as u64));
+    note(tx, Person::Admin, deed, device.as_deref(), count, now_ms()).await?;
+    Ok(())
 }

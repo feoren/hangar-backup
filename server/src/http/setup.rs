@@ -19,6 +19,7 @@ use tokio::sync::{mpsc, OwnedSemaphorePermit};
 
 use super::error::{ApiError, ApiResult};
 use super::Body;
+use crate::admin::AdminSession;
 use crate::agents::{AgentsError, Program};
 use crate::app::App;
 
@@ -64,7 +65,7 @@ pub async fn program(
 }
 
 /// `GET /api/v1/downloads`
-pub async fn list(State(app): State<Arc<App>>) -> ApiResult<Json<Downloads>> {
+pub async fn list(_: AdminSession, State(app): State<Arc<App>>) -> ApiResult<Json<Downloads>> {
     Ok(Json(Downloads {
         targets: app.agents.targets().await?,
         pin: app.pin.clone(),
@@ -73,6 +74,7 @@ pub async fn list(State(app): State<Arc<App>>) -> ApiResult<Json<Downloads>> {
 
 /// `POST /api/v1/installers/{target}`: the Windows agent with the invite behind its last byte.
 pub async fn installer(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     target: Result<Path<String>, PathRejection>,
     Body(request): Body<InstallerRequest>,

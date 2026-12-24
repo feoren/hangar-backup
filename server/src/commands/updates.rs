@@ -10,6 +10,7 @@ use hangar_backup_protocol::ease::UpdateOrder;
 use super::{Commands, Part};
 use crate::devices::has_feature;
 use crate::jobs::JobsError;
+use crate::person::Person;
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -59,7 +60,9 @@ impl Commands {
         }
         let version = version.to_owned();
         let action = Action::UpdateAgent { version };
-        let status = self.order(&mut tx, device, &action, now_ms).await?;
+        let status = self
+            .order(&mut tx, Person::Admin, device, &action, now_ms)
+            .await?;
         tx.commit().await?;
         Ok(status)
     }

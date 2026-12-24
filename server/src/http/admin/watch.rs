@@ -10,16 +10,21 @@ use hangar_backup_protocol::watch::{
     CheckSettings, CheckStatus, CopySettings, CopyStatus, NoticeSettings, NoticeTest,
 };
 
+use crate::admin::AdminSession;
 use crate::app::App;
 use crate::clock::now_ms;
 use crate::http::error::ApiResult;
 use crate::http::Body;
 
-pub(super) async fn notices(State(app): State<Arc<App>>) -> ApiResult<Json<NoticeSettings>> {
+pub(super) async fn notices(
+    _: AdminSession,
+    State(app): State<Arc<App>>,
+) -> ApiResult<Json<NoticeSettings>> {
     Ok(Json(app.notices.settings().await?))
 }
 
 pub(super) async fn save_notices(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     Body(settings): Body<NoticeSettings>,
 ) -> ApiResult<StatusCode> {
@@ -28,6 +33,7 @@ pub(super) async fn save_notices(
 }
 
 pub(super) async fn test_notices(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     Body(settings): Body<NoticeSettings>,
 ) -> ApiResult<Json<NoticeTest>> {
@@ -36,17 +42,24 @@ pub(super) async fn test_notices(
 }
 
 /// Sends the report of the last 7 days now.
-pub(super) async fn test_weekly(State(app): State<Arc<App>>) -> ApiResult<Json<NoticeTest>> {
+pub(super) async fn test_weekly(
+    _: AdminSession,
+    State(app): State<Arc<App>>,
+) -> ApiResult<Json<NoticeTest>> {
     let copy = app.copy_figure().await;
     let test = app.notices.test_weekly(&app.outgoing, copy, now_ms());
     Ok(Json(test.await?))
 }
 
-pub(super) async fn check(State(app): State<Arc<App>>) -> ApiResult<Json<CheckStatus>> {
+pub(super) async fn check(
+    _: AdminSession,
+    State(app): State<Arc<App>>,
+) -> ApiResult<Json<CheckStatus>> {
     Ok(Json(app.check.status(&app.store).await?))
 }
 
 pub(super) async fn save_check(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     Body(settings): Body<CheckSettings>,
 ) -> ApiResult<StatusCode> {
@@ -54,16 +67,23 @@ pub(super) async fn save_check(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(super) async fn start_check(State(app): State<Arc<App>>) -> ApiResult<StatusCode> {
+pub(super) async fn start_check(
+    _: AdminSession,
+    State(app): State<Arc<App>>,
+) -> ApiResult<StatusCode> {
     app.check.start(now_ms()).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(super) async fn copy(State(app): State<Arc<App>>) -> ApiResult<Json<CopyStatus>> {
+pub(super) async fn copy(
+    _: AdminSession,
+    State(app): State<Arc<App>>,
+) -> ApiResult<Json<CopyStatus>> {
     Ok(Json(app.copy.status(&app.store).await?))
 }
 
 pub(super) async fn save_copy(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     Body(settings): Body<CopySettings>,
 ) -> ApiResult<StatusCode> {
@@ -71,17 +91,24 @@ pub(super) async fn save_copy(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(super) async fn prepare_copy(State(app): State<Arc<App>>) -> ApiResult<StatusCode> {
+pub(super) async fn prepare_copy(
+    _: AdminSession,
+    State(app): State<Arc<App>>,
+) -> ApiResult<StatusCode> {
     app.copy.prepare(&app.store, &app.outgoing).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(super) async fn start_copy(State(app): State<Arc<App>>) -> ApiResult<StatusCode> {
+pub(super) async fn start_copy(
+    _: AdminSession,
+    State(app): State<Arc<App>>,
+) -> ApiResult<StatusCode> {
     app.copy.start().await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 pub(super) async fn dismiss_alarm(
+    _: AdminSession,
     State(app): State<Arc<App>>,
     path: Result<Path<i64>, PathRejection>,
 ) -> ApiResult<StatusCode> {

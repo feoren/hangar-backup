@@ -3,10 +3,12 @@
 mod cookies;
 mod devices;
 mod jobs;
+mod members;
 mod overview;
 mod sign_in;
 mod snapshots;
 mod watch;
+mod who;
 
 use std::sync::Arc;
 
@@ -30,10 +32,14 @@ use jobs::{
     cancel_command, cancel_run, change_job, command, create_job, jobs, large, move_jobs,
     remove_job, restore_status, restores, run, run_job, runs, save_trials, trials, try_job,
 };
+use members::{
+    activity, add_member, change_member, invite_member, join, lock_member, members, remove_member,
+    remove_member_factor,
+};
 use overview::{overview, resume_retention, statistics, storage};
 use sign_in::{
     begin_second_factor, change_password, confirm_second_factor, disable_second_factor, log_in,
-    log_out, recovery_key, recovery_key_saved, require_session, second_factor, session, set_up,
+    log_out, recovery_key, recovery_key_saved, second_factor, session, set_up,
 };
 use snapshots::{
     changes, device_search, file, folder, keep, preview, release, remove_snapshot,
@@ -43,6 +49,7 @@ use watch::{
     check, copy, dismiss_alarm, notices, prepare_copy, save_check, save_copy, save_notices,
     start_check, start_copy, test_notices, test_weekly,
 };
+use who::{require_admin, require_session};
 
 /// Another website cannot send this header without the server's consent, which it never gives.
 const REQUEST_HEADER: &str = "x-hangar-backup";
@@ -53,21 +60,44 @@ pub struct Health {
 }
 
 pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
-    let signed_in = Router::new()
+    // For members as well. Each handler passes on the person whose devices count; the test
+    // `every_route_is_open_or_closed_to_members` knows every line.
+    let shared = Router::new()
         .route("/logout", post(log_out))
         .route("/password", post(change_password))
+        .route("/overview", get(overview))
+        .route("/devices", get(devices))
+        .route("/jobs", get(jobs))
+        .route("/devices/{id}/search", get(device_search))
+        .route("/runs", get(runs))
+        .route("/runs/{id}", get(run))
+        .route("/second-factor", get(second_factor))
+        .route("/second-factor/begin", post(begin_second_factor))
+        .route("/second-factor/confirm", post(confirm_second_factor))
+        .route("/second-factor/disable", post(disable_second_factor))
+        .route("/devices/{id}/versions", get(versions))
+        .route("/snapshots/{id}/entries", get(folder))
+        .route("/snapshots/{id}/search", get(search))
+        .route("/snapshots/{id}/file", get(file))
+        .route("/snapshots/{id}/changes", get(changes))
+        .route("/snapshots/{id}/preview", get(preview))
+        .route("/snapshots/{id}/zip", get(zip))
+        .route("/snapshots/{id}/restore", post(restore))
+        .route("/restores", get(restores))
+        .route("/restores/{id}", get(restore_status))
+        .route("/commands/{id}", get(command))
+        .route("/commands/{id}/cancel", post(cancel_command))
+        .route_layer(from_fn_with_state(app.clone(), require_session));
+    let closed = Router::new()
         .route("/recovery-key", post(recovery_key))
         .route("/recovery-key/saved", post(recovery_key_saved))
-        .route("/overview", get(overview))
         .route("/statistics", get(statistics))
         .route("/retention/resume", post(resume_retention))
-        .route("/devices", get(devices))
         .route("/devices/{id}", patch(rename_device).delete(remove_device))
         .route("/enrollments", post(invite))
         .route("/downloads", get(setup::list))
         .route("/installers/{target}", post(setup::installer))
         .route("/devices/{id}/browse", post(browse))
-        .route("/jobs", get(jobs))
         .route("/devices/{id}/jobs", post(create_job))
         .route("/jobs/{id}", put(change_job).delete(remove_job))
         .route("/jobs/{id}/run", post(run_job))
@@ -75,14 +105,7 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/jobs/{id}/large", get(large))
         .route("/trials", get(trials).put(save_trials))
         .route("/devices/{id}/move", post(move_jobs))
-        .route("/devices/{id}/search", get(device_search))
-        .route("/runs", get(runs))
-        .route("/runs/{id}", get(run))
         .route("/runs/{id}/cancel", post(cancel_run))
-        .route("/second-factor", get(second_factor))
-        .route("/second-factor/begin", post(begin_second_factor))
-        .route("/second-factor/confirm", post(confirm_second_factor))
-        .route("/second-factor/disable", post(disable_second_factor))
         .route("/notices", get(notices).put(save_notices))
         .route("/notices/test", post(test_notices))
         .route("/notices/weekly/test", post(test_weekly))
@@ -104,29 +127,25 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
             get(suggestions).post(ask_folders),
         )
         .route("/devices/{id}/suggestions/hidden", put(hide_folders))
-        .route("/devices/{id}/versions", get(versions))
         .route("/snapshots/delete", post(remove_snapshots))
         .route("/snapshots/{id}/keep", put(keep).delete(release))
         .route("/snapshots/{id}", delete(remove_snapshot))
-        .route("/snapshots/{id}/entries", get(folder))
-        .route("/snapshots/{id}/search", get(search))
-        .route("/snapshots/{id}/file", get(file))
-        .route("/snapshots/{id}/changes", get(changes))
-        .route("/snapshots/{id}/preview", get(preview))
-        .route("/snapshots/{id}/zip", get(zip))
-        .route("/snapshots/{id}/restore", post(restore))
         .route("/snapshots/{id}/restore-image", post(restore_image))
-        .route("/restores", get(restores))
-        .route("/restores/{id}", get(restore_status))
-        .route("/commands/{id}", get(command))
-        .route("/commands/{id}/cancel", post(cancel_command))
-        .route_layer(from_fn_with_state(app.clone(), require_session));
+        .route("/members", get(members).post(add_member))
+        .route("/members/{id}", put(change_member).delete(remove_member))
+        .route("/members/{id}/invite", post(invite_member))
+        .route("/members/{id}/locked", put(lock_member))
+        .route("/members/{id}/second-factor", delete(remove_member_factor))
+        .route("/activity", get(activity))
+        .route_layer(from_fn_with_state(app.clone(), require_admin));
     Router::new()
         .route("/health", get(health))
         .route("/session", get(session))
         .route("/setup", post(set_up))
         .route("/login", post(log_in))
-        .merge(signed_in)
+        .route("/join", post(join))
+        .merge(shared)
+        .merge(closed)
         .layer(from_fn(require_header))
 }
 

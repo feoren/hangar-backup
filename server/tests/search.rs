@@ -4,6 +4,7 @@
 use std::time::Instant;
 
 use hangar_backup_protocol::{Entry, RunState};
+use hangar_backup_server::person::Person;
 use hangar_backup_server::store::{Search, Store, SEARCH_PAGES};
 
 mod common;
@@ -62,7 +63,7 @@ async fn names_are_found_in_any_case_below_any_folder() {
     .concat();
     let snapshot = snapshot(&store, 1, vec![entries]).await;
     let all = async |text, folder, after, limit| {
-        let found = store.search(snapshot, search(text, folder, after, limit));
+        let found = store.search(Person::Admin, snapshot, search(text, folder, after, limit));
         found.await.unwrap()
     };
 
@@ -88,14 +89,25 @@ async fn names_are_found_in_any_case_below_any_folder() {
     let found = all(".TXT", Some("/home/me/Berichte"), None, 10).await;
     assert_eq!(paths(&found.entries), ["/home/me/Berichte/notes.txt"]);
     assert!(store
-        .search(snapshot, search("x", Some("/home/me/Ärger.txt"), None, 1))
+        .search(
+            Person::Admin,
+            snapshot,
+            search("x", Some("/home/me/Ärger.txt"), None, 1)
+        )
         .await
         .is_err());
     assert!(store
-        .search(snapshot, search("x", Some("/nowhere"), None, 1))
+        .search(
+            Person::Admin,
+            snapshot,
+            search("x", Some("/nowhere"), None, 1)
+        )
         .await
         .is_err());
-    assert!(store.search(99, search("x", None, None, 1)).await.is_err());
+    assert!(store
+        .search(Person::Admin, 99, search("x", None, None, 1))
+        .await
+        .is_err());
 }
 
 #[tokio::test]
@@ -111,7 +123,11 @@ async fn a_long_answer_comes_in_pieces_that_add_up() {
     let mut answers = 0;
     loop {
         let found = store
-            .search(snapshot, search("TXT", None, after.as_deref(), 10))
+            .search(
+                Person::Admin,
+                snapshot,
+                search("TXT", None, after.as_deref(), 10),
+            )
             .await
             .unwrap();
         answers += 1;
@@ -147,7 +163,11 @@ async fn one_answer_reads_only_so_many_pages_and_says_where_to_go_on() {
     let mut after: Option<String> = None;
     let found = loop {
         let found = store
-            .search(snapshot, search("needle", None, after.as_deref(), 5))
+            .search(
+                Person::Admin,
+                snapshot,
+                search("needle", None, after.as_deref(), 5),
+            )
             .await
             .unwrap();
         answers += 1;
@@ -213,7 +233,11 @@ async fn how_long_a_search_takes_through_a_large_list() {
         let mut after: Option<String> = None;
         loop {
             let found = store
-                .search(run.run, search(text, None, after.as_deref(), limit))
+                .search(
+                    Person::Admin,
+                    run.run,
+                    search(text, None, after.as_deref(), limit),
+                )
                 .await
                 .unwrap();
             answers += 1;
@@ -234,7 +258,11 @@ async fn how_long_a_search_takes_through_a_large_list() {
     let mut after: Option<String> = None;
     loop {
         let found = store
-            .search(run.run, search("no such name", None, after.as_deref(), 100))
+            .search(
+                Person::Admin,
+                run.run,
+                search("no such name", None, after.as_deref(), 100),
+            )
             .await
             .unwrap();
         answers += 1;
@@ -262,7 +290,9 @@ async fn many_searches_at_once_all_get_their_answer() {
         let store = store.clone();
         tasks.spawn(async move {
             let text = format!("{:02}.", number * 4);
-            let found = store.search(snapshot, search(&text, None, None, 10)).await;
+            let found = store
+                .search(Person::Admin, snapshot, search(&text, None, None, 10))
+                .await;
             (text, found.unwrap().entries.len())
         });
     }

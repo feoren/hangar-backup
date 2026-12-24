@@ -5,6 +5,7 @@
 use hangar_backup_protocol::{compare_paths, is_below, Entry, EntryKind};
 
 use super::{Store, StoreError};
+use crate::person::Person;
 
 /// What lies directly in a folder, as far as one answer goes.
 #[derive(Debug, PartialEq, Eq)]
@@ -140,7 +141,8 @@ impl Store {
     }
 
     /// A file, folder or link of a snapshot.
-    pub async fn entry(&self, snapshot: i64, path: &str) -> Result<Entry, StoreError> {
+    pub async fn entry(&self, who: Person, snapshot: i64, path: &str) -> Result<Entry, StoreError> {
+        self.visible(who, snapshot).await?;
         let mut reader = self.reader(snapshot).await?;
         Ok(reader.find(path).await?.1)
     }
@@ -166,7 +168,13 @@ impl Store {
 
     /// The entries of a snapshot, or of a folder in it, whose name holds a text, in the order of
     /// the file list. Reads page after page, at most [`SEARCH_PAGES`] of them.
-    pub async fn search(&self, snapshot: i64, search: Search<'_>) -> Result<Found, StoreError> {
+    pub async fn search(
+        &self,
+        who: Person,
+        snapshot: i64,
+        search: Search<'_>,
+    ) -> Result<Found, StoreError> {
+        self.visible(who, snapshot).await?;
         let _turn = self
             .searches
             .acquire()
@@ -228,11 +236,13 @@ impl Store {
     /// What lies directly in `path`, or what the snapshot starts with, from behind `after` on.
     pub async fn folder(
         &self,
+        who: Person,
         snapshot: i64,
         path: Option<&str>,
         after: Option<&str>,
         limit: usize,
     ) -> Result<Folder, StoreError> {
+        self.visible(who, snapshot).await?;
         let mut reader = self.reader(snapshot).await?;
         let mut start = 0;
         if let Some(path) = path {
