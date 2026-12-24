@@ -1,7 +1,9 @@
 //! Who did what, for the admin: kept for [`ACTIVITY_DAYS`], and never with the name of a file.
 //! Whoever changes something writes its entry with [`note`] in the same transaction.
 
-use hangar_backup_protocol::people::{Activity, Deed, Role, ACTIVITY_DAYS};
+use std::net::IpAddr;
+
+use hangar_backup_protocol::people::{Activity, Actor, Deed, Role, ACTIVITY_DAYS};
 use sqlx::{SqliteConnection, SqlitePool};
 
 use crate::names::{name, parse};
@@ -12,7 +14,7 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// [`ACTIVITY_DAYS`] that is at most 4320 entries of one deed about one device, so no other entry has
 /// to go for them.
 const REPEAT_MS: i64 = 60 * 60 * 1000;
-/// Of the admin and one deed; the oldest go first.
+/// Of the admin or the boot sticks and one deed; the oldest go first.
 const MAX_PER_DEED: i64 = 5000;
 const DEFAULT_LISTED: u32 = 50;
 const MAX_LISTED: u32 = 200;
@@ -63,17 +65,46 @@ pub async fn note(
     .execute(&mut *connection)
     .await?;
     if who == Person::Admin {
-        sqlx::query(
-            "DELETE FROM activity WHERE role = ?1 AND member_id IS NULL AND deed = ?2 AND id <=
-               (SELECT id FROM activity WHERE role = ?1 AND member_id IS NULL AND deed = ?2
-                ORDER BY id DESC LIMIT 1 OFFSET ?3)",
-        )
-        .bind(&role)
-        .bind(name(deed)?)
-        .bind(MAX_PER_DEED)
-        .execute(connection)
-        .await?;
+        drop_oldest(connection, Actor::Admin, deed).await?;
     }
+    Ok(())
+}
+
+/// The same for a boot stick. `address`: where it asked from.
+pub async fn note_stick(
+    connection: &mut SqliteConnection,
+    deed: Deed,
+    about: Option<&str>,
+    address: Option<IpAddr>,
+    now_ms: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("INSERT INTO activity (at_ms, role, deed, about, address) VALUES (?, ?, ?, ?, ?)")
+        .bind(now_ms)
+        .bind(name(Actor::Stick)?)
+        .bind(name(deed)?)
+        .bind(about)
+        .bind(address.map(|address| address.to_canonical().to_string()))
+        .execute(&mut *connection)
+        .await?;
+    drop_oldest(connection, Actor::Stick, deed).await
+}
+
+/// Beyond [`MAX_PER_DEED`].
+async fn drop_oldest(
+    connection: &mut SqliteConnection,
+    actor: Actor,
+    deed: Deed,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "DELETE FROM activity WHERE role = ?1 AND member_id IS NULL AND deed = ?2 AND id <=
+           (SELECT id FROM activity WHERE role = ?1 AND member_id IS NULL AND deed = ?2
+            ORDER BY id DESC LIMIT 1 OFFSET ?3)",
+    )
+    .bind(name(actor)?)
+    .bind(name(deed)?)
+    .bind(MAX_PER_DEED)
+    .execute(connection)
+    .await?;
     Ok(())
 }
 
@@ -97,6 +128,7 @@ struct Row {
     deed: String,
     about: Option<String>,
     count: Option<i64>,
+    address: Option<String>,
 }
 
 pub struct ActivityLog {
@@ -115,7 +147,7 @@ impl ActivityLog {
         limit: Option<u32>,
     ) -> Result<Vec<Activity>, sqlx::Error> {
         let rows: Vec<Row> = sqlx::query_as(
-            "SELECT id, at_ms, role, member, deed, about, count FROM activity
+            "SELECT id, at_ms, role, member, deed, about, count, address FROM activity
              WHERE id < ? ORDER BY id DESC LIMIT ?",
         )
         .bind(before.unwrap_or(i64::MAX))
@@ -132,6 +164,7 @@ impl ActivityLog {
                     deed: parse(&row.deed)?,
                     about: row.about,
                     count: row.count.map(i64::unsigned_abs),
+                    address: row.address,
                 })
             })
             .collect()

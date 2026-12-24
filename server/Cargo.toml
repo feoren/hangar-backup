@@ -10,6 +10,16 @@ publish = false
 [dependencies]
 hangar-backup-protocol.workspace = true
 hangar-backup-tls.workspace = true
+# The partition table of a disk whose image is stored.
+hangar-backup-disk.workspace = true
+# Files out of the image of an NTFS volume: records, attribute lists and data runs. MIT/Apache-2.0,
+# Colin Finck, the only maintained NTFS reader in Rust; no unsafe code of its own. Version 0.4.0 is
+# of 2023 and the repository has fixes without a release: damaged folders make it panic (its pull
+# requests 41 and 42), a file table with an attribute list is cut short (issue 32), and it knows no
+# initialized size. `image_files` reads folders itself, joins the pieces of a value itself and
+# catches what is left. Alternative: ntfs3 of Linux, which needs a mount and so rights the server
+# must not have, or a reader of our own for the rest as well.
+ntfs = "0.4"
 # HTTP routing and JSON. MIT, tokio-rs; the version Hangar Drive's server uses.
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json", "query"] }
 # Async runtime, files, timers and signals. MIT, tokio-rs; already in the tree through axum.
@@ -92,6 +102,8 @@ rustix = { version = "1", features = ["fs"] }
 faults = []
 
 [dev-dependencies]
+# Disks with a partition table, for the files out of an image.
+hangar-backup-disk = { workspace = true, features = ["testing"] }
 # Itself with `faults`, so the tests of a full disk run with every `cargo test`.
 hangar-backup-server = { path = ".", features = ["faults"] }
 # The real agent on two devices, for the move from one to the other.

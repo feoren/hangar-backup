@@ -8,7 +8,7 @@ use hangar_backup_protocol::watch::{NoticeChannel, NoticeEvent, NoticeSettings};
 use sqlx::SqliteConnection;
 use zeroize::Zeroizing;
 
-use super::look::untold_codes;
+use super::look::untold_sticks;
 use super::{NoticeError, Notices, MAX_SETTINGS_BYTES};
 use crate::names::name;
 
@@ -18,10 +18,11 @@ const CONTEXT: &[u8] = b"notices/former";
 /// that adds one: dropping one instead would be a way to make the server silent.
 const MAX_FORMER: i64 = 20;
 /// What nobody turns off without a word.
-const GUARDED: [NoticeEvent; 3] = [
+const GUARDED: [NoticeEvent; 4] = [
     NoticeEvent::LockRaised,
     NoticeEvent::LockLowering,
     NoticeEvent::RescueCode,
+    NoticeEvent::RescueUsed,
 ];
 
 impl Notices {
@@ -51,8 +52,8 @@ impl Notices {
                 untold.push((event, None));
             }
         }
-        for (_, device) in untold_codes(&mut *tx).await? {
-            untold.push((NoticeEvent::RescueCode, Some(device)));
+        for (event, _, device) in untold_sticks(&mut *tx).await? {
+            untold.push((event, Some(device)));
         }
         let mut leaves = false;
         for channel in &old.channels {
@@ -124,13 +125,15 @@ async fn keep_waiting(
              SELECT channel, event, over, device_name, created_ms, next_ms, tries, ?2
              FROM notice_outbox
              WHERE channel = ?1 AND former IS NULL
-               AND event IN ('lock_raised', 'lock_lowering', 'rescue_code', 'notices_changed')
+               AND event IN ('lock_raised', 'lock_lowering', 'rescue_code', 'rescue_used',
+                             'notices_changed')
              ORDER BY id"
         }
         false => {
             "UPDATE notice_outbox SET former = ?2
              WHERE channel = ?1 AND former IS NULL
-               AND event IN ('lock_raised', 'lock_lowering', 'rescue_code', 'notices_changed')"
+               AND event IN ('lock_raised', 'lock_lowering', 'rescue_code', 'rescue_used',
+                             'notices_changed')"
         }
     };
     sqlx::query(keep)

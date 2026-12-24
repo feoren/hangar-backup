@@ -1,8 +1,9 @@
 // How runs are shown everywhere: their state, what they did, and the strip of the last days.
 
-import type { PastRun, Run, RunState, RunStats, Warning } from "./api";
+import type { DiskId, PastRun, Run, RunState, RunStats, Warning } from "./api";
 import { bytes, count, date } from "./format";
 import type { MessageKey } from "./i18n";
+import { plain } from "./paths";
 import { Why } from "./reason";
 import { useRights } from "./rights";
 import { text } from "./text";
@@ -198,5 +199,14 @@ export function DayStrip({ history, nowMs }: DayStripProps) {
         />
       ))}
     </div>
+  );
+}
+
+/** The disk a boot stick wrote to. What a disk says about itself is only ever shown as text. */
+export function TargetDisk({ disk }: { disk: DiskId }) {
+  return (
+    <small className="target-disk">
+      {text("restore.disk", { size: bytes(disk.bytes), serial: plain(disk.serial.trim()) })}
+    </small>
   );
 }

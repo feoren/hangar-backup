@@ -1,4 +1,4 @@
-import { useState, type ReactNode, type SubmitEvent } from "react";
+import { useRef, useState, type ReactNode, type SubmitEvent } from "react";
 
 import type { Answer, ErrorCode } from "./api";
 import { count } from "./format";
@@ -104,6 +104,49 @@ export function CodeField({ value, change, hint, digits, autoFocus = false }: Co
 }
 
 /**
+ * The password that is asked for again before what a session alone is not enough for. The server
+ * refuses it as well when password, second factor or session changed while it was looking, so it is
+ * typed anew every time.
+ */
+export function usePasswordAgain() {
+  const [password, setPassword] = useState("");
+  const input = useRef<HTMLInputElement>(null);
+  return {
+    password,
+    clear: () => {
+      setPassword("");
+    },
+    /** Takes note of an answer, and says whether it refused the password. */
+    refused: (answer: Answer<unknown> | null) => {
+      const refused = answer?.ok === false && answer.error === "wrong_password";
+      if (refused) {
+        setPassword("");
+        input.current?.focus();
+      }
+      return refused;
+    },
+    /** For its field. */
+    input: {
+      ref: input,
+      type: "password",
+      autoComplete: "current-password",
+      value: password,
+      change: setPassword,
+      required: true,
+    },
+  } as const;
+}
+
+/** What went wrong where the password was asked for again. */
+export function AgainError({ error }: { error: ErrorCode | null }) {
+  return error === "wrong_password" ? (
+    <p className="error">{text("error.wrong_password.again")}</p>
+  ) : (
+    <ErrorText error={error} />
+  );
+}
+
+/**
  * The code beside a password that is asked for again. Only the server knows whether it needs one:
  * the field appears with its answer, and what is typed already stays.
  */
@@ -115,6 +158,8 @@ export function useCode(error: ErrorCode | null) {
     asks: (answer: Answer<unknown> | null) => {
       const asked = answer?.ok === false && answer.error === "code_needed";
       if (asked) setCode("");
+      // Maybe used up, maybe not wanted any more: the next answer asks for it where it is needed.
+      if (answer?.ok === false && answer.error === "wrong_password") setCode(null);
       return asked;
     },
     forget: () => {
@@ -130,16 +175,16 @@ export function useCode(error: ErrorCode | null) {
 
 /** Password, then the app, then the recovery codes: three steps in one dialog. */
 function Enable({ close }: { close: () => void }) {
-  const [password, setPassword] = useState("");
+  const again = usePasswordAgain();
   const [secret, setSecret] = useState<SecondFactorSecret | null>(null);
   const [code, setCode] = useState("");
   const [codes, setCodes] = useState<string[] | null>(null);
   const { sending, error, send } = useSending();
   const begin = async (event: SubmitEvent) => {
     event.preventDefault();
-    const answer = await send(() => beginSecondFactor(password));
-    if (!answer?.ok) return;
-    setPassword("");
+    const answer = await send(() => beginSecondFactor(again.password));
+    if (again.refused(answer) || !answer?.ok) return;
+    again.clear();
     setSecret(answer.value);
   };
   const confirm = async (event: SubmitEvent) => {
@@ -150,7 +195,7 @@ function Enable({ close }: { close: () => void }) {
   const end = (action: string, wait: boolean): ReactNode => (
     <>
       <div role="alert">
-        <ErrorText error={error} />
+        <AgainError error={error} />
       </div>
       <div className="actions">
         <button type="button" className="quiet" onClick={close}>
@@ -202,46 +247,32 @@ function Enable({ close }: { close: () => void }) {
     <Dialog key="password" title={text("factor")} close={close}>
       <form onSubmit={(event) => void begin(event)}>
         <p>{text("factor.begin")}</p>
-        <Field
-          label={text("password.label")}
-          type="password"
-          autoComplete="current-password"
-          value={password}
-          change={setPassword}
-          required
-          autoFocus
-        />
-        {end(text("next"), password === "")}
+        <Field label={text("password.label")} {...again.input} autoFocus />
+        {end(text("next"), again.password === "")}
       </form>
     </Dialog>
   );
 }
 
 function Disable({ close }: { close: () => void }) {
-  const [password, setPassword] = useState("");
+  const again = usePasswordAgain();
   const [code, setCode] = useState("");
   const { sending, error, send } = useSending();
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
-    const answer = await send(() => disableSecondFactor(password, code.trim()));
+    const answer = await send(() => disableSecondFactor(again.password, code.trim()));
+    // The code may be used up with it.
+    if (again.refused(answer)) setCode("");
     if (answer?.ok) close();
   };
   return (
     <Dialog title={text("factor.disable")} close={close}>
       <form onSubmit={(event) => void submit(event)}>
         <p>{text("factor.disable.text")}</p>
-        <Field
-          label={text("password.label")}
-          type="password"
-          autoComplete="current-password"
-          value={password}
-          change={setPassword}
-          required
-          autoFocus
-        />
+        <Field label={text("password.label")} {...again.input} autoFocus />
         <CodeField value={code} change={setCode} hint={text("factor.code.hint")} />
         <div role="alert">
-          <ErrorText error={error} />
+          <AgainError error={error} />
         </div>
         <div className="actions">
           <button type="button" className="quiet" onClick={close}>

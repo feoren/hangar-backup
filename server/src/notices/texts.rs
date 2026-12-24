@@ -33,6 +33,7 @@ pub struct Texts {
     raised: Words,
     /// A rescue code was made.
     code: Words,
+    used: Words,
     silenced: Words,
     /// Instead of the hint when a job is overdue because its device is paused.
     pub paused: &'static str,
@@ -85,6 +86,7 @@ impl Texts {
             NoticeEvent::ClockJumped => &self.jumped,
             NoticeEvent::LockRaised => &self.raised,
             NoticeEvent::RescueCode => &self.code,
+            NoticeEvent::RescueUsed => &self.used,
             NoticeEvent::NoticesChanged => &self.silenced,
             NoticeEvent::TrialFailed if milder => &self.untried,
             NoticeEvent::TrialFailed => &self.tried,
@@ -186,6 +188,11 @@ const EN: Texts = Texts {
         wrong: "Somebody made a rescue code for a computer",
         over: "The rescue code for the computer is no longer valid",
         hint: "With this code a boot stick can read every image of the computer. If that was not you, change your password: that ends the access at once.",
+    },
+    used: Words {
+        wrong: "A boot stick used a rescue code",
+        over: "The boot stick's access has ended",
+        hint: "From now on it can read every image of the computer for a day. The activity in the web interface shows its address. If that was not you, change your password: that ends the access at once.",
     },
     silenced: Words {
         wrong: "The settings of the notices were changed",
@@ -292,6 +299,11 @@ const DE: Texts = Texts {
         over: "Der Rettungscode für den Computer gilt nicht mehr",
         hint: "Mit diesem Code kann ein Boot-Stick alle Images des Computers lesen. Warst du das nicht, ändere dein Passwort: Das beendet den Zugang sofort.",
     },
+    used: Words {
+        wrong: "Ein Boot-Stick hat einen Rettungscode eingelöst",
+        over: "Der Zugang des Boot-Sticks ist beendet",
+        hint: "Er kann ab jetzt einen Tag lang alle Images des Computers lesen. Seine Adresse steht in der Weboberfläche bei den Aktivitäten. Warst du das nicht, ändere dein Passwort: Das beendet den Zugang sofort.",
+    },
     silenced: Words {
         wrong: "Die Einstellungen der Benachrichtigungen wurden geändert",
         over: "Die Einstellungen der Benachrichtigungen bleiben, wie sie sind",
@@ -396,6 +408,11 @@ const EL: Texts = Texts {
         wrong: "Κάποιος δημιούργησε κωδικό διάσωσης για έναν υπολογιστή",
         over: "Ο κωδικός διάσωσης για τον υπολογιστή δεν ισχύει πια",
         hint: "Με αυτόν τον κωδικό ένα στικ εκκίνησης μπορεί να διαβάσει όλα τα είδωλα δίσκου του υπολογιστή. Αν δεν ήσουν εσύ, άλλαξε τον κωδικό πρόσβασής σου: αυτό τερματίζει την πρόσβαση αμέσως.",
+    },
+    used: Words {
+        wrong: "Ένα στικ εκκίνησης χρησιμοποίησε κωδικό διάσωσης",
+        over: "Η πρόσβαση του στικ εκκίνησης τελείωσε",
+        hint: "Από τώρα μπορεί για μία ημέρα να διαβάζει όλα τα είδωλα δίσκου του υπολογιστή. Η διεύθυνσή του φαίνεται στις δραστηριότητες του περιβάλλοντος ιστού. Αν δεν ήσουν εσύ, άλλαξε τον κωδικό πρόσβασής σου: αυτό τερματίζει την πρόσβαση αμέσως.",
     },
     silenced: Words {
         wrong: "Οι ρυθμίσεις των ειδοποιήσεων άλλαξαν",
@@ -502,6 +519,11 @@ const ES: Texts = Texts {
         over: "El código de rescate del equipo ya no es válido",
         hint: "Con este código, una memoria de arranque puede leer todas las imágenes del equipo. Si no has sido tú, cambia tu contraseña: eso termina el acceso de inmediato.",
     },
+    used: Words {
+        wrong: "Una memoria de arranque ha usado un código de rescate",
+        over: "El acceso de la memoria de arranque ha terminado",
+        hint: "Desde ahora puede leer durante un día todas las imágenes del equipo. Su dirección aparece en la actividad de la interfaz web. Si no has sido tú, cambia tu contraseña: eso termina el acceso de inmediato.",
+    },
     silenced: Words {
         wrong: "Se han cambiado los ajustes de los avisos",
         over: "Los ajustes de los avisos siguen igual",
@@ -606,6 +628,11 @@ const FR: Texts = Texts {
         wrong: "Quelqu'un a créé un code de secours pour un ordinateur",
         over: "Le code de secours de l'ordinateur n'est plus valable",
         hint: "Avec ce code, une clé de démarrage peut lire toutes les images de l'ordinateur. Si ce n'était pas toi, change ton mot de passe : cela met fin à l'accès tout de suite.",
+    },
+    used: Words {
+        wrong: "Une clé de démarrage a utilisé un code de secours",
+        over: "L'accès de la clé de démarrage est terminé",
+        hint: "Elle peut désormais lire pendant un jour toutes les images de l'ordinateur. Son adresse figure dans l'activité de l'interface web. Si ce n'était pas toi, change ton mot de passe : cela met fin à l'accès tout de suite.",
     },
     silenced: Words {
         wrong: "Les réglages des notifications ont été modifiés",
@@ -712,6 +739,11 @@ const IT: Texts = Texts {
         over: "Il codice di emergenza del computer non è più valido",
         hint: "Con questo codice una chiavetta di avvio può leggere tutte le immagini del computer. Se non sei stato tu, cambia la password: l'accesso termina subito.",
     },
+    used: Words {
+        wrong: "Una chiavetta di avvio ha usato un codice di emergenza",
+        over: "L'accesso della chiavetta di avvio è terminato",
+        hint: "Da ora può leggere per un giorno tutte le immagini del computer. Il suo indirizzo è nelle attività dell'interfaccia web. Se non sei stato tu, cambia la password: l'accesso termina subito.",
+    },
     silenced: Words {
         wrong: "Le impostazioni delle notifiche sono state modificate",
         over: "Le impostazioni delle notifiche restano come sono",
@@ -816,6 +848,11 @@ const JA: Texts = Texts {
         wrong: "コンピューターのレスキューコードが作成されました",
         over: "コンピューターのレスキューコードは無効になりました",
         hint: "このコードがあれば、起動用 USB メモリーでそのコンピューターのすべてのイメージを読み取れます。心当たりがない場合は、パスワードを変更してください。アクセスはすぐに終了します。",
+    },
+    used: Words {
+        wrong: "起動用 USB メモリーがレスキューコードを使用しました",
+        over: "起動用 USB メモリーのアクセスは終了しました",
+        hint: "これから 1 日間、そのコンピューターのすべてのイメージを読み取れます。アクセス元のアドレスは Web 画面のアクティビティに表示されます。心当たりがない場合は、パスワードを変更してください。アクセスはすぐに終了します。",
     },
     silenced: Words {
         wrong: "通知の設定が変更されました",
@@ -922,6 +959,11 @@ const PL: Texts = Texts {
         over: "Kod ratunkowy dla komputera nie jest już ważny",
         hint: "Z tym kodem pendrive startowy może odczytać wszystkie obrazy komputera. Jeśli to nie ty, zmień hasło: to od razu kończy dostęp.",
     },
+    used: Words {
+        wrong: "Pendrive startowy użył kodu ratunkowego",
+        over: "Dostęp pendrive'a startowego się zakończył",
+        hint: "Od teraz przez jeden dzień może odczytywać wszystkie obrazy komputera. Jego adres jest widoczny w aktywności w interfejsie WWW. Jeśli to nie ty, zmień hasło: to od razu kończy dostęp.",
+    },
     silenced: Words {
         wrong: "Zmieniono ustawienia powiadomień",
         over: "Ustawienia powiadomień pozostają bez zmian",
@@ -1026,6 +1068,11 @@ const PT: Texts = Texts {
         wrong: "Alguém criou um código de recuperação para um computador",
         over: "O código de recuperação do computador já não é válido",
         hint: "Com este código, uma pen de arranque pode ler todas as imagens do computador. Se não foste tu, muda a tua palavra-passe: isso termina o acesso de imediato.",
+    },
+    used: Words {
+        wrong: "Uma pen de arranque usou um código de recuperação",
+        over: "O acesso da pen de arranque terminou",
+        hint: "A partir de agora pode ler durante um dia todas as imagens do computador. O endereço dela está na atividade da interface web. Se não foste tu, muda a tua palavra-passe: isso termina o acesso de imediato.",
     },
     silenced: Words {
         wrong: "As definições das notificações foram alteradas",
@@ -1132,6 +1179,11 @@ const RU: Texts = Texts {
         over: "Код восстановления для компьютера больше не действует",
         hint: "С этим кодом загрузочная флешка может прочитать все образы компьютера. Если это был не ты, смени пароль: доступ сразу прекратится.",
     },
+    used: Words {
+        wrong: "Загрузочная флешка использовала код восстановления",
+        over: "Доступ загрузочной флешки завершён",
+        hint: "С этого момента она в течение суток может читать все образы компьютера. Её адрес указан в списке действий в веб-интерфейсе. Если это был не ты, смени пароль: доступ сразу прекратится.",
+    },
     silenced: Words {
         wrong: "Настройки уведомлений изменены",
         over: "Настройки уведомлений остаются прежними",
@@ -1236,6 +1288,11 @@ const TR: Texts = Texts {
         wrong: "Biri bir bilgisayar için kurtarma kodu oluşturdu",
         over: "Bilgisayarın kurtarma kodu artık geçerli değil",
         hint: "Bu kodla bir önyükleme belleği bilgisayarın tüm disk imajlarını okuyabilir. Bunu sen yapmadıysan parolanı değiştir: erişim hemen sona erer.",
+    },
+    used: Words {
+        wrong: "Bir önyükleme belleği kurtarma kodunu kullandı",
+        over: "Önyükleme belleğinin erişimi sona erdi",
+        hint: "Artık bir gün boyunca bilgisayarın tüm disk imajlarını okuyabilir. Adresi web arayüzündeki etkinliklerde görünür. Bunu sen yapmadıysan parolanı değiştir: erişim hemen sona erer.",
     },
     silenced: Words {
         wrong: "Bildirim ayarları değiştirildi",
@@ -1342,6 +1399,11 @@ const ZH: Texts = Texts {
         over: "该电脑的救援码已失效",
         hint: "使用此救援码，启动 U 盘可以读取该电脑的所有镜像。如果不是你本人操作，请更改密码：访问会立即终止。",
     },
+    used: Words {
+        wrong: "启动 U 盘使用了救援码",
+        over: "启动 U 盘的访问已结束",
+        hint: "从现在起一天之内，它可以读取该电脑的所有镜像。其地址可在网页界面的活动记录中查看。如果不是你本人操作，请更改密码：访问会立即终止。",
+    },
     silenced: Words {
         wrong: "通知设置已更改",
         over: "通知设置保持不变",
@@ -1391,6 +1453,7 @@ mod tests {
                 &texts.jumped,
                 &texts.raised,
                 &texts.code,
+                &texts.used,
                 &texts.silenced,
             ];
             for (index, words) in kinds.iter().enumerate() {

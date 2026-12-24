@@ -44,7 +44,10 @@ enum State {
 type Subject = i64;
 
 fn is_about_device(event: NoticeEvent) -> bool {
-    matches!(event, NoticeEvent::QuotaNear | NoticeEvent::RescueCode)
+    matches!(
+        event,
+        NoticeEvent::QuotaNear | NoticeEvent::RescueCode | NoticeEvent::RescueUsed
+    )
 }
 
 #[derive(sqlx::FromRow)]
@@ -205,9 +208,9 @@ impl Notices {
             };
             names.insert((true, row.id), named);
         }
-        for (id, name) in untold_codes(&mut tx).await? {
+        for (event, id, name) in untold_sticks(&mut tx).await? {
             // As with a longer lock period: told in one round, and nothing ends it.
-            found.push(((NoticeEvent::RescueCode, id), State::Again));
+            found.push(((event, id), State::Again));
             let named = Named {
                 device: name,
                 job: None,
@@ -388,20 +391,32 @@ async fn told_lately(
 async fn once_is_told(tx: &mut sqlx::SqliteConnection) -> Result<(), sqlx::Error> {
     for told in [
         "UPDATE lock_state SET raise_told = 1 WHERE raise_told = 0",
-        "UPDATE devices SET rescue_told = 1 WHERE rescue_told = 0",
+        "UPDATE devices SET rescue_told = 1, stick_told = 1 WHERE rescue_told = 0 OR stick_told = 0",
     ] {
         sqlx::query(told).execute(&mut *tx).await?;
     }
     Ok(())
 }
 
-/// The devices, with their names, for which a rescue code was made that nobody was told of.
-pub(super) async fn untold_codes(
+/// The devices, with their names, for which a rescue code was made or used that nobody was told of.
+pub(super) async fn untold_sticks(
     tx: &mut sqlx::SqliteConnection,
-) -> Result<Vec<(i64, String)>, sqlx::Error> {
-    sqlx::query_as("SELECT id, name FROM devices WHERE rescue_told = 0 ORDER BY id")
-        .fetch_all(tx)
-        .await
+) -> Result<Vec<(NoticeEvent, i64, String)>, sqlx::Error> {
+    let mut untold = Vec::new();
+    for (event, query) in [
+        (
+            NoticeEvent::RescueCode,
+            "SELECT id, name FROM devices WHERE rescue_told = 0 ORDER BY id",
+        ),
+        (
+            NoticeEvent::RescueUsed,
+            "SELECT id, name FROM devices WHERE stick_told = 0 ORDER BY id",
+        ),
+    ] {
+        let devices: Vec<(i64, String)> = sqlx::query_as(query).fetch_all(&mut *tx).await?;
+        untold.extend(devices.into_iter().map(|(id, name)| (event, id, name)));
+    }
+    Ok(untold)
 }
 
 async fn forget_time(

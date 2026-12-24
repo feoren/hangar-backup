@@ -2,20 +2,53 @@
 //! the history of restores, and while it is open nothing deletes the image. No device is handed it.
 
 use hangar_backup_protocol::agent::{Action, CommandResult, ImageRestoreOrder};
-use hangar_backup_protocol::disk::RescueOutcome;
+use hangar_backup_protocol::disk::{DiskId, RescueOutcome, RescueResult};
 use hangar_backup_protocol::people::Deed;
+use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 
-use super::{cut, failed, Commands, Part};
-use crate::activity::{device_name, note};
+use super::{cut, failed, locked, Commands, Part};
+use crate::activity::{device_name, note_stick};
 use crate::jobs::JobsError;
-use crate::person::Person;
 use crate::rescue::Stick;
+use crate::store::{Seal, Store};
 
 /// Images one session can begin to read. Each is a row that stays for days.
 const MAX_READ: i64 = 100;
 /// A stick asks for several chunks a second, and none of them should have to write.
 const SIGN_EVERY_MS: i64 = 60 * 1000;
+
+/// What is kept, sealed, of how a restore went. Only a boot stick names a disk.
+#[derive(Serialize, Deserialize)]
+pub(super) struct StickResult {
+    #[serde(flatten)]
+    pub result: CommandResult,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub disk: Option<DiskId>,
+}
+
+impl From<CommandResult> for StickResult {
+    fn from(result: CommandResult) -> Self {
+        Self { result, disk: None }
+    }
+}
+
+/// Ends what sticks read, for whoever takes all their accesses away without [`Commands`].
+pub(crate) struct StickRows(Seal);
+
+impl StickRows {
+    pub fn of(store: &Store) -> Self {
+        Self(store.seal(super::PURPOSE))
+    }
+
+    pub async fn cancel_all(
+        &self,
+        tx: &mut SqliteConnection,
+        now_ms: i64,
+    ) -> Result<(), JobsError> {
+        cancel_sticks(tx, &self.0, None, now_ms).await
+    }
+}
 
 impl Commands {
     /// Before a page of the block list goes out: begins to read the image, or goes on with it.
@@ -84,7 +117,8 @@ impl Commands {
             .bind(id)
             .execute(&mut *tx)
             .await?;
-        note_stick(&mut tx, stick.device, Deed::RescueRead, now_ms).await?;
+        let about = device_name(&mut tx, stick.device).await?;
+        note_stick(&mut tx, Deed::RescueRead, about.as_deref(), None, now_ms).await?;
         tx.commit().await?;
         Ok(())
     }
@@ -126,10 +160,10 @@ impl Commands {
         &self,
         stick: Stick,
         snapshot: i64,
-        outcome: RescueOutcome,
+        said: RescueResult,
         now_ms: i64,
     ) -> Result<(), JobsError> {
-        let (result, deed) = match outcome {
+        let (result, deed) = match said.outcome {
             RescueOutcome::Restored { bytes } => {
                 let result = CommandResult::Restored {
                     files: 1,
@@ -149,6 +183,10 @@ impl Commands {
                 (cut(result), Deed::RescueFailed)
             }
         };
+        let result = StickResult {
+            result,
+            disk: Some(said.disk),
+        };
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let last: Option<(i64, bool)> = sqlx::query_as(
             "SELECT id, result IS NOT NULL FROM commands
@@ -160,8 +198,9 @@ impl Commands {
         .await?;
         let (id, over) = last.ok_or(JobsError::Over)?;
         if !over {
-            self.close_stick(&mut tx, id, &result, now_ms).await?;
-            note_stick(&mut tx, stick.device, deed, now_ms).await?;
+            close_stick(&mut tx, &self.seal, id, &result, now_ms).await?;
+            let about = device_name(&mut tx, stick.device).await?;
+            note_stick(&mut tx, deed, about.as_deref(), None, now_ms).await?;
             tx.commit().await?;
         }
         Ok(())
@@ -174,18 +213,7 @@ impl Commands {
         device: i64,
         now_ms: i64,
     ) -> Result<(), JobsError> {
-        let open: Vec<i64> = sqlx::query_scalar(
-            "SELECT id FROM commands
-             WHERE device_id = ? AND rescue_session IS NOT NULL AND result IS NULL",
-        )
-        .bind(device)
-        .fetch_all(&mut *tx)
-        .await?;
-        for id in open {
-            self.close_stick(tx, id, &CommandResult::Cancelled, now_ms)
-                .await?;
-        }
-        Ok(())
+        cancel_sticks(tx, &self.seal, Some(device), now_ms).await
     }
 
     /// The same for all whose session is over, and nobody said how it went.
@@ -201,9 +229,9 @@ impl Commands {
         )
         .fetch_all(&mut *tx)
         .await?;
-        let result = failed("the access of the boot stick ended before it was through");
+        let result = failed("the access of the boot stick ended before it was through").into();
         for id in lost {
-            self.close_stick(tx, id, &result, now_ms).await?;
+            close_stick(tx, &self.seal, id, &result, now_ms).await?;
         }
         Ok(())
     }
@@ -217,34 +245,43 @@ impl Commands {
         .fetch_optional(&self.pool)
         .await?)
     }
-
-    async fn close_stick(
-        &self,
-        tx: &mut SqliteConnection,
-        id: i64,
-        result: &CommandResult,
-        now_ms: i64,
-    ) -> Result<(), JobsError> {
-        sqlx::query(
-            "UPDATE commands SET result = ?, answered_ms = ?, action = x''
-             WHERE id = ? AND result IS NULL",
-        )
-        .bind(self.lock(Part::Result, id, result)?)
-        .bind(now_ms)
-        .bind(id)
-        .execute(tx)
-        .await?;
-        Ok(())
-    }
 }
 
-/// The stick is the admin's: only they can make the code.
-pub(crate) async fn note_stick(
+/// Of one device, or of all.
+async fn cancel_sticks(
     tx: &mut SqliteConnection,
-    device: i64,
-    deed: Deed,
+    seal: &Seal,
+    device: Option<i64>,
     now_ms: i64,
-) -> Result<(), sqlx::Error> {
-    let about = device_name(tx, device).await?;
-    note(tx, Person::Admin, deed, about.as_deref(), None, now_ms).await
+) -> Result<(), JobsError> {
+    let open: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM commands
+         WHERE (?1 IS NULL OR device_id = ?1) AND rescue_session IS NOT NULL AND result IS NULL",
+    )
+    .bind(device)
+    .fetch_all(&mut *tx)
+    .await?;
+    for id in open {
+        close_stick(tx, seal, id, &CommandResult::Cancelled.into(), now_ms).await?;
+    }
+    Ok(())
+}
+
+async fn close_stick(
+    tx: &mut SqliteConnection,
+    seal: &Seal,
+    id: i64,
+    result: &StickResult,
+    now_ms: i64,
+) -> Result<(), JobsError> {
+    sqlx::query(
+        "UPDATE commands SET result = ?, answered_ms = ?, action = x''
+         WHERE id = ? AND result IS NULL",
+    )
+    .bind(locked(seal, Part::Result, id, result)?)
+    .bind(now_ms)
+    .bind(id)
+    .execute(tx)
+    .await?;
+    Ok(())
 }

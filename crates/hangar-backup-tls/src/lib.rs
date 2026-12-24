@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use hangar_backup_protocol::disk::RESCUE_HALF_BYTES;
 use hangar_backup_protocol::Fingerprint;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::{verify_tls13_signature, CryptoProvider};
@@ -17,6 +18,16 @@ pub fn fingerprint(certificate: &CertificateDer<'_>) -> Fingerprint {
 
 /// TLS 1.3 to exactly the server with this certificate.
 pub fn client_config(expected: Fingerprint) -> Result<ClientConfig, Error> {
+    pinned(Expected::Whole(expected))
+}
+
+/// TLS 1.3 to a server whose certificate's fingerprint begins like this. For the boot stick, whose
+/// code holds the first 80 bits: enough that no other certificate can be made to fit.
+pub fn client_config_starting(start: [u8; RESCUE_HALF_BYTES]) -> Result<ClientConfig, Error> {
+    pinned(Expected::Start(start))
+}
+
+fn pinned(expected: Expected) -> Result<ClientConfig, Error> {
     let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let verifier = Pinned {
         expected,
@@ -30,8 +41,14 @@ pub fn client_config(expected: Fingerprint) -> Result<ClientConfig, Error> {
 }
 
 #[derive(Debug)]
+enum Expected {
+    Whole(Fingerprint),
+    Start([u8; RESCUE_HALF_BYTES]),
+}
+
+#[derive(Debug)]
 struct Pinned {
-    expected: Fingerprint,
+    expected: Expected,
     provider: Arc<CryptoProvider>,
 }
 
@@ -44,7 +61,12 @@ impl ServerCertVerifier for Pinned {
         _ocsp: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, Error> {
-        if fingerprint(certificate) == self.expected {
+        let found = fingerprint(certificate);
+        let fits = match self.expected {
+            Expected::Whole(whole) => found == whole,
+            Expected::Start(start) => found.0.starts_with(&start),
+        };
+        if fits {
             Ok(ServerCertVerified::assertion())
         } else {
             Err(CertificateError::ApplicationVerificationFailure.into())

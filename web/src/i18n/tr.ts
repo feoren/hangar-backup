@@ -225,6 +225,8 @@ export const tr: Messages = {
 
   "error.wrong_code": "Kurulum kodu yanlış.",
   "error.wrong_password": "Parola yanlış.",
+  "error.wrong_password.again":
+    "Parola yanlış ya da erişiminde az önce bir şey değişti. Lütfen parolanı yeniden gir.",
   "error.too_many_attempts": "Çok fazla başarısız deneme. Lütfen birkaç dakika bekle.",
   "error.already_set_up": "Bu sunucu zaten kurulmuş. Lütfen oturum aç.",
   "error.signed_out": "Oturumun kapandı. Lütfen yeniden oturum aç.",
@@ -1079,6 +1081,7 @@ export const tr: Messages = {
   activity: "Etkinlik kaydı",
   "activity.text": "Son 180 günde kimin ne yaptığı. Dosya adları hiç yazılmaz.",
   "activity.unknown": "Bilinmeyen ad",
+  "activity.address": "Adres {address}",
   "activity.none": "Henüz bir şey olmadı.",
   lock: "Koruma süresi",
   "lock.text":
@@ -1257,6 +1260,7 @@ export const tr: Messages = {
   "rescue.running":
     "Kurtarma belleği yazıyor, sonra her bloğu denetler. Ne kadar ilerlediğini bilgisayarın ekranı gösterir.",
   "restore.by_stick": "kurtarma belleğiyle",
+  "restore.disk": "Hedef disk: {size}, seri numarası {serial}",
   "error.image_limit": "Bu klasör burada açılamayacak kadar büyük. Bütün diskle geri gelir.",
   "error.image_damaged": "Sürücünün bu kısmı hasarlı ve burada okunamıyor.",
   "error.image_unsupported": "Bu, burada tek başına okunamaz. Bütün diskle geri gelir.",
@@ -1267,4 +1271,5 @@ export const tr: Messages = {
   "deed.rescue_failed": "Kurtarma belleğiyle geri yazma başarısız oldu",
   "deed.rescue_ended": "Kurtarma belleğinin erişimi bitirildi",
   "notices.event.rescue_code": "Kurtarma belleği için bir kod oluşturuldu",
+  "notices.event.rescue_used": "Bir kurtarma belleği kodu kullandı",
 };

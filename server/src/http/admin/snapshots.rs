@@ -213,7 +213,7 @@ async fn read_entry(
     Ok((Reading { session, snapshot }, entry))
 }
 
-async fn note_download(app: &App, reading: Reading) {
+pub(super) async fn note_download(app: &App, reading: Reading) {
     let who = reading.session.person();
     app.activity
         .downloaded(who, reading.snapshot, now_ms())

@@ -21,12 +21,18 @@ const USAGE: &str = "usage:
   by hand, for the files you may read yourself:
     hangar-backup-agent connect <invite> [--name <name>] [--replace]
     hangar-backup-agent run
+  on the rescue stick, writes the image of a disk back (Linux, root):
+    hangar-backup-agent rescue
   ready programs for before and after a backup (administrator):
     hangar-backup-agent hook-template <postgresql|mariadb|sqlite|docker>
   hangar-backup-agent --version";
 
 fn main() -> ExitCode {
     only_system_libraries();
+    // The rescue stick reads the exit code, so this one does not go through `start`.
+    if std::env::args().skip(1).eq(["rescue".to_owned()]) {
+        return ExitCode::from(hangar_backup_agent::rescue());
+    }
     match start() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

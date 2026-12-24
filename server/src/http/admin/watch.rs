@@ -129,7 +129,7 @@ pub(super) async fn lock(
 }
 
 pub(super) async fn set_lock(
-    _: AdminSession,
+    session: AdminSession,
     State(app): State<Arc<App>>,
     client: Client,
     headers: HeaderMap,
@@ -142,8 +142,10 @@ pub(super) async fn set_lock(
     }
     // Nobody guessed anything, so this is not counted.
     let password = password.ok_or(AdminError::WrongPassword)?;
-    confirm_again(&app, client, &headers, password, request.code.as_deref()).await?;
-    Ok(Json(app.store.set_lock(request.days).await?))
+    let code = request.code.as_deref();
+    let confirmed = confirm_again(&app, session, client, &headers, password, code).await?;
+    let status = app.store.set_lock_confirmed(request.days, &confirmed);
+    Ok(Json(status.await?))
 }
 
 pub(super) async fn withdraw_lowering(
