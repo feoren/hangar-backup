@@ -200,13 +200,14 @@ other route `Authorization: Bearer <token>` of that session, and none of them as
 | Route | Body, answer |
 | --- | --- |
 | ✓ `POST /rescue/session` | `RescueSessionRequest`, `RescueSession`; 403 `rescue_code` for a code that is wrong, used, replaced or older than an hour, always the same answer. A right code always gets through. Only wrong ones are counted, apart from the limit for passwords and with the same numbers: beyond them a wrong one is 429 with `Retry-After` |
-| ✓ `GET /rescue/images` | `RescueImages`: the images of this one computer, newest first |
+| ✓ `DELETE /rescue/session` | 204: the stick is through and gives the session up; what it was still reading is `cancelled` |
+| ✓ `GET /rescue/images` | `RescueImages`: the images of this one computer, newest first; `sector` is the sector size a disk needs, left out when the image does not say it |
 | ✓ `GET /rescue/images/{snapshot}/blocks?page=` | `ImagePage`, from page 0 on. The first one begins to read the image: from then on it is in `GET /restores` and nothing deletes it. 404 `not_found` for what is no image of this computer, 404 once past the last page, 410 `damaged`, 409 `too_many_restores` when the session began 100 already |
 | ✓ `GET /rescue/images/{snapshot}/chunks/{chunk}?page=` | plain chunk bytes, only of a block that `page` of this image names, else 403 `not_included`; 409 `over` before a page was asked for and after the result; 410 `damaged` |
 | ✓ `POST /rescue/images/{snapshot}/result` | `RescueResult`, 204: closes the entry in the history. The first word counts, the same again is fine; 409 `over` for an image the stick never read, 422 `target` for a disk without a valid identity |
 
-A session lasts 24 hours and goes on after a break of the line, a restart of the stick that kept its token, or a restart of the server. It only reads,
-and only images of the computer the code was made for. It ends at once, with 401 `token`, by a new code, `DELETE /devices/{id}/rescue`, withdrawing its entry in
+A session lasts 24 hours from the last read of image data (a page or chunk), 7 days at most after the code was taken, and goes on after a break of the line, a restart of the stick that kept its token, or a restart of the server. It only reads,
+and only images of the computer the code was made for. It ends at once, with 401 `token`, by the stick itself, a new code, `DELETE /devices/{id}/rescue`, withdrawing its entry in
 the history, taking the access of the computer away or deleting it, and with a new password of the admin or when their second factor is turned on or off. What was still
 being read is then `cancelled`, or `failed` when the time ran out, and an answer on its way is cut off. Only `reset-password` is another process: while the server
 runs, new requests are refused at once, and an answer on its way ends within about 30 seconds. The server keeps only hashes of code and token.

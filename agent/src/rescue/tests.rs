@@ -52,12 +52,28 @@ struct Server {
     revoke_instead: AtomicBool,
     chunks_given: AtomicUsize,
     source_serial: String,
+    /// The sector size the list of images names.
+    sector: Mutex<Option<u32>>,
+    /// Typed at the console while the server takes the result.
+    ahead: Ahead,
 }
+
+type Ahead = Arc<Mutex<VecDeque<Key>>>;
 
 impl Server {
     fn posted_code(&self) -> usize {
         let requests = self.requests.lock().unwrap();
-        requests.iter().filter(|r| r.contains("/session")).count()
+        requests
+            .iter()
+            .filter(|r| r.starts_with("POST ") && r.contains("/session"))
+            .count()
+    }
+
+    fn was_left(&self) -> bool {
+        let requests = self.requests.lock().unwrap();
+        requests
+            .iter()
+            .any(|r| r == "DELETE /api/v1/rescue/session")
     }
 
     fn answer(&self, method: &str, path: &str, query: &str, body: &[u8]) -> (u16, Vec<u8>) {
@@ -70,6 +86,9 @@ impl Server {
             return json(serde_json::json!({ "protocol_version": PROTOCOL_VERSION }));
         }
         let page = query.strip_prefix("page=").and_then(|p| p.parse().ok());
+        if path == "/api/v1/rescue/session" && method == "DELETE" {
+            return (204, Vec::new());
+        }
         if path == "/api/v1/rescue/session" {
             let typed: serde_json::Value = serde_json::from_slice(body).unwrap();
             let typed = RescueKey::read(typed["code"].as_str().unwrap());
@@ -92,6 +111,7 @@ impl Server {
                 "snapshot_id": 8, "job_name": "A file", "snapshot_at": 1_798_000_100,
                 "bytes": bytes,
             }, {
+                "sector": *self.sector.lock().unwrap(),
                 "snapshot_id": 7, "job_name": "Whole \u{202e}disk\x1b[2J", "snapshot_at": 1_798_000_000,
                 "bytes": bytes, "disk": { "serial": self.source_serial, "bytes": bytes },
             }] }));
@@ -99,6 +119,7 @@ impl Server {
         if path == "/api/v1/rescue/images/7/result" && method == "POST" {
             let result = serde_json::from_slice(body).unwrap();
             self.results.lock().unwrap().push(result);
+            self.ahead.lock().unwrap().push_back(Key::Enter);
             return (204, Vec::new());
         }
         if path == "/api/v1/rescue/images/7/blocks" {
@@ -159,6 +180,8 @@ fn start(runtime: &Runtime, source_serial: &str) -> (Arc<Server>, String) {
         revoke_instead: AtomicBool::new(false),
         chunks_given: AtomicUsize::new(0),
         source_serial: source_serial.to_owned(),
+        sector: Mutex::default(),
+        ahead: Ahead::default(),
     });
     let listener = runtime
         .block_on(tokio::net::TcpListener::bind("127.0.0.1:0"))
@@ -218,6 +241,8 @@ struct Script {
     typing: VecDeque<Key>,
     screen: String,
     seen: Vec<String>,
+    /// Typed before it was asked for.
+    ahead: Ahead,
 }
 
 impl Script {
@@ -245,6 +270,10 @@ impl Script {
 }
 
 impl Term for Script {
+    fn flush(&mut self) {
+        self.ahead.lock().unwrap().clear();
+    }
+
     fn size(&self) -> (usize, usize) {
         (80, 25)
     }
@@ -261,7 +290,8 @@ impl Term for Script {
 
     fn key(&mut self, wait: Option<Duration>) -> Option<Key> {
         loop {
-            if let Some(key) = self.typing.pop_front() {
+            let early = self.ahead.lock().unwrap().pop_front();
+            if let Some(key) = early.or_else(|| self.typing.pop_front()) {
                 return Some(key);
             }
             let ready = self
@@ -296,7 +326,8 @@ fn enter() -> Vec<Key> {
     vec![Key::Enter]
 }
 
-struct Shared(Rc<RefCell<Disk>>);
+/// The disk; the second says that it stops answering once the start of a table is on it.
+struct Shared(Rc<RefCell<Disk>>, bool, bool);
 
 impl Target for Shared {
     fn len(&self) -> u64 {
@@ -306,9 +337,17 @@ impl Target for Shared {
         512
     }
     fn write_at(&mut self, at: u64, bytes: &[u8]) -> std::io::Result<()> {
-        self.0.borrow_mut().write_at(at, bytes)
+        if self.2 {
+            return Err(std::io::Error::other("the disk is gone"));
+        }
+        self.0.borrow_mut().write_at(at, bytes)?;
+        self.2 = self.1 && at == 0 && bytes.len() <= 1024 && bytes.iter().any(|b| *b != 0);
+        Ok(())
     }
     fn read_at(&mut self, at: u64, bytes: &mut [u8]) -> std::io::Result<()> {
+        if self.2 {
+            return Err(std::io::Error::other("the disk is gone"));
+        }
         self.0.borrow_mut().read_at(at, bytes)
     }
     fn flush(&mut self) -> std::io::Result<()> {
@@ -320,6 +359,10 @@ struct Computer {
     disks: Vec<(DiskInfo, Rc<RefCell<Disk>>)>,
     never: Option<Vec<Never>>,
     opened: Vec<String>,
+    dies: bool,
+    cards: Vec<Card>,
+    /// What was set and waited for.
+    network: Vec<String>,
 }
 
 fn disk(name: &str, serial: &str, len: usize) -> (DiskInfo, Rc<RefCell<Disk>>) {
@@ -348,6 +391,15 @@ fn disk(name: &str, serial: &str, len: usize) -> (DiskInfo, Rc<RefCell<Disk>>) {
     (info, Rc::new(RefCell::new(Disk::new(len, 512))))
 }
 
+fn card(name: &str, addresses: &str) -> Card {
+    Card {
+        name: name.into(),
+        cable: true,
+        addresses: addresses.into(),
+        gateways: "10.0.0.1".into(),
+    }
+}
+
 fn computer() -> Computer {
     let mut busy = disk("sdc", "BUSY-3333", 32 * MIB);
     busy.0.no_restore = Some(DiskRefusal::InUse);
@@ -362,21 +414,28 @@ fn computer() -> Computer {
         ],
         never: Some(parse_never("/dev/sde\tstick\n/dev/sdf\tunreadable\n")),
         opened: Vec::new(),
+        dies: false,
+        cards: vec![card("enp1s0", "10.0.0.5/24")],
+        network: Vec::new(),
     }
 }
 
 impl Machine for Computer {
     fn cards(&mut self) -> Vec<Card> {
-        vec![Card {
-            name: "enp1s0".into(),
-            cable: true,
-            addresses: "10.0.0.5/24".into(),
-            gateways: "10.0.0.1".into(),
-        }]
+        self.cards.clone()
     }
-    fn wait_for_address(&mut self) {}
-    fn fixed_address(&mut self, _: &str, _: &str, _: &str, _: &str) -> Result<(), String> {
-        Err("no".into())
+    fn wait_for_address(&mut self) {
+        self.network.push("wait".into());
+    }
+    fn fixed_address(
+        &mut self,
+        card: &str,
+        address: &str,
+        gateway: &str,
+        _: &str,
+    ) -> Result<(), String> {
+        self.network.push(format!("{card} {address} {gateway}"));
+        Ok(())
     }
     fn dhcp(&mut self, _: &str) {}
     fn clock(&mut self) -> String {
@@ -400,7 +459,7 @@ impl Machine for Computer {
         assert_eq!(never.len(), 2);
         let (info, disk) = self.disks.iter().find(|(info, _)| info.id == *id).unwrap();
         self.opened.push(info.path.clone());
-        Ok(Box::new(Shared(disk.clone())))
+        Ok(Box::new(Shared(disk.clone(), self.dies, false)))
     }
 }
 
@@ -447,6 +506,7 @@ impl Rig {
     }
 
     fn run(&mut self, script: &mut Script) -> Exit {
+        script.ahead = self.server.ahead.clone();
         let config = self.config();
         let exit = flow::run(
             script,
@@ -927,4 +987,207 @@ fn the_real_server_gives_the_stick_the_image_of_a_disk() {
 fn now_ms() -> i64 {
     let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
     i64::try_from(since.unwrap().as_millis()).unwrap()
+}
+
+#[test]
+fn a_cancel_in_the_last_check_leaves_no_partition_table() {
+    let mut rig = Rig::new("rescue-last-check");
+    // As large as the image: its start is read back after the table was written.
+    let script = rig.signed_in(Script::default());
+    let mut script = rig
+        .chosen(script)
+        .when("Checking", Vec::new())
+        .when("Writing", Vec::new())
+        .when("Checking", vec![Key::Escape])
+        .when("will NOT start", vec![Key::Down, Key::Enter])
+        .when("Cancelled. The disk is NOT complete", enter());
+    rig.run(&mut script);
+    assert!(rig.holds(0)[..1024].iter().all(|byte| *byte == 0));
+}
+
+#[test]
+fn a_disk_whose_start_cannot_be_erased_is_said_to_look_startable() {
+    let mut rig = Rig::new("rescue-unwiped");
+    rig.computer.dies = true;
+    let script = rig.signed_in(Script::default());
+    let mut script = rig.chosen(script).when("may look startable", enter());
+    let exit = rig.run(&mut script);
+    // Not restarted by the key that is at hand.
+    assert_eq!(exit, Exit::Again);
+    assert!(script.screen.contains("Do not start from it"));
+}
+
+#[test]
+fn what_was_typed_ahead_answers_nothing() {
+    let mut rig = Rig::new("rescue-ahead");
+    let script = rig.signed_in(Script::default());
+    let mut ahead = vec![Key::Enter];
+    ahead.extend(typed("1111"));
+    let mut script = script
+        .when("Backups of Office PC", vec![Key::Down, Key::Enter])
+        // The confirmation is already typed while the disk is still being chosen.
+        .when("Disk to write to", Vec::new());
+    let early = rig.server.ahead.clone();
+    script = script
+        .act("Disk to write to", move || {
+            early.lock().unwrap().extend(ahead.clone());
+        })
+        .when("Check and confirm", typed("1111"))
+        // The server sent an Enter along with its answer to the result.
+        .when("Done. The disk was written", vec![Key::Down, Key::Enter]);
+    assert_eq!(rig.run(&mut script), Exit::PowerOff);
+    assert!(rig.server.was_left(), "the session is given up");
+}
+
+#[test]
+fn a_confirmation_that_fits_two_disks_asks_for_more() {
+    let disks = |serials: [&str; 2]| {
+        let a = disk("sda", serials[0], MIB).0;
+        let b = disk("sdb", serials[1], 2 * MIB).0;
+        [a, b]
+    };
+    let wanted = |serials| {
+        let listed = disks(serials);
+        flow::confirmation(&listed[0], &listed)
+    };
+    assert_eq!(wanted(["AB-12345", "CD-99999"]), ("2345".into(), false));
+    assert_eq!(wanted(["X7-0001", "Y8-0001"]), ("70001".into(), false));
+    assert_eq!(
+        wanted(["DOCK-0001", "DOCK-0001"]),
+        ("0001 sda".into(), true)
+    );
+    assert_eq!(wanted(["0001", "AB0001"]), ("0001 sda".into(), true));
+    assert_eq!(wanted(["---", "CD-99999"]), ("sda".into(), true));
+
+    let mut rig = Rig::new("rescue-twins");
+    rig.computer.disks[0].0.id.serial = "DOCK-0001".into();
+    rig.computer.disks[1].0.id.serial = "DOCK-0001".into();
+    let script = rig.signed_in(Script::default());
+    let mut script = script
+        .when("Backups of Office PC", vec![Key::Down, Key::Enter])
+        .when("Disk to write to", vec![Key::Down, Key::Enter])
+        .when("To confirm, type: 0001 sdb", typed("0001"))
+        .when("does not match", typed("0001  SDB"))
+        .when("Done. The disk was written", enter());
+    rig.run(&mut script);
+    assert_eq!(rig.computer.opened, ["/dev/sdb"]);
+}
+
+#[test]
+fn a_path_that_is_excluded_but_not_listed_means_no_disk_is_offered() {
+    let mut rig = Rig::new("rescue-unlisted");
+    rig.computer.never = Some(parse_never("/dev/sdz\tstick\n"));
+    let mut script = rig
+        .signed_in(Script::default())
+        .when("Backups of Office PC", vec![Key::Down, Key::Enter])
+        .when("no disk is offered", vec![Key::Escape])
+        .act("Backups of Office PC", || panic!("enough"));
+    assert!(catch_unwind(AssertUnwindSafe(|| rig.run(&mut script))).is_err());
+    assert!(!script.all().contains("Model sda"));
+
+    // The drive the stick was written to as a disc is never listed.
+    let mut rig = Rig::new("rescue-disc");
+    rig.computer.never = Some(parse_never("/dev/sr0\tstick\n"));
+    let script = rig.signed_in(Script::default());
+    let mut script = script
+        .when("Backups of Office PC", vec![Key::Down, Key::Enter])
+        .act("Model sda", || panic!("offered"));
+    assert!(catch_unwind(AssertUnwindSafe(|| rig.run(&mut script))).is_err());
+    assert!(script.screen.contains("Model sda"));
+}
+
+#[test]
+fn a_cancel_before_the_first_write_says_that_the_disk_is_as_it_was() {
+    let mut rig = Rig::new("rescue-early");
+    let before = rig.holds(0);
+    // The line goes with the first chunk, which is asked for to look at the table.
+    rig.server.break_after.store(1, Ordering::SeqCst);
+    let server = rig.server.clone();
+    let script = rig.signed_in(Script::default());
+    let mut script = rig
+        .chosen(script)
+        .when("connection to the server is gone", vec![Key::Escape])
+        .act("will NOT start", move || {
+            server.down.store(false, Ordering::SeqCst)
+        })
+        .when("will NOT start", vec![Key::Down, Key::Enter])
+        .when("Nothing was written", enter());
+    rig.run(&mut script);
+    assert!(rig.holds(0) == before);
+}
+
+#[test]
+fn leaving_is_asked_about_and_names_the_disk_that_will_not_start() {
+    let mut rig = Rig::new("rescue-leave");
+    rig.server.break_after.store(14, Ordering::SeqCst);
+    let script = rig.signed_in(Script::default());
+    let mut script = rig
+        .chosen(script)
+        .act("connection to the server is gone", || panic!("crashed"));
+    assert!(catch_unwind(AssertUnwindSafe(|| rig.run(&mut script))).is_err());
+    rig.server.down.store(false, Ordering::SeqCst);
+    rig.server.break_after.store(0, Ordering::SeqCst);
+
+    let mut script = rig
+        .begun(Script::default())
+        .when("still has access", vec![Key::Down, Key::Enter])
+        // Staying is what is chosen.
+        .when("FIRST-1111 is NOT complete", enter())
+        .when("still has access", vec![Key::Down, Key::Enter])
+        .when("Start over?", vec![Key::Down, Key::Enter])
+        .act("Your Hangar Backup server", || panic!("enough"));
+    assert!(catch_unwind(AssertUnwindSafe(|| rig.run(&mut script))).is_err());
+    assert!(rig.server.was_left());
+    assert!(state::load(&rig.config().state).is_none());
+    assert!(matches!(
+        rig.server.results.lock().unwrap()[0].outcome,
+        hangar_backup_protocol::disk::RescueOutcome::Failed { .. }
+    ));
+}
+
+#[test]
+fn leaving_the_list_of_backups_is_asked_about() {
+    let mut rig = Rig::new("rescue-back");
+    let script = rig.signed_in(Script::default());
+    let mut script = script
+        .when("Backups of Office PC", vec![Key::Escape])
+        .when("Start over?", vec![Key::Escape])
+        .act("Backups of Office PC", || panic!("kept"));
+    assert!(catch_unwind(AssertUnwindSafe(|| rig.run(&mut script))).is_err());
+    assert!(script.steps.is_empty());
+    assert!(!rig.server.was_left());
+}
+
+#[test]
+fn a_disk_with_another_sector_size_cannot_be_chosen() {
+    let mut rig = Rig::new("rescue-sector");
+    *rig.server.sector.lock().unwrap() = Some(4096);
+    let mut script = rig
+        .signed_in(Script::default())
+        .when("Backups of Office PC", vec![Key::Down, Key::Enter])
+        .when("Disk to write to", enter())
+        .act("Disk to write to", || panic!("still here"));
+    assert!(catch_unwind(AssertUnwindSafe(|| rig.run(&mut script))).is_err());
+    assert!(
+        script.screen.contains("other sector size"),
+        "{}",
+        script.screen
+    );
+}
+
+#[test]
+fn a_fixed_address_asks_for_the_card_and_waits_for_no_gateway() {
+    let mut rig = Rig::new("rescue-cards");
+    rig.computer.cards = vec![card("enp1s0", "10.0.0.5/24"), card("enp2s0", "10.0.0.6/24")];
+    let mut script = Script::default()
+        .when("Language", enter())
+        .when("Keyboard", enter())
+        .when("Network", vec![Key::Down, Key::Enter])
+        .when("enp2s0", vec![Key::Down, Key::Enter])
+        .when("Address", typed("10.0.0.6/24"))
+        .when("Gateway", enter())
+        .when("Name server", enter())
+        .act("Go on", || panic!("set"));
+    assert!(catch_unwind(AssertUnwindSafe(|| rig.run(&mut script))).is_err());
+    assert_eq!(rig.computer.network, ["enp2s0 10.0.0.6/24 -"]);
 }

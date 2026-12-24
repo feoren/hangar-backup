@@ -1,8 +1,9 @@
 //! The program from the first question to the result. Knows the console only as [`Term`] and the
 //! computer only as [`Machine`], so a test can play both.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use hangar_backup_protocol::agent::DeviceToken;
@@ -13,7 +14,7 @@ use jiff::Timestamp;
 use tokio::runtime::Handle;
 
 use super::input::{code_count, read_code, Address, AddressProblem, CodeProblem};
-use super::screen::{clean, Key, Line, List, Screen, Term};
+use super::screen::{clean, name, Key, Line, List, Screen, Term};
 use super::state::{self, Job, Saved};
 use super::texts::{fill, KEYBOARDS, LANGUAGES, T};
 use super::writing::{size, Downloads, Progress};
@@ -55,6 +56,9 @@ pub fn parse_never(said: &str) -> Vec<Never> {
         })
         .collect()
 }
+
+/// The longest name from elsewhere that shares a line.
+const NAME: usize = 40;
 
 /// The computer the stick runs on.
 pub trait Machine {
@@ -181,6 +185,8 @@ struct Flow<'a> {
     disk: Option<DiskInfo>,
     /// A restore that broke off, to go on with.
     job: Option<Job>,
+    /// Disks that were written to and are not complete.
+    dirty: Vec<DiskId>,
     outcome: Option<Outcome>,
 }
 
@@ -212,10 +218,12 @@ pub fn run(
         image: None,
         disk: None,
         job: None,
+        dirty: Vec::new(),
         outcome: None,
     };
     if let Some(saved) = state::load(&config.state) {
         flow.language = saved.language.min(LANGUAGES.len() - 1);
+        flow.dirty = saved.dirty;
     }
     let mut at = At::Language;
     loop {
@@ -246,15 +254,35 @@ fn date(seconds: i64) -> String {
     }
 }
 
-/// The characters of a serial number that are typed to confirm.
-pub fn tail(serial: &str) -> String {
-    let plain: Vec<char> = clean(serial)
-        .chars()
-        .filter(char::is_ascii_alphanumeric)
+/// What is typed to confirm `disk`, and whether it names the device: the last characters of the
+/// serial number, as many as no other listed disk ends with. Where that does not tell them apart,
+/// or there is no serial number, the name of the device belongs to it.
+pub fn confirmation(disk: &DiskInfo, listed: &[DiskInfo]) -> (String, bool) {
+    let plain = |serial: &str| -> String {
+        clean(serial)
+            .chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect()
+    };
+    let serial = plain(&disk.id.serial);
+    let others: Vec<String> = listed
+        .iter()
+        .filter(|other| other.path != disk.path)
+        .map(|other| plain(&other.id.serial).to_ascii_lowercase())
         .collect();
-    match plain.len() {
-        0 => "OK".into(),
-        length => plain[length.saturating_sub(4)..].iter().collect(),
+    let end = |length: usize| &serial[serial.len() - length..];
+    let device = name(disk.path.rsplit('/').next().unwrap_or_default(), NAME);
+    if serial.is_empty() {
+        return (device, true);
+    }
+    let shortest = serial.len().min(4);
+    let alone = (shortest..=serial.len()).find(|length| {
+        let end = end(*length).to_ascii_lowercase();
+        !others.iter().any(|other| other.ends_with(&end))
+    });
+    match alone {
+        Some(length) => (end(length).to_owned(), false),
+        None => (format!("{} {device}", end(shortest)), true),
     }
 }
 
@@ -298,11 +326,14 @@ impl Flow<'_> {
 
     /// A menu of a few actions; `None` to go back.
     fn menu(&mut self, screen: Screen, items: &[T]) -> Option<usize> {
+        self.menu_at(screen, items, 0)
+    }
+
+    fn menu_at(&mut self, screen: Screen, items: &[T], mut chosen: usize) -> Option<usize> {
         let items: Vec<_> = items
             .iter()
             .map(|t| (self.t(*t).to_owned(), true))
             .collect();
-        let mut chosen = 0;
         loop {
             match self.pick(screen.clone(), items.clone(), &mut chosen, &|_| Vec::new()) {
                 Picked::Item(number) => return Some(number),
@@ -427,18 +458,39 @@ impl Flow<'_> {
                 Some(T::GoOn) => return At::Address,
                 Some(T::FixedAddress) => self.fixed_address(&cards),
                 Some(_) => {
-                    if let Some(card) = cards.iter().find(|card| card.cable) {
+                    for card in cards.iter().filter(|card| card.cable) {
                         self.machine.dhcp(&card.name);
-                        self.wait_for_address();
                     }
+                    self.wait_for_address();
                 }
                 None => return At::Keyboard,
             }
         }
     }
 
+    /// With several cards that have a cable, the one is asked for.
+    fn card<'c>(&mut self, cards: &'c [Card]) -> Option<&'c Card> {
+        let wired: Vec<&Card> = cards.iter().filter(|card| card.cable).collect();
+        if wired.len() < 2 {
+            return wired.first().copied();
+        }
+        let items: Vec<_> = wired
+            .iter()
+            .map(|card| (format!("{}  {}", card.name, card.addresses), true))
+            .collect();
+        let screen = Screen::new(self.t(T::FixedAddress));
+        let mut chosen = 0;
+        loop {
+            match self.pick(screen.clone(), items.clone(), &mut chosen, &|_| Vec::new()) {
+                Picked::Item(number) => return wired.get(number).copied(),
+                Picked::Back => return None,
+                Picked::Other => {}
+            }
+        }
+    }
+
     fn fixed_address(&mut self, cards: &[Card]) {
-        let Some(card) = cards.iter().find(|card| card.cable) else {
+        let Some(card) = self.card(cards) else {
             return;
         };
         let title = self.t(T::FixedAddress);
@@ -466,6 +518,8 @@ impl Flow<'_> {
             self.machine
                 .fixed_address(&card.name, &address, &or_none(&gateway), &or_none(&server));
         match set {
+            // Without a gateway the helper would wait for one in vain.
+            Ok(()) if gateway.is_empty() => self.address_of(&card.name),
             Ok(()) => self.wait_for_address(),
             Err(reason) => {
                 let screen = Screen::new(title).warn(fill(self.t(T::NotTaken), &[&reason]));
@@ -474,28 +528,42 @@ impl Flow<'_> {
         }
     }
 
+    /// Until the card has its address, for a few seconds at most.
+    fn address_of(&mut self, card: &str) {
+        self.wait_screen(T::Network, T::Waiting);
+        for _ in 0..50 {
+            let cards = self.machine.cards();
+            if cards
+                .iter()
+                .any(|c| c.name == card && !c.addresses.is_empty())
+            {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+
     fn resume(&mut self, saved: Saved) -> At {
+        let device = name(&saved.device_name, NAME);
         let mut screen =
-            Screen::new(self.t(T::ServerTitle)).say(fill(self.t(T::Resume), &[&saved.device_name]));
+            Screen::new(self.t(T::ServerTitle)).say(fill(self.t(T::Resume), &[&device]));
         if saved.job.is_some() {
             screen = screen.say(self.t(T::ResumeWrite));
         }
-        match self.menu(screen, &[T::GoOn, T::StartOver]) {
-            Some(0) => {
-                self.session = Some(Session {
-                    address: saved.address,
-                    certificate: saved.certificate,
-                    token: DeviceToken(saved.token),
-                    device_name: saved.device_name,
-                });
-                self.job = saved.job;
-                At::Images
-            }
-            Some(_) => {
-                state::forget(&self.config.state);
-                At::Address
-            }
-            None => At::Network,
+        let taken = self.menu(screen, &[T::GoOn, T::StartOver]);
+        if taken.is_none() {
+            return At::Network;
+        }
+        self.session = Some(Session {
+            address: saved.address,
+            certificate: saved.certificate,
+            token: DeviceToken(saved.token),
+            device_name: saved.device_name,
+        });
+        self.job = saved.job;
+        match taken {
+            Some(0) => At::Images,
+            _ => self.start_over(At::Address),
         }
     }
 
@@ -670,6 +738,7 @@ impl Flow<'_> {
                 token: session.token.0.clone(),
                 device_name: session.device_name.clone(),
                 job: self.job.clone(),
+                dirty: self.dirty.clone(),
             };
             // Without it only a restart of the program needs a new code.
             let _ = state::save(&self.config.state, &saved);
@@ -698,11 +767,11 @@ impl Flow<'_> {
         let asked = self
             .api(self.config.timing)
             .and_then(|api| self.handle.block_on(api.rescue_images()));
-        let name = self
+        let device = self
             .session
             .as_ref()
-            .map_or_else(String::new, |session| session.device_name.clone());
-        let title = fill(self.t(T::Backups), &[&name]);
+            .map_or_else(String::new, |session| name(&session.device_name, NAME));
+        let title = fill(self.t(T::Backups), &[&device]);
         match asked {
             Ok(images) => self.images = images.images,
             Err(ApiError::Removed) => return self.session_over(),
@@ -714,7 +783,7 @@ impl Flow<'_> {
                 let screen = Screen::new(title).warn(text);
                 return match self.menu(screen, &[T::TryAgain, T::StartOver]) {
                     Some(0) => At::Images,
-                    Some(_) => self.start_over(),
+                    Some(_) => self.start_over(At::Images),
                     None => At::Network,
                 };
             }
@@ -745,7 +814,7 @@ impl Flow<'_> {
             let screen = Screen::new(title).warn(self.t(T::NoBackups));
             return match self.menu(screen, &[T::TryAgain, T::StartOver]) {
                 Some(0) => At::Images,
-                _ => self.start_over(),
+                _ => self.start_over(At::Images),
             };
         }
         // Only the image of a whole disk says the sector size a disk needs.
@@ -757,7 +826,7 @@ impl Flow<'_> {
                     "{}  {:>9}  {}",
                     date(image.snapshot_at),
                     size(image.bytes),
-                    image.job_name
+                    name(&image.job_name, NAME)
                 );
                 let whole = image.disk.is_some();
                 if !whole {
@@ -774,24 +843,72 @@ impl Flow<'_> {
                     self.image = Some(self.images[number].clone());
                     return At::Disk;
                 }
-                Picked::Back => return self.start_over(),
+                Picked::Back => return self.start_over(At::Images),
                 Picked::Other => {}
             }
         }
     }
 
-    fn start_over(&mut self) -> At {
+    /// Gives the session up after asking; `stay` when it is kept.
+    fn start_over(&mut self, stay: At) -> At {
+        let mut screen = Screen::new(self.t(T::StartOver)).warn(self.t(T::LeaveAsk));
+        for disk in &self.dirty {
+            let disk = name(&disk.serial, NAME);
+            screen = screen.warn(fill(self.t(T::LeaveDisk), &[&disk]));
+        }
+        if self.menu(screen, &[T::Stay, T::StartOver]) != Some(1) {
+            return stay;
+        }
+        // A restore that broke off and will not be gone on with has failed.
+        if let Some(job) = self.job.take() {
+            if self.dirty.contains(&job.disk) {
+                let outcome = RescueOutcome::Failed {
+                    message: "the restore was given up".to_owned(),
+                    reason: None,
+                };
+                self.report(&job.image, &job.disk, outcome);
+            }
+        }
+        self.leave();
         state::forget(&self.config.state);
         self.session = None;
-        self.job = None;
         At::Address
+    }
+
+    /// Ends the session at the server. Without an answer it ends by itself.
+    fn leave(&mut self) {
+        let api = self.api(self.config.timing);
+        let _ = api.and_then(|api| self.handle.block_on(api.rescue_leave()));
+    }
+
+    /// The disks and those that are never a target, as they fit together: the list is the same
+    /// before and after the question, and nothing is excluded that the list should know.
+    fn listed(&mut self) -> Option<(Vec<DiskInfo>, Vec<Never>)> {
+        let places = |disks: &[DiskInfo]| -> Vec<(String, DiskId)> {
+            let places = disks.iter().map(|d| (d.path.clone(), d.id.clone()));
+            places.collect()
+        };
+        // Drives for discs and what is built of other disks are never listed.
+        let unlisted = ["/dev/sr", "/dev/dm-", "/dev/md", "/dev/nbd", "/dev/fd"];
+        for _ in 0..3 {
+            let before = self.machine.disks();
+            // Asked every time: USB disks appear late, and the stick may be plugged in again.
+            let never = self.machine.never()?;
+            let disks = self.machine.disks();
+            let known = never.iter().all(|never| {
+                unlisted.iter().any(|kind| never.path.starts_with(kind))
+                    || disks.iter().any(|disk| disk.path == never.path)
+            });
+            if known && places(&before) == places(&disks) {
+                return Some((disks, never));
+            }
+        }
+        None
     }
 
     /// `None` when the stick cannot tell which disks are never to be written: then none is offered.
     fn targets(&mut self) -> Option<Targets> {
-        let disks = self.machine.disks();
-        // Asked every time: USB disks appear late, and the stick may be plugged in again.
-        let never = self.machine.never()?;
+        let (disks, never) = self.listed()?;
         let mut targets = Targets {
             disks: Vec::new(),
             never: Vec::new(),
@@ -811,7 +928,7 @@ impl Flow<'_> {
         Some(targets)
     }
 
-    fn refusal(&self, disk: &DiskInfo, unreadable: bool, need: u64) -> Option<T> {
+    fn refusal(&self, disk: &DiskInfo, unreadable: bool, image: &RescueImage) -> Option<T> {
         if unreadable {
             return Some(T::RefusedUnreadable);
         }
@@ -822,7 +939,8 @@ impl Flow<'_> {
             Some(DiskRefusal::ReadOnly) => Some(T::RefusedReadOnly),
             Some(_) => Some(T::RefusedOther),
             None if disk.system => Some(T::RefusedSystem),
-            None if disk.id.bytes < need => Some(T::RefusedSmall),
+            None if disk.id.bytes < image.bytes => Some(T::RefusedSmall),
+            None if image.sector.is_some_and(|s| s != disk.sector) => Some(T::RefusedSector),
             None => None,
         }
     }
@@ -834,9 +952,13 @@ impl Flow<'_> {
                 "{}  {}  {}",
                 disk.path,
                 size(disk.id.bytes),
-                disk.model
+                name(&disk.model, NAME)
             )),
-            Line::plain(format!("{}: {}", self.t(T::Serial), disk.id.serial)),
+            Line::plain(format!(
+                "{}: {}",
+                self.t(T::Serial),
+                name(&disk.id.serial, NAME)
+            )),
         ];
         if disk.partitions.is_empty() {
             lines.push(Line::plain(self.t(T::Empty)));
@@ -846,7 +968,7 @@ impl Flow<'_> {
                 "  {}: {:>9}  {}",
                 part.number,
                 size(part.bytes),
-                part.file_system.as_deref().unwrap_or("?")
+                name(part.file_system.as_deref().unwrap_or("?"), NAME)
             ))
         }));
         if disk.partitions.len() > 4 {
@@ -883,10 +1005,10 @@ impl Flow<'_> {
                         let mut line = format!(
                             "{:>9}  {}  {}",
                             size(disk.id.bytes),
-                            disk.model,
-                            disk.id.serial
+                            name(&disk.model, NAME),
+                            name(&disk.id.serial, NAME)
                         );
-                        let refused = self.refusal(disk, *unreadable, image.bytes);
+                        let refused = self.refusal(disk, *unreadable, &image);
                         if let Some(reason) = refused {
                             line = format!("{}: {}", self.t(reason), line.trim_start());
                         }
@@ -928,20 +1050,33 @@ impl Flow<'_> {
         else {
             return At::Images;
         };
-        let wanted = tail(&disk.id.serial);
+        // Only an answer to this question counts, not what was typed before it was there.
+        self.term.flush();
+        let Some(targets) = self.targets() else {
+            let screen = Screen::new(self.t(T::DiskTitle)).warn(self.t(T::DisksUnknown));
+            self.menu(screen, &[T::GoOn]);
+            return At::Disk;
+        };
+        let listed: Vec<DiskInfo> = targets.disks.into_iter().map(|(disk, _)| disk).collect();
+        let (wanted, named) = confirmation(&disk, &listed);
+        let question = if named { T::TypeName } else { T::TypeSerial };
         let mut screen = Screen::new(self.t(T::ConfirmTitle))
-            .say(format!("{}: {}", self.t(T::Backup), session.device_name))
+            .say(format!(
+                "{}: {}",
+                self.t(T::Backup),
+                name(&session.device_name, NAME)
+            ))
             .say(format!(
                 "  {}  {}  {}",
                 date(image.snapshot_at),
                 size(image.bytes),
-                image.job_name
+                name(&image.job_name, NAME)
             ))
             .say(format!("{}:", self.t(T::Disk)));
         screen.above.extend(self.details(&disk));
         screen = screen
             .warn(self.t(T::AllLost))
-            .say(fill(self.t(T::TypeSerial), &[&wanted]));
+            .say(fill(self.t(question), &[&wanted]));
         if let Some(notice) = self.notice.take() {
             screen = screen.warn(notice);
         }
@@ -950,7 +1085,8 @@ impl Flow<'_> {
             self.job = None;
             return At::Disk;
         }
-        if typed.trim().eq_ignore_ascii_case(&wanted) {
+        let typed = typed.split_whitespace().collect::<Vec<_>>().join(" ");
+        if typed.eq_ignore_ascii_case(&wanted) {
             At::Write
         } else {
             self.notice = Some(self.t(T::NoMatch).to_owned());
@@ -981,6 +1117,23 @@ impl Flow<'_> {
             .is_ok()
     }
 
+    /// Why a restore ended, in words.
+    fn reason(&self, error: &WriteError) -> String {
+        match error {
+            WriteError::Stopped(ApiError::Halted(Halt::Cancelled))
+            | WriteError::Fetch(FetchError::Api(ApiError::Halted(Halt::Cancelled))) => {
+                self.t(T::Aborted).to_owned()
+            }
+            WriteError::Fetch(FetchError::Damaged) | WriteError::List => {
+                self.t(T::Damaged).to_owned()
+            }
+            WriteError::Differs { .. } => self.t(T::Differs).to_owned(),
+            WriteError::Sector { .. } => self.t(T::Sectors).to_owned(),
+            WriteError::TooSmall { .. } => self.t(T::RefusedSmall).to_owned(),
+            other => fill(self.t(T::DiskError), &[&other.to_string()]),
+        }
+    }
+
     fn write(&mut self) -> At {
         let (Some(image), Some(disk)) = (self.image.clone(), self.disk.clone()) else {
             return At::Images;
@@ -999,6 +1152,11 @@ impl Flow<'_> {
         let failed = match self.restore(&image, &disk, resume) {
             Ok(bytes) => {
                 let told = self.report(&image, &disk.id, RescueOutcome::Restored { bytes });
+                // Through: the access has nothing left to do here.
+                if told {
+                    self.leave();
+                }
+                self.dirty.retain(|dirty| *dirty != disk.id);
                 self.job = None;
                 state::forget(&self.config.state);
                 let at = self.end_with(self.t(T::Done).to_owned(), true);
@@ -1014,6 +1172,7 @@ impl Flow<'_> {
             Err(failed) => failed,
         };
         let message = failed.to_string();
+        let untouched = !self.dirty.contains(&disk.id);
         let text = match failed {
             Failed::Open(error) => {
                 self.job = None;
@@ -1029,8 +1188,19 @@ impl Flow<'_> {
                 return At::Disk;
             }
             Failed::Write(error) => match error {
+                // Before all else: whatever went wrong, this disk may look as if it could start.
+                WriteError::Unwiped(cause) => {
+                    let cause = self.reason(&cause);
+                    fill(self.t(T::Unwiped), &[&cause])
+                }
                 WriteError::Fetch(FetchError::Api(ApiError::Removed))
                 | WriteError::Stopped(ApiError::Removed) => return self.session_over(),
+                WriteError::Stopped(ApiError::Halted(Halt::Cancelled))
+                | WriteError::Fetch(FetchError::Api(ApiError::Halted(Halt::Cancelled)))
+                    if untouched =>
+                {
+                    self.t(T::AbortedUntouched).to_owned()
+                }
                 WriteError::Stopped(ApiError::Halted(Halt::Cancelled))
                 | WriteError::Fetch(FetchError::Api(ApiError::Halted(Halt::Cancelled))) => {
                     self.t(T::Aborted).to_owned()
@@ -1041,16 +1211,10 @@ impl Flow<'_> {
                         .warn(fill(self.t(T::ServerError), &[&error.to_string()]));
                     return match self.menu(screen, &[T::TryAgain, T::StartOver]) {
                         Some(0) => At::Confirm,
-                        _ => self.start_over(),
+                        _ => self.start_over(At::Images),
                     };
                 }
-                WriteError::Fetch(FetchError::Damaged) | WriteError::List => {
-                    self.t(T::Damaged).to_owned()
-                }
-                WriteError::Differs { .. } => self.t(T::Differs).to_owned(),
-                WriteError::Sector { .. } => self.t(T::Sectors).to_owned(),
-                WriteError::TooSmall { .. } => self.t(T::RefusedSmall).to_owned(),
-                other => fill(self.t(T::DiskError), &[&other.to_string()]),
+                other => self.reason(&other),
             },
         };
         let outcome = RescueOutcome::Failed {
@@ -1080,10 +1244,15 @@ impl Flow<'_> {
             .map_err(|error| Failed::Write(WriteError::Stopped(error)))?;
         // Asked again right before: never the stick itself, nor a disk that cannot be read.
         let targets = self.targets().ok_or(Failed::Unsafe)?;
-        let mut target = self
+        let target = self
             .machine
             .open_target(&disk.id, &targets.never)
             .map_err(Failed::Open)?;
+        let written_to = Rc::new(Cell::new(false));
+        let mut target = Noted {
+            inner: target,
+            written: written_to.clone(),
+        };
         let path = self.config.state.clone();
         let mut saved = state::load(&path);
         let ui = RefCell::new(Progress::new(
@@ -1095,10 +1264,23 @@ impl Flow<'_> {
         ));
         // Drawn before anything is asked.
         let mut pages = Downloads::new(api, self.handle.clone(), image.snapshot_id, &ui);
-        let plan = write::prepare(&mut pages, target.len(), target.sector())?;
+        let plan = write::prepare(
+            &mut pages,
+            write::Target::len(&target),
+            write::Target::sector(&target),
+        )?;
         let mut kept = Instant::now();
         let mut reached = resume;
-        let written = write::write(&mut pages, target.as_mut(), &plan, resume, &mut |step| {
+        let written = write::write(&mut pages, &mut target, &plan, resume, &mut |step| {
+            if written_to.get() {
+                if let Some(saved) = &mut saved {
+                    // Kept at once: from now on this disk does not start.
+                    if !saved.dirty.contains(&disk.id) {
+                        saved.dirty.push(disk.id.clone());
+                        let _ = state::save(&path, saved);
+                    }
+                }
+            }
             if step.phase == write::Phase::Writing {
                 // Never less than an earlier try got to.
                 reached = reached.max(step.block);
@@ -1115,6 +1297,9 @@ impl Flow<'_> {
             ui.borrow_mut().step(step)
         });
         drop(pages);
+        if written_to.get() && !self.dirty.contains(&disk.id) {
+            self.dirty.push(disk.id.clone());
+        }
         if let Some(job) = &mut self.job {
             job.block = reached;
         }
@@ -1129,6 +1314,8 @@ impl Flow<'_> {
             good: false,
             note: None,
         });
+        // Enter typed while the disk was written must not restart the computer.
+        self.term.flush();
         let mut screen = Screen::new("Rescue");
         screen = match outcome.good {
             true => screen.say(outcome.text),
@@ -1137,14 +1324,49 @@ impl Flow<'_> {
         if let Some(note) = outcome.note {
             screen = screen.say("").say(note);
         }
+        // After a failure the computer is not restarted by a single key.
+        let first = if outcome.good { 0 } else { 2 };
         loop {
-            match self.menu(screen.clone(), &[T::Restart, T::PowerOff, T::Another]) {
+            match self.menu_at(
+                screen.clone(),
+                &[T::Restart, T::PowerOff, T::Another],
+                first,
+            ) {
                 Some(0) => return Exit::Restart,
                 Some(1) => return Exit::PowerOff,
                 Some(_) => return Exit::Again,
                 None => {}
             }
         }
+    }
+}
+
+/// A target that tells whether anything was written to it.
+struct Noted {
+    inner: Box<dyn write::Target>,
+    written: Rc<Cell<bool>>,
+}
+
+impl write::Target for Noted {
+    fn len(&self) -> u64 {
+        self.inner.len()
+    }
+    fn sector(&self) -> u32 {
+        self.inner.sector()
+    }
+    fn write_at(&mut self, at: u64, bytes: &[u8]) -> std::io::Result<()> {
+        // Also a write that fails may have changed the disk.
+        self.written.set(true);
+        self.inner.write_at(at, bytes)
+    }
+    fn read_at(&mut self, at: u64, bytes: &mut [u8]) -> std::io::Result<()> {
+        self.inner.read_at(at, bytes)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.inner.flush()
+    }
+    fn table_changed(&mut self) -> std::io::Result<()> {
+        self.inner.table_changed()
     }
 }
 

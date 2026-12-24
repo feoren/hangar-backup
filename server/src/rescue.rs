@@ -1,5 +1,5 @@
-//! The boot stick: a code that works once opens a session of a day, which reads the images of one
-//! computer and nothing else. The database keeps only hashes of both.
+//! The boot stick: a code that works once opens a session, which reads the images of one computer
+//! and nothing else. It lasts a day, longer while image data is read. The database keeps only hashes of both.
 
 use std::collections::{HashMap, HashSet};
 use std::net::IpAddr;
@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use hangar_backup_protocol::disk::{
     DiskId, RescueCode, RescueImage, RescueImages, RescueKey, RescueResult, RescueSession,
-    RescueToken, RESCUE_CODE_MS, RESCUE_HALF_BYTES, RESCUE_SESSION_MS,
+    RescueToken, RESCUE_CODE_MS, RESCUE_HALF_BYTES, RESCUE_SESSION_MAX_MS, RESCUE_SESSION_MS,
 };
 use hangar_backup_protocol::image::ImagePage;
 use hangar_backup_protocol::people::Deed;
@@ -160,11 +160,13 @@ impl Rescue {
         .await?
         .ok_or(RescueError::Code)?;
         sqlx::query(
-            "INSERT INTO rescue_sessions (device_id, token_hash, expires_ms) VALUES (?, ?, ?)",
+            "INSERT INTO rescue_sessions (device_id, token_hash, expires_ms, ends_ms)
+             VALUES (?, ?, ?, ?)",
         )
         .bind(device)
         .bind(secret::hash(&token).as_slice())
         .bind(expires_ms)
+        .bind(now_ms + RESCUE_SESSION_MAX_MS)
         .execute(&mut *tx)
         .await?;
         let device_name: String =
@@ -204,8 +206,34 @@ impl Rescue {
         Ok(Stick { session, device })
     }
 
-    /// The images of the computer, newest first.
-    pub async fn images(&self, stick: Stick) -> Result<RescueImages, RescueError> {
+    /// The stick is through and gives its access up.
+    pub async fn leave(
+        &self,
+        commands: &Commands,
+        stick: Stick,
+        now_ms: i64,
+    ) -> Result<(), JobsError> {
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let name: Option<String> = sqlx::query_scalar("SELECT name FROM devices WHERE id = ?")
+            .bind(stick.device)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let gone = sqlx::query("DELETE FROM rescue_sessions WHERE id = ?")
+            .bind(stick.session)
+            .execute(&mut *tx)
+            .await?;
+        if gone.rows_affected() > 0 {
+            commands.end_sticks(&mut tx, stick.device, now_ms).await?;
+            note_stick(&mut tx, Deed::RescueEnded, name.as_deref(), None, now_ms).await?;
+        }
+        tx.commit().await?;
+        self.forget(stick.device);
+        Ok(())
+    }
+
+    /// The images of the computer, newest first. The sector size is in the block list, so the first
+    /// page of each image of a disk is read; what cannot be read just leaves it out.
+    pub async fn images(&self, store: &Store, stick: Stick) -> Result<RescueImages, RescueError> {
         let rows: Vec<(i64, String, i64, i64, Option<String>)> = sqlx::query_as(
             "SELECT runs.id, json_extract(settings, '$.name'), started_ms,
                     COALESCE(json_extract(stats, '$.bytes'), 0),
@@ -218,7 +246,7 @@ impl Rescue {
         .bind(stick.device)
         .fetch_all(&self.pool)
         .await?;
-        let images = rows
+        let mut images: Vec<RescueImage> = rows
             .into_iter()
             .map(|(snapshot_id, job_name, started_ms, bytes, disk)| {
                 Ok(RescueImage {
@@ -227,9 +255,17 @@ impl Rescue {
                     snapshot_at: started_ms / 1000,
                     bytes: bytes.unsigned_abs(),
                     disk: disk.as_deref().map(from_json::<DiskId>).transpose()?,
+                    sector: None,
                 })
             })
             .collect::<Result<_, sqlx::Error>>()?;
+        for image in images.iter_mut().filter(|image| image.disk.is_some()) {
+            let first = store.image_page_for(stick.device, image.snapshot_id, 0);
+            image.sector = first.await.ok().flatten().and_then(|page| {
+                let part = page.parts.first()?;
+                part.sector
+            });
+        }
         Ok(RescueImages { images })
     }
 

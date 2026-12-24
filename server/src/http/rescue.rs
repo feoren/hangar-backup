@@ -9,7 +9,7 @@ use axum::extract::{Extension, Path, Query, Request, State};
 use axum::http::{header, StatusCode};
 use axum::middleware::{from_fn_with_state, Next};
 use axum::response::Response;
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use hangar_backup_protocol::disk::{
     RescueImages, RescueResult, RescueSession, RescueSessionRequest,
@@ -27,6 +27,7 @@ use crate::rescue::{RescueError, Stick};
 
 pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
     let with_token = Router::new()
+        .route("/session", delete(leave))
         .route("/images", get(images))
         .route("/images/{snapshot}/result", post(result))
         .route_layer(from_fn_with_state(app.clone(), require_stick));
@@ -89,7 +90,15 @@ async fn images(
     State(app): State<Arc<App>>,
     Extension(stick): Extension<Stick>,
 ) -> ApiResult<Json<RescueImages>> {
-    Ok(Json(app.rescue.images(stick).await?))
+    Ok(Json(app.rescue.images(&app.store, stick).await?))
+}
+
+async fn leave(
+    State(app): State<Arc<App>>,
+    Extension(stick): Extension<Stick>,
+) -> ApiResult<StatusCode> {
+    app.rescue.leave(&app.commands, stick, now_ms()).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn blocks(

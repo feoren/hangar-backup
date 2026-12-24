@@ -75,6 +75,9 @@ pub enum Key {
 }
 
 pub trait Term {
+    /// Forgets what was typed ahead: what answers a question is typed after it was seen.
+    fn flush(&mut self);
+
     /// Columns and rows.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     fn size(&self) -> (usize, usize);
@@ -98,23 +101,75 @@ pub fn clean(text: &str) -> String {
     text.chars().filter(|c| !invisible(*c)).collect()
 }
 
+/// The columns a character takes: two for those of East Asian writing and pictures.
+fn width_of(c: char) -> usize {
+    match c {
+        '\u{1100}'..='\u{115f}'
+        | '\u{2e80}'..='\u{303e}'
+        | '\u{3041}'..='\u{33ff}'
+        | '\u{3400}'..='\u{4dbf}'
+        | '\u{4e00}'..='\u{a4cf}'
+        | '\u{ac00}'..='\u{d7a3}'
+        | '\u{f900}'..='\u{faff}'
+        | '\u{fe30}'..='\u{fe4f}'
+        | '\u{ff00}'..='\u{ff60}'
+        | '\u{ffe0}'..='\u{ffe6}'
+        | '\u{1f300}'..='\u{1f64f}'
+        | '\u{1f900}'..='\u{1f9ff}'
+        | '\u{20000}'..='\u{3fffd}' => 2,
+        _ => 1,
+    }
+}
+
+pub fn columns_of(text: &str) -> usize {
+    text.chars().map(width_of).sum()
+}
+
+/// How much of `text` fits into `columns`.
+fn fitting(text: impl Iterator<Item = char>, columns: usize) -> usize {
+    let mut used = 0;
+    text.take_while(|c| {
+        used += width_of(*c);
+        used <= columns
+    })
+    .count()
+}
+
+/// A name from the server or from a disk for a line it shares: runs of white space are one, and it
+/// is cut in the middle to `columns`, so that its end stays in sight.
+pub fn name(text: &str, columns: usize) -> String {
+    let words: Vec<String> = text.split_whitespace().map(clean).collect();
+    let text = words.join(" ");
+    if columns_of(&text) <= columns {
+        return text;
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let room = columns.saturating_sub(3);
+    let end = fitting(chars.iter().rev().copied(), room / 2);
+    let start = fitting(chars.iter().copied(), room - room / 2);
+    let start: String = chars[..start].iter().collect();
+    let end: String = chars[chars.len() - end..].iter().collect();
+    format!("{start}...{end}")
+}
+
 /// Breaks at spaces; a word longer than a line is cut.
 fn wrap(text: &str, width: usize) -> Vec<String> {
     let mut lines = vec![String::new()];
     let mut used = 0;
     for word in clean(text).split(' ') {
         let mut word: Vec<char> = word.chars().collect();
-        if used > 0 && used + 1 + word.len() > width {
+        let mut long = word.iter().copied().map(width_of).sum::<usize>();
+        if used > 0 && used + 1 + long > width {
             lines.push(String::new());
             used = 0;
         }
-        while word.len() > width - used {
-            let rest = word.split_off(width - used);
-            lines
-                .last_mut()
-                .into_iter()
-                .for_each(|line| line.extend(&word));
+        while long > width - used {
+            let rest = word.split_off(fitting(word.iter().copied(), width - used));
+            if let Some(line) = lines.last_mut() {
+                line.extend(&word);
+            }
             word = rest;
+            long = word.iter().copied().map(width_of).sum();
             lines.push(String::new());
             used = 0;
         }
@@ -124,7 +179,7 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
                 used += 1;
             }
             line.extend(&word);
-            used += word.len();
+            used += long;
         }
     }
     lines
@@ -132,10 +187,11 @@ fn wrap(text: &str, width: usize) -> Vec<String> {
 
 fn cut(text: &str, width: usize) -> String {
     let text = clean(text);
-    if text.chars().count() <= width {
+    if columns_of(&text) <= width {
         return text;
     }
-    let mut short: String = text.chars().take(width.saturating_sub(3)).collect();
+    let fits = fitting(text.chars(), width.saturating_sub(3));
+    let mut short: String = text.chars().take(fits).collect();
     short.push_str("...");
     short
 }
@@ -281,5 +337,18 @@ mod tests {
         assert!(drawn.iter().all(|row| row.text.chars().count() <= 80));
         assert!(drawn.iter().any(|row| row.text.ends_with("> entry 45")));
         assert_eq!(drawn[24].text, "  keys");
+    }
+
+    #[test]
+    fn a_name_takes_one_line_and_wide_letters_two_columns() {
+        let spaces = format!("PC{}Disk: /dev/sdb", " \u{3000}".repeat(60));
+        assert_eq!(name(&spaces, 40), "PC Disk: /dev/sdb");
+        let long = name(&format!("{}TAIL", "x".repeat(100)), 20);
+        assert_eq!(columns_of(&long), 20);
+        assert!(long.ends_with("TAIL"), "{long}");
+        let wide = Screen::new("x").say("\u{5099}".repeat(100));
+        assert!(layout(&wide, 80, 25)
+            .iter()
+            .all(|row| columns_of(&row.text) <= 80));
     }
 }

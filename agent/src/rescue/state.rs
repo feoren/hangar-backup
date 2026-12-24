@@ -18,6 +18,9 @@ pub struct Saved {
     pub device_name: String,
     #[serde(default)]
     pub job: Option<Job>,
+    /// Disks that were written to and are not complete.
+    #[serde(default)]
+    pub dirty: Vec<DiskId>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

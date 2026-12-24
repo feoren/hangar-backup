@@ -91,14 +91,17 @@ one hour. Then follow the screen; you move with the arrow keys, take with Enter 
 6. **Disk.** Model, size, serial number and what is on it. Nothing is chosen for you. A disk that
    cannot be written says why: too small, in use, write protected, not readable, no serial number.
    The stick itself is not listed.
-7. **Confirm** by typing the last four characters of the serial number. Everything on that disk is
-   lost.
+7. **Confirm** by typing the last characters of the serial number, as many as the screen shows. When
+   they do not tell the disks apart, or there is no serial number, the name of the device (such as
+   `sda`) belongs to it. Everything on that disk is lost.
 8. **Writing and checking**, with progress and time left. The partition table is written last, so a
    disk that is not finished does not start. If the server or the network goes away, the stick waits
    and goes on. Esc asks before it cancels.
 9. **Done.** Pull the stick out, restart, and switch BitLocker on again if the disk had it.
 
-The access opened by the code lasts 24 hours and only reads the images of this one computer. It is
+The access opened by the code lasts 24 hours, as long as it reads an image a day longer from each
+read, but 7 days at most; it only reads the images of this one computer. After a disk was written the
+stick gives it up, and leaving the list of backups or starting over gives it up after asking. It is
 kept in the memory of the computer, so if the program ends and starts again, it offers to go on where
 it was; after switching the computer off you need a new code. When the access ends meanwhile, the
 stick asks for a new code and goes on. A larger disk than the original is fine: the second partition

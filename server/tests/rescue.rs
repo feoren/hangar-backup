@@ -958,3 +958,85 @@ async fn a_member_makes_no_code_and_a_member_is_no_stick() {
     let history = setup.server.get("/restores", &anna).await.body;
     assert_eq!(history, json!([]));
 }
+
+/// A large disk takes more than a day to write.
+#[tokio::test]
+async fn a_session_goes_on_while_the_image_is_read_but_not_for_ever() {
+    let setup = Setup::new("rescue-long").await;
+    let token = setup.open(setup.own.id).await;
+    let image = setup.images[0];
+    assert_eq!(setup.blocks(&token, image, 0).await.status, 200);
+    let left = async || -> i64 {
+        let expires: i64 = sqlx::query_scalar("SELECT expires_ms FROM rescue_sessions")
+            .fetch_one(&setup.server.app.store.pool())
+            .await
+            .unwrap();
+        expires - now_ms()
+    };
+    // As if a day had nearly passed, and the last sign of the reading long ago.
+    let nearly_over = "UPDATE rescue_sessions SET expires_ms = expires_ms - 86395000";
+    let unsigned = "UPDATE commands SET sign_ms = 0";
+
+    setup.sql(nearly_over).await;
+    setup.sql(unsigned).await;
+    // Looking at the list is no reading.
+    assert_eq!(setup.read("/images", &token).await.status, 200);
+    assert!(left().await <= 10_000);
+    assert_eq!(setup.chunk(&token, image, 0, b"first").await.status, 200);
+    assert!(left().await > RESCUE_SESSION_MS - 60_000);
+
+    // Seven days after the code at the latest.
+    let an_hour = 3_600_000;
+    setup
+        .sql("UPDATE rescue_sessions SET ends_ms = ends_ms - 601200000")
+        .await;
+    setup.sql(nearly_over).await;
+    setup.sql(unsigned).await;
+    assert_eq!(setup.chunk(&token, image, 0, b"first").await.status, 200);
+    let now = left().await;
+    assert!(now <= an_hour && now > an_hour - 60_000, "{now}");
+}
+
+#[tokio::test]
+async fn a_stick_that_is_through_gives_its_session_up() {
+    let setup = Setup::new("rescue-leave").await;
+    let token = setup.open(setup.own.id).await;
+    let image = setup.images[0];
+    assert_eq!(setup.blocks(&token, image, 0).await.status, 200);
+    let left = setup.stick("DELETE", "/session", &token, Value::Null).await;
+    assert_eq!(left.status, 204, "{}", left.text);
+    assert_eq!(says(&setup.read("/images", &token).await), (401, "token"));
+    assert_eq!(setup.count("rescue_sessions").await, 0);
+    assert_eq!(setup.get("/restores").await[0]["state"], "cancelled");
+    assert_eq!(setup.deeds().await.last().unwrap(), "rescue_ended");
+    let nobody = setup.stick("DELETE", "/session", "", Value::Null).await;
+    assert_eq!(nobody.status, 401);
+}
+
+#[tokio::test]
+async fn the_list_names_the_sector_size_a_disk_needs() {
+    let setup = Setup::new("rescue-sector").await;
+    let token = setup.open(setup.own.id).await;
+    let listed = setup.read("/images", &token).await;
+    assert!(listed.body["images"][0]["sector"].is_null());
+
+    let store = &setup.server.app.store;
+    let run = start(store, setup.own.disk).await;
+    let content = vec![7_u8; 4096];
+    put(store, run, &content).await.unwrap();
+    let page = ImagePage {
+        page: 0,
+        parts: vec![ImagePart {
+            sector: Some(4096),
+            len: 4096,
+        }],
+        first: 0,
+        blocks: vec![Block::Chunk(ChunkId::of(&content))],
+    };
+    store.put_image_page(run, page).await.unwrap();
+    let ended = end(RunState::Succeeded, 1);
+    store.finish_run(run, ended).await.unwrap();
+    let listed = setup.read("/images", &token).await;
+    assert_eq!(listed.body["images"][0]["snapshot_id"], run.run);
+    assert_eq!(listed.body["images"][0]["sector"], 4096);
+}

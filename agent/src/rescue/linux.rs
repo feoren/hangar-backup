@@ -112,6 +112,11 @@ impl Term for Console {
         }
     }
 
+    fn flush(&mut self) {
+        // SAFETY: discards what was received on standard input and not read yet.
+        unsafe { libc::tcflush(0, libc::TCIFLUSH) };
+    }
+
     fn draw(&mut self, screen: &Screen) {
         let (columns, rows) = self.size();
         let mut out = io::stdout().lock();

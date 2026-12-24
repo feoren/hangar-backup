@@ -2,7 +2,7 @@
 //! the history of restores, and while it is open nothing deletes the image. No device is handed it.
 
 use hangar_backup_protocol::agent::{Action, CommandResult, ImageRestoreOrder};
-use hangar_backup_protocol::disk::{DiskId, RescueOutcome, RescueResult};
+use hangar_backup_protocol::disk::{DiskId, RescueOutcome, RescueResult, RESCUE_SESSION_MS};
 use hangar_backup_protocol::people::Deed;
 use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
@@ -150,6 +150,16 @@ impl Commands {
                 .bind(id)
                 .execute(&self.pool)
                 .await?;
+            // A large disk takes more than a day: who reads it keeps the access, up to its end.
+            sqlx::query(
+                "UPDATE rescue_sessions SET expires_ms = MAX(expires_ms, MIN(?1, ends_ms))
+                 WHERE id = ?2 AND expires_ms > ?3",
+            )
+            .bind(now_ms + RESCUE_SESSION_MS)
+            .bind(stick.session)
+            .bind(now_ms)
+            .execute(&self.pool)
+            .await?;
         }
         Ok(true)
     }

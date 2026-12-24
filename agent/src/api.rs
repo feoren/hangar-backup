@@ -346,6 +346,19 @@ impl Api {
             .await
     }
 
+    /// Gives the session up.
+    #[cfg(any(target_os = "linux", test))]
+    pub async fn rescue_leave(&self) -> Result<(), ApiError> {
+        let spec = empty(Method::DELETE, "/session".into());
+        self.exchange(
+            &spec,
+            Tries::Once(self.timing().attempt_timeout),
+            &Control::idle(),
+        )
+        .await
+        .map(drop)
+    }
+
     #[cfg(any(target_os = "linux", test))]
     pub async fn rescue_images(&self) -> Result<RescueImages, ApiError> {
         let spec = empty(Method::GET, "/images".into());

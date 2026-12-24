@@ -159,8 +159,10 @@ pub fn find_disk<'a>(disks: &'a [DiskInfo], id: &DiskId) -> Option<&'a DiskInfo>
 
 /// How long a rescue code can be used, once.
 pub const RESCUE_CODE_MS: i64 = 60 * 60 * 1000;
-/// How long the session it opens lasts.
+/// How long the session it opens lasts, counted from the last read of image data.
 pub const RESCUE_SESSION_MS: i64 = 24 * 60 * 60 * 1000;
+/// However much is read, a session ends this long after the code was taken.
+pub const RESCUE_SESSION_MAX_MS: i64 = 7 * RESCUE_SESSION_MS;
 /// Characters of a code without its dashes.
 pub const RESCUE_CODE_CHARS: usize = 32;
 /// Half of the code is the secret, half the start of the certificate's fingerprint.
@@ -331,6 +333,9 @@ pub struct RescueImage {
     /// The disk it is of; `None` for the image of a file or of a source named by its path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub disk: Option<DiskId>,
+    /// The sector size a disk needs; `None` when the image does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sector: Option<u32>,
 }
 
 /// `GET /api/v1/rescue/images`.

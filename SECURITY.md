@@ -38,8 +38,9 @@ Only the latest release receives security fixes.
   and permissions unless it belongs to the same user as in the backup. Give a device only to people
   who may change its files.
 - A boot stick gets in with a rescue code, which the admin makes with the password and the second
-  factor. It works once, within an hour, and opens a session of 24 hours that only reads, and only
-  the images of the one computer. The server keeps hashes of both, lists every use with its address
+  factor. It works once, within an hour, and opens a session that only reads, and only the images
+  of the one computer. It lasts 24 hours from the last read of image data and 7 days at most; the
+  stick ends it when it is through. The server keeps hashes of both, lists every use with its address
   and sends a notice of each code and of its use. The secret in the code has 80 random bits, so
   guessing it is hopeless; a right code is never held up by somebody who guesses. A new code, a new
   password, turning the second factor on or off, the web interface or deleting the computer ends the
