@@ -1259,8 +1259,21 @@ async fn answer(
             }
             None
         }
-        // Not built yet, and the agent does not name `disks`, so no server asks.
-        Action::ListDisks => Some(crate::image_restore::no_disks()),
+        Action::ListDisks => {
+            // On its own, like browsing: a disk that does not answer takes a while.
+            let mut state = shared.state();
+            if !state.working.contains(&command.id) {
+                state.working.push(command.id);
+                tokio::spawn(list_disks(
+                    api.clone(),
+                    shared.clone(),
+                    shutdown.clone(),
+                    fatal.clone(),
+                    command.id,
+                ));
+            }
+            None
+        }
         Action::Browse { path } => {
             // On its own: a slow drive must not keep the agent from asking the server.
             let mut state = shared.state();
@@ -1284,6 +1297,26 @@ async fn answer(
             shared.upkeep.answered(&shared.dir, command.id);
         }
     }
+}
+
+async fn list_disks(
+    api: Api,
+    shared: Arc<Shared>,
+    shutdown: watch::Receiver<bool>,
+    fatal: mpsc::UnboundedSender<ApiError>,
+    command: i64,
+) {
+    let listed = tokio::task::spawn_blocking(|| CommandResult::Disks {
+        disks: crate::disks::list(),
+    });
+    let limit = api.timing().listing_limit;
+    let told = tokio::time::timeout(limit, listed).await.ok();
+    let result = told.and_then(Result::ok).unwrap_or_else(|| {
+        let text = "The computer does not answer what disks it has.";
+        Said::about(reason::AGENT_FAILED, text, text).failed()
+    });
+    deliver(&api, &shutdown, &fatal, command, &result).await;
+    shared.state().working.retain(|id| *id != command);
 }
 
 async fn list_folders(
