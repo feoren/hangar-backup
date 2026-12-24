@@ -254,7 +254,9 @@ price:
   belongs to the user it belonged to in the backup: somebody could have given a folder of another
   user that name. Where others than its owner and root can rename the folder, it also keeps them
   when the backup would let more people in or give it another group. The restore names each such folder.
-  New folders and all files come back as they were.
+  New folders and all files come back as they were. A folder that a restore left unfinished when it was
+  cut off counts as new only for the same place and the same backup, otherwise as one that is there;
+  one left by an agent before 0.2.0 always does.
 - A restored link keeps the time of the restore where the system sets the time of a link only by its
   name, as Linux before 5.8 does, and the restore names it.
 

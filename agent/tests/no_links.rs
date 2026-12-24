@@ -79,7 +79,8 @@ fn unlink(at: &Path) {
 struct Setup {
     dir: TempDir,
     mock: Mock,
-    agent: Agent,
+    /// `None` while it is stopped.
+    agent: Option<Agent>,
     orders: i64,
 }
 
@@ -117,7 +118,7 @@ impl Setup {
         }
         .save(&data)
         .unwrap();
-        let agent = Agent::start(settings(&data));
+        let agent = Some(Agent::start(settings(&data)));
         Self {
             dir,
             mock,
@@ -188,8 +189,41 @@ impl Setup {
         things
     }
 
+    /// Gives the order and stops the agent while the second page is still missing, once `first` of
+    /// the first page is there.
+    async fn cut_off(
+        mut self,
+        existing: Existing,
+        pages: Vec<Vec<Entry>>,
+        first: &Path,
+    ) -> (Self, i64) {
+        let paths = [pages[0][0].path.clone()];
+        self.mock.state().restore_page_held = Some(1);
+        let order = self.order(&paths, RestoreTarget::Original, true, pages);
+        match &mut self.mock.state().commands[0].action {
+            Action::Restore(order) => order.existing = existing,
+            other => panic!("{other:?}"),
+        }
+        for _ in 0..2000 {
+            if first.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(first.exists());
+        self.agent.take().unwrap().stop().await.unwrap();
+        self.mock.state().restore_page_held = None;
+        assert!(self.mock.state().results.is_empty());
+        (self, order)
+    }
+
+    fn started_again(mut self) -> Self {
+        self.agent = Some(Agent::start(settings(&self.dir.path().join("agent"))));
+        self
+    }
+
     async fn end(self) {
-        self.agent.stop().await.unwrap();
+        self.agent.unwrap().stop().await.unwrap();
     }
 }
 
@@ -416,6 +450,43 @@ async fn the_way_to_the_next_path_is_looked_at_again() {
     setup.end().await;
 }
 
+/// The folders of a restore that was cut off are finished when it goes on, also without overwriting.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_restore_that_was_cut_off_goes_on_where_it_was() {
+    let setup = Setup::new("no-links-goes-on").await;
+    let left = setup.dir.path().join("left");
+    let path = |name: &str| setup.dir.protocol(name);
+    let list = [folder(&path("left")), folder(&path("left/deep"))];
+    let modified_ns = list[0].modified_ns;
+    let first = [&list[..], &[file(&setup.mock, &path("left/deep/1"))]].concat();
+    let second = vec![file(&setup.mock, &path("left/deep/2"))];
+    let one = left.join("deep/1");
+    let (setup, order) = setup
+        .cut_off(Existing::Keep, vec![first, second], &one)
+        .await;
+    let marker = left.join(".hangar-backup-restore.new");
+    let written = fs::read_to_string(&marker).unwrap();
+    assert!(!written.contains("left"), "no path that others could read");
+
+    let setup = setup.started_again();
+    let done = setup.done(order).await;
+    assert!(done.warnings.is_empty(), "{:?}", done.warnings);
+    assert_eq!(fs::read(left.join("deep/2")).unwrap(), b"evil");
+    assert!(!marker.exists());
+    for folder in [&left, &left.join("deep")] {
+        let meta = fs::metadata(folder).unwrap();
+        let time = meta.modified().unwrap();
+        let time = time.duration_since(std::time::UNIX_EPOCH).unwrap();
+        assert_eq!(time.as_nanos(), modified_ns as u128);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            assert_eq!(meta.permissions().mode() & 0o777, 0o755);
+        }
+    }
+    setup.end().await;
+}
+
 /// What lies on another computer follows links there, unseen from here.
 #[cfg(windows)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -515,6 +586,65 @@ mod owners {
         let time = time.duration_since(std::time::UNIX_EPOCH).unwrap();
         assert_eq!(time.as_nanos(), entry.modified_ns as u128);
         setup.end().await;
+    }
+
+    /// What a restore left when it was cut off is still the agent's own, and closed. Somebody gives
+    /// it another name and has that one restored, or it is from an agent that did not say what for.
+    async fn what_was_left_stays_closed(test: &str, entry_of: u32) {
+        for (index, old) in [false, true].into_iter().enumerate() {
+            let setup = Setup::new(&format!("{test}-{index}")).await;
+            let root = setup.dir.path().to_owned();
+            let path = |name: &str| setup.dir.protocol(name);
+            let first = vec![folder(&path("left")), file(&setup.mock, &path("left/1"))];
+            let second = vec![file(&setup.mock, &path("left/2"))];
+            let pages = vec![first, second];
+            let (setup, _) = setup
+                .cut_off(Existing::Overwrite, pages, &root.join("left/1"))
+                .await;
+            let before = rights(&root.join("left"));
+            assert_eq!(before.2, 0o700);
+            let marker = root.join("left/.hangar-backup-restore.new");
+            let name = match old {
+                true => {
+                    fs::write(&marker, b"").unwrap();
+                    "left"
+                }
+                false => {
+                    fs::rename(root.join("left"), root.join("mine")).unwrap();
+                    "mine"
+                }
+            };
+            let mut setup = setup;
+            let wanted = owned(&setup.dir.protocol(name), entry_of, 0o755);
+            let list = vec![wanted.clone()];
+            // The first order is withdrawn.
+            setup.mock.state().commands.clear();
+            setup = setup.started_again();
+            for existing in [Existing::Overwrite, Existing::Keep] {
+                let paths = [wanted.path.clone()];
+                let order = setup.order(&paths, RestoreTarget::Original, true, vec![list.clone()]);
+                if let Action::Restore(order) = &mut setup.mock.state().commands[0].action {
+                    order.existing = existing;
+                }
+                let done = setup.done(order).await;
+                assert_eq!(rights(&root.join(name)), before, "{old} {existing:?}");
+                assert!(is_named(&done, &wanted.path), "{:?}", done.warnings);
+            }
+            setup.end().await;
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn a_folder_left_by_another_restore_is_not_finished() {
+        // Of the folder all tests are in: that of whoever runs them.
+        let own = fs::metadata(env!("CARGO_MANIFEST_DIR")).unwrap().uid();
+        what_was_left_stays_closed("no-links-left", own + 1).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    #[ignore = "needs root"]
+    async fn a_folder_left_by_another_restore_is_not_given_away() {
+        what_was_left_stays_closed("no-links-left-root", MEMBER).await;
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

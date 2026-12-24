@@ -112,6 +112,13 @@ fn time_of(path: &Path) -> u64 {
     time.duration_since(UNIX_EPOCH).unwrap().as_secs()
 }
 
+/// What a restore of this backup writes into `/h` while it is not finished.
+fn marker_of_h(path: &Path) -> String {
+    let target = path.to_str().unwrap().replace('\\', "/");
+    let marker = format!("hangar-backup/restore-marker/v1\01\0/h\0{target}\0");
+    ChunkId::of(marker.as_bytes()).to_string()
+}
+
 /// `spoil` changes the server's state before the agent starts.
 async fn setup_with(
     test: &str,
@@ -434,7 +441,7 @@ async fn a_marker_in_a_folder_others_can_write_in_is_not_believed() {
                 false => close_to_others(path.parent().unwrap()),
             }
             fs::create_dir(&path).unwrap();
-            fs::write(path.join(".hangar-backup-restore.new"), b"").unwrap();
+            fs::write(path.join(".hangar-backup-restore.new"), marker_of_h(&path)).unwrap();
         })
         .await;
         let (files, failed, _) = restored(setup.result().await);
@@ -504,9 +511,9 @@ async fn a_folder_an_earlier_restore_made_is_finished_by_the_next() {
             close_to_others(target.parent().unwrap());
         }
         // As an agent leaves it that was stopped inside, whatever the number of its order was.
-        for name in [".hangar-backup-restore.new", ".hangar-backup-restore.tmp"] {
-            fs::write(in_target(state, &format!("h/{name}")), b"").unwrap();
-        }
+        let new = in_target(state, "h/.hangar-backup-restore.new");
+        fs::write(&new, marker_of_h(new.parent().unwrap())).unwrap();
+        fs::write(new.with_extension("tmp"), b"").unwrap();
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
