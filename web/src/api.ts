@@ -74,6 +74,7 @@ export const ERROR_CODES = [
   "locked",
   "member",
   "lock",
+  "detached",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number] | "unreachable" | "other";
 

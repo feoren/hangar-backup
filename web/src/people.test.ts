@@ -16,7 +16,7 @@ it("reads members, the activity and the lock period", async () => {
       ]);
     }
     if (path.startsWith("/activity")) {
-      return Response.json([{ id: 9, at: 5, deed: "backups_deleted", count: 2 }]);
+      return Response.json([{ id: 9, at: 5, role: "admin", deed: "backups_deleted", count: 2 }]);
     }
     return Response.json({ days: 14, lowering: { days: null, from: 7 }, locked: 3 });
   });
@@ -38,7 +38,7 @@ it("refuses answers of another shape", async () => {
   vi.spyOn(console, "error").mockReturnValue();
   serve(() => Response.json([{ id: 1, name: "Mara", state: "gone", devices: ["1"] }]));
   expect(await fetchMembers()).toEqual({ ok: false, error: "other" });
-  serve(() => Response.json([{ id: 9, at: 5, deed: "something_else" }]));
+  serve(() => Response.json([{ id: 9, at: 5, role: "admin", deed: "something_else" }]));
   expect(await fetchActivity(3)).toEqual({ ok: false, error: "other" });
 });
 

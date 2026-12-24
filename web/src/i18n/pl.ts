@@ -1089,6 +1089,7 @@ export const pl: Messages = {
   "detach.instead": "Możesz zamiast tego odłączyć komputer: straci dostęp, a jego kopie pozostaną.",
   activity: "Dziennik",
   "activity.text": "Kto co zrobił w ciągu ostatnich 180 dni. Pliki nigdy nie są wymieniane.",
+  "activity.unknown": "Nieznana nazwa",
   "activity.none": "Na razie nic się nie wydarzyło.",
   lock: "Okres ochronny",
   "lock.text":

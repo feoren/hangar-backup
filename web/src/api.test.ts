@@ -11,6 +11,7 @@ import {
   renameDevice,
   restoreImage,
 } from "./api";
+import { en } from "./i18n/en";
 import { problem, sent, serve } from "./testing";
 
 afterEach(() => {
@@ -138,4 +139,14 @@ it("asks for the image of a snapshot to be written to a target of the admin's ch
     header: "1",
     body: { device_id: null, target: "/dev/sdc", overwrite: true },
   });
+});
+
+it("knows every error it has words for", () => {
+  const codes = Object.keys(en)
+    // With a second dot it is another wording of the same.
+    .filter((key) => /^error\.[a-z_]+$/.test(key))
+    .map((key) => key.slice("error.".length))
+    .filter((code) => code !== "unreachable");
+  expect(codes).toContain("detached");
+  for (const code of codes) expect(parseErrorCode({ code })).toBe(code);
 });

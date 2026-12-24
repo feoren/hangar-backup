@@ -1103,6 +1103,7 @@ export const it: Messages = {
     "In alternativa puoi scollegare il computer: perde l'accesso e i suoi backup restano.",
   activity: "Registro attività",
   "activity.text": "Chi ha fatto cosa negli ultimi 180 giorni. I file non vengono mai nominati.",
+  "activity.unknown": "Nome sconosciuto",
   "activity.none": "Finora non è successo nulla.",
   lock: "Periodo di protezione",
   "lock.text":

@@ -13,40 +13,42 @@ Only the latest release receives security fixes.
 
 ## What the design promises
 
-- Backups are encrypted on the way and on the server's disk. A stolen backup disk is useless
-  without the key, which lives in a volume of its own.
+- Backups are encrypted on the way and on the server's disk. A stolen backup disk is useless without
+  the key, which lives in a volume of its own.
 - A member sees and restores only the backups of the devices the admin gave to them, each only onto
   the device it is from, and there only to the original place or, without overwriting anything, into
   folders a job backs up. So do not back up a folder whose files a program runs, such as that of a
   website, on a device you give to somebody who may not write there. Locking or removing a member,
   or a new invite, ends their sessions at once. A restore the device has already begun goes on.
-- The server holds that key: its admin, and anyone who takes over the running server, can read
-  the backups.
+- The server holds that key: its admin, and anyone who takes over the running server, can read the
+  backups.
 - A device reaches only its own jobs and backups, and cannot delete any. Nor can it make the
   server's retention delete them: that goes by the files the server counted itself, a snapshot
   without files pushes none with files out, and `keep_last` keeps everything younger than 14 days
   however often a device runs. After that the job's own rule applies, also to a device that was
   taken over and keeps backing up.
 - The key of a device alone opens none of its backups: the server hands out files only on an order
-  of the admin or of a member the device is given to. One exception is the trial restore, for which the device is given up to 5 random files
-  of its own newest backup, once a week per job unless set otherwise. A trial finds damage, not a
-  device that lies about the result.
-- A member can write files to the devices given to them with the rights of the agent, also over newer
-  versions in their original place. On Linux and macOS a folder that was there keeps its owner and
-  permissions unless it belongs to the same user as in the backup. Give a device only to people who may change its files.
+  of the admin or of a member the device is given to. One exception is the trial restore, for which
+  the device is given up to 5 random files of its own newest backup, once a week per job unless set
+  otherwise. A trial finds damage, not a device that lies about the result.
+- A member can write files to the devices given to them with the rights of the agent, also over
+  newer versions in their original place. On Linux and macOS a folder that was there keeps its owner
+  and permissions unless it belongs to the same user as in the backup. Give a device only to people
+  who may change its files.
 - The admin, and anyone who takes over the running server, can write files to every connected device
   through a restore, with the rights of the agent. That can be enough to run a program there. Only
   the agent's own folders are closed to restores.
 - While the lock period is on, nobody can delete a backup before its time through the web interface,
   the API or a rule, not even the admin. A shorter period waits until the present one has passed; a
-  longer one holds at once and needs the password and the second factor again. A notice tells of both,
-  and a channel that is taken out or changed first gets a last one that says so. The days do not go by the clock of the system. The limit: whoever has access to
-  the disk, the database, the key or the container can delete everything, and so can whoever can restart
-  the server again and again with a clock set forward, which gains up to a day each time. Against
-  them only a second copy that this server cannot delete helps.
+  longer one holds at once and needs the password and the second factor again. A notice tells of
+  both, and a channel that is taken out or changed first gets a last one that says so. The days do
+  not go by the clock of the system. The limit: whoever has access to the disk, the database, the
+  key or the container can delete everything, and so can whoever can restart the server again and
+  again with a clock set forward, which gains up to a day each time. Against them only a second copy
+  that this server cannot delete helps.
 
-Reports that break one of the first four promises are in scope, as are ways around the sign-in
-and paths that leave the chosen restore folder.
+Reports that break one of these promises beyond the limits they name are in scope, as are ways around
+the sign-in and paths that leave the chosen restore folder.
 
 ## What it expects of the host
 

@@ -1114,6 +1114,7 @@ export const de: Messages = {
     "Du kannst den Computer stattdessen trennen: Er verliert den Zugang, und seine Backups bleiben.",
   activity: "Protokoll",
   "activity.text": "Wer in den letzten 180 Tagen was getan hat. Dateien werden nie genannt.",
+  "activity.unknown": "Unbekannter Name",
   "activity.none": "Bisher ist nichts passiert.",
   lock: "Schutzfrist",
   "lock.text":

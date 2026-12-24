@@ -1003,6 +1003,7 @@ export const zh: Messages = {
   "detach.instead": "你可以改为断开这台电脑：它会失去访问权限，备份仍会保留。",
   activity: "活动记录",
   "activity.text": "过去 180 天内谁做了什么。从不记录文件名。",
+  "activity.unknown": "未知名称",
   "activity.none": "暂无记录。",
   lock: "锁定期",
   "lock.text": "在此期间，任何人、任何方式都无法删除备份：点击、规则，或得到你密码的人都不行。",

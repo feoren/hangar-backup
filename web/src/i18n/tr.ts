@@ -1075,6 +1075,7 @@ export const tr: Messages = {
     "Bunun yerine bilgisayarın bağlantısını kaldırabilirsin: erişimini kaybeder, yedekleri kalır.",
   activity: "Etkinlik kaydı",
   "activity.text": "Son 180 günde kimin ne yaptığı. Dosya adları hiç yazılmaz.",
+  "activity.unknown": "Bilinmeyen ad",
   "activity.none": "Henüz bir şey olmadı.",
   lock: "Koruma süresi",
   "lock.text":

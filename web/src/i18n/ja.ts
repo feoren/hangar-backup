@@ -1106,6 +1106,7 @@ export const ja: Messages = {
     "代わりにコンピューターを切り離せます。アクセスはできなくなり、バックアップは残ります。",
   activity: "操作記録",
   "activity.text": "過去 180 日間に誰が何をしたか。ファイル名は記録されません。",
+  "activity.unknown": "不明な名前",
   "activity.none": "まだ何もありません。",
   lock: "削除禁止期間",
   "lock.text":

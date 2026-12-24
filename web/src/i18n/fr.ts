@@ -1129,6 +1129,7 @@ export const fr: Messages = {
   activity: "Journal",
   "activity.text":
     "Qui a fait quoi au cours des 180 derniers jours. Aucun fichier n'est jamais nommé.",
+  "activity.unknown": "Nom inconnu",
   "activity.none": "Rien ne s'est passé pour l'instant.",
   lock: "Délai de protection",
   "lock.text":

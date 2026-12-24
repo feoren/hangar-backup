@@ -1093,6 +1093,7 @@ export const es: Messages = {
     "En su lugar puedes desvincular el equipo: pierde el acceso y sus copias se conservan.",
   activity: "Registro de actividad",
   "activity.text": "Quién hizo qué en los últimos 180 días. Nunca se nombran archivos.",
+  "activity.unknown": "Nombre desconocido",
   "activity.none": "Todavía no ha ocurrido nada.",
   lock: "Periodo de bloqueo",
   "lock.text":

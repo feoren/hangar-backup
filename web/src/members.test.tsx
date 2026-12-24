@@ -273,10 +273,12 @@ it("shows the activity and loads older entries, none twice", async () => {
   expect(shown()).toContain(text("deed.restored"));
   expect(shown()).toContain("Documents, Office PC");
   expect(shown()).toContain(`${text("deed.backups_deleted")}: 4`);
+  // Nobody has the name that was tried, so it was not the admin.
+  expect(shown()).toContain(text("activity.unknown"));
   expect(shown()).toContain(`${text("deed.restored")} (3×)`);
   await click(text("more"));
   expect(asked.at(-1)?.path).toMatch(/^\/activity\?.*before=\d+/);
-  expect(rows()).toBe(71);
+  expect(rows()).toBe(72);
   expect([...document.querySelectorAll("button")].map((one) => one.textContent)).not.toContain(
     text("more"),
   );

@@ -128,6 +128,7 @@ function makePeople(now) {
     [now - 180 * MINUTE, "Mara", "signed_in", null],
     [now - 300 * MINUTE, null, "member_added", "Jonas"],
     [now - 1.2 * DAY, null, "sign_in_failed", null],
+    [now - 1.3 * DAY, null, "sign_in_failed", null, null, "member"],
     [now - 2 * DAY, null, "backups_deleted", null, 4],
     [now - 33 * DAY, null, "member_locked", "Studio help"],
     [now - 34 * DAY, "Studio help", "signed_in", null],
@@ -140,9 +141,10 @@ function makePeople(now) {
     done.push([now - (day - 0.1) * DAY, null, "signed_in", null]);
   const deeds = done
     .sort(([one], [other]) => other - one)
-    .map(([at, member, deed, about, count = null], index) => ({
+    .map(([at, member, deed, about, count = null, role = member ? "member" : "admin"], index) => ({
       id: done.length - index,
       at: Math.round(at),
+      role,
       member,
       deed,
       about,

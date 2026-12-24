@@ -7,8 +7,8 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     Admin,
-    /// Sees, restores and downloads from the devices given to them, and restores only onto those.
-    /// Everything else answers 403 `admin_only`, and what is not theirs 404, as if it were not there.
+    /// Sees, restores and downloads from the devices given to them, and restores each backup
+    /// only onto the device it is from. Everything else answers 403 `admin_only`, and what is not theirs 404, as if it were not there.
     Member,
 }
 
@@ -103,7 +103,7 @@ pub enum Deed {
     PasswordChanged,
     SecondFactorOn,
     SecondFactorOff,
-    /// Files or a folder of a backup were downloaded or shown; one an hour for each backup.
+    /// Files or a folder of a backup were downloaded or shown; one an hour for each device.
     Downloaded,
     Restored,
     MemberAdded,
@@ -131,7 +131,8 @@ pub struct Activity {
     pub id: i64,
     pub at: i64,
     pub role: Role,
-    /// Of the member as it was then, also when they are gone; `None` for the admin.
+    /// Of the member as it was then, also when they are gone; `None` for the admin, and with
+    /// [`Role::Member`] for a sign-in with a name nobody has.
     pub member: Option<String>,
     pub deed: Deed,
     /// The device, job or member it was done to, as it was called then.

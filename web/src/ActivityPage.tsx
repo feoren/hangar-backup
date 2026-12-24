@@ -82,7 +82,7 @@ function Deeds({ deeds: newest, nowMs }: Loaded) {
   );
 }
 
-function Row({ at, member, deed, about, count: amount }: Activity) {
+function Row({ at, role, member, deed, about, count: amount }: Activity) {
   return (
     <li className="row">
       <span className="row-time">{clock(at * 1000)}</span>
@@ -93,7 +93,9 @@ function Row({ at, member, deed, about, count: amount }: Activity) {
           (deed === "backups_deleted" ? `: ${count(amount)}` : ` (${count(amount)}×)`)}
         {about !== null && <small>{about}</small>}
       </span>
-      <span className="row-state">{member ?? text("admin")}</span>
+      <span className="row-state">
+        {member ?? text(role === "admin" ? "admin" : "activity.unknown")}
+      </span>
     </li>
   );
 }

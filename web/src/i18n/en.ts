@@ -1082,6 +1082,7 @@ export const en = {
     "You can detach the computer instead: it loses its access, and its backups stay.",
   activity: "Activity",
   "activity.text": "Who did what in the last 180 days. Files are never named.",
+  "activity.unknown": "Unknown name",
   "activity.none": "Nothing has happened yet.",
   lock: "Lock period",
   "lock.text":

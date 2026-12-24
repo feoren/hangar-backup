@@ -123,7 +123,8 @@ export function createBackend({
   const ordered = new Map(restores.map(({ id }) => [id, null]));
 
   function note(deed, about = null, count = null, member = user?.name ?? null) {
-    deeds = [{ id: (nextId += 1), at: clock(), member, deed, about, count }, ...deeds];
+    const role = member === null ? "admin" : "member";
+    deeds = [{ id: (nextId += 1), at: clock(), role, member, deed, about, count }, ...deeds];
   }
 
   const lock = { days: lockDays, lowering: null };

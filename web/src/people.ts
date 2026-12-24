@@ -101,18 +101,20 @@ export type Deed = (typeof DEEDS)[number];
 export interface Activity {
   id: number;
   at: number;
-  /** As the member was called then; `null` for the admin. */
+  role: "admin" | "member";
+  /** As the member was called then; `null` for the admin, and for a sign-in with a name nobody has. */
   member: string | null;
   deed: Deed;
   /** The device, job or member it was done to, as it was called then. */
   about: string | null;
-  /** How many, for deleted backups. */
+  /** How many, for deleted backups; how often within the hour, for what a member did again. */
   count: number | null;
 }
 
 const activity: Check<Activity> = (value) => ({
   id: field(value, "id", number),
   at: field(value, "at", number),
+  role: field(value, "role", oneOf(["admin", "member"])),
   member: field(value, "member", optional(text)),
   deed: field(value, "deed", oneOf(DEEDS)),
   about: field(value, "about", optional(text)),
@@ -153,7 +155,6 @@ const lockStatus: Check<LockStatus> = (value) => ({
 
 export const fetchLock = () => get("/lock", lockStatus);
 
-/** `null` turns it off. */
 /** A longer period holds at once and cannot be taken back, so it asks for the password again. */
 export const raiseLock = (days: number, password: string, code?: string) =>
   send("PUT", "/lock", { days, password, ...withCode(code) }, lockStatus);

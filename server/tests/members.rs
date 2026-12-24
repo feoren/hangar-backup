@@ -611,6 +611,9 @@ async fn the_admin_reads_who_did_what() {
         "once an hour for each name there is, and once for the rest"
     );
     assert!(failed.contains(&&json!("Anna")) && failed.contains(&&Value::Null));
+    // Nobody has that name, so it was not the admin either.
+    let as_member = |it: &&Value| it["deed"] == "sign_in_failed" && it["role"] == "member";
+    assert_eq!(found.iter().filter(as_member).count(), 2);
     assert!(!json!(found).to_string().contains("my secret"));
 
     let path = format!("/members/{id}");

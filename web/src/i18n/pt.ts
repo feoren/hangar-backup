@@ -1092,6 +1092,7 @@ export const pt: Messages = {
     "Em vez disso, podes desligar o computador do servidor: perde o acesso e as suas cópias mantêm-se.",
   activity: "Registo de atividade",
   "activity.text": "Quem fez o quê nos últimos 180 dias. Os ficheiros nunca são indicados.",
+  "activity.unknown": "Nome desconhecido",
   "activity.none": "Ainda não aconteceu nada.",
   lock: "Período de proteção",
   "lock.text":
