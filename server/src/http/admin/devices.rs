@@ -10,6 +10,7 @@ use hangar_backup_protocol::admin::{
     BrowseRequest, BrowseResponse, Device, DeviceName, Enrollment,
 };
 use hangar_backup_protocol::agent::{BrowseEntry, DeviceLimits};
+use hangar_backup_protocol::ease::{HiddenSuggestions, Suggestions};
 use hangar_backup_protocol::watch::{FileVersions, HookList};
 use hangar_backup_protocol::{validate_address, Invite};
 use serde::Deserialize;
@@ -65,12 +66,41 @@ fn browsed(answer: Browsed) -> ApiResult<(Vec<BrowseEntry>, bool)> {
             "not_listed",
             "the device cannot list this folder",
         )),
-        Browsed::Silent => Err(ApiError::new(
-            StatusCode::GATEWAY_TIMEOUT,
-            "silent",
-            "the device does not answer",
-        )),
+        Browsed::Silent => Err(silent()),
     }
+}
+
+fn silent() -> ApiError {
+    ApiError::new(
+        StatusCode::GATEWAY_TIMEOUT,
+        "silent",
+        "the device does not answer",
+    )
+}
+
+/// What the device said last is worth a backup.
+pub(super) async fn suggestions(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+) -> ApiResult<Json<Suggestions>> {
+    Ok(Json(app.commands.suggestions(path?.0).await?))
+}
+
+pub(super) async fn ask_folders(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+) -> ApiResult<Json<Suggestions>> {
+    let said = app.ask_folders(path?.0).await?;
+    said.map(Json).ok_or_else(silent)
+}
+
+pub(super) async fn hide_folders(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    Body(hidden): Body<HiddenSuggestions>,
+) -> ApiResult<StatusCode> {
+    app.commands.hide(path?.0, &hidden).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The programs in the hook folder of the device, for choosing one.

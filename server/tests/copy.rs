@@ -1167,7 +1167,7 @@ async fn the_key_of_the_bucket_stays_on_the_server() {
     let answer = web("GET", "/copy", Value::Null).await;
     let nothing = json!({
         "settings": { "target": null, "keep_deleted_days": 30 }, "folder_available": false,
-        "running": null, "complete_at": null, "snapshots": 0, "error": null
+        "running": null, "complete_at": null, "snapshots": 0, "error": null, "looking": false
     });
     assert_eq!(answer.body, nothing);
     for path in ["/copy/start", "/copy/prepare"] {

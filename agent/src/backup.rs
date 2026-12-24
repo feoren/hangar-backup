@@ -7,18 +7,24 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hangar_backup_protocol::agent::{FinishRun, Progress, StartRun};
-use hangar_backup_protocol::{BackupKind, Job, RunState, RunStats, Trigger, MAX_MESSAGE_CHARS};
+use hangar_backup_protocol::{
+    reason, BackupKind, Job, Reason, RunState, RunStats, Trigger, MAX_MESSAGE_CHARS,
+};
 use jiff::Timestamp;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, Semaphore};
 
 use crate::api::{Api, ApiError};
+use crate::connected;
 use crate::control::{Control, Halt};
+use crate::drives;
 use crate::earlier::{Earlier, Failure, Remote};
 use crate::exclude::{ExcludeError, Excludes};
-use crate::hooks;
+use crate::hooks::{self, HookError};
 use crate::image::{self, ReadError, Reading, Source};
-use crate::shared::Shared;
+use crate::log::log;
+use crate::running;
+use crate::shared::{Said, Shared};
 use crate::upload::{ChannelSink, Uploader, BUDGET_KIB, QUEUE_ITEMS};
 use crate::walk::{Stopped, Summary, Walker};
 
@@ -62,15 +68,18 @@ pub struct Finished {
     pub kind: BackupKind,
     pub state: RunState,
     pub stats: RunStats,
+    /// For a job that waits for a drive: that was there with a path of the job on it, and no path was
+    /// left out for it.
+    pub whole_drive: bool,
 }
 
 /// How the reading of a run ended, when it was not stopped.
 enum Walked {
     Files(Summary),
     /// The source of an image was read to its end, or this is why it was not.
-    Image(Result<(), String>),
+    Image(Result<(), Said>),
     /// The program before the backup did not allow it, with this message.
-    Refused(String),
+    Refused(Said),
 }
 
 /// What a run ends with, before the server is told.
@@ -78,29 +87,112 @@ struct End {
     state: RunState,
     pages: u32,
     message: Option<String>,
+    reason: Option<Reason>,
     /// The run failed on this side: the server is told once, briefly, and not for minutes.
     urgent: bool,
 }
 
 impl End {
-    fn failed(message: impl Into<String>) -> Self {
+    fn failed(said: Said) -> Self {
         Self {
             state: RunState::Failed,
             pages: 0,
-            message: Some(message.into()),
+            message: Some(said.message),
+            reason: Some(said.reason),
             urgent: true,
         }
     }
 }
 
-/// Calls `begun` once the server knows the run. `dir` is the agent's folder with its hooks.
+impl End {
+    fn cancelled(pages: u32, urgent: bool) -> Self {
+        let said = Said::new(reason::CANCELLED, "Cancelled by the admin.");
+        Self {
+            state: RunState::Cancelled,
+            pages,
+            message: Some(said.message),
+            reason: Some(said.reason),
+            urgent,
+        }
+    }
+}
+
+fn stopped() -> Said {
+    Said::new(reason::AGENT_STOPPED, "The agent was stopped.")
+}
+
+/// Something in the agent itself did not work.
+fn own(text: &str) -> Said {
+    Said::about(reason::AGENT_FAILED, text, text)
+}
+
+/// A program that ran and ended badly has its exit code; one that did not run, or not to its end,
+/// says why.
+fn hook_failed(exit: &str, other: &str, error: &HookError, message: String) -> Said {
+    match error {
+        HookError::Exit(Some(code)) => Said::about(exit, code.to_string(), message),
+        _ => Said::about(other, error.to_string(), message),
+    }
+}
+
+/// Runs the programs after that earlier runs left owed, see [`running::Owed`]. `false` when one of
+/// them is still owed. Only between two backups. Everything else waits meanwhile, so each try has
+/// only `limit`.
+pub async fn run_owed(dir: &Path, control: &Control, limit: Duration) -> bool {
+    let mut all = true;
+    for owed in running::owed(dir).into_iter().filter(|owed| !owed.gone) {
+        let variables = [
+            (JOB_VARIABLE, owed.job.as_str()),
+            // Cut off before the end was known, the backup failed.
+            (
+                RESULT_VARIABLE,
+                result_name(owed.result.unwrap_or(RunState::Failed)),
+            ),
+        ];
+        let stop = control.shutdown();
+        let limit = limit.min(hooks::LIMIT);
+        match hooks::run(dir, &owed.program, &variables, limit, stop).await {
+            Ok(()) => pay(dir, &owed),
+            // Kept to be told with the next backup.
+            Err(HookError::Missing) => {
+                let mut gone = owed.clone();
+                gone.gone = true;
+                note_owed(dir, &gone);
+            }
+            Err(error) => {
+                log(format!(
+                    "the program after an unfinished backup failed: {error}"
+                ));
+                all = false;
+            }
+        }
+    }
+    all
+}
+
+fn note_owed(dir: &Path, owed: &running::Owed) {
+    if let Err(error) = running::owe(dir, owed) {
+        log(format!(
+            "the program after the backup cannot be noted: {error}"
+        ));
+    }
+}
+
+fn pay(dir: &Path, owed: &running::Owed) {
+    if let Err(error) = running::paid(dir, owed) {
+        log(format!("the program after a backup stays noted: {error}"));
+    }
+}
+
+/// Calls `begun` with the run once the server knows it. `dir` is the agent's folder with its hooks.
 pub async fn execute(
     api: &Api,
     job: &Job,
     order: Order,
     control: Arc<Control>,
     dir: &Path,
-    begun: impl FnOnce(),
+    place: Option<String>,
+    begun: impl FnOnce(i64),
 ) -> Result<Finished, RunError> {
     let timing = *api.timing();
     let start = StartRun {
@@ -119,17 +211,18 @@ pub async fn execute(
         }
         Err(error) => return Err(error.into()),
     };
-    begun();
+    begun(started.run_id);
     let run_id = started.run_id;
     let broke_off = |error| RunError::BrokeOff {
         run_id: Some(run_id),
         error,
     };
-    let shared = Arc::new(Shared::default());
+    let shared = Arc::new(Shared::of(&job.settings.paths));
     // The run exists now, so whatever goes wrong from here is told to the server.
     let last_word = Control::idle();
     let send = |end: &End, limit: Option<Duration>, control: Arc<Control>| {
         let finish = FinishRun {
+            reason: end.reason.clone(),
             state: end.state,
             pages: end.pages,
             stats: shared.stats(),
@@ -142,16 +235,51 @@ pub async fn execute(
         let api = api.clone();
         async move { api.finish(run_id, &finish, limit, &control).await }
     };
-    let finished = |state| Finished {
+    let finished = |state, whole_drive| Finished {
         run_id,
         kind: started.kind,
         state,
         stats: shared.stats(),
+        whole_drive,
     };
+    // What is still owed from before is told with this run.
+    let left = running::owed(dir);
+    for owed in &left {
+        let text = "A program after an earlier backup has not run successfully.";
+        let said = Said::about(reason::HOOK_AFTER_OWED, owed.program.clone(), text);
+        shared.warn(&hooks::path_of(dir, &owed.program), said, false);
+    }
+    // For a job that waits for a drive: the drive when it is there, and which of the paths mean it.
+    let mut paths = job.settings.paths.clone();
+    let mut drive = None;
+    let mut whole_drive = false;
+    if let Some(wanted) = &job.settings.on_connect {
+        let drives = drives::now(timing.listing_limit).await;
+        let sorted = connected::sort_paths(job, wanted, &drives, place.as_deref());
+        whole_drive = sorted.whole_drive(job);
+        drive = sorted.drive;
+        // A backup for the drive's sake needs something of the job on it.
+        let refused = order.trigger == Trigger::Connected
+            && !drive
+                .as_ref()
+                .is_some_and(|drive| connected::touches(job, drive));
+        if refused || (sorted.walk.is_empty() && !sorted.missing.is_empty()) {
+            let end = End::failed(connected::away(drive.as_ref()));
+            send(&end, Some(timing.final_limit), last_word.clone()).await?;
+            return Ok(finished(RunState::Failed, false));
+        }
+        for path in &sorted.missing {
+            shared.warn(path, connected::away(drive.as_ref()), true);
+        }
+        paths = sorted.walk;
+    }
     let excludes = match Excludes::new(&job.settings.excludes) {
         Ok(excludes) => excludes,
         Err(error) => {
-            let end = End::failed("A pattern of the job is not usable.");
+            let end = End::failed(Said::new(
+                reason::PATTERN_UNUSABLE,
+                "A pattern of the job is not usable.",
+            ));
             let _ = send(&end, Some(timing.final_limit), last_word.clone()).await;
             return Err(error.into());
         }
@@ -165,6 +293,14 @@ pub async fn execute(
     ));
 
     let hooked = job.settings.hooks.clone().unwrap_or_default();
+    // Noted before anything is stopped; the program after stays owed until it ended well.
+    let owed = hooked
+        .after
+        .as_ref()
+        .map(|name| running::Owed::new(name, &job.settings.name));
+    if let Some(owed) = &owed {
+        note_owed(dir, owed);
+    }
     let before = match &hooked.before {
         None => Ok(Ok(())),
         Some(name) => {
@@ -182,11 +318,19 @@ pub async fn execute(
     let (piped, walked) = match before {
         Err(error) => (Err(error), Ok(Ok(Err(Stopped)))),
         Ok(Err(error)) => {
-            let message = match control.halted() {
-                Some(Halt::Shutdown) => "The agent was stopped.".to_owned(),
-                _ => format!("The program before the backup failed: {error}."),
+            let said = match control.halted() {
+                Some(Halt::Shutdown) => stopped(),
+                _ => {
+                    let text = format!("The program before the backup failed: {error}.");
+                    hook_failed(
+                        reason::HOOK_BEFORE_EXIT,
+                        reason::HOOK_BEFORE_FAILED,
+                        &error,
+                        text,
+                    )
+                }
             };
-            (Ok(0), Ok(Ok(Ok(Walked::Refused(message)))))
+            (Ok(0), Ok(Ok(Ok(Walked::Refused(said)))))
         }
         Ok(Ok(())) => {
             let failure = Failure::default();
@@ -205,7 +349,7 @@ pub async fn execute(
             let (tx, queue) = mpsc::channel(QUEUE_ITEMS);
             let reader = {
                 let (shared, control) = (shared.clone(), control.clone());
-                let paths = job.settings.paths.clone();
+                let paths = paths.clone();
                 let image_source = job
                     .settings
                     .image
@@ -259,53 +403,68 @@ pub async fn execute(
     let end: Result<End, RunError> = match piped {
         Ok(pages) => match walked {
             Ok(Ok(Ok(walked))) => {
-                let (state, message) = match walked {
+                let (state, said) = match walked {
                     Walked::Files(summary) => judge(summary, &shared),
                     Walked::Image(Ok(())) => (RunState::Succeeded, None),
-                    Walked::Image(Err(message)) | Walked::Refused(message) => {
-                        (RunState::Failed, Some(message))
+                    Walked::Image(Err(said)) | Walked::Refused(said) => {
+                        (RunState::Failed, Some(said))
                     }
                 };
                 Ok(if control.halted() == Some(Halt::Cancelled) {
-                    End {
-                        state: RunState::Cancelled,
-                        pages,
-                        message: Some("Cancelled by the admin.".into()),
-                        urgent: false,
-                    }
+                    End::cancelled(pages, false)
                 } else {
+                    let (message, reason) = said.map(|said| (said.message, said.reason)).unzip();
                     End {
                         state,
                         pages,
                         message,
+                        reason,
                         urgent: false,
                     }
                 })
             }
-            Ok(Ok(Err(_))) => Ok(End::failed("The reading of the files was stopped.")),
-            Ok(Err(_)) => Ok(End::failed("The thread that reads the files failed.")),
-            Err(_) => Ok(End::failed("The reading of the files did not stop.")),
+            Ok(Ok(Err(_))) => Ok(End::failed(own("The reading of the files was stopped."))),
+            Ok(Err(_)) => Ok(End::failed(own("The thread that reads the files failed."))),
+            Err(_) => Ok(End::failed(own("The reading of the files did not stop."))),
         },
-        Err(ApiError::Halted(Halt::Cancelled)) => Ok(End {
-            state: RunState::Cancelled,
-            pages: 0,
-            message: Some("Cancelled by the admin.".into()),
-            urgent: true,
-        }),
+        Err(ApiError::Halted(Halt::Cancelled)) => Ok(End::cancelled(0, true)),
         // The server already knows the run is over, or the device is gone.
         Err(error @ (ApiError::Removed | ApiError::Protocol)) => Err(error.into()),
         Err(error) if error.status() == Some(409) => Err(match error.is_break() {
             true => broke_off(error),
             false => error.into(),
         }),
-        Err(ApiError::Halted(Halt::Shutdown)) => Ok(End::failed("The agent was stopped.")),
+        Err(ApiError::Halted(Halt::Shutdown)) => Ok(End::failed(stopped())),
         Err(error) => {
-            let end = End::failed(error.to_string());
+            let why = error.to_string();
+            let code = match error.is_break() {
+                true => reason::SERVER_UNREACHABLE,
+                false => reason::AGENT_FAILED,
+            };
+            let end = End::failed(Said::about(code, why.clone(), why));
             broken = error.is_break().then_some(error);
             Ok(end)
         }
     };
     let mut end = end;
+    // What was read of a drive that was pulled out is no backup of it.
+    let lying = drive.filter(|drive| {
+        let on = |path: &String| connected::under(path, &drive.path);
+        paths.iter().any(on)
+    });
+    if let (Some(drive), Ok(end)) = (lying, &mut end) {
+        let there = drives::now(timing.listing_limit)
+            .await
+            .iter()
+            .any(|now| now.volume == drive.volume && now.path == drive.path);
+        if !there && end.state != RunState::Cancelled {
+            let text = "The drive was taken away while it was backed up.";
+            *end = End {
+                pages: end.pages,
+                ..End::failed(Said::new(reason::DRIVE_REMOVED, text))
+            };
+        }
+    }
     // Also when the backup failed or the server gave the run up: what the program before has
     // stopped has to start again.
     if let Some(name) = &hooked.after {
@@ -326,9 +485,24 @@ pub async fn execute(
         };
         let ran = hooks::run(dir, name, &variables, hooks::LIMIT, stop).await;
         alive.abort();
+        if let Some(owed) = &owed {
+            if matches!(ran, Ok(()) | Err(HookError::Missing)) {
+                pay(dir, owed);
+            } else {
+                let mut failed = owed.clone();
+                failed.result = Some(result);
+                note_owed(dir, &failed);
+            }
+        }
         if let Err(error) = ran {
             let message = format!("The program after the backup failed: {error}.");
-            shared.warn(&hooks::path_of(dir, name), &message, false);
+            let said = hook_failed(
+                reason::HOOK_AFTER_EXIT,
+                reason::HOOK_AFTER_FAILED,
+                &error,
+                message,
+            );
+            shared.warn(&hooks::path_of(dir, name), said, false);
             if let Ok(end) = &mut end {
                 if end.state == RunState::Succeeded {
                     end.state = RunState::Warnings;
@@ -351,17 +525,28 @@ pub async fn execute(
         Err(ApiError::Halted(_)) => send(&end, Some(timing.final_limit), last_word.clone()).await,
         other => other,
     };
+    // What is gone for good has been told now.
+    if sent.is_ok() {
+        let gone = |owed: &&running::Owed| {
+            owed.gone || !Path::new(&hooks::path_of(dir, &owed.program)).exists()
+        };
+        for owed in left.iter().filter(gone) {
+            pay(dir, owed);
+        }
+    }
     match (broken, sent) {
         (_, Err(error @ (ApiError::Removed | ApiError::Protocol))) => Err(error.into()),
         (Some(error), _) => Err(broke_off(error)),
-        (None, Ok(())) => Ok(finished(end.state)),
+        (None, Ok(())) => Ok(finished(end.state, whole_drive)),
         (None, Err(error)) => {
             // The server refused the end it was given (a missing chunk or page, say): the run
             // must not stay open.
             // A server that does not answer is not asked again while the agent stops.
             let gone = error.is_break() && control.halted() == Some(Halt::Shutdown);
             if end.state != RunState::Failed && error.status() != Some(409) && !gone {
-                let again = End::failed(format!("The server did not accept the end: {error}"));
+                let why = error.to_string();
+                let text = format!("The server did not accept the end: {why}");
+                let again = End::failed(Said::about(reason::RUN_REJECTED, why, text));
                 let _ = send(&again, Some(timing.final_limit), last_word.clone()).await;
             }
             Err(match error.is_break() {
@@ -387,18 +572,23 @@ fn read_image(
     match read {
         Ok(_) => Ok(Walked::Image(Ok(()))),
         Err(ReadError::Stopped) => Err(Stopped),
-        Err(ReadError::Source(error)) => Ok(Walked::Image(Err(format!(
-            "The image could not be read: {error}."
-        )))),
+        Err(ReadError::Source(error)) => {
+            let text = format!("The image could not be read: {error}.");
+            let said = Said::about(reason::IMAGE_UNREADABLE, error.to_string(), text);
+            Ok(Walked::Image(Err(said)))
+        }
     }
 }
 
 /// An empty backup of a drive that was unplugged must never count as a success.
-fn judge(summary: Summary, shared: &Shared) -> (RunState, Option<String>) {
+fn judge(summary: Summary, shared: &Shared) -> (RunState, Option<Said>) {
     if summary.roots > 0 && summary.readable == 0 {
         (
             RunState::Failed,
-            Some("None of the paths of the job could be read completely.".to_owned()),
+            Some(Said::new(
+                reason::NOTHING_READABLE,
+                "None of the paths of the job could be read completely.",
+            )),
         )
     } else if shared.warned() || summary.readable < summary.roots {
         (RunState::Warnings, None)

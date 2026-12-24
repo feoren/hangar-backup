@@ -380,7 +380,7 @@ async fn an_invite_connects_one_device_which_stays_until_it_is_removed() {
     let limits = json!({
         "upload_kib_per_second": null, "wait_on_battery": false, "wait_on_metered": false
     });
-    let config = json!({ "revision": 0, "jobs": [], "limits": limits });
+    let config = json!({ "revision": 0, "jobs": [], "limits": limits, "takes_reasons": true });
     assert_eq!(answer.body["config"], config);
     let answer = poll(&token, 0).await;
     assert_eq!(answer.body, json!({ "config": null, "commands": [] }));

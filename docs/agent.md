@@ -13,6 +13,45 @@ shows. To add a computer the easy way, choose **Add computer** in the web interf
   Run by hand, it backs up what your user may read.
 - Pipes, sockets and devices are left out, on Linux also `/proc`, `/sys`, `/dev` and `/run`.
 
+## After a restart
+
+A backup that the agent, a restart of the computer or an update cut off goes on with the next start:
+the cut off run shows as failed, and a new one sends only what is missing. Not when the admin
+cancelled it or the job is gone or switched off, and at most 5 runs for one order; then its time
+counts as done and the next one comes by the schedule. One gap: when the agent is cut off in the
+instant in which the server has made the run and the agent has not yet noted it, it cannot tell that
+the admin cancelled that very run afterwards, and backs up once more.
+
+## Folders worth a backup, and drives
+
+For its suggestions the web interface asks the device which documents, pictures, desktop, music,
+videos, saved games and browser profiles each user has, also where a folder was moved, and which
+drives there are. The agent only looks whether a folder is there: nothing is listed or opened, so
+nothing is fetched from a cloud. A folder behind a link is not suggested, and neither is one on a
+drive of another computer (Windows: a letter that is no local drive; Linux: a network or FUSE file
+system; macOS does not check this). For the browsers it suggests to leave out their caches. When a
+drive does not answer, the request fails after half a minute.
+
+## A backup when a drive is connected
+
+A job can back up as soon as a certain drive is there, at most once in the hours set for it, also
+when the drive was there before the agent started. The drive is known by its volume, not by its
+letter or mount point. When it comes back somewhere else than the paths of the job say, so that none
+of them lies on it, no backup is made and the run says where the drive is; change the paths of the
+job then. A job may have paths beside those on the drive: they are backed up with it. A drive that is
+pulled out during the backup makes the run fail. The limits of the device put such a backup off like
+a scheduled one. A backup for a drive that did not succeed is tried again after the hours set for
+the job, or when the drive was away and is back.
+
+The same goes for such a job when it runs on its schedule or by hand. A path means the drive when it
+lies where the drive was last seen, or, before the agent ever saw it, on another removable drive.
+While the drive is away or somewhere else, these paths are not read, whatever lies there: the run
+fails when nothing else is left, and otherwise backs up the other paths and warns for these.
+
+The volume tells drives apart, it does not prove which one it is: whoever can format a drive can
+give it the same identifier. So keep old backups also by days, not only by number, and a wrong drive
+cannot push the good ones out soon.
+
 ## The icon beside the clock
 
 On Windows and macOS `hangar-backup-tray` shows the logo with a dot:
@@ -101,6 +140,54 @@ agent, which the installation makes:
   The program after runs in any case; when it fails, the run has a warning. A PowerShell script
   fails only with `exit` and another number than 0, or with an error that ends it.
 
+### Ready programs for databases and containers
+
+In a terminal as administrator, or with `sudo`:
+
+```sh
+hangar-backup-agent hook-template <postgresql|mariadb|sqlite|docker>
+```
+
+writes a program before and one after into the hook folder, never over a file that is there. The
+command prints their names. Read the one before, fill in what it asks for, and name both in the job
+under **Programs before and after**. On Windows the program is
+`C:\Program Files\Hangar Backup\service\hangar-backup-agent.exe`.
+
+| Kind | What it does | What you fill in |
+| --- | --- | --- |
+| `postgresql` | exports every database with `pg_dumpall` | a password, if needed, in `pgpass` of the account the agent runs as, never in the program |
+| `mariadb` | exports every database with `mariadb-dump` or `mysqldump` | if needed, a file `my.cnf` beside the program |
+| `sqlite` | copies the databases you name with `sqlite3`; on Windows put `sqlite3.exe` beside the program | the paths of the databases |
+| `docker` | stops the containers you name and starts them after the backup | the names of the containers |
+
+- The programs run as the system or root, so they take `pg_dumpall`, `mariadb-dump`, `docker` and
+  `sqlite3` only from folders of the system, never from the `PATH`: on Windows from
+  `C:\Program Files` (and `sqlite3.exe` from beside the program), on Linux and macOS from
+  `/usr/bin` and the like (Linux also `/usr/local/bin`). What lies elsewhere, as with Homebrew, is
+  not found; write its full path into the program, and only one that nobody but root can change.
+  Homebrew's folder belongs to the user who installed it, who would then run programs as root.
+- Docker Desktop installed for one user only lies in that user's folder and is not used: that user
+  could replace it. Install it for all users.
+- `sqlite` opens the databases read-only, so a journal somebody put beside them is not played back
+  with the rights of the agent. A database without a write-ahead log (WAL) may then fail after a
+  crash of the application, until the application has cleaned up by itself, which usually means
+  starting it once. The copies are named `1.db`, `2.db` and so on, in the order of your lines.
+- The exports go into `export/<kind>` beside the hook folder, which only the system and the
+  administrators can open. Add that folder to the job; the program after empties it. To get an export
+  back, restore it into a folder of your choice: no restore writes into the agent's own folders.
+- A container that was removed or renamed while it was stopped is forgotten, and the run has a
+  warning with exit code 8. Every container that started leaves the list at once, so one that you
+  stop by hand later stays stopped.
+- For `docker`, add the folders in which the containers keep their data to the job. A volume that
+  only Docker knows the place of, as with Docker Desktop, is not reached this way.
+- Each stopped container is noted before it is stopped. The program after starts them again, also
+  after a failed backup. A container that stood still before stays so.
+- That every program after is still owed until it has succeeded is noted on the disk. After a crash
+  or a power cut, or when it failed, the agent runs it again: every 5 minutes for an hour and then
+  once a day. Orders from the server go first, and one such try may take 5 minutes, not an hour.
+  The next backup has a warning that names what is still owed, also when the program is gone
+  meanwhile. This holds for every program after, not only these.
+
 ## Moving to a new computer
 
 When a user folder has another name on the new computer, what the backup has in or below the old
@@ -117,9 +204,10 @@ that start it). Such entries are named in the result and left out, also when a w
 restored. Everything else is written with the rights of the agent, so whoever controls the server
 controls what a restore writes.
 
-On Windows, restoring into a folder that was there and that everyone who can sign in may open (such
-as most folders on a second drive) ends with a warning: what is restored there is open to them too.
-A folder of one account is not warned about.
+On Windows, restoring into a chosen folder that was there and that everyone who can sign in may open
+(such as most folders on a second drive) ends with one warning that names it: what is restored there
+is open to them too. A folder of one account is not warned about, and neither is a restore to the
+original place, whose folders stay as they were.
 
 A restore on Linux and macOS holds every folder on the way open, so it goes only as many folders
 deep as the agent may have files open, less 128 (896 with a limit of 1024, 128 with 256). What lies

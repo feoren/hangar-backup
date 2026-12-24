@@ -64,6 +64,10 @@ pub struct ManifestRun {
     /// Missing in manifests from before there was such a start.
     #[serde(default)]
     pub local: bool,
+    #[serde(default)]
+    pub connected: bool,
+    #[serde(default)]
+    pub lacks_path: bool,
     pub state: String,
     pub stats: String,
     pub report: Option<Vec<u8>>,
@@ -208,8 +212,8 @@ pub async fn describe(
     snapshot: i64,
 ) -> Result<Option<Manifest>, StoreError> {
     let run: Option<ManifestRun> = sqlx::query_as(
-        "SELECT id, kind, started_by, local, state, stats, report, started_ms, finished_ms,
-                kept
+        "SELECT id, kind, started_by, local, connected, lacks_path, state, stats, report,
+                started_ms, finished_ms, kept
          FROM runs WHERE id = ? AND has_snapshot = 1",
     )
     .bind(snapshot)

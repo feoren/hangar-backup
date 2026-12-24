@@ -33,6 +33,12 @@ pub struct Timing {
     /// to a file mapped into memory only once per page until the page is on the disk, which takes
     /// up to 35 seconds.
     pub settle: Duration,
+    /// How long the folders and drives of the computer may take to be asked. A dead drive answers
+    /// never.
+    pub listing_limit: Duration,
+    /// How long one try of a program after a backup that is still owed may take: everything else
+    /// waits for it.
+    pub owed_limit: Duration,
 }
 
 impl Default for Timing {
@@ -53,6 +59,8 @@ impl Default for Timing {
             schedule_interval: Duration::from_secs(15),
             final_limit: Duration::from_secs(10),
             settle: Duration::from_secs(60),
+            listing_limit: Duration::from_secs(30),
+            owed_limit: Duration::from_secs(5 * 60),
         }
     }
 }

@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use hangar_backup_protocol::admin::SweepBlocked;
 use hangar_backup_protocol::agent::FinishRun;
-use hangar_backup_protocol::{RunState, RunStats};
+use hangar_backup_protocol::{reason, Reason, RunState, RunStats, Warning};
 use hangar_backup_server::app::App;
-use hangar_backup_server::store::{NewRun, StoreError};
+use hangar_backup_server::store::{NewRun, Store, StoreError};
 
 mod common;
 use common::backups::*;
@@ -315,4 +315,205 @@ async fn a_copy_made_during_a_backup_deletes_nothing_by_its_old_rules() {
     app.clean().await;
     assert!(app.store.retention_held().await.unwrap());
     assert_eq!(left(&app).await, [first, run.run]);
+}
+
+/// A warning of any kind keeps a small backup from pushing out larger ones, also one that says every
+/// file is there: deleting is the one thing nobody can take back.
+#[tokio::test]
+async fn small_backups_with_a_warning_push_no_large_ones_out() {
+    for (reason, large_stay) in [
+        (Some(reason::FILE_IN_USE), true),
+        (Some(reason::FILE_CHANGED), true),
+        (Some(reason::HOOK_AFTER_FAILED), true),
+        (None, false),
+    ] {
+        let name = reason.unwrap_or("none");
+        let folders = Folders::new(&format!("retention-small-{name}"));
+        let app = app(&folders).await;
+        let job = add_job(&app.store, 1).await;
+        let mut ids = Vec::new();
+        for content in [b"1", b"2"] {
+            ids.push(back_up_files(&app, job, content, 9).await);
+        }
+        for content in [b"3", b"4", b"5"] {
+            let run = start(&app.store, job).await;
+            put(&app.store, run, content).await.unwrap();
+            let mut entries = home();
+            entries.push(file("/home/me/left", &[content]));
+            app.store.put_page(run, 0, entries).await.unwrap();
+            let mut end = end(RunState::Succeeded, 1);
+            end.stats.files = 1;
+            end.warnings = Vec::from_iter(reason.map(|code| Warning {
+                path: "/home/me/x".into(),
+                message: "x".into(),
+                reason: Some(Reason {
+                    code: code.into(),
+                    detail: None,
+                }),
+            }));
+            app.store.finish_run(run, end).await.unwrap();
+            ids.push(run.run);
+        }
+        age(&app, job.job, 30).await;
+        keep_last(&app, job.job, 3).await;
+        app.clean().await;
+        let kept = if large_stay { &ids[..] } else { &ids[2..] };
+        assert_eq!(left(&app).await, kept, "{name}");
+        close(app).await;
+    }
+}
+
+async fn back_up_with(app: &App, job: NewRun, files: u64, warning: Option<&str>) -> i64 {
+    let run = start(&app.store, job).await;
+    let content = run.run.to_string().into_bytes();
+    put(&app.store, run, &content).await.unwrap();
+    let mut entries = home();
+    for index in 0..files {
+        entries.push(file(&format!("/home/me/{index:05}"), &[&content]));
+    }
+    app.store.put_page(run, 0, entries).await.unwrap();
+    let mut end = end(RunState::Succeeded, 1);
+    end.stats.files = files;
+    end.warnings = Vec::from_iter(warning.map(|code| Warning {
+        path: "/media/photos".into(),
+        message: "x".into(),
+        reason: Some(Reason {
+            code: code.into(),
+            detail: None,
+        }),
+    }));
+    app.store.finish_run(run, end).await.unwrap();
+    run.run
+}
+
+/// The job backs up the computer and a drive that is away for longer. What is left of it may well be
+/// more than half of the files, and still none of it is the last backup of the drive.
+#[tokio::test]
+async fn backups_without_a_whole_path_push_none_out_that_have_it() {
+    for (files, on_connect, code) in [
+        (12, true, "drive_missing"),
+        (9, true, "drive_missing"),
+        (12, false, "path_missing"),
+        (9, false, "path_missing"),
+        (12, false, "path_empty"),
+        (12, true, "drive_moved"),
+        (12, false, "drive_removed"),
+    ] {
+        let name = format!("{code}-{files}");
+        let folders = Folders::new(&format!("retention-path-{name}"));
+        let app = app(&folders).await;
+        let job = add_job(&app.store, 1).await;
+        if on_connect {
+            sqlx::query(
+                "UPDATE jobs SET settings = json_set(settings, '$.on_connect',
+                   json('{\"volume\":\"7a1b\",\"every_hours\":24}'))",
+            )
+            .execute(&app.store.pool())
+            .await
+            .unwrap();
+        }
+        keep_last(&app, job.job, 2).await;
+        let mut ids = Vec::new();
+        for _ in 0..3 {
+            ids.push(back_up_with(&app, job, 20, None).await);
+        }
+        for _ in 0..4 {
+            ids.push(back_up_with(&app, job, files, Some(code)).await);
+        }
+        age(&app, job.job, 30).await;
+        app.clean().await;
+        // Of both kinds as many as the rule says, and not all.
+        assert_eq!(left(&app).await, [ids[1], ids[2], ids[5], ids[6]], "{name}");
+        close(app).await;
+
+        // A database made anew knows it as well.
+        std::fs::remove_file(folders.data().join(DATABASE)).unwrap();
+        let rebuilt = Store::rebuild(&folders.data(), &folders.config()).await;
+        assert_eq!(rebuilt.unwrap().snapshots, 4);
+        let app = common::backups::app(&folders).await;
+        app.store.resume_retention().await.unwrap();
+        for _ in 0..2 {
+            ids.push(back_up_with(&app, job, files, Some(code)).await);
+        }
+        // Each one that is new is compared before the rule goes on.
+        age(&app, job.job, 30).await;
+        app.clean().await;
+        assert_eq!(left(&app).await, [ids[1], ids[2], ids[7], ids[8]], "{name}");
+
+        // The admin takes the path out of the job, so nothing is missing any more.
+        for _ in 0..2 {
+            ids.push(back_up_with(&app, job, files, None).await);
+        }
+        age(&app, job.job, 30).await;
+        app.clean().await;
+        assert_eq!(left(&app).await, ids[9..], "{name}");
+        close(app).await;
+    }
+}
+
+/// A path of the job can be missing for any reason. Only where the warning is about the path itself:
+/// one about something in it says nothing about the rest.
+#[tokio::test]
+async fn a_warning_about_a_path_of_the_job_means_that_it_is_missing() {
+    let linux = ("linux", ["/home/me", "/srv/"], "/home/me");
+    let windows = ("windows", ["c:/Users", "D:"], "C:/Users");
+    for (case, (platform, paths, root), code, about, lacks) in [
+        (0, linux, reason::FOLDER_CHANGED, "/srv", true),
+        (1, linux, reason::FILE_UNREADABLE, "/home/me", true),
+        (2, linux, reason::PATH_IS_LINK, "/srv", true),
+        (3, linux, reason::FILE_IN_USE, "/home/me", true),
+        (4, linux, reason::FOLDER_CHANGED, "/home/me/a", false),
+        (5, linux, reason::FILE_UNREADABLE, "/srv/a", false),
+        (6, linux, reason::FILE_UNREADABLE, "/home", false),
+        (7, linux, reason::FILE_UNREADABLE, "/SRV", false),
+        (8, linux, reason::FILE_CHANGED, "/home/me", false),
+        (9, linux, reason::HOOK_AFTER_FAILED, "/home/me", false),
+        (10, windows, reason::FOLDER_CHANGED, "D:", true),
+        (11, windows, reason::FILE_UNREADABLE, "C:/USERS", true),
+        (12, windows, reason::FILE_UNREADABLE, "C:/USERS/me", false),
+    ] {
+        let folders = Folders::new(&format!("retention-about-{case}"));
+        let app = app(&folders).await;
+        let job = add_job(&app.store, 1).await;
+        sqlx::query("UPDATE devices SET platform = ?")
+            .bind(platform)
+            .execute(&app.store.pool())
+            .await
+            .unwrap();
+        sqlx::query("UPDATE jobs SET settings = json_set(settings, '$.paths', json(?))")
+            .bind(serde_json::json!(paths).to_string())
+            .execute(&app.store.pool())
+            .await
+            .unwrap();
+        let run = start(&app.store, job).await;
+        app.store
+            .put_page(run, 0, vec![folder(root)])
+            .await
+            .unwrap();
+        let mut end = end(RunState::Succeeded, 1);
+        end.warnings = vec![Warning {
+            path: about.into(),
+            message: "x".into(),
+            reason: Some(Reason {
+                code: code.into(),
+                detail: None,
+            }),
+        }];
+        app.store.finish_run(run, end).await.unwrap();
+        let told = async |app: &App| -> bool {
+            sqlx::query_scalar("SELECT lacks_path FROM runs")
+                .fetch_one(&app.store.pool())
+                .await
+                .unwrap()
+        };
+        assert_eq!(told(&app).await, lacks, "{code} {about}");
+        close(app).await;
+        std::fs::remove_file(folders.data().join(DATABASE)).unwrap();
+        Store::rebuild(&folders.data(), &folders.config())
+            .await
+            .unwrap();
+        let app = common::backups::app(&folders).await;
+        assert_eq!(told(&app).await, lacks, "{code} {about}, made anew");
+        close(app).await;
+    }
 }

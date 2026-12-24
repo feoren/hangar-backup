@@ -12,6 +12,7 @@ mod hex;
 pub mod image;
 mod invite;
 mod job;
+pub mod reason;
 mod setup;
 pub mod watch;
 
@@ -24,8 +25,9 @@ pub use entry::{
 };
 pub use invite::{validate_address, Fingerprint, Invite, InviteError};
 pub use job::{
-    is_hook_name, BackupKind, Hooks, ImageSettings, Job, JobError, JobSettings, Method, Retention,
-    RunState, RunStats, Schedule, Trigger, Warning, MAX_MESSAGE_CHARS, MAX_WARNINGS,
+    is_hook_name, BackupKind, Hooks, ImageSettings, Job, JobError, JobSettings, Method, OnConnect,
+    Reason, Retention, RunState, RunStats, Schedule, Trigger, Warning, MAX_MESSAGE_CHARS,
+    MAX_WARNINGS,
 };
 
 pub use setup::{

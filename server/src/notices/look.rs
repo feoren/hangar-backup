@@ -12,7 +12,7 @@ use super::send::is_urgent;
 use super::{Disk, NoticeError, Notices, DAY_MS};
 use crate::commands::trials::UNTRIED_IS_WRONG;
 use crate::jobs::runs_by_itself;
-use crate::names::{from_json, name, parse};
+use crate::names::{from_json, is_whole, name, parse};
 
 /// A second copy that cannot be reached for a moment is no news.
 const COPY_GRACE_MS: i64 = 60 * 60 * 1000;
@@ -25,8 +25,9 @@ const GIB: u64 = 1024 * 1024 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum State {
     Wrong,
-    /// Nobody could look for some time, which is told in other words. Known trouble stays known.
-    Untried,
+    /// Less than that, which is told in other words: nobody could look for some time, or a backup has
+    /// every file and only a warning. Known trouble stays known.
+    Milder,
     /// Wrong, and since the last time that was told there is one more.
     Again,
     /// Fine again; worth a word when it was wrong before.
@@ -47,6 +48,8 @@ struct JobRow {
     settings: String,
     scheduled_ms: i64,
     last_state: Option<String>,
+    /// Whether every file of it is in the backup.
+    last_whole: Option<bool>,
     last_good_ms: Option<i64>,
     alarmed: bool,
     /// One of the open alarms was not told yet.
@@ -67,8 +70,9 @@ pub(super) struct Notice {
     /// How long a job that is overdue may go without a backup.
     pub(super) days: Option<i64>,
     pub(super) trial: bool,
-    /// The trial restores could not be made, instead of having gone wrong.
-    pub(super) untried: bool,
+    /// The trial restores could not be made instead of having gone wrong, or the backup with
+    /// warnings has every file.
+    pub(super) milder: bool,
 }
 
 impl Notices {
@@ -89,11 +93,17 @@ impl Notices {
         if settings.channels.is_empty() && known.is_empty() {
             return Ok(());
         }
-        let jobs: Vec<JobRow> = sqlx::query_as(
+        let jobs: Vec<JobRow> = sqlx::query_as(concat!(
             "SELECT jobs.id, devices.name AS device_name, settings, scheduled_ms,
                (SELECT state FROM runs WHERE job_id = jobs.id
                   AND state IN ('succeeded', 'warnings', 'failed')
                 ORDER BY id DESC LIMIT 1) AS last_state,
+               (SELECT ",
+            is_whole!(),
+            "
+                FROM runs WHERE job_id = jobs.id
+                  AND state IN ('succeeded', 'warnings', 'failed')
+                ORDER BY id DESC LIMIT 1) AS last_whole,
                (SELECT started_ms FROM runs WHERE job_id = jobs.id
                   AND state IN ('succeeded', 'warnings')
                 ORDER BY id DESC LIMIT 1) AS last_good_ms,
@@ -104,8 +114,8 @@ impl Notices {
                  AS alarmed_anew,
                trials.outcome AS trial, untried_times AS trial_untried_times
              FROM jobs JOIN devices ON devices.id = device_id
-               LEFT JOIN trials ON trials.job_id = jobs.id",
-        )
+               LEFT JOIN trials ON trials.job_id = jobs.id"
+        ))
         .fetch_all(&mut *tx)
         .await?;
         let mut told = told_lately(&mut tx, now_ms).await?;
@@ -148,7 +158,7 @@ impl Notices {
             let before = known.remove(&key).map(|(_, untried)| untried);
             let was_wrong = before.is_some();
             let state = match (state, before) {
-                // That nobody could look was told, but not that it is wrong.
+                // Only the milder words were told so far.
                 (State::Wrong, Some(true)) => State::Again,
                 _ => state,
             };
@@ -157,10 +167,10 @@ impl Notices {
             }
             let over = match (wanted, state, was_wrong) {
                 // Looked at again each round, so it is told late when it stays wrong.
-                (true, State::Wrong | State::Untried, false) if told.contains(&key) => continue,
-                (true, State::Wrong | State::Untried, false) | (true, State::Again, _) => false,
+                (true, State::Wrong | State::Milder, false) if told.contains(&key) => continue,
+                (true, State::Wrong | State::Milder, false) | (true, State::Again, _) => false,
                 (true, State::Fine, true) => true,
-                (true, State::Unknown | State::Wrong | State::Untried, _) | (_, _, false) => {
+                (true, State::Unknown | State::Wrong | State::Milder, _) | (_, _, false) => {
                     continue
                 }
                 // Nobody wants to hear of it: switched on again later, it is told anew.
@@ -169,7 +179,7 @@ impl Notices {
                     continue;
                 }
             };
-            let untried = state == State::Untried || (over && before == Some(true));
+            let milder = state == State::Milder || (over && before == Some(true));
             if over {
                 forget(&mut tx, event, subject).await?;
             } else {
@@ -180,7 +190,7 @@ impl Notices {
                 .bind(name(event)?)
                 .bind(subject)
                 .bind(now_ms)
-                .bind(untried)
+                .bind(milder)
                 .execute(&mut *tx)
                 .await?;
                 if event == NoticeEvent::MassChange {
@@ -220,7 +230,7 @@ impl Notices {
                 .bind(names.map(|names| &names.1))
                 .bind(now_ms)
                 .bind(days)
-                .bind(untried)
+                .bind(milder)
                 .execute(&mut *tx)
                 .await?;
             }
@@ -334,6 +344,7 @@ fn about_job(
         _ if !job.enabled => (State::Moot, State::Moot),
         // A backup that failed says nothing about the files the one before could not read.
         Some(RunState::Failed) => (State::Wrong, State::Unknown),
+        Some(RunState::Warnings) if row.last_whole == Some(true) => (State::Fine, State::Milder),
         Some(RunState::Warnings) => (State::Fine, State::Wrong),
         Some(_) => (State::Fine, State::Fine),
         None => (State::Unknown, State::Unknown),
@@ -364,7 +375,7 @@ fn about_job(
             match (row.trial.as_deref(), row.trial_untried_times) {
                 (Some("wrong"), _) => State::Wrong,
                 (Some("good"), _) => State::Fine,
-                (_, Some(times)) if times >= UNTRIED_IS_WRONG => State::Untried,
+                (_, Some(times)) if times >= UNTRIED_IS_WRONG => State::Milder,
                 _ => State::Unknown,
             },
         ),

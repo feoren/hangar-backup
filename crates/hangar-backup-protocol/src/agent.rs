@@ -4,9 +4,11 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::ease::{Drive, KnownFolder};
 use crate::image::ImagePage;
 use crate::{
-    is_below, BackupKind, ChunkId, Entry, EntryKind, Job, RunState, RunStats, Trigger, Warning,
+    is_below, BackupKind, ChunkId, Entry, EntryKind, Job, Reason, RunState, RunStats, Trigger,
+    Warning,
 };
 
 /// A device's credential. Never printed: `Debug` hides it.
@@ -63,6 +65,10 @@ pub struct AgentConfig {
     pub jobs: Vec<Job>,
     #[serde(default)]
     pub limits: DeviceLimits,
+    /// Whether the server reads [`crate::Reason`]. One of before 0.2.0 refuses the end of a run that
+    /// has any, so the agent leaves them out without this.
+    #[serde(default)]
+    pub takes_reasons: bool,
 }
 
 /// How much a device holds back, also `PUT /api/v1/devices/{id}/limits`. What somebody orders by
@@ -125,6 +131,9 @@ pub enum Action {
         /// See [`RestoreOrder::platform`].
         platform: Platform,
     },
+    /// Names the usual folders of everybody with a home at the device and its drives, answered as
+    /// [`CommandResult::Folders`]. Only for agents that report [`FEATURE_FOLDERS`].
+    ListFolders,
 }
 
 /// Writes the image of a snapshot to a file or a device and reads it back to check every block.
@@ -175,8 +184,12 @@ pub const FEATURE_LIMITS: &str = "limits";
 pub const FEATURE_TRIAL: &str = "trial";
 /// Restores to [`RestoreTarget::Moved`] (ADR 0007).
 pub const FEATURE_MOVED: &str = "moved";
+/// The agent answers [`Action::ListFolders`].
+pub const FEATURE_FOLDERS: &str = "folders";
+/// The agent backs up when a drive is connected, see [`crate::OnConnect`].
+pub const FEATURE_DRIVES: &str = "drives";
 /// Everything this version of the agent knows, as the poll names it.
-pub const AGENT_FEATURES: &str = "keep_both,image,hooks,limits,trial,moved";
+pub const AGENT_FEATURES: &str = "keep_both,image,hooks,limits,trial,moved,folders,drives";
 
 pub const MAX_RESTORE_PATHS: usize = 1000;
 
@@ -250,6 +263,8 @@ pub enum CommandResult {
     },
     Failed {
         message: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        reason: Option<Reason>,
         /// What a restore that ended early could not restore until then.
         #[serde(default)]
         warnings: Vec<Warning>,
@@ -257,7 +272,17 @@ pub enum CommandResult {
     /// The admin withdrew the command. Only the server writes this; an agent that is told so
     /// by the answer 409 says nothing.
     Cancelled,
+    /// To [`Action::ListFolders`].
+    Folders {
+        /// At most [`MAX_KNOWN_FOLDERS`].
+        folders: Vec<KnownFolder>,
+        /// At most [`MAX_DRIVES`].
+        drives: Vec<Drive>,
+    },
 }
+
+pub const MAX_KNOWN_FOLDERS: usize = 500;
+pub const MAX_DRIVES: usize = 64;
 
 /// `POST /agent/v1/commands/{id}/progress` while a restore runs, every few seconds. Counts what
 /// the agent has done until now, in the sense of [`CommandResult::Restored`].
@@ -389,6 +414,8 @@ pub struct FinishRun {
     pub stats: RunStats,
     pub warnings: Vec<Warning>,
     pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Reason>,
 }
 
 #[cfg(test)]
@@ -488,6 +515,8 @@ mod tests {
             FEATURE_LIMITS,
             FEATURE_TRIAL,
             FEATURE_MOVED,
+            FEATURE_FOLDERS,
+            FEATURE_DRIVES,
         ];
         assert_eq!(named, all);
     }

@@ -1,6 +1,8 @@
 //! The agent's side of `/agent/v1`: one HTTP/1.1 client over TLS 1.3, a frame of retries around
 //! every request, and one method per route.
 
+use hangar_backup_protocol::Warning;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -101,6 +103,8 @@ struct Inner {
     token: Option<DeviceToken>,
     timing: Timing,
     pace: Pace,
+    /// Whether the server's config says it takes the code beside a message.
+    reasons: AtomicBool,
 }
 
 struct Spec {
@@ -164,6 +168,7 @@ impl Api {
                 token,
                 timing,
                 pace: Pace::default(),
+                reasons: AtomicBool::new(false),
             }),
         })
     }
@@ -181,6 +186,14 @@ impl Api {
         let tries = Tries::Once(self.timing().attempt_timeout);
         self.json("/enroll".into(), request, tries, &Control::idle())
             .await
+    }
+
+    pub fn send_reasons(&self, takes: bool) {
+        self.inner.reasons.store(takes, Ordering::Relaxed);
+    }
+
+    fn takes_reasons(&self) -> bool {
+        self.inner.reasons.load(Ordering::Relaxed)
     }
 
     /// One try, held open by the server for up to 25 seconds. `working` names the commands that
@@ -206,9 +219,28 @@ impl Api {
         control: &Control,
     ) -> Result<(), ApiError> {
         let path = format!("/commands/{id}/result");
-        self.post(path, result, self.retry(), control)
-            .await
-            .map(drop)
+        let plain = (!self.takes_reasons()).then(|| {
+            let mut plain = result.clone();
+            match &mut plain {
+                CommandResult::Failed {
+                    reason, warnings, ..
+                } => {
+                    *reason = None;
+                    strip(warnings);
+                }
+                CommandResult::Restored { warnings, .. } => strip(warnings),
+                _ => {}
+            }
+            plain
+        });
+        self.post(
+            path,
+            plain.as_ref().unwrap_or(result),
+            self.retry(),
+            control,
+        )
+        .await
+        .map(drop)
     }
 
     /// The next part of the file list a restore needs, from this page on.
@@ -363,6 +395,13 @@ impl Api {
         control: &Control,
     ) -> Result<(), ApiError> {
         let path = format!("/runs/{run_id}/finish");
+        let plain = (!self.takes_reasons()).then(|| {
+            let mut plain = finish.clone();
+            plain.reason = None;
+            strip(&mut plain.warnings);
+            plain
+        });
+        let finish = plain.as_ref().unwrap_or(finish);
         let tries = limit.map_or_else(|| self.retry(), Tries::Within);
         self.post(path, finish, tries, control).await.map(drop)
     }
@@ -541,6 +580,13 @@ impl Api {
     }
 }
 
+/// Leaves out what a server without reasons does not know.
+fn strip(warnings: &mut [Warning]) {
+    for warning in warnings {
+        warning.reason = None;
+    }
+}
+
 /// An error with the causes behind it.
 fn describe(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
@@ -648,6 +694,7 @@ mod tests {
             stats: Default::default(),
             warnings: Vec::new(),
             message: None,
+            reason: None,
         };
         let limit = Some(Duration::from_millis(300));
         let sent = api.finish(1, &finish, limit, &Control::idle()).await;

@@ -1,6 +1,8 @@
 //! Moving to a new computer: its jobs are copies with paths that fit there, and they begin when the
 //! files are back.
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use hangar_backup_protocol::agent::CommandResult;
 use hangar_backup_protocol::{BackupKind, Entry, RunState, Trigger, Warning};
 use hangar_backup_server::store::NewRun;
@@ -20,6 +22,12 @@ struct Setup {
     cookie: String,
     old: Device,
     new: Device,
+}
+
+/// Another one each time, as a browser draws it for each move.
+fn request_id() -> String {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    format!("a-move-{:016}", LAST.fetch_add(1, Ordering::Relaxed))
 }
 
 async fn enroll(server: &Server, cookie: &str, platform: &str) -> Device {
@@ -91,7 +99,8 @@ impl Setup {
 
     async fn moves(&self, jobs: &[i64], folder: Value, restore: bool) -> Answer {
         let body = json!({
-            "to_device": self.new.id, "jobs": jobs, "folder": folder, "restore": restore
+            "to_device": self.new.id, "jobs": jobs, "folder": folder, "restore": restore,
+            "request_id": request_id()
         });
         let path = format!("/devices/{}/move", self.old.id);
         self.web("POST", &path, body).await
@@ -262,9 +271,11 @@ async fn a_restore_that_failed_leaves_the_job_off_until_the_admin_decides() {
             "failed" => {
                 let failed = CommandResult::Failed {
                     message: "no room".into(),
+                    reason: None,
                     warnings: vec![Warning {
                         path: "/home/me".into(),
                         message: "no room".into(),
+                        reason: None,
                     }],
                 };
                 let answered = commands.answer(setup.new.id, id, failed, now);
@@ -349,12 +360,13 @@ async fn it_is_all_or_nothing() {
         assert!(setup.there().await.is_empty(), "{jobs:?}");
     }
     for (to, status) in [(setup.old.id, 422), (windows.id, 422), (99, 404)] {
-        let body = json!({ "to_device": to, "jobs": [job], "folder": null, "restore": false });
+        let body = json!({ "to_device": to, "jobs": [job], "folder": null, "restore": false,
+            "request_id": request_id() });
         let path = format!("/devices/{}/move", setup.old.id);
         assert_eq!(setup.web("POST", &path, body).await.status, status, "{to}");
     }
-    let body =
-        json!({ "to_device": setup.new.id, "jobs": [job], "folder": null, "restore": false });
+    let body = json!({ "to_device": setup.new.id, "jobs": [job], "folder": null, "restore": false,
+            "request_id": request_id() });
     assert_eq!(
         setup.web("POST", "/devices/99/move", body).await.status,
         404
@@ -624,5 +636,112 @@ async fn a_job_the_other_agent_cannot_do_is_refused_with_all_others() {
         refused.text
     );
     assert!(setup.there().await.is_empty());
+    setup.server.stop().await;
+}
+
+#[tokio::test]
+async fn the_same_request_again_makes_nothing_twice() {
+    let test = "move-request";
+    let mut setup = Setup::new(test).await;
+    let job = setup.job(json!(["/home/me"]), true).await;
+    let path = format!("/devices/{}/move", setup.old.id);
+    let id = request_id();
+    let body = |id: &str, job: i64| {
+        json!({
+            "to_device": setup.new.id, "jobs": [job], "folder": null, "restore": false,
+            "request_id": id
+        })
+    };
+    let (this, other) = (body(&id, job), body(&id, job + 1));
+    // One that went wrong is not remembered: it can go right the next time.
+    let wrong = setup.web("POST", &path, other.clone()).await;
+    assert_eq!((wrong.status, wrong.code()), (422, "move"));
+    let first = setup.web("POST", &path, this.clone()).await;
+    assert_eq!(first.status, 200, "{}", first.text);
+    let again = setup.web("POST", &path, this.clone()).await;
+    assert_eq!((again.status, &again.body), (200, &first.body));
+    let mixed = setup.web("POST", &path, other).await;
+    assert_eq!((mixed.status, mixed.code()), (409, "request_used"));
+    assert_eq!(setup.there().await.len(), 1);
+
+    // Also when the line broke because the server stopped, and when the job is changed by now.
+    setup.server.stop().await;
+    let hold = std::time::Duration::from_millis(50);
+    setup.server = Server::start_in(&folder_of(test), true, hold).await;
+    let gone = format!("/jobs/{job}");
+    assert_eq!(setup.web("DELETE", &gone, Value::Null).await.status, 204);
+    let again = setup.web("POST", &path, this.clone()).await;
+    assert_eq!((again.status, &again.body), (200, &first.body));
+    assert_eq!(setup.there().await.len(), 1);
+    for wrong in [
+        "short",
+        "with a space in it",
+        "ü234567890123456",
+        &"x".repeat(65),
+    ] {
+        let refused = setup.web("POST", &path, body_of(&this, wrong)).await;
+        assert_eq!((refused.status, refused.code()), (422, "move"), "{wrong}");
+    }
+
+    // A day is promised; after more than a week it is forgotten.
+    let count = async || -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM moves")
+            .fetch_one(&setup.server.app.store.pool())
+            .await
+            .unwrap()
+    };
+    let day = 24 * 60 * 60 * 1000;
+    let since = std::time::UNIX_EPOCH.elapsed().unwrap();
+    let now = i64::try_from(since.as_millis()).unwrap();
+    setup.server.app.commands.tidy(now + day).await.unwrap();
+    assert_eq!(count().await, 1);
+    setup.server.app.commands.tidy(now + 8 * day).await.unwrap();
+    assert_eq!(count().await, 0);
+    setup.server.stop().await;
+}
+
+/// The line broke and the browser asks again while the first request still works.
+#[tokio::test]
+async fn the_same_request_at_the_same_time_makes_nothing_twice() {
+    let setup = Setup::new("move-at-once").await;
+    let job = setup.job(json!(["/home/me"]), true).await;
+    let path = format!("/devices/{}/move", setup.old.id);
+    let body = json!({
+        "to_device": setup.new.id, "jobs": [job], "folder": null, "restore": false,
+        "request_id": request_id()
+    });
+    let ask = || setup.web("POST", &path, body.clone());
+    let (a, b, c, d) = tokio::join!(ask(), ask(), ask(), ask());
+    for answer in [&a, &b, &c, &d] {
+        assert_eq!((answer.status, &answer.body), (200, &a.body));
+    }
+    assert_eq!(setup.there().await.len(), 1);
+    setup.server.stop().await;
+}
+
+fn body_of(body: &Value, id: &str) -> Value {
+    let mut body = body.clone();
+    body["request_id"] = id.into();
+    body
+}
+
+#[tokio::test]
+async fn a_job_waits_for_its_drive_only_where_the_agent_can() {
+    let setup = Setup::new("move-drive").await;
+    let job = setup.job(json!(["/media/photos"]), true).await;
+    let waits = json!({ "volume": "7a1b", "every_hours": 24 });
+    sqlx::query("UPDATE jobs SET settings = json_set(settings, '$.on_connect', json(?))")
+        .bind(waits.to_string())
+        .execute(&setup.server.app.store.pool())
+        .await
+        .unwrap();
+    let without = setup.moves(&[job], Value::Null, false).await;
+    assert_eq!(without.status, 200, "{}", without.text);
+    setup.poll("drives").await;
+    let with = setup.moves(&[job], Value::Null, false).await;
+    assert_eq!(with.status, 200, "{}", with.text);
+    let there = setup.there().await;
+    assert!(there[0].get("on_connect").is_none_or(Value::is_null));
+    assert_eq!(there[1]["on_connect"], waits);
     setup.server.stop().await;
 }

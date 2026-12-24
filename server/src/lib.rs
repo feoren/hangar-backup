@@ -32,4 +32,8 @@ pub mod store;
 pub mod tls;
 mod web;
 
+#[cfg(test)]
+#[path = "../tests/common/place.rs"]
+mod place;
+
 pub use hangar_backup_protocol::VERSION;

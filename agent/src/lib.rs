@@ -9,6 +9,7 @@ mod backup;
 mod browse;
 mod changed;
 mod connect;
+mod connected;
 mod control;
 mod device;
 // Built and tested, not yet part of a run: slice 2b of ADR 0005 uses it, and then this goes.
@@ -17,9 +18,11 @@ mod device;
     expect(dead_code, reason = "used by a run from slice 2b of ADR 0005 on")
 )]
 mod disk;
+mod drives;
 mod earlier;
 mod exclude;
 mod fetch;
+mod folders;
 mod hooks;
 mod image;
 mod image_restore;
@@ -34,6 +37,7 @@ mod read;
 #[cfg(windows)]
 mod real;
 mod restore;
+mod running;
 mod schedule;
 mod service;
 pub mod setup;
@@ -41,6 +45,7 @@ mod shadow;
 mod shared;
 mod status;
 pub mod system;
+mod templates;
 #[cfg(feature = "test-hooks")]
 pub mod testing;
 mod timing;
@@ -71,6 +76,7 @@ pub use service::{run, ServiceError};
 pub use status::{
     read as read_status, read_journal, read_server, Entry, Held, JobLine, Journal, Server, Status,
 };
+pub use templates::{write as write_template, Template, TemplateError, Written};
 pub use timing::Timing;
 pub use versions::{address as versions_address, VersionsError};
 

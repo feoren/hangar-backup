@@ -14,6 +14,8 @@
 //! The parts of an image are written one after the other from the start of the target. Where each
 //! one belongs on a disk is for the slice that keeps the partition table.
 
+use crate::shared::Said;
+use hangar_backup_protocol::reason;
 use std::fs::File;
 use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::sync::Arc;
@@ -108,7 +110,8 @@ pub async fn execute(
         Restorer::new(&order, source, budget).run()
     });
     let Ok(end) = writer.await else {
-        return Ok(Some(failed("The thread that writes the image failed.")));
+        let text = "The thread that writes the image failed.";
+        return Ok(Some(Said::about(reason::AGENT_FAILED, text, text).failed()));
     };
     match end {
         Ok(done) => Ok(Some(CommandResult::Restored {
@@ -124,14 +127,25 @@ pub async fn execute(
         // The server speaks another version now. The order waits until the two fit again.
         Err(End::Api(ApiError::Protocol)) => Ok(None),
         Err(End::Api(error @ ApiError::Removed)) => Err(error),
-        Err(end) => Ok(Some(failed(&format!("The image was not restored: {end}.")))),
+        Err(end) => Ok(Some(not_restored(&end).failed())),
     }
 }
 
-fn failed(message: &str) -> CommandResult {
-    CommandResult::Failed {
-        message: message.to_owned(),
-        warnings: Vec::new(),
+fn not_restored(end: &End) -> Said {
+    let text = format!("The image was not restored: {end}.");
+    match end {
+        End::Differs { block } => {
+            Said::about(reason::IMAGE_DIFFERS, format!("block {block}"), text)
+        }
+        End::Damaged | End::List => Said::new(reason::BACKUP_DAMAGED, text),
+        End::Api(error) => {
+            let code = match error.is_break() {
+                true => reason::SERVER_UNREACHABLE,
+                false => reason::ENDED_EARLY,
+            };
+            Said::about(code, end.to_string(), text)
+        }
+        _ => Said::about(reason::IMAGE_TARGET, end.to_string(), text),
     }
 }
 
@@ -791,5 +805,18 @@ mod tests {
         // And nobody else may delete or rename it while it is open.
         assert!(std::fs::rename(&temporary, dir.path().join("x")).is_err());
         target.discard();
+    }
+}
+
+#[cfg(test)]
+mod reasons {
+    use super::*;
+
+    #[test]
+    fn a_server_that_fails_is_not_the_target() {
+        let gone = not_restored(&End::Api(ApiError::Timeout));
+        assert_eq!(gone.reason.code, reason::SERVER_UNREACHABLE);
+        let odd = not_restored(&End::Api(ApiError::Answer));
+        assert_eq!(odd.reason.code, reason::ENDED_EARLY);
     }
 }

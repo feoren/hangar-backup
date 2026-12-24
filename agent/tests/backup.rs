@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use fastcdc::v2020::{Normalization, StreamCDC};
 use hangar_backup_agent::{Access, ServiceError};
-use hangar_backup_protocol::agent::{CommandResult, DeviceToken};
+use hangar_backup_protocol::agent::{Action, Command, CommandResult, DeviceToken};
 use hangar_backup_protocol::{
     compare_paths, EntryKind, RunState, MAX_CHUNK_BYTES, MIN_CHUNK_BYTES, TARGET_CHUNK_BYTES,
 };
@@ -279,10 +279,65 @@ async fn one_missing_path_among_readable_ones_is_a_warning() {
 }
 
 #[tokio::test]
+async fn reasons_go_to_a_server_that_takes_them_and_to_no_other() {
+    for takes in [false, true] {
+        let (_data, config, mock) = prepare(
+            "reasons",
+            |data| vec![data.protocol("data/docs"), data.protocol("gone")],
+            &[],
+        )
+        .await;
+        mock.state().takes_reasons = takes;
+        let agent = Agent::start(settings(config.path()));
+        until(&mock, "finish", |s| s.finish.is_some()).await;
+        agent.stop().await.unwrap();
+        let state = mock.state();
+        let warning = &state.finish.as_ref().unwrap().warnings[0];
+        let code = warning.reason.as_ref().map(|reason| reason.code.as_str());
+        assert_eq!(code, takes.then_some("path_missing"), "{warning:?}");
+    }
+}
+
+/// A copy of another user's registry must not stay when the agent was killed over it.
+#[tokio::test]
+async fn a_copy_of_a_registry_left_behind_is_removed_at_the_start() {
+    let (_data, config, _mock, agent) = setup("left-hive", root, &[]).await;
+    agent.stop().await.unwrap();
+    let left = config.path().join("hive-4242-0");
+    fs::create_dir(&left).unwrap();
+    fs::write(left.join("NTUSER.DAT"), b"theirs").unwrap();
+    let agent = Agent::start(settings(config.path()));
+    for _ in 0..200 {
+        if !left.exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    agent.stop().await.unwrap();
+    assert!(!left.exists());
+}
+
+#[tokio::test]
+async fn folders_that_are_never_told_end_as_failed() {
+    let hooks = hangar_backup_agent::testing::Hooks::take();
+    hooks.slow_listing(Duration::from_secs(3));
+    let (_data, _config, mock, agent) = setup("slow-folders", root, &[]).await;
+    let listing = |id| Command {
+        id,
+        action: Action::ListFolders,
+    };
+    mock.state().commands = vec![listing(21), listing(22)];
+    until(&mock, "both answers", |s| s.results.len() >= 2).await;
+    agent.stop().await.unwrap();
+    for (_, result) in &mock.state().results {
+        assert!(matches!(result, CommandResult::Failed { .. }), "{result:?}");
+    }
+}
+
+#[tokio::test]
 async fn unknown_jobs_and_folders_to_list_are_answered() {
     let (_data, _config, mock, agent) = setup("commands", root, &["cache", "*.tmp"]).await;
     {
-        use hangar_backup_protocol::agent::{Action, Command};
         let mut state = mock.state();
         state.commands = vec![
             run_command(1, 99),
@@ -460,7 +515,6 @@ async fn a_run_that_keeps_breaking_off_is_given_up() {
 
 #[tokio::test]
 async fn two_kinds_of_the_same_job_are_two_orders() {
-    use hangar_backup_protocol::agent::{Action, Command};
     use hangar_backup_protocol::BackupKind;
     let (_data, _config, mock, agent) = setup("two-kinds", root, &["cache", "*.tmp"]).await;
     let order = |id, kind| Command {
@@ -513,4 +567,82 @@ async fn the_server_hears_that_a_backup_waits_for_another_one() {
     until(&mock, "both", |s| s.starts.len() == 2).await;
     agent.stop().await.unwrap();
     assert_eq!(mock.state().results.len(), 2);
+}
+
+/// What an agent finds that was cut off: the note of the run it was at.
+async fn note_left(broken: u32, origin: Option<&str>, jobs: bool) -> Mock {
+    let (_data, config, mock) =
+        prepare("note-left", |data| vec![data.protocol("data/docs")], &[]).await;
+    if !jobs {
+        mock.state().jobs.clear();
+    }
+    let access = Access {
+        address: mock.address.clone(),
+        fingerprint: None,
+        device_id: 7,
+        token: DeviceToken(TOKEN.into()),
+    };
+    let origin = origin.map_or_else(|| access.origin(), str::to_owned);
+    let note = format!("{{\"origin\":\"{origin}\",\"job_id\":3,\"kind\":\"full\",\"trigger\":\"manual\",\"until\":null,\"after\":null,\"broken\":{broken},\"hand\":false,\"run_id\":1}}");
+    mock.state().commands.clear();
+    fs::write(config.path().join("running.json"), note).unwrap();
+    let agent = Agent::start(settings(config.path()));
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    agent.stop().await.unwrap();
+    mock
+}
+
+#[tokio::test]
+async fn a_backup_that_was_cut_off_is_told_and_goes_on_only_when_it_should() {
+    let mock = note_left(0, None, true).await;
+    {
+        let state = mock.state();
+        let first = &state.finishes[0];
+        assert_eq!(first.state, RunState::Failed, "the old run is told");
+        assert_eq!(first.reason, None);
+        assert_eq!(state.starts.len(), 1);
+        assert_eq!(state.starts[0].after, Some(1), "it goes on where it was");
+    }
+    let gone = note_left(0, None, false).await;
+    assert_eq!(gone.state().starts.len(), 0, "the job is gone");
+    let other = note_left(0, Some("somebody-else"), true).await;
+    assert_eq!(other.state().starts.len(), 0, "another server's note");
+    assert!(other.state().finishes.is_empty(), "another server's run");
+    let spent = note_left(4, None, true).await;
+    assert_eq!(spent.state().starts.len(), 0, "it broke off too often");
+}
+
+/// A path of the job that is not there was not lost during the backup.
+#[tokio::test]
+async fn a_path_of_the_job_that_is_not_there_has_a_reason_of_its_own() {
+    let (_data, config, mock) =
+        prepare("missing-path", |data| vec![data.protocol("gone")], &[]).await;
+    mock.state().takes_reasons = true;
+    let agent = Agent::start(settings(config.path()));
+    until(&mock, "finish", |s| s.finish.is_some()).await;
+    agent.stop().await.unwrap();
+    let state = mock.state();
+    let warning = &state.finish.as_ref().unwrap().warnings[0];
+    assert_eq!(warning.reason.as_ref().unwrap().code, "path_missing");
+}
+
+/// A thread behind a dead drive must not end all asking; more than two are not left there.
+#[tokio::test]
+async fn one_hanging_question_for_folders_does_not_end_the_next() {
+    let hooks = hangar_backup_agent::testing::Hooks::take();
+    let (_data, _config, mock, agent) = setup("hanging-folders", root, &[]).await;
+    let mut failed = Vec::new();
+    for (id, slow) in [(21, true), (22, false), (23, true), (24, false)] {
+        hooks.slow_listing(Duration::from_secs(if slow { 6 } else { 0 }));
+        mock.state().commands = vec![Command {
+            id,
+            action: Action::ListFolders,
+        }];
+        let count = failed.len() + 1;
+        until(&mock, "the answer", |s| s.results.len() >= count).await;
+        let answer = mock.state().results[count - 1].1.clone();
+        failed.push(matches!(answer, CommandResult::Failed { .. }));
+    }
+    agent.stop().await.unwrap();
+    assert_eq!(failed, [true, false, true, true]);
 }

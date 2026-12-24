@@ -301,7 +301,7 @@ mod tests {
     /// above the one of the copy.
     #[test]
     fn a_folder_above_that_became_a_link_is_not_followed() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/.tmp/folder-above");
+        let root = crate::place::place("folder-above");
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(root.join("disk/share/copy")).unwrap();
         fs::create_dir_all(root.join("server/copy")).unwrap();

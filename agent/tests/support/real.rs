@@ -47,7 +47,19 @@ impl Server {
         };
         let store = Store::open(&config.data, &config.config).await.unwrap();
         let identity = Identity::load_or_make(&config.config).unwrap();
-        let listener = TcpListener::bind(config.address).await.unwrap();
+        // A server that starts again on the port of the one before may find it still held, by
+        // connections that are closing or by another test that was given it for a moment.
+        let mut tries = 0;
+        let listener = loop {
+            match TcpListener::bind(config.address).await {
+                Ok(listener) => break listener,
+                Err(error) if tries == 600 => panic!("{}: {error}", config.address),
+                Err(_) => {
+                    tries += 1;
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            }
+        };
         let address = listener.local_addr().unwrap();
         let mut app = App::new(store, &config, Some(&identity)).await.unwrap();
         // Shorter than the agent in a test waits for an answer.
@@ -121,6 +133,7 @@ impl Server {
             retention: Retention::default(),
             image: None,
             hooks: None,
+            on_connect: None,
         };
         let job = self.app.jobs.create(device, settings).await.unwrap().id;
         self.app.changes.send_replace(());
@@ -143,6 +156,7 @@ impl Server {
                 source: source.into(),
             }),
             hooks: None,
+            on_connect: None,
         };
         for _ in 0..200 {
             match self.app.jobs.create(device, settings.clone()).await {
@@ -218,7 +232,8 @@ impl Server {
 
     /// The newest run once `count` runs have ended.
     pub async fn ended(&self, count: usize) -> Run {
-        for _ in 0..600 {
+        // Three minutes: WSL reaching into a Windows drive is slow.
+        for _ in 0..3600 {
             let runs = self.app.jobs.runs(Default::default()).await.unwrap();
             if runs.len() == count && runs.iter().all(|run| run.state != RunState::Running) {
                 return runs[0].clone();

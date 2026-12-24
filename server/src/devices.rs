@@ -2,8 +2,8 @@
 
 use hangar_backup_protocol::admin::Device;
 use hangar_backup_protocol::agent::{
-    DeviceLimits, DeviceToken, EnrollRequest, EnrollResponse, FEATURE_HOOKS, FEATURE_IMAGE,
-    FEATURE_KEEP_BOTH, FEATURE_LIMITS, FEATURE_MOVED, FEATURE_TRIAL,
+    DeviceLimits, DeviceToken, EnrollRequest, EnrollResponse, FEATURE_DRIVES, FEATURE_FOLDERS,
+    FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_KEEP_BOTH, FEATURE_LIMITS, FEATURE_MOVED, FEATURE_TRIAL,
 };
 use sqlx::SqlitePool;
 use zeroize::Zeroizing;
@@ -149,7 +149,8 @@ impl Devices {
                config_revision = config_revision + (features <> ?3 AND (limits <> '{}' OR EXISTS
                  (SELECT 1 FROM jobs WHERE device_id = devices.id
                   AND COALESCE(json_type(settings, '$.image'),
-                               json_type(settings, '$.hooks')) IS NOT NULL)))
+                               json_type(settings, '$.hooks'),
+                               json_type(settings, '$.on_connect')) IS NOT NULL)))
              WHERE id = ?4",
         )
         .bind(now_ms)
@@ -248,19 +249,23 @@ impl Row {
             can_hooks: has_feature(&self.features, FEATURE_HOOKS),
             can_limit: has_feature(&self.features, FEATURE_LIMITS),
             can_try: has_feature(&self.features, FEATURE_TRIAL),
+            can_folders: has_feature(&self.features, FEATURE_FOLDERS),
+            can_drives: has_feature(&self.features, FEATURE_DRIVES),
             limits: limits_of(&self.limits)?,
         })
     }
 }
 
 /// What a poll may name; the rest is not kept.
-const KNOWN_FEATURES: [&str; 6] = [
+const KNOWN_FEATURES: [&str; 8] = [
     FEATURE_KEEP_BOTH,
     FEATURE_IMAGE,
     FEATURE_HOOKS,
     FEATURE_LIMITS,
     FEATURE_TRIAL,
     FEATURE_MOVED,
+    FEATURE_FOLDERS,
+    FEATURE_DRIVES,
 ];
 
 /// As the database has them; a device that never got any has none.

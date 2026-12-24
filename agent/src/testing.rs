@@ -6,8 +6,9 @@
 //! gets everything off again.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
 
 /// How the file numbers behave.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -29,6 +30,22 @@ static LOOKS: AtomicU64 = AtomicU64::new(0);
 static BEFORE_OPEN: Mutex<Option<OpenHook>> = Mutex::new(None);
 static STATFS: AtomicU64 = AtomicU64::new(0);
 static TAKEN: Mutex<()> = Mutex::new(());
+/// Milliseconds the drives and the folders take to answer, as behind a dead drive.
+static SLOW: AtomicU64 = AtomicU64::new(0);
+static DRIVES_ASKED: AtomicU64 = AtomicU64::new(0);
+static HIDDEN: AtomicBool = AtomicBool::new(false);
+
+/// The mount point and volume of the drive `path` lies on, for a test of a job that waits for it.
+pub fn drive_of(path: &str) -> Option<(String, String)> {
+    let drives = crate::drives::list();
+    let holding = drives.into_iter().filter(|drive| {
+        let root = drive.path.trim_end_matches('/');
+        path.get(..root.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(root))
+    });
+    let drive = holding.max_by_key(|drive| drive.path.len())?;
+    Some((drive.path, drive.volume?))
+}
 
 /// Holds the hooks for one test; resets them on drop.
 pub struct Hooks(#[allow(dead_code)] MutexGuard<'static, ()>);
@@ -49,6 +66,21 @@ impl Hooks {
         STATFS.load(Ordering::SeqCst)
     }
 
+    /// Asking the computer for its drives and folders takes this long.
+    pub fn slow_listing(&self, wait: Duration) {
+        SLOW.store(wait.as_millis() as u64, Ordering::SeqCst);
+    }
+
+    /// The drives are there again after [`hide_drives`].
+    pub fn show_drives(&self) {
+        HIDDEN.store(false, Ordering::SeqCst);
+    }
+
+    /// How often the drives were asked for since the hooks were taken.
+    pub fn drives_asked(&self) -> u64 {
+        DRIVES_ASKED.load(Ordering::SeqCst)
+    }
+
     /// Runs `hook` with the path of every file just before it is opened for reading.
     pub fn before_open(&self, hook: impl FnMut(&Path) + Send + 'static) {
         *BEFORE_OPEN.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
@@ -64,6 +96,9 @@ impl Drop for Hooks {
 fn reset() {
     NUMBERS.store(Numbers::Real as u8, Ordering::SeqCst);
     STATFS.store(0, Ordering::SeqCst);
+    SLOW.store(0, Ordering::SeqCst);
+    DRIVES_ASKED.store(0, Ordering::SeqCst);
+    HIDDEN.store(false, Ordering::SeqCst);
     *BEFORE_OPEN.lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
 
@@ -90,6 +125,24 @@ pub(crate) fn shift() -> u64 {
 #[cfg(unix)]
 pub(crate) fn count_statfs() {
     STATFS.fetch_add(1, Ordering::SeqCst);
+}
+
+/// As when every drive is pulled out from here on.
+pub fn hide_drives() {
+    HIDDEN.store(true, Ordering::SeqCst);
+}
+
+pub(crate) fn drives_hidden() -> bool {
+    HIDDEN.load(Ordering::SeqCst)
+}
+
+pub(crate) fn before_listing() {
+    std::thread::sleep(Duration::from_millis(SLOW.load(Ordering::SeqCst)));
+}
+
+pub(crate) fn count_drives() {
+    DRIVES_ASKED.fetch_add(1, Ordering::SeqCst);
+    before_listing();
 }
 
 pub(crate) fn before_open(path: &Path) {

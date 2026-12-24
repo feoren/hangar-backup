@@ -358,18 +358,30 @@ async fn a_new_place_that_everyone_may_open_is_named() {
     let new = dir.path().join("new");
     fs::create_dir_all(&new).unwrap();
     support::open_to_others(&new);
+    fs::create_dir(new.join("sub")).unwrap();
     let old = dir.protocol("old");
-    let list = vec![folder(&old), file(&mock, &format!("{old}/a"), b"x")];
+    let list = vec![
+        folder(&old),
+        file(&mock, &format!("{old}/a"), b"x"),
+        folder(&format!("{old}/sub")),
+        file(&mock, &format!("{old}/sub/b"), b"y"),
+    ];
     let to = dir.protocol("new");
     let result = done(order(&dir, &mock, &old, &to, Existing::Keep, list).await);
     assert_eq!(
         (result.files, result.failed),
-        (1, 0),
+        (2, 0),
         "{:?}",
         result.warnings
     );
-    let named = |warning: &Warning| warning.message.contains("everyone who can sign in");
-    assert!(result.warnings.iter().any(named), "{:?}", result.warnings);
+    // Once, and of the folder that was chosen.
+    let named: Vec<_> = result
+        .warnings
+        .iter()
+        .filter(|warning| warning.message.contains("everyone who can sign in"))
+        .map(|warning| warning.path.clone())
+        .collect();
+    assert_eq!(named, [dir.protocol("new")], "{:?}", result.warnings);
 }
 
 /// With the real server: the jobs of one computer move to another, under a new folder name.
@@ -408,6 +420,7 @@ async fn a_moved_computer_gets_its_files_under_the_new_name() {
             to: dir.protocol("source/neu"),
         }),
         restore: true,
+        request_id: "moved-test-request-1".into(),
     };
     let mut asked = 0;
     let moved = loop {

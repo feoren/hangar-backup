@@ -9,6 +9,8 @@
 //! What earlier runs have listed only saves reading: a file comes from there when it is on the disk
 //! now and unchanged, never because it was there once.
 
+use crate::shared::Said;
+use hangar_backup_protocol::reason;
 use std::collections::HashSet;
 use std::fs::Metadata;
 use std::path::{Path, PathBuf};
@@ -189,8 +191,8 @@ impl<'a, S: Sink> Walker<'a, S> {
             .map_or(Numbers::Lasting, |within| within.numbers_at(system, meta))
     }
 
-    fn warn(&self, path: &str, message: &str) {
-        self.shared.warn(path, message, true);
+    fn warn(&self, path: &str, said: Said) {
+        self.shared.warn(path, said, true);
     }
 
     fn root(&mut self, path: &str) -> Result<bool, Stopped> {
@@ -198,7 +200,10 @@ impl<'a, S: Sink> Walker<'a, S> {
         if self.excludes.matches(paths::file_name(path), path) {
             self.warn(
                 path,
-                "Excluded by the job's own patterns; nothing is backed up.",
+                Said::new(
+                    reason::PATH_EXCLUDED,
+                    "Excluded by the job's own patterns; nothing is backed up.",
+                ),
             );
             return Ok(false);
         }
@@ -212,8 +217,12 @@ impl<'a, S: Sink> Walker<'a, S> {
                 self.within = Some(within);
                 meta
             }
+            Err(Failure::Gone) => {
+                self.warn(path, missing());
+                return Ok(false);
+            }
             Err(failure) => {
-                self.warn(path, &failure.reason());
+                self.warn(path, failure.said());
                 return Ok(false);
             }
         };
@@ -222,9 +231,18 @@ impl<'a, S: Sink> Walker<'a, S> {
         let reason = match seen {
             Seen::Read => return Ok(!self.lost),
             Seen::Failed => return Ok(false),
-            Seen::Link => "Is a link; only the link itself is backed up.",
-            Seen::Special => "Is neither a file nor a folder; nothing is backed up.",
-            Seen::Empty => "The folder is empty; nothing is backed up.",
+            Seen::Link => Said::new(
+                reason::PATH_IS_LINK,
+                "Is a link; only the link itself is backed up.",
+            ),
+            Seen::Special => Said::new(
+                reason::PATH_EMPTY,
+                "Is neither a file nor a folder; nothing is backed up.",
+            ),
+            Seen::Empty => Said::new(
+                reason::PATH_EMPTY,
+                "The folder is empty; nothing is backed up.",
+            ),
         };
         self.warn(path, reason);
         Ok(false)
@@ -255,7 +273,7 @@ impl<'a, S: Sink> Walker<'a, S> {
         if !self.intact(&frame.system, frame.id) {
             self.warn(
                 &frame.path,
-                "The folder changed or went away while it was read; it may have been unmounted.",
+                Said::new(reason::FOLDER_CHANGED, "The folder changed or went away while it was read; it may have been unmounted."),
             );
             // Somebody may well delete a folder meanwhile. Only without the path of the job itself
             // is this no backup of it any more.
@@ -266,7 +284,10 @@ impl<'a, S: Sink> Walker<'a, S> {
 
     fn child(&mut self, path: &str, system: &Path, name: &str) -> Result<(), Stopped> {
         if validate_path(path).is_err() {
-            self.warn(path, "The name cannot be backed up.");
+            self.warn(
+                path,
+                Said::new(reason::NAME_UNUSABLE, "The name cannot be backed up."),
+            );
             return Ok(());
         }
         if self.excludes.matches(name, path) || self.virtual_folder(path) {
@@ -281,7 +302,13 @@ impl<'a, S: Sink> Walker<'a, S> {
                 // What an unfinished restore left behind is nobody's file. It never makes folders
                 // of this name, and whoever does must not hide anything in one.
                 if meta.is_dir() {
-                    self.warn(path, "The name is kept for restores; nothing is backed up.");
+                    self.warn(
+                        path,
+                        Said::new(
+                            reason::NAME_RESERVED,
+                            "The name is kept for restores; nothing is backed up.",
+                        ),
+                    );
                 }
                 Ok(())
             }
@@ -291,7 +318,7 @@ impl<'a, S: Sink> Walker<'a, S> {
                 Ok(())
             }
             Err(failure) => {
-                self.warn(path, &failure.reason());
+                self.warn(path, failure.said());
                 Ok(())
             }
         }
@@ -309,7 +336,7 @@ impl<'a, S: Sink> Walker<'a, S> {
             }
             // The path of the job itself.
             None => {
-                self.warn(path, "Cannot be read: not found.");
+                self.warn(path, missing());
                 self.lost = true;
             }
         }
@@ -358,12 +385,18 @@ impl<'a, S: Sink> Walker<'a, S> {
         let target = match self.within().and_then(|within| within.target(system)) {
             Ok(target) => target,
             Err(failure) => {
-                self.warn(path, &failure.reason());
+                self.warn(path, failure.said());
                 return Ok(Seen::Failed);
             }
         };
         let Some(target) = target.to_str() else {
-            self.warn(path, "The link's target cannot be written as text.");
+            self.warn(
+                path,
+                Said::new(
+                    reason::NAME_UNUSABLE,
+                    "The link's target cannot be written as text.",
+                ),
+            );
             return Ok(Seen::Failed);
         };
         let kind = EntryKind::Symlink {
@@ -387,16 +420,16 @@ impl<'a, S: Sink> Walker<'a, S> {
         let (listed, error) = match self.within().and_then(|within| within.names(system)) {
             Ok(names) => names,
             Err(Failure::Io(error)) => {
-                self.warn(path, &describe("Folder cannot be listed", &error));
+                self.warn(path, describe("Folder cannot be listed", &error));
                 return Ok(Seen::Failed);
             }
             Err(failure) => {
-                self.warn(path, &failure.reason());
+                self.warn(path, failure.said());
                 return Ok(Seen::Failed);
             }
         };
         if let Some(error) = &error {
-            self.warn(path, &describe("Folder cannot be listed completely", error));
+            self.warn(path, describe("Folder cannot be listed completely", error));
         }
         let mut names = Vec::new();
         for name in &listed {
@@ -404,7 +437,7 @@ impl<'a, S: Sink> Walker<'a, S> {
                 Some(name) => names.push(name.to_owned()),
                 None => self.warn(
                     &paths::join(path, &name.to_string_lossy()),
-                    "The name cannot be written as text.",
+                    Said::new(reason::NAME_UNUSABLE, "The name cannot be written as text."),
                 ),
             }
         }
@@ -439,7 +472,10 @@ impl<'a, S: Sink> Walker<'a, S> {
         {
             use std::os::windows::fs::MetadataExt;
             if read::cloud_only(meta.file_attributes()) {
-                self.warn(path, "Only in the cloud, not downloaded.");
+                self.warn(
+                    path,
+                    Said::new(reason::FILE_IN_CLOUD, "Only in the cloud, not downloaded."),
+                );
                 return Ok(Seen::Failed);
             }
         }
@@ -490,13 +526,13 @@ impl<'a, S: Sink> Walker<'a, S> {
                     &on_read,
                     self.halted,
                 )?,
-                Err(reason) => Outcome::Failed(no_shadow(&reason)),
+                Err(why) => Outcome::Failed(no_shadow(&why)),
             };
         }
         match outcome {
             Outcome::Locked { counted } => {
                 Shared::take_back(&shared.bytes_read, counted);
-                self.warn(path, &read::describe("Cannot be read", &in_use()));
+                self.warn(path, read::describe("Cannot be read", &in_use()));
                 Ok(Seen::Failed)
             }
             Outcome::Gone => {
@@ -505,22 +541,31 @@ impl<'a, S: Sink> Walker<'a, S> {
             }
             Outcome::Swapped if again => self.look_again(path, system),
             Outcome::Swapped => {
-                self.warn(path, &Failure::Swapped.reason());
+                self.warn(path, Failure::Swapped.said());
                 Ok(Seen::Failed)
             }
             Outcome::TooManyChunks => {
-                self.warn(path, "The file is too large for one backup.");
+                self.warn(
+                    path,
+                    Said::new(
+                        reason::FILE_TOO_LARGE,
+                        "The file is too large for one backup.",
+                    ),
+                );
                 Ok(Seen::Failed)
             }
-            Outcome::Failed(message) => {
-                self.warn(path, &message);
+            Outcome::Failed(said) => {
+                self.warn(path, said);
                 Ok(Seen::Failed)
             }
             Outcome::Read(read) => {
                 if read.changed {
                     self.shared.warn(
                         path,
-                        "Changed while being read; the last version read is kept.",
+                        Said::new(
+                            reason::FILE_CHANGED,
+                            "Changed while being read; the last version read is kept.",
+                        ),
                         false,
                     );
                 }
@@ -558,7 +603,7 @@ impl<S: Sink> Walker<'_, S> {
                 Ok(if self.lost { Seen::Failed } else { Seen::Read })
             }
             Err(failure) => {
-                self.warn(path, &failure.reason());
+                self.warn(path, failure.said());
                 Ok(Seen::Failed)
             }
         }
@@ -567,9 +612,10 @@ impl<S: Sink> Walker<'_, S> {
 
 /// The text of the warning for a file that is locked and has no shadow copy to be read from.
 /// `reason` comes without a prefix and a full stop.
-fn no_shadow(reason: &str) -> String {
-    let reason = reason.trim_end_matches('.');
-    format!("Cannot be read: in use by another program, and no shadow copy: {reason}.")
+fn no_shadow(why: &str) -> Said {
+    let why = why.trim_end_matches('.');
+    let text = format!("Cannot be read: in use by another program, and no shadow copy: {why}.");
+    Said::about(reason::FILE_IN_USE, why, text)
 }
 
 /// Windows' own files of memory that are always open, and of no use in a backup: the swap files and
@@ -598,6 +644,11 @@ fn unchanged(entry: &Entry, system: &Path, meta: &Metadata) -> bool {
         && entry.modified_ns == read::modified_ns(meta)
         && entry.changed_ns.is_some()
         && entry.changed_ns == changed::of_path(system, meta)
+}
+
+/// A path the job names that is not there: it was not lost during the backup.
+fn missing() -> Said {
+    Said::new(reason::PATH_MISSING, "Cannot be read: not found.")
 }
 
 #[cfg(test)]
@@ -1362,7 +1413,7 @@ mod tests {
             "access denied",
             "access denied.",
         ] {
-            let text = no_shadow(reason);
+            let text = no_shadow(reason).message;
             assert_eq!(text.matches("Cannot be read").count(), 1, "{text}");
             assert!(text.ends_with('.') && !text.ends_with(".."), "{text}");
             assert_eq!(text.matches('.').count(), 1, "{text}");

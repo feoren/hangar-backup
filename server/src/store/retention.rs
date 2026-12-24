@@ -28,8 +28,11 @@ const COUNT_AT_ONCE: i64 = 64;
 struct Snapshot {
     id: i64,
     full: bool,
-    /// It ended without a warning.
+    /// It ended without any warning. Stricter than `is_whole!` of the statistics and the notices: a
+    /// small one with a warning, whatever it says, must not push out larger ones.
     complete: bool,
+    /// A whole path of the job was missing, such as a drive that was not there.
+    lacks_path: bool,
     /// As the server counted them on its pages, never as the device said.
     files: i64,
     started_ms: i64,
@@ -47,6 +50,7 @@ struct Row {
     id: i64,
     full: bool,
     complete: bool,
+    lacks_path: bool,
     files: i64,
     /// A page whose files the server has not counted yet.
     uncounted: bool,
@@ -197,6 +201,7 @@ async fn surplus(connection: &mut SqliteConnection, now_ms: i64) -> Result<Vec<i
         "SELECT job_id, json_extract(settings, '$.retention.keep_last') AS keep_last,
                 json_extract(settings, '$.retention.keep_days') AS keep_days,
                 runs.id, kind = 'full' AS full, state = 'succeeded' AS complete,
+                lacks_path,
                 (SELECT COALESCE(SUM(files), 0) FROM run_pages WHERE run_id = runs.id) AS files,
                 EXISTS (SELECT 1 FROM run_pages WHERE run_id = runs.id AND files IS NULL)
                   AS uncounted,
@@ -240,6 +245,7 @@ async fn surplus(connection: &mut SqliteConnection, now_ms: i64) -> Result<Vec<i
             id: row.id,
             full: row.full,
             complete: row.complete,
+            lacks_path: row.lacks_path,
             files: row.files,
             started_ms: row.started_ms,
             local: row.local,
@@ -259,21 +265,22 @@ async fn surplus(connection: &mut SqliteConnection, now_ms: i64) -> Result<Vec<i
 /// Those of one job, newest first, that nothing keeps.
 ///
 /// A snapshot of an empty folder or of a drive that was gone must not push out those that still
-/// have the files. So each rule is applied twice: to all snapshots, and to the sound ones alone.
-/// A poor one may take up room for a while, but it never costs a sound one. And `keep_last` never
-/// lets one go that is younger than [`KEEP_LAST_FLOOR_MS`]: a device decides how often it runs.
+/// have the files. So each rule is applied to three groups, and what it keeps of any of them stays:
+/// all snapshots, the sound ones, and the sound ones among those with every path of the job. A poor
+/// one may take up room for a while, but it never costs a sound one. One without a path is no backup
+/// of that path however many files it has, so it neither pushes out one that has it nor is a measure
+/// for it. It still is a sound one of the others: a path that is always missing marks them all.
+/// And `keep_last` never lets one go that is younger than [`KEEP_LAST_FLOOR_MS`]: a device decides
+/// how often it runs.
 /// Nor does one that somebody at the device started take the room of another in `keep_last`.
 /// One that the admin keeps stays and takes no room either; it still shows what a sound one has.
 fn not_kept(retention: &Retention, snapshots: &[Snapshot], now_ms: i64) -> Vec<i64> {
     if *retention == Retention::default() {
         return Vec::new();
     }
-    let most = snapshots.iter().map(|one| one.files).max().unwrap_or(0);
-    let sound = |one: &Snapshot| {
-        most == 0 || (one.files > 0 && (one.complete || one.files.saturating_mul(2) >= most))
-    };
     let all: Vec<&Snapshot> = snapshots.iter().filter(|one| !one.kept).collect();
-    let sound: Vec<&Snapshot> = all.iter().copied().filter(|one| sound(one)).collect();
+    let with_most = sound(snapshots.iter());
+    let with_all_paths = sound(snapshots.iter().filter(|one| !one.lacks_path));
     let mut kept = HashSet::new();
     if retention.keep_last.is_some() {
         // By the server's clock, which also set when each run started.
@@ -281,7 +288,7 @@ fn not_kept(retention: &Retention, snapshots: &[Snapshot], now_ms: i64) -> Vec<i
         let young = all.iter().filter(|one| one.started_ms >= floor);
         kept.extend(young.map(|one| one.id));
     }
-    for group in [&all, &sound] {
+    for group in [&all, &with_most, &with_all_paths] {
         // The newest, and the newest full one: differential backups build upon that.
         let newest = [group.first(), group.iter().find(|one| one.full)];
         kept.extend(newest.into_iter().flatten().map(|one| one.id));
@@ -316,6 +323,15 @@ fn not_kept(retention: &Retention, snapshots: &[Snapshot], now_ms: i64) -> Vec<i
         .collect()
 }
 
+/// Those of a group that have files enough, compared with the one of it that has most.
+fn sound<'a>(group: impl Iterator<Item = &'a Snapshot> + Clone) -> Vec<&'a Snapshot> {
+    let most = group.clone().map(|one| one.files).max().unwrap_or(0);
+    let enough = |one: &Snapshot| {
+        most == 0 || (one.files > 0 && (one.complete || one.files.saturating_mul(2) >= most))
+    };
+    group.filter(|one| !one.kept && enough(one)).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -328,6 +344,7 @@ mod tests {
                 id: day,
                 full: day % 7 == 1,
                 complete: true,
+                lacks_path: false,
                 files: 100,
                 started_ms: day * DAY_MS,
                 local: false,
@@ -369,6 +386,7 @@ mod tests {
                 id: 1000 - age,
                 full: age == 24 * 28 - 1,
                 complete: true,
+                lacks_path: false,
                 files: 100,
                 started_ms: now - age * hour,
                 local: false,
@@ -461,6 +479,98 @@ mod tests {
             // Days 11 to 20 are poor; the last full one of them is day 15, of the others day 8.
             assert_eq!(kept(Some(3), None, &all), [20, 19, 18, 15, 10, 9, 8]);
             assert_eq!(kept(None, Some(1), &all), [20, 19, 15, 10, 9, 8]);
+        }
+    }
+
+    /// The job backs up a drive as well, which holds less than half of all files and is away.
+    #[test]
+    fn one_without_a_whole_path_is_no_backup_of_it_however_much_it_has() {
+        for files in [60, 49] {
+            let mut all = daily(20);
+            for one in &mut all[..10] {
+                (one.files, one.complete, one.lacks_path) = (files, false, true);
+            }
+            assert_eq!(kept(Some(3), None, &all), [20, 19, 18, 15, 10, 9, 8]);
+            assert_eq!(kept(None, Some(1), &all), [20, 19, 15, 10, 9, 8]);
+            // Away for good: what stays does not grow.
+            for one in &mut all[10..17] {
+                (one.files, one.complete, one.lacks_path) = (files, false, true);
+            }
+            assert_eq!(kept(Some(2), None, &all), [20, 19, 15, 3, 2, 1]);
+            // Without the path in the job there is no such warning any more.
+            for one in &mut all[..3] {
+                (one.complete, one.lacks_path) = (true, false);
+            }
+            assert_eq!(kept(Some(3), None, &all), [20, 19, 18, 15, 1]);
+        }
+        // It never was there, so no backup has it.
+        let mut all = daily(20);
+        for one in &mut all {
+            (one.complete, one.lacks_path) = (false, true);
+        }
+        assert_eq!(kept(Some(3), None, &all), [20, 19, 18, 15]);
+    }
+
+    /// A folder of the job that is always empty marks every backup, and they must stay as safe from
+    /// nearly empty ones as those of any other job.
+    #[test]
+    fn a_path_that_is_always_missing_takes_no_protection_away() {
+        let mut all = daily(20);
+        for one in &mut all {
+            (one.complete, one.lacks_path) = (false, true);
+        }
+        for one in &mut all[..10] {
+            one.files = 1;
+        }
+        assert_eq!(kept(Some(3), None, &all), [20, 19, 18, 15, 10, 9, 8]);
+        assert_eq!(kept(None, Some(1), &all), [20, 19, 15, 10, 9, 8]);
+    }
+
+    /// The drive is away first, and then nearly everything else as well.
+    #[test]
+    fn the_last_ones_with_all_paths_and_the_last_ones_with_most_files_stay() {
+        let mut all = daily(20);
+        for one in &mut all[..15] {
+            (one.files, one.complete, one.lacks_path) = (60, false, true);
+        }
+        for one in &mut all[..8] {
+            one.files = 1;
+        }
+        let of_each = [20, 19, 18, 15, 12, 11, 10, 8, 5, 4, 3, 1];
+        assert_eq!(kept(Some(3), None, &all), of_each);
+    }
+
+    /// What is left of the job grew to three times of what it was, and a file is always locked.
+    #[test]
+    fn one_with_all_paths_is_measured_by_its_like() {
+        let mut all = daily(20);
+        for one in &mut all {
+            one.complete = false;
+        }
+        for one in &mut all[..10] {
+            (one.files, one.lacks_path) = (300, true);
+        }
+        assert_eq!(kept(Some(3), None, &all), [20, 19, 18, 15, 10, 9, 8]);
+    }
+
+    /// Whatever a device says and does, no more stays than each of the three groups may have.
+    #[test]
+    fn what_stays_does_not_grow() {
+        let mut seed = 1_u64;
+        let mut roll = |sides: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % sides
+        };
+        for _ in 0..500 {
+            let mut all = daily(100);
+            for one in &mut all {
+                one.files = [0, 1, 49, 60, 100, 300][roll(6) as usize];
+                one.lacks_path = roll(2) == 0;
+                one.complete = !one.lacks_path && roll(2) == 0;
+            }
+            let kept = kept(Some(3), None, &all);
+            assert!(kept.len() <= 3 * (3 + 1), "{kept:?}");
+            assert!(kept.starts_with(&[100, 99, 98]), "{kept:?}");
         }
     }
 

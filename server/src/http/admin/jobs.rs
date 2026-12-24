@@ -1,6 +1,7 @@
 //! Jobs, their runs, restores and what is asked of a device.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
@@ -8,14 +9,14 @@ use axum::http::StatusCode;
 use axum::Json;
 use hangar_backup_protocol::admin::{CommandStatus, Restore, Run, RunDetails, RunJobRequest};
 use hangar_backup_protocol::ease::{
-    ListedJob, MoveAnswer, MoveRequest, TrialSettings, TrialStatus,
+    LargeFolders, ListedJob, MoveAnswer, MoveRequest, TrialSettings, TrialStatus,
 };
 use hangar_backup_protocol::{Job, JobSettings, RunState};
 use serde::Deserialize;
 
 use crate::app::App;
 use crate::clock::now_ms;
-use crate::http::error::ApiResult;
+use crate::http::error::{ApiError, ApiResult};
 use crate::http::Body;
 use crate::jobs::RunFilter;
 
@@ -66,6 +67,26 @@ pub(super) async fn try_job(
         .await?;
     app.changes.send_replace(());
     Ok(Json(status))
+}
+
+#[derive(Deserialize)]
+pub(super) struct LargeQuery {
+    path: Option<String>,
+}
+
+/// How long an answer is worked on before the browser has to ask again.
+const LARGE_LIMIT: Duration = Duration::from_secs(20);
+
+/// What takes most room in the newest backup.
+pub(super) async fn large(
+    State(app): State<Arc<App>>,
+    path: Result<Path<i64>, PathRejection>,
+    query: Result<Query<LargeQuery>, QueryRejection>,
+) -> ApiResult<Json<LargeFolders>> {
+    let folder = query?.0.path;
+    let snapshot = app.jobs.newest_files(path?.0).await?;
+    let large = app.store.large(snapshot, folder.as_deref(), LARGE_LIMIT);
+    large.await?.map(Json).ok_or_else(ApiError::unfinished)
 }
 
 pub(super) async fn create_job(
@@ -191,6 +212,7 @@ pub(super) async fn run(
     run.message = report.message;
     Ok(Json(RunDetails {
         run,
+        reason: report.reason,
         warnings: report.warnings,
     }))
 }

@@ -530,9 +530,7 @@ mod tests {
     const LIMIT: usize = 64 * 1024;
 
     fn open(test: &str) -> Objects {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../tests/.tmp/objects")
-            .join(test);
+        let root = crate::place::place("objects").join(test);
         let _ = fs::remove_dir_all(&root);
         open_again(&root, &MasterKey::generate().unwrap())
     }
@@ -646,7 +644,7 @@ mod tests {
     /// A file of version 1 as it was first written. It must open for as long as there are backups.
     #[test]
     fn a_stored_file_stays_readable() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/.tmp/objects/fixed");
+        let root = crate::place::place("objects-fixed");
         let _ = fs::remove_dir_all(&root);
         let key = MasterKey::from_recovery_key(
             "HBK1-0707-0707-0707-0707-0707-0707-0707-0707\

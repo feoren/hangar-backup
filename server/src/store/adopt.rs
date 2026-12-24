@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 use hangar_backup_protocol::agent::MAX_PAGE_BYTES;
@@ -23,6 +23,9 @@ use crate::clock::now_ms;
 
 /// More runs than any server has between two copies of its database.
 const MAX_SKIPPED: i64 = 1_000_000;
+
+/// What the name of a database ends with for the file with its latest changes.
+const JOURNAL: &str = "-wal";
 
 /// What [`Store::rebuild`] found.
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -191,7 +194,9 @@ impl Store {
         let _locks = [lock(data)?, lock(config)?];
         let database = data.join(DATABASE_FILE);
         match fs::metadata(&database) {
-            Ok(file) if file.len() > 0 => return Err(StoreError::DatabaseThere(database)),
+            Ok(file) if file.len() > 0 && !Db::is_blank(&database).await => {
+                return Err(StoreError::DatabaseThere(database));
+            }
             Err(error) if error.kind() != io::ErrorKind::NotFound => {
                 return Err(folder_error(data)(error));
             }
@@ -253,29 +258,52 @@ impl Store {
         rebuilt.devices = sqlx::query_scalar("SELECT name FROM devices ORDER BY id")
             .fetch_all(&db.pool)
             .await?;
-        db.close().await;
+        db.close().await?;
         if rebuilt.snapshots == 0 {
             remove_database(&temporary).map_err(folder_error(data))?;
             return Err(KeyError::Wrong(key_file).into());
         }
-        // What belonged to the lost file would be read as a part of the new one.
-        remove_database(&database)
-            .and_then(|()| fs::File::options().write(true).open(&temporary))
-            .and_then(|file| file.sync_all())
-            .and_then(|()| fs::rename(&temporary, &database))
+        put_in_place(&temporary, &database)
             .and_then(|()| files::sync_folder(data))
             .map_err(folder_error(data))?;
         Ok(rebuilt)
     }
 }
 
+/// Only the file itself gets the new name, so nothing may be left in its journal.
+fn put_in_place(new: &Path, database: &Path) -> io::Result<()> {
+    match fs::metadata(beside(new, JOURNAL)) {
+        Ok(journal) if journal.len() > 0 => {
+            return Err(io::Error::other(
+                "the new database is not whole without its journal",
+            ));
+        }
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    remove_beside(new)?;
+    fs::File::options().write(true).open(new)?.sync_all()?;
+    // What belonged to the lost file would be read as a part of the new one.
+    remove_database(database)?;
+    fs::rename(new, database)
+}
+
 /// Removes a database with the files SQLite keeps beside it.
 fn remove_database(path: &Path) -> io::Result<()> {
-    ["", "-wal", "-shm"].iter().try_for_each(|end| {
-        let mut path = path.as_os_str().to_owned();
-        path.push(end);
-        files::remove_if_there(Path::new(&path))
-    })
+    files::remove_if_there(path)?;
+    remove_beside(path)
+}
+
+fn remove_beside(database: &Path) -> io::Result<()> {
+    [JOURNAL, "-shm"]
+        .iter()
+        .try_for_each(|end| files::remove_if_there(&beside(database, end)))
+}
+
+fn beside(database: &Path, end: &str) -> PathBuf {
+    let mut path = database.as_os_str().to_owned();
+    path.push(end);
+    path.into()
 }
 
 impl Db {
@@ -356,11 +384,13 @@ impl Db {
         // The run may be there without its end: the copy was made, or the server ended, before that.
         let adopted = sqlx::query(
             "INSERT INTO runs (id, device_id, job_id, kind, started_by, state, has_snapshot, pages,
-                               stats, report, started_ms, sign_ms, finished_ms, local, kept)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9, ?10, ?10, ?11, ?12, ?13)
+                               stats, report, started_ms, sign_ms, finished_ms, local, kept,
+                               connected, lacks_path)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7, ?8, ?9, ?10, ?10, ?11, ?12, ?13, ?14, ?15)
              ON CONFLICT (id) DO UPDATE SET state = excluded.state, has_snapshot = 1,
                pages = excluded.pages, stats = excluded.stats, report = excluded.report,
-               finished_ms = excluded.finished_ms, kept = excluded.kept
+               finished_ms = excluded.finished_ms, kept = excluded.kept, ended_by = NULL,
+               lacks_path = excluded.lacks_path
              WHERE device_id = ?2 AND job_id = ?3 AND started_ms = ?10",
         )
         .bind(run.id)
@@ -376,6 +406,8 @@ impl Db {
         .bind(run.finished_ms)
         .bind(run.local)
         .bind(&run.kept)
+        .bind(run.connected)
+        .bind(run.lacks_path)
         .execute(&mut *tx)
         .await?
         .rows_affected();
@@ -446,5 +478,33 @@ impl Db {
         }
         tx.commit().await?;
         Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_database_that_is_not_whole_takes_no_place() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/.tmp/server")
+            .join(std::process::id().to_string())
+            .join("put-in-place");
+        fs::create_dir_all(&folder).unwrap();
+        let [new, database] = ["a.db.new", "a.db"].map(|name| folder.join(name));
+        fs::write(&new, "new").unwrap();
+        fs::write(&database, "old").unwrap();
+        fs::write(beside(&new, JOURNAL), "the rest").unwrap();
+        assert!(put_in_place(&new, &database).is_err());
+        assert_eq!(fs::read(&database).unwrap(), b"old");
+        assert_eq!(fs::read(beside(&new, JOURNAL)).unwrap(), b"the rest");
+
+        fs::write(beside(&new, JOURNAL), "").unwrap();
+        fs::write(beside(&database, JOURNAL), "of the old one").unwrap();
+        put_in_place(&new, &database).unwrap();
+        assert_eq!(fs::read(&database).unwrap(), b"new");
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::remove_dir_all(&folder).unwrap();
     }
 }

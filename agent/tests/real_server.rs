@@ -105,6 +105,137 @@ async fn a_server_that_restarts_during_a_run_costs_only_that_run() {
     server.stop().await;
 }
 
+/// Cancelled while the agent was gone: the run ends as cancelled, and none goes on.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_cancelled_while_the_agent_was_gone_stays_cancelled() {
+    let dir = TempDir::new("real-cancelled");
+    let root = dir.path();
+    let source = root.join("source");
+    for n in 0..12 {
+        write(&source.join(format!("{n}.bin")), &noise(5_000_000, n + 1));
+    }
+    let server = Server::start(root, "127.0.0.1:0").await;
+    server.connect(root).await;
+    let job = server.job(vec![dir.protocol("source")], Vec::new()).await;
+    let mut agent = killable(root);
+    server.order(job).await;
+    while chunk_files(root).len() < 5 {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    agent.end();
+    let runs = server.app.jobs.runs(Default::default()).await.unwrap();
+    server.app.store.cancel_run(runs[0].id).await.unwrap();
+    let _agent = killable(root);
+    let run = server.ended(1).await;
+    assert_eq!(run.state, RunState::Cancelled);
+    let told = server.app.store.report(run.id).await.unwrap();
+    assert_eq!(
+        told.reason.map(|reason| reason.code).as_deref(),
+        Some("cancelled")
+    );
+    assert_eq!(told.message.as_deref(), Some("Cancelled by the admin."));
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let runs = server.app.jobs.runs(Default::default()).await.unwrap();
+    assert_eq!(runs.len(), 1);
+    server.stop().await;
+}
+
+/// The agent as a process of its own, ended when the test lets go of it, however it ends.
+struct Killable(std::process::Child);
+
+impl Killable {
+    fn end(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+impl Drop for Killable {
+    fn drop(&mut self) {
+        self.end();
+    }
+}
+
+fn killable(root: &std::path::Path) -> Killable {
+    let child = std::process::Command::new(env!("CARGO_BIN_EXE_hangar-backup-agent"))
+        .arg("run")
+        .env("HANGAR_BACKUP_AGENT_DIR", root.join("agent"))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    Killable(child)
+}
+
+/// The agent's process is ended by force in the middle of a backup, as by a crash or a power cut.
+/// The next one tells that run as failed, goes on with it, and what it backed up comes back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_backup_goes_on_after_the_agent_was_killed_in_the_middle() {
+    let dir = TempDir::new("real-killed");
+    let root = dir.path();
+    let source = root.join("source");
+    for n in 0..12 {
+        write(&source.join(format!("{n}.bin")), &noise(5_000_000, n + 1));
+    }
+    let server = Server::start(root, "127.0.0.1:0").await;
+    server.connect(root).await;
+    let job = server.job(vec![dir.protocol("source")], Vec::new()).await;
+    let mut agent = killable(root);
+    server.order(job).await;
+    for _ in 0..24_000 {
+        if chunk_files(root).len() >= 5 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    agent.end();
+    assert!(root.join("agent/running.json").is_file());
+
+    let mut agent = killable(root);
+    let second = server.ended(2).await;
+    assert_eq!(second.state, RunState::Succeeded);
+    let runs = server.app.jobs.runs(Default::default()).await.unwrap();
+    assert_eq!(runs[1].state, RunState::Failed);
+    let request = RestoreRequest {
+        device_id: None,
+        paths: vec![dir.protocol("source")],
+        target: RestoreTarget::Folder {
+            path: dir.protocol("target"),
+        },
+        existing: Existing::Keep,
+        copy_label: None,
+        offset_minutes: 0,
+    };
+    let command = server.order_restore(second.id, request).await;
+    let answer = server.answer(command).await;
+    assert!(
+        matches!(answer, CommandResult::Restored { files: 12, .. }),
+        "{answer:?}"
+    );
+    let files = |root: &std::path::Path| {
+        let mut found = BTreeMap::new();
+        on_disk(root, "", &mut found);
+        let mut files: Vec<_> = found
+            .into_values()
+            .filter_map(|thing| thing.content.map(|content| (content, thing.modified_ns)))
+            .collect();
+        files.sort();
+        files
+    };
+    assert!(files(&root.join("target")) == files(&source));
+    // Over: nothing is left to go on with.
+    for _ in 0..600 {
+        if !root.join("agent/running.json").exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(!root.join("agent/running.json").exists());
+    agent.end();
+    server.stop().await;
+}
+
 /// The agent stays on while the server gets its database anew. It knows the commands it has done by
 /// their number, so a new one under an old number would be reported as done without a backup.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -307,8 +438,9 @@ async fn the_status_follows_the_backups() {
     until(Status::Running).await;
     agent.stop().await.unwrap();
     assert_eq!(read_status(&folder, SystemTime::now()), Status::Idle);
+    // The backup it was cut off in goes on with the next start.
     let agent = Agent::start(settings(&folder));
-    until(Status::Missing).await;
+    until(Status::Saved).await;
     fs::rename(root.join("source"), root.join("gone")).unwrap();
     server.order(job).await;
     until(Status::Failed).await;

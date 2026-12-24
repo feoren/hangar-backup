@@ -186,6 +186,10 @@ pub fn fold_case(text: &str) -> String {
 }
 
 fn fold(letter: char) -> char {
+    // Nearly every letter of a path, and much faster.
+    if letter.is_ascii() {
+        return letter.to_ascii_uppercase();
+    }
     let mut upper = letter.to_uppercase();
     match (upper.next(), upper.next()) {
         (Some(upper), None) if upper.to_lowercase().eq([letter]) => upper,

@@ -337,8 +337,9 @@ docker compose up -d
 names backups whose entry is damaged. The server deletes nothing more until you give such a backup up,
 with the server stopped again: `docker compose run --rm server discard-manifest <number>`.
 
-If you put an older copy of the database back instead, check right after the start what each job
-keeps: the copy may hold older rules.
+If you put an older copy of the database back instead, do it while the server is stopped, and delete
+`hangar-backup.db-wal` and `hangar-backup.db-shm` beside it first: they belong to the newer one. Check
+right after the start what each job keeps: the copy may hold older rules.
 
 The password, the second factor and the settings of notices and of the second copy are only in the
 database. After `rebuild-database` set them again and prepare the second copy once; the log shows a setup

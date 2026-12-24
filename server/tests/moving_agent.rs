@@ -12,6 +12,8 @@ use hangar_backup_protocol::ease::{MoveRequest, MovedFolder};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+#[path = "common/place.rs"]
+mod place;
 #[allow(dead_code)]
 #[path = "../../agent/tests/support/real.rs"]
 mod real;
@@ -78,9 +80,7 @@ impl Agent {
 }
 
 fn root(test: &str) -> PathBuf {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../tests/.tmp")
-        .join(test);
+    let root = place::place(test);
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     root.canonicalize().unwrap()
@@ -146,6 +146,7 @@ async fn a_new_computer_has_the_files_under_the_new_name_and_goes_on() {
             to: protocol(&new_home),
         }),
         restore: true,
+        request_id: "the-move-of-a-computer".into(),
     };
     // What the agent can is known with its first poll.
     let mut answer = None;

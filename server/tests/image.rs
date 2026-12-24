@@ -53,6 +53,7 @@ fn settings(source: &str, keep_last: Option<u32>) -> JobSettings {
             source: source.into(),
         }),
         hooks: None,
+        on_connect: None,
     }
 }
 
@@ -295,11 +296,10 @@ async fn retention_and_the_sweep_keep_what_an_image_names_and_nothing_else() {
 
     // Once no snapshot names a block, it goes as well; the pages with it.
     app.store.delete_snapshot(new).await.unwrap();
-    for _ in 0..100 {
+    let begin = std::time::Instant::now();
+    while folders.files("chunks").len() > 1 || folders.files("pages").len() > 1 {
+        assert!(begin.elapsed() < std::time::Duration::from_secs(120));
         app.clean().await;
-        if folders.files("chunks").len() == 1 && folders.files("pages").len() == 1 {
-            break;
-        }
         tokio::time::sleep(std::time::Duration::from_millis(20)).await;
     }
     assert_eq!(folders.files("chunks").len(), 1);

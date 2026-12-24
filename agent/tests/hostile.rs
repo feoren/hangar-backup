@@ -267,7 +267,10 @@ async fn a_restore_that_ends_early_names_what_had_failed_until_then() {
         state.chunks.remove(&ChunkId::of(b"/h/lost"));
     })
     .await;
-    let CommandResult::Failed { message, warnings } = setup.result().await else {
+    let CommandResult::Failed {
+        message, warnings, ..
+    } = setup.result().await
+    else {
         panic!("it was restored");
     };
     assert!(message.contains("Ended early"), "{message}");

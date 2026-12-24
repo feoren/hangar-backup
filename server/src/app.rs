@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use hangar_backup_protocol::admin::{Run, SweepBlocked};
 use hangar_backup_protocol::agent::{BrowseEntry, CommandResult, RUN_TIMEOUT_SECONDS};
+use hangar_backup_protocol::ease::Suggestions;
 use hangar_backup_protocol::{Fingerprint, RunState, MAX_PATH_BYTES};
 use tokio::sync::{watch, Notify, Semaphore};
 
@@ -331,6 +332,9 @@ impl App {
                 Ok(false) => {}
                 Err(error) => eprintln!("error: trying out a restore: {error}"),
             }
+            if let Err(error) = self.ask_weekly().await {
+                eprintln!("error: asking a device for its folders: {error}");
+            }
         }
     }
 
@@ -566,19 +570,49 @@ impl App {
         Ok(self.answered(browsing).await)
     }
 
-    async fn answered(&self, mut browsing: Browsing<'_>) -> Browsed {
+    /// Asks a device for the folders and drives worth a backup, and keeps what it says. `None` when
+    /// it said nothing in time.
+    pub async fn ask_folders(&self, device: i64) -> Result<Option<Suggestions>, JobsError> {
+        let browsing = self.commands.order_folders(device, now_ms()).await?;
+        let Some(CommandResult::Folders { folders, drives }) = self.answer_to(browsing).await
+        else {
+            return Ok(None);
+        };
+        self.commands
+            .keep_folders(device, folders, drives, now_ms())
+            .await?;
+        self.commands.suggestions(device).await.map(Some)
+    }
+
+    /// One device a round, once a week each: what is not covered by any backup should come up
+    /// without anybody asking.
+    async fn ask_weekly(&self) -> Result<(), JobsError> {
+        let Some(device) = self.commands.next_to_ask(now_ms()).await? else {
+            return Ok(());
+        };
+        match self.ask_folders(device).await {
+            // It was removed, or went back to an older agent.
+            Err(JobsError::Unknown | JobsError::Unsupported) => Ok(()),
+            asked => asked.map(drop),
+        }
+    }
+
+    async fn answered(&self, browsing: Browsing<'_>) -> Browsed {
+        match self.answer_to(browsing).await {
+            Some(CommandResult::Browsed { entries, more }) => Browsed::Folder(entries, more),
+            Some(_) => Browsed::Refused,
+            None => Browsed::Silent,
+        }
+    }
+
+    async fn answer_to(&self, mut browsing: Browsing<'_>) -> Option<CommandResult> {
         self.changes.send_replace(());
         let mut stopping = self.stopping.subscribe();
-        let answer = tokio::select! {
+        tokio::select! {
             answer = tokio::time::timeout(self.browse_wait, browsing.answer()) => {
                 answer.ok().flatten()
             }
             _ = stopping.wait_for(|stop| *stop) => None,
-        };
-        match answer {
-            Some(CommandResult::Browsed { entries, more }) => Browsed::Folder(entries, more),
-            Some(_) => Browsed::Refused,
-            None => Browsed::Silent,
         }
     }
 

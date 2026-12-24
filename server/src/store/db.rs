@@ -5,8 +5,10 @@ use std::path::Path;
 use std::time::Duration;
 
 use sqlx::sqlite::{
-    SqliteConnectOptions, SqliteJournalMode, SqlitePool, SqlitePoolOptions, SqliteSynchronous,
+    SqliteConnectOptions, SqliteConnection, SqliteJournalMode, SqlitePool, SqlitePoolOptions,
+    SqliteSynchronous,
 };
+use sqlx::Connection as _;
 
 use super::StoreError;
 
@@ -81,9 +83,40 @@ impl Db {
         Ok(())
     }
 
-    pub async fn close(&self) {
+    /// Afterwards the one file holds everything, or this fails and a part is still in its journal,
+    /// where the next start finds it. SQLite does that by itself only when the last connection
+    /// closes, and of two that close at once each takes the other for the last.
+    pub async fn close(&self) -> Result<(), StoreError> {
         self.quick.close().await;
+        let written = self.write_back().await;
         self.pool.close().await;
+        written
+    }
+
+    async fn write_back(&self) -> Result<(), StoreError> {
+        let (busy, ..): (i64, i64, i64) = sqlx::query_as("PRAGMA wal_checkpoint(TRUNCATE)")
+            .fetch_one(&self.pool)
+            .await?;
+        if busy != 0 {
+            return Err(StoreError::NotWritten);
+        }
+        Ok(())
+    }
+
+    /// Whether there is a database without a single table: what a rebuild left behind that lost its
+    /// journal. Only looks. Whatever cannot be read is not nothing.
+    pub async fn is_blank(path: &Path) -> bool {
+        let options = SqliteConnectOptions::new()
+            .filename(path)
+            .read_only(true)
+            .busy_timeout(BUSY_TIMEOUT);
+        let Ok(mut connection) = SqliteConnection::connect_with(&options).await else {
+            return false;
+        };
+        let blank = sqlx::query_scalar("SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema)")
+            .fetch_one(&mut connection)
+            .await;
+        connection.close().await.is_ok() && blank.unwrap_or(false)
     }
 
     /// `None` in a new database, which may not have any table yet.

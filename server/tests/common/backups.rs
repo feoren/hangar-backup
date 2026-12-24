@@ -23,9 +23,7 @@ pub struct Folders(pub PathBuf);
 
 impl Folders {
     pub fn new(test: &str) -> Self {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../tests/.tmp/store")
-            .join(test);
+        let root = super::place::place("store").join(test);
         let _ = fs::remove_dir_all(&root);
         Self(root)
     }
@@ -137,6 +135,7 @@ pub fn end(state: RunState, pages: u32) -> FinishRun {
         stats: RunStats::default(),
         warnings: Vec::new(),
         message: None,
+        reason: None,
     }
 }
 

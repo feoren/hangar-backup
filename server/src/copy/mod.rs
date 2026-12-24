@@ -186,6 +186,7 @@ impl SecondCopy {
         let state = self.state().await?;
         let running = *self.running();
         Ok(CopyStatus {
+            looking: settings.target.is_some() && state.listed_ms.is_none(),
             settings,
             folder_available: self.folder.is_some(),
             running,

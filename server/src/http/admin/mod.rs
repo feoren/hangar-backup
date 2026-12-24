@@ -22,10 +22,13 @@ use serde::{Deserialize, Serialize};
 use super::error::ApiError;
 use super::setup;
 use crate::app::App;
-use devices::{browse, devices, hooks, invite, remove_device, rename_device, set_limits, versions};
+use devices::{
+    ask_folders, browse, devices, hide_folders, hooks, invite, remove_device, rename_device,
+    set_limits, suggestions, versions,
+};
 use jobs::{
-    cancel_command, cancel_run, change_job, command, create_job, jobs, move_jobs, remove_job,
-    restore_status, restores, run, run_job, runs, save_trials, trials, try_job,
+    cancel_command, cancel_run, change_job, command, create_job, jobs, large, move_jobs,
+    remove_job, restore_status, restores, run, run_job, runs, save_trials, trials, try_job,
 };
 use overview::{overview, resume_retention, statistics, storage};
 use sign_in::{
@@ -69,6 +72,7 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/jobs/{id}", put(change_job).delete(remove_job))
         .route("/jobs/{id}/run", post(run_job))
         .route("/jobs/{id}/trial", post(try_job))
+        .route("/jobs/{id}/large", get(large))
         .route("/trials", get(trials).put(save_trials))
         .route("/devices/{id}/move", post(move_jobs))
         .route("/devices/{id}/search", get(device_search))
@@ -90,6 +94,11 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/alarms/{id}/dismiss", post(dismiss_alarm))
         .route("/devices/{id}/limits", put(set_limits))
         .route("/devices/{id}/hooks", post(hooks))
+        .route(
+            "/devices/{id}/suggestions",
+            get(suggestions).post(ask_folders),
+        )
+        .route("/devices/{id}/suggestions/hidden", put(hide_folders))
         .route("/devices/{id}/versions", get(versions))
         .route("/snapshots/delete", post(remove_snapshots))
         .route("/snapshots/{id}/keep", put(keep).delete(release))

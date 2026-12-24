@@ -114,6 +114,22 @@ pub struct JobSettings {
     /// Only for devices whose agent names [`crate::agent::FEATURE_HOOKS`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hooks: Option<Hooks>,
+    /// Beside the schedules, never for an image. Only for devices whose agent names
+    /// [`crate::agent::FEATURE_DRIVES`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_connect: Option<OnConnect>,
+}
+
+/// Backs up as soon as a drive is there. The paths of the job stay as they are: when the drive has
+/// another letter this time, the agent makes no backup and says so, because the same files under
+/// other names would count as new ones and the old ones as deleted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OnConnect {
+    /// [`crate::ease::Drive::volume`], 1 to 200 characters without control characters.
+    pub volume: String,
+    /// Not again within so many hours of the last good backup, 1 to 720.
+    pub every_hours: u16,
 }
 
 /// [`JobSettings`] as they are read: those from before there was a method have none.
@@ -131,6 +147,8 @@ struct GivenSettings {
     image: Option<ImageSettings>,
     #[serde(default)]
     hooks: Option<Hooks>,
+    #[serde(default)]
+    on_connect: Option<OnConnect>,
 }
 
 impl From<GivenSettings> for JobSettings {
@@ -159,6 +177,7 @@ impl From<GivenSettings> for JobSettings {
             retention: given.retention,
             image: given.image,
             hooks: given.hooks,
+            on_connect: given.on_connect,
         }
     }
 }
@@ -191,6 +210,8 @@ pub enum JobError {
     Image,
     #[error("a hook is the plain name of a program in the hook folder of the device")]
     Hooks,
+    #[error("a job of files can wait for one drive and pause 1 to 720 hours")]
+    OnConnect,
 }
 
 impl JobSettings {
@@ -247,6 +268,13 @@ impl JobSettings {
                 return Err(JobError::Hooks);
             }
         }
+        if let Some(connect) = &self.on_connect {
+            let named = (1..=200).contains(&connect.volume.chars().count())
+                && !connect.volume.chars().any(char::is_control);
+            if self.image.is_some() || !named || !(1..=720).contains(&connect.every_hours) {
+                return Err(JobError::OnConnect);
+            }
+        }
         Ok(())
     }
 }
@@ -259,6 +287,8 @@ pub enum Trigger {
     Manual,
     /// Somebody at the device started it. Its snapshot pushes no other one out of `keep_last`.
     Local,
+    /// The drive of [`JobSettings::on_connect`] was connected.
+    Connected,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -317,6 +347,30 @@ impl RunStats {
 pub struct Warning {
     pub path: String,
     pub message: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Reason>,
+}
+
+/// What a message says, for the web interface to say it in the language of the admin. The message
+/// stays beside it, for a reason the interface does not know yet and for agents that give none.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Reason {
+    /// One of [`crate::reason::REASONS`], see [`Reason::is_valid`].
+    pub code: String,
+    /// What the sentence is about: an exit code, the name of a program, what the system said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+}
+
+impl Reason {
+    /// It comes from a device, so also a code nobody knows has to look like one: 1 to 60 small
+    /// letters, digits and `_`. The server drops a reason that does not, and cuts the detail to
+    /// [`MAX_MESSAGE_CHARS`].
+    pub fn is_valid(&self) -> bool {
+        let plain = |byte: u8| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'_';
+        (1..=60).contains(&self.code.len()) && self.code.bytes().all(plain)
+    }
 }
 
 /// More are only counted, in `RunStats::files_skipped`.
@@ -346,6 +400,7 @@ mod tests {
             },
             image: None,
             hooks: None,
+            on_connect: None,
         }
     }
 
@@ -476,5 +531,40 @@ mod tests {
             read(&["differential", "incremental"]),
             (Method::Incremental, vec![Incremental, Incremental])
         );
+    }
+
+    #[test]
+    fn a_drive_is_waited_for_by_jobs_of_files_only() {
+        let with = |volume: &str, every_hours| JobSettings {
+            on_connect: Some(OnConnect {
+                volume: volume.into(),
+                every_hours,
+            }),
+            ..settings()
+        };
+        assert_eq!(with("7a1b", 1).validate(), Ok(()));
+        for wrong in [
+            with("", 1),
+            with("a\nb", 1),
+            with("7a1b", 0),
+            with("7a1b", 721),
+        ] {
+            assert_eq!(wrong.validate(), Err(JobError::OnConnect));
+        }
+        let old: JobSettings =
+            serde_json::from_value(serde_json::to_value(settings()).unwrap()).unwrap();
+        assert_eq!(old.on_connect, None);
+    }
+
+    #[test]
+    fn a_reason_looks_like_one() {
+        let coded = |code: &str| Reason {
+            code: code.into(),
+            detail: None,
+        };
+        assert!(crate::reason::REASONS
+            .iter()
+            .all(|code| coded(code).is_valid()));
+        assert!(!coded("").is_valid() && !coded("A b").is_valid());
     }
 }

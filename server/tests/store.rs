@@ -609,6 +609,7 @@ async fn the_end_of_a_run_can_be_repeated_and_its_report_stays_secret_and_readab
     let warnings = vec![Warning {
         path: "/home/me/private.txt".into(),
         message: "not readable".into(),
+        reason: None,
     }];
     let finish = || FinishRun {
         warnings: warnings.clone(),
@@ -674,6 +675,7 @@ async fn a_report_is_cut_and_a_full_disk_takes_only_its_message() {
             Warning {
                 path: "ä".repeat(MAX_PATH_BYTES),
                 message: "ä".repeat(5000),
+                reason: None,
             };
             MAX_WARNINGS + 1
         ],

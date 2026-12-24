@@ -160,6 +160,7 @@ async fn a_report_too_large_for_the_disk_left_keeps_its_message() {
             .map(|index| Warning {
                 path: format!("/home/me/{index}/{}", "x".repeat(MAX_PATH_BYTES / 4)),
                 message: format!("unreadable {index}"),
+                reason: None,
             })
             .collect(),
         message: Some("the disk is full".into()),

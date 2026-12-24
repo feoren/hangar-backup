@@ -64,4 +64,9 @@ One English term per German domain term. Code, comments and documentation use th
 | Programm vor oder nach dem Backup | hook | lies in the hook folder of the device, only named in the job |
 | Rücksicht | limits | upload rate, waiting on battery or a metered connection |
 | Frühere Version | version | one state of a file over all backups of a device |
-| Pause | pause | a computer makes no backups for a while; a running one is held and goes on later |
+| Pause (eines Computers) | pause | a computer makes no backups for a while; a running one is held and goes on later |
+| Pausierter Auftrag | paused job | turned off by the admin: neither its schedule nor its drive starts it, by hand it still runs |
+| Vorschlag | suggestion | a usual folder or a drive the agent found, for a new job; hidden for good when nobody wants to hear of it |
+| Sichern beim Anstecken | on connect | a job begins once its drive is there, known by the id of the volume and not by its letter |
+| Vorlage (für Skripte) | hook template | a pair of programs before and after a backup for a database or Docker, written at the device |
+| Grund | reason | code beside a message, so that the interface says it in the language of the admin |

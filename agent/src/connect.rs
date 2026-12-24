@@ -3,7 +3,7 @@
 use hangar_backup_protocol::agent::EnrollRequest;
 use hangar_backup_protocol::{Invite, InviteError};
 
-use crate::access::{Access, AccessError};
+use crate::access::{Access, AccessError, Weakness};
 use crate::api::{Api, ApiError};
 use crate::{device, Settings};
 
@@ -19,9 +19,13 @@ pub enum ConnectError {
     Refused,
     #[error("{0}")]
     Api(ApiError),
-    /// As `run` would say it, before the invite is used.
+    /// Before the invite is used. There is no access file yet, so this is about the folder.
+    #[error(
+        "the folder for the agent is not safe: {0}; let only the system and the administrators change it and the one it lies in, or choose another folder, then connect again"
+    )]
+    Folder(Weakness),
     #[error("{0}")]
-    Folder(AccessError),
+    Prepare(AccessError),
     #[error("the device is enrolled on the server, but its access could not be kept: {0}")]
     Access(#[from] AccessError),
 }
@@ -60,7 +64,10 @@ pub async fn connect(
     let api = Api::new(&invite.address, invite.fingerprint, None, settings.timing)
         .map_err(ConnectError::Api)?;
     // The invite works only once: a folder `run` would refuse must not use it up.
-    Access::prepare(&settings.dir).map_err(ConnectError::Folder)?;
+    Access::prepare(&settings.dir).map_err(|error| match error {
+        AccessError::Unprotected(weakness) => ConnectError::Folder(weakness),
+        other => ConnectError::Prepare(other),
+    })?;
     let response = api
         .enroll(&EnrollRequest {
             code: invite.code,

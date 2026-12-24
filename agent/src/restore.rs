@@ -10,6 +10,8 @@
 //! says that a restore made it, for the case that the agent is cut off and goes on later, be it with
 //! this order or a new one.
 
+use crate::shared::Said;
+use hangar_backup_protocol::reason;
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{self, Write as _};
@@ -52,10 +54,14 @@ enum End {
     DiskFull,
 }
 
+fn ended_early(why: String) -> Said {
+    Said::about(reason::ENDED_EARLY, why.clone(), why)
+}
+
 /// Why one entry was not restored, or the whole restore ends.
 enum Trouble {
     Place(PlaceError),
-    Text(&'static str),
+    Said(Said),
     End(End),
 }
 
@@ -76,13 +82,14 @@ impl From<io::Error> for Trouble {
 pub type Lane = Arc<Mutex<String>>;
 
 /// What the admin is told then. The file is named here and never in the log.
-pub(crate) fn still_waiting(lane: &Lane) -> Option<String> {
+pub(crate) fn still_waiting(lane: &Lane) -> Option<Said> {
     (Arc::strong_count(lane) > 1).then(|| {
         let file = lane.lock().unwrap_or_else(PoisonError::into_inner);
-        format!(
+        let text = format!(
             "An earlier restore still waits for \"{file}\", which another program holds. Close that \
              program, or restart the computer, and give the order again."
-        )
+        );
+        Said::about(reason::RESTORE_WAITS, file.clone(), text)
     })
 }
 
@@ -96,30 +103,31 @@ pub async fn execute(
     places: place::Places,
     lane: &Lane,
 ) -> Result<Option<CommandResult>, ApiError> {
-    let failed = |message: &str| {
-        Ok(Some(CommandResult::Failed {
-            message: message.to_owned(),
-            warnings: Vec::new(),
-        }))
+    let failed = |said: Said| Ok(Some(said.failed()));
+    let other_platform = || {
+        let text = "The files are from another platform and have no original place here.";
+        failed(Said::new(reason::OTHER_PLATFORM, text))
     };
     match &order.target {
         RestoreTarget::Original | RestoreTarget::Moved { .. } if order.platform != platform() => {
-            return failed("The files are from another platform and have no original place here.");
+            return other_platform();
         }
         RestoreTarget::Folder { path } if place::split(path).is_none() => {
-            return failed("The folder is not a path of this device.");
+            let text = "The folder is not a path of this device.";
+            return failed(Said::new(reason::TARGET_UNUSABLE, text));
         }
         RestoreTarget::Moved { from, to }
             if [from, to]
                 .iter()
                 .any(|path| validate_path(path).is_err() || place::split(path).is_none()) =>
         {
-            return failed("The folders to move are not paths of this device.");
+            let text = "The folders to move are not paths of this device.";
+            return failed(Said::new(reason::TARGET_UNUSABLE, text));
         }
         RestoreTarget::Original | RestoreTarget::Folder { .. } | RestoreTarget::Moved { .. } => {}
     }
-    if let Some(message) = still_waiting(lane) {
-        return failed(&message);
+    if let Some(said) = still_waiting(lane) {
+        return failed(said);
     }
     let budget = move || place::Budget::keeping_out(&places);
     let work = (order, Listing::Asked);
@@ -131,9 +139,10 @@ pub async fn execute(
         Written::Done(tally) => Some(tally.result()),
         Written::Failed(end, mut tally) => Some(CommandResult::Failed {
             message: format!(
-                "Ended early: {end}. {} files were restored before.",
-                tally.files
+                "Ended early: {}. {} files were restored before.",
+                end.message, tally.files
             ),
+            reason: Some(end.reason),
             warnings: tally.all_warnings(),
         }),
     })
@@ -150,7 +159,7 @@ pub(crate) enum Listing {
 /// How the thread that writes ended.
 pub(crate) enum Written {
     Done(Tally),
-    Failed(String, Tally),
+    Failed(Said, Tally),
 }
 
 /// Writes what the order names on a thread of its own, and tells `tell` meanwhile how far that is,
@@ -195,7 +204,7 @@ pub(crate) async fn write(
         });
     let lost = || {
         Written::Failed(
-            "the thread that writes the files failed".to_owned(),
+            ended_early("the thread that writes the files failed".to_owned()),
             Tally::default(),
         )
     };
@@ -249,7 +258,11 @@ pub(crate) async fn write(
         // The server speaks another version now. The order waits until the two fit again.
         Err(End::Api(ApiError::Protocol)) => Ok(None),
         Err(End::Api(error @ ApiError::Removed)) => Err(error),
-        Err(end) => Ok(Some(Written::Failed(end.to_string(), tally))),
+        Err(end @ End::DiskFull) => {
+            let said = Said::new(reason::DISK_FULL, end.to_string());
+            Ok(Some(Written::Failed(said, tally)))
+        }
+        Err(end) => Ok(Some(Written::Failed(ended_early(end.to_string()), tally))),
     }
 }
 
@@ -278,7 +291,8 @@ pub(crate) struct Tally {
     pub(crate) warnings: Vec<Warning>,
     owners: Note,
     specials: Note,
-    exposed: Note,
+    /// The folder restored into, when it is not the user's alone. Told once.
+    exposed: Option<String>,
 }
 
 /// A folder on the way to the original place, or to a new home, was missing.
@@ -306,18 +320,15 @@ impl Note {
 }
 
 impl Tally {
-    fn warn(&mut self, path: &str, message: impl Into<String>) {
+    fn warn(&mut self, path: &str, said: Said) {
         if self.warnings.len() < MAX_WARNINGS {
-            self.warnings.push(Warning {
-                path: path.to_owned(),
-                message: message.into(),
-            });
+            self.warnings.push(said.warning(path));
         }
     }
 
-    fn fail(&mut self, path: &str, message: impl Into<String>) {
+    fn fail(&mut self, path: &str, said: Said) {
         self.failed += 1;
-        self.warn(path, message);
+        self.warn(path, said);
     }
 
     fn note(&mut self, path: &str, lacking: Lacking) {
@@ -333,21 +344,31 @@ impl Tally {
         let notes = [
             (
                 std::mem::take(&mut self.owners),
+                reason::OWNER_NOT_KEPT,
                 "The owner is not the one it had: the agent may not set it, or the files are from another device.",
             ),
             (
                 std::mem::take(&mut self.specials),
+                reason::SPECIAL_LEFT_OUT,
                 "The permission to run as its owner or group was left out for safety.",
             ),
-            (std::mem::take(&mut self.exposed), EXPOSED),
         ];
+        let exposed = self.exposed.take();
         // They stand for many, so they must not fall off the end.
-        self.warnings.truncate(MAX_WARNINGS - notes.len());
-        for (note, text) in notes {
+        self.warnings.truncate(MAX_WARNINGS - notes.len() - 1);
+        for (note, code, text) in notes {
             if note.count > 0 {
                 let text = format!("{text} Entries like this: {}.", note.count);
-                self.warn(&note.first, text);
+                let said = Said::about(code, note.count.to_string(), text);
+                self.warn(&note.first, said);
             }
+        }
+        if let Some(folder) = exposed {
+            let code = match cfg!(windows) {
+                true => reason::FOLDER_OPEN_TO_ALL,
+                false => reason::FOLDER_OF_ANOTHER,
+            };
+            self.warn(&folder, Said::about(code, folder.clone(), EXPOSED));
         }
         std::mem::take(&mut self.warnings)
     }
@@ -408,9 +429,10 @@ impl Frame {
             (!other).then_some(earlier)
         });
         match earlier {
-            Some(_) => Err(Trouble::Text(
+            Some(_) => Err(Trouble::Said(Said::new(
+                reason::NAME_CLASH,
                 "Not restored: to this system it has the same name as another entry.",
-            )),
+            ))),
             None => Ok(found),
         }
     }
@@ -433,6 +455,20 @@ struct Slot {
 /// Whether what lies there is the file or link that the backup has: the same size, for a file,
 /// and the same time. The content is not read: a file that was changed and given its old size and
 /// time again counts as the same. Nothing needs to be written for it.
+/// What a restore says of a place that cannot be written.
+fn placed(error: &PlaceError) -> Said {
+    let text = format!("Not restored: {error}.");
+    let code = match error {
+        _ if error.is_own() => reason::OWN_FOLDER,
+        PlaceError::Link | PlaceError::NotFolder => reason::IN_THE_WAY,
+        PlaceError::Name => reason::NAME_UNUSABLE,
+        PlaceError::Short => reason::NAME_CLASH,
+        PlaceError::Deep => reason::TOO_DEEP,
+        PlaceError::Io(_) => return Said::about(reason::WRITE_FAILED, error.to_string(), text),
+    };
+    Said::new(code, text)
+}
+
 fn is_same(entry: &Entry, found: &Found) -> bool {
     let kind = match &entry.kind {
         EntryKind::File { size, .. } => found.kind == Kind::File && found.size == *size,
@@ -464,7 +500,7 @@ struct Restorer {
     last: Option<(String, bool)>,
     /// The folders that could not be opened and that the list is still in: nothing below them can
     /// be restored. With what each entry below is told, if anything.
-    blocked: Vec<(String, Option<String>)>,
+    blocked: Vec<(String, Option<Said>)>,
     /// A page was damaged, so folders may be missing from the list.
     gap: bool,
     /// What waiting for files that other programs hold has cost so far.
@@ -521,11 +557,14 @@ impl Restorer {
         let mut missing: Vec<String> = self.missing.drain().collect();
         missing.sort_unstable();
         for path in missing {
-            let text = match self.gap {
-                true => "Not found, but a part of the file list is damaged.",
-                false => "The backup does not have this.",
+            let said = match self.gap {
+                true => Said::new(
+                    reason::BACKUP_DAMAGED,
+                    "Not found, but a part of the file list is damaged.",
+                ),
+                false => Said::new(reason::NOT_IN_BACKUP, "The backup does not have this."),
             };
-            self.tally.fail(&path, text);
+            self.tally.fail(&path, said);
         }
         Ok(())
     }
@@ -556,7 +595,7 @@ impl Restorer {
                 Err(error) if error.status() == Some(410) => {
                     self.gap = true;
                     let text = "A part of the file list is damaged; files are missing without being named.";
-                    self.tally.fail("", text);
+                    self.tally.fail("", Said::new(reason::BACKUP_DAMAGED, text));
                     next = page.checked_add(1);
                     continue;
                 }
@@ -587,7 +626,7 @@ impl Restorer {
             let selection = self.check(entry)?;
             if let Some(told) = self.blocked_by(&entry.path) {
                 match told {
-                    Some(told) => self.tally.fail(&entry.path, told),
+                    Some(told) => self.tally.fail(&entry.path, told.clone()),
                     None => self.tally.failed += 1,
                 }
                 continue;
@@ -638,7 +677,7 @@ impl Restorer {
     }
 
     /// Whether the entry lies in a folder that could not be opened, and what to say of it.
-    fn blocked_by(&mut self, path: &str) -> Option<Option<String>> {
+    fn blocked_by(&mut self, path: &str) -> Option<Option<Said>> {
         // The list is sorted: what it has left it does not come back to.
         self.blocked.retain(|(folder, _)| is_below(path, folder));
         // A folder that failed on the way to what is moved does not stand in the way of that.
@@ -662,16 +701,15 @@ impl Restorer {
         };
         // Each entry below is told as well, not only the folder.
         let own = matches!(&trouble, Trouble::Place(error) if error.is_own());
-        let message = match trouble {
+        let said = match trouble {
             Trouble::End(end) => return Err(end),
             Trouble::Place(error) if error.is_full() => return Err(End::DiskFull),
-            Trouble::Place(error) => format!("Not restored: {error}."),
-            Trouble::Text(text) => text.to_owned(),
+            Trouble::Place(error) => placed(&error),
+            Trouble::Said(said) => said,
         };
-        self.tally.fail(&entry.path, message.clone());
+        self.tally.fail(&entry.path, said.clone());
         if entry.kind == EntryKind::Directory {
-            self.blocked
-                .push((entry.path.clone(), own.then_some(message)));
+            self.blocked.push((entry.path.clone(), own.then_some(said)));
         }
         self.report()
     }
@@ -747,10 +785,11 @@ impl Restorer {
             // A drive, or the folder that was chosen as the target.
             let resolved = place::resolve(&start, private, &self.budget)?;
             if resolved.exposed && elsewhere {
-                self.tally.exposed.add(path);
+                self.expose();
             }
             if resolved.made_above && !private {
-                self.tally.warn(path, MADE_ABOVE);
+                self.tally
+                    .warn(path, Said::new(reason::MADE_ABOVE, MADE_ABOVE));
             }
             return Ok(Place::Start(resolved.dir, resolved.new));
         };
@@ -766,10 +805,11 @@ impl Restorer {
         };
         // At the original place the folders are whose they were.
         if resolved.exposed && elsewhere {
-            self.tally.exposed.add(path);
+            self.expose();
         }
         if resolved.made && !private {
-            self.tally.warn(path, MADE_ABOVE);
+            self.tally
+                .warn(path, Said::new(reason::MADE_ABOVE, MADE_ABOVE));
         }
         let _ = resolved.dir.remove(TEMPORARY);
         self.stack.push(Frame {
@@ -809,6 +849,25 @@ impl Restorer {
         }
     }
 
+    /// Whether `path` goes to a folder the admin chose, not to where it was.
+    fn elsewhere(&self, path: &str) -> bool {
+        match &self.order.target {
+            RestoreTarget::Folder { .. } => true,
+            RestoreTarget::Original => false,
+            RestoreTarget::Moved { .. } => self.moved(path).is_some(),
+        }
+    }
+
+    /// Notes that others may get at what goes into the chosen folder.
+    fn expose(&mut self) {
+        let chosen = match &self.order.target {
+            RestoreTarget::Folder { path } => path,
+            RestoreTarget::Moved { to, .. } => to,
+            RestoreTarget::Original => return,
+        };
+        self.tally.exposed.get_or_insert_with(|| chosen.clone());
+    }
+
     /// The names of `path` below the folder that is moved, when it is that folder or lies in it.
     fn moved<'a>(&self, path: &'a str) -> Option<Vec<&'a str>> {
         let RestoreTarget::Moved { from, .. } = &self.order.target else {
@@ -841,9 +900,10 @@ impl Restorer {
         key.copy_from_slice(&ChunkId::of(place.as_bytes()).as_bytes()[..16]);
         match self.met.insert(key) {
             true => Ok(()),
-            false => Err(Trouble::Text(
+            false => Err(Trouble::Said(Said::new(
+                reason::NAME_CLASH,
                 "Not restored: the move puts another file of the backup in the same place.",
-            )),
+            ))),
         }
     }
 
@@ -915,8 +975,8 @@ impl Restorer {
         };
         let dir = top.dir.open(name)?;
         top.remember(name)?;
-        if exposed {
-            self.tally.exposed.add(&entry.path);
+        if exposed && self.elsewhere(&entry.path) {
+            self.expose();
         }
         self.push(entry, dir, new, finish)
     }
@@ -932,12 +992,14 @@ impl Restorer {
             return Ok(Some(own()));
         };
         match found.kind {
-            Kind::Folder => Err(Trouble::Text(
+            Kind::Folder => Err(Trouble::Said(Said::new(
+                reason::IN_THE_WAY,
                 "Not restored: there is a folder of this name.",
-            )),
-            Kind::Other => Err(Trouble::Text(
+            ))),
+            Kind::Other => Err(Trouble::Said(Said::new(
+                reason::IN_THE_WAY,
                 "Not restored: there is something else of this name.",
-            )),
+            ))),
             Kind::File | Kind::Link => match self.order.existing {
                 Existing::Overwrite => Ok(Some(own())),
                 Existing::Keep => {
@@ -963,9 +1025,10 @@ impl Restorer {
         }
         let suffix = self.order.copy_suffix.clone();
         let Some(suffix) = suffix.filter(|suffix| is_copy_suffix(suffix)) else {
-            return Err(Trouble::Text(
+            return Err(Trouble::Said(Said::new(
+                reason::NAME_CLASH,
                 "Not restored: the order has no name for a copy.",
-            ));
+            )));
         };
         for number in 1..=MAX_COPIES {
             let candidate = copy_name(name, &suffix, number);
@@ -981,9 +1044,10 @@ impl Restorer {
                 Err(error) => return Err(error.into()),
             }
         }
-        Err(Trouble::Text(
+        Err(Trouble::Said(Said::new(
+            reason::NAME_CLASH,
             "Not restored: there are too many copies of this name already.",
-        ))
+        )))
     }
 
     /// For a link of the same time: whether it leads where the one in the backup leads.
@@ -1044,7 +1108,7 @@ impl Restorer {
                 Ok(bytes) => bytes,
                 Err(FetchError::Damaged) => {
                     let text = "Not restored: its backup on the server is damaged.";
-                    return Err(Trouble::Text(text));
+                    return Err(Trouble::Said(Said::new(reason::BACKUP_DAMAGED, text)));
                 }
                 Err(FetchError::Api(error)) => return Err(Trouble::End(error.into())),
             };
@@ -1062,7 +1126,8 @@ impl Restorer {
         // The content is in its place now; what is still missing is worth a warning only.
         if self.top()?.dir.finish_placed(file, entry).is_err() {
             let text = "Restored, but its attributes could not be set.";
-            self.tally.warn(&entry.path, text);
+            let said = Said::new(reason::ATTRIBUTES_NOT_SET, text);
+            self.tally.warn(&entry.path, said);
         }
         Ok(())
     }
@@ -1077,7 +1142,7 @@ impl Restorer {
         let windows = |platform| platform == Platform::Windows;
         if windows(self.order.platform) != windows(platform()) {
             let text = "Not restored: a link from another platform leads nowhere here.";
-            return Err(Trouble::Text(text));
+            return Err(Trouble::Said(Said::new(reason::LINK_OTHER_PLATFORM, text)));
         }
         self.claim(&entry.path)?;
         let Some(slot) = self.may_write(entry, name)? else {
@@ -1096,7 +1161,8 @@ impl Restorer {
             Ok(lacking) => self.tally.note(&entry.path, lacking),
             Err(_) => {
                 let text = "Restored, but its owner or time could not be set.";
-                self.tally.warn(&entry.path, text);
+                let said = Said::new(reason::ATTRIBUTES_NOT_SET, text);
+                self.tally.warn(&entry.path, said);
             }
         }
         Ok(())
@@ -1160,7 +1226,8 @@ impl Restorer {
                 Ok(lacking) => self.tally.note(&entry.path, lacking),
                 Err(_) => {
                     let text = "The folder's time or permissions could not be set.";
-                    self.tally.warn(&entry.path, text);
+                    let said = Said::new(reason::ATTRIBUTES_NOT_SET, text);
+                    self.tally.warn(&entry.path, said);
                 }
             }
         }

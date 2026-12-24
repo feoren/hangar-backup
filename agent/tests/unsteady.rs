@@ -272,7 +272,11 @@ async fn a_file_that_is_replaced_again_and_again_is_a_warning_with_its_path() {
         warnings,
         vec![Warning {
             path,
-            message: "Replaced by something else while it was opened.".to_owned()
+            message: "Replaced by something else while it was opened.".to_owned(),
+            reason: Some(hangar_backup_protocol::Reason {
+                code: "link_not_followed".into(),
+                detail: None
+            }),
         }]
     );
     // Everything else is complete; the file itself is not in the snapshot.

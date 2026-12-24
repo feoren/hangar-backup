@@ -146,9 +146,7 @@ mod tests {
     const INVITE: &str = "https://nas.local:8480/invite#ABCDEFGHJKLMNPQR";
 
     fn folder(test: &str) -> PathBuf {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../tests/.tmp/agents")
-            .join(test);
+        let folder = crate::place::place("agents").join(test);
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         folder

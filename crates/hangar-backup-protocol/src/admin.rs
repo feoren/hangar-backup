@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::agent::{BrowseEntry, CommandResult, DeviceLimits, Existing, Platform, RestoreTarget};
 use crate::watch::Alarm;
-use crate::{BackupKind, EntryKind, RunState, RunStats, Target, Trigger, Warning};
+use crate::{BackupKind, EntryKind, Reason, RunState, RunStats, Target, Trigger, Warning};
 
 /// Every error body. `code` is stable and translated by the web interface.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -86,6 +86,12 @@ pub struct Device {
     pub can_hooks: bool,
     #[serde(default)]
     pub can_limit: bool,
+    /// Whether its agent names the usual folders and the drives, see [`crate::ease::Suggestions`].
+    #[serde(default)]
+    pub can_folders: bool,
+    /// Whether its agent can back up when a drive is connected, see [`crate::OnConnect`].
+    #[serde(default)]
+    pub can_drives: bool,
     /// Whether the agent can try out a restore (ADR 0007).
     #[serde(default)]
     pub can_try: bool,
@@ -143,12 +149,17 @@ pub struct Run {
     /// Why the admin keeps its snapshot, see [`crate::watch::KeepRequest`].
     #[serde(default)]
     pub kept: Option<String>,
+    /// Whether the check of the store found damage in its snapshot that is still there.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub damaged: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunDetails {
     #[serde(flatten)]
     pub run: Run,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Reason>,
     pub warnings: Vec<Warning>,
 }
 
@@ -267,6 +278,7 @@ pub struct Restore {
     pub job_name: String,
     pub snapshot_at: i64,
     /// The device that writes the files.
+    pub device_id: i64,
     pub device_name: String,
     pub ordered_at: i64,
     /// `Running` also while it waits, `Warnings` when some files could not be restored.
@@ -342,7 +354,9 @@ pub struct DayFigures {
     /// Days since 1970, by the clock of whoever asks.
     pub day: i64,
     pub device_id: i64,
-    /// Runs by how they ended; what was cancelled or still runs does not count.
+    /// Runs by how they ended; what was cancelled or still runs does not count. One with every file
+    /// counts as `succeeded`, also when the program after it failed or a file changed while it was
+    /// read.
     pub succeeded: u64,
     pub warnings: u64,
     pub failed: u64,
@@ -377,6 +391,12 @@ pub struct PastRun {
     pub started_at: i64,
     /// `false` as well once its snapshot is deleted.
     pub restorable: bool,
+    /// 0 with the state `warnings`: every file is there, and only the program after it failed or a
+    /// file changed while it was read.
+    pub files_skipped: u64,
+    /// As in [`Run::damaged`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub damaged: bool,
 }
 
 /// `POST /api/v1/recovery-key`, asked with the password.

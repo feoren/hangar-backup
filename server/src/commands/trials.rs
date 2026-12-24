@@ -6,6 +6,7 @@ use hangar_backup_protocol::agent::{Action, CommandResult, FEATURE_TRIAL};
 use hangar_backup_protocol::ease::{
     TrialResult, TrialSettings, TrialStatus, MAX_TRIAL_BYTES, MAX_TRIAL_FILES,
 };
+use hangar_backup_protocol::{reason, Reason};
 use sqlx::SqliteConnection;
 
 use super::{Commands, Part};
@@ -164,6 +165,7 @@ impl Commands {
             bytes: 0,
             failed: 0,
             message: None,
+            reason: None,
         };
         match store
             .sample(snapshot, MAX_TRIAL_FILES, MAX_TRIAL_BYTES)
@@ -193,6 +195,10 @@ impl Commands {
                 let result = TrialResult {
                     failed: 1,
                     message: Some(message.to_owned()),
+                    reason: Some(Reason {
+                        code: reason::BACKUP_DAMAGED.to_owned(),
+                        detail: None,
+                    }),
                     ..result
                 };
                 self.note_trial(&result, now_ms).await?;
@@ -211,6 +217,10 @@ impl Commands {
                 };
                 let result = TrialResult {
                     message: Some(message.to_owned()),
+                    reason: Some(Reason {
+                        code: reason::TRIAL_NOT_POSSIBLE.to_owned(),
+                        detail: Some(message.to_owned()),
+                    }),
                     ..result
                 };
                 self.note_trial(&result, now_ms).await?;
@@ -361,7 +371,7 @@ impl Commands {
         now_ms: i64,
     ) -> Result<(), JobsError> {
         let asked = asked as u64;
-        let (files, bytes, failed, message) = match result {
+        let (files, bytes, failed, message, reason) = match result {
             CommandResult::Restored {
                 files,
                 bytes,
@@ -369,13 +379,16 @@ impl Commands {
                 ..
             } => {
                 let failed = (*failed).clamp(asked.saturating_sub(*files), asked);
-                (asked - failed, (*bytes).min(MAX_BYTES), failed, None)
+                (asked - failed, (*bytes).min(MAX_BYTES), failed, None, None)
             }
             // It could not try, which is no word about the backup.
-            CommandResult::Failed { message, .. } => (0, 0, 0, Some(message.clone())),
-            CommandResult::Done | CommandResult::Browsed { .. } | CommandResult::Cancelled => {
-                return Ok(())
-            }
+            CommandResult::Failed {
+                message, reason, ..
+            } => (0, 0, 0, Some(message.clone()), reason.clone()),
+            CommandResult::Done
+            | CommandResult::Browsed { .. }
+            | CommandResult::Folders { .. }
+            | CommandResult::Cancelled => return Ok(()),
         };
         let job: Option<i64> = sqlx::query_scalar("SELECT job_id FROM runs WHERE id = ?")
             .bind(snapshot)
@@ -392,13 +405,14 @@ impl Commands {
             bytes,
             failed,
             message,
+            reason,
         };
         self.keep_trial(tx, &result, now_ms).await
     }
 }
 
 /// The newest backup of a job.
-pub(super) async fn newest(
+pub(crate) async fn newest(
     connection: &mut SqliteConnection,
     job: i64,
 ) -> Result<Option<i64>, JobsError> {

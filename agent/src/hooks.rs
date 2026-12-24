@@ -4,6 +4,8 @@
 //! open while it runs, so what was looked at is what starts. Its output goes nowhere: it may name
 //! files.
 
+use crate::shared::Said;
+use hangar_backup_protocol::reason;
 use std::fs::{self, File};
 use std::future::Future;
 use std::io;
@@ -148,9 +150,9 @@ fn open(folder: &Path, name: &str) -> Result<Hook, HookError> {
 
 /// The folder first and then the programs that could be run now.
 pub fn list(dir: &Path) -> CommandResult {
-    let failed = |error: HookError| CommandResult::Failed {
-        message: format!("The hook folder cannot be used: {error}."),
-        warnings: Vec::new(),
+    let failed = |error: HookError| {
+        let text = format!("The hook folder cannot be used: {error}.");
+        Said::about(reason::HOOKS_UNUSABLE, error.to_string(), text).failed()
     };
     let folder = dir.join(FOLDER);
     let Ok(path) = paths::to_protocol(&folder) else {

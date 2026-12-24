@@ -67,7 +67,7 @@ fn finish(state: &str, pages: u32) -> Value {
         "state": state, "pages": pages, "message": null,
         "stats": {
             "files": 1, "folders": 0, "bytes": 5, "files_read": 1, "bytes_read": 5,
-            "bytes_uploaded": 5, "files_skipped": 0
+            "bytes_uploaded": 5, "files_skipped": 1
         },
         "warnings": [{ "path": "/home/me/x", "message": "not readable" }]
     })

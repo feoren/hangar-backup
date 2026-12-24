@@ -208,7 +208,7 @@ const OWNED_RULES: &str = "O:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;OW)";
 /// As [`write_private`], and on Windows only the system, the administrators and this user may open
 /// it, from the first moment on: the folders there hand their rules on to the files in them, and
 /// `write_private` leaves whatever the folder says.
-fn write_secret(path: &Path, data: &[u8]) -> io::Result<()> {
+pub(crate) fn write_secret(path: &Path, data: &[u8]) -> io::Result<()> {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::ERROR_INVALID_OWNER;

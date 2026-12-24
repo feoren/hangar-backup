@@ -17,6 +17,8 @@ pub struct Texts {
     pub trial_text: &'static str,
     failed: Words,
     gaps: Words,
+    /// The same event when every file is in the backup.
+    warned: Words,
     overdue: Words,
     changed: Words,
     damaged: Words,
@@ -36,16 +38,18 @@ impl Texts {
             .map(|(_, texts)| texts)
     }
 
-    pub fn words(&self, event: NoticeEvent, untried: bool) -> &Words {
+    /// `milder`: the event in its other words.
+    pub fn words(&self, event: NoticeEvent, milder: bool) -> &Words {
         match event {
             NoticeEvent::BackupFailed => &self.failed,
+            NoticeEvent::BackupGaps if milder => &self.warned,
             NoticeEvent::BackupGaps => &self.gaps,
             NoticeEvent::BackupOverdue => &self.overdue,
             NoticeEvent::MassChange => &self.changed,
             NoticeEvent::StoreDamaged => &self.damaged,
             NoticeEvent::CopyFailed => &self.copy,
             NoticeEvent::DiskLow => &self.disk,
-            NoticeEvent::TrialFailed if untried => &self.untried,
+            NoticeEvent::TrialFailed if milder => &self.untried,
             NoticeEvent::TrialFailed => &self.tried,
         }
     }
@@ -80,6 +84,11 @@ const EN: Texts = Texts {
         wrong: "Files are missing from a backup",
         over: "The backup is complete again",
         hint: "The backup can be restored, but some files could not be read. Open the run in the web interface to see which.",
+    },
+    warned: Words {
+        wrong: "A backup ended with a warning",
+        over: "The backup ends without warnings again",
+        hint: "Every file is in the backup. But the program after it failed, or a file changed while it was read. Open the run in the web interface to see which.",
     },
     overdue: Words {
         wrong: "There has been no good backup for more than {days} days",
@@ -133,6 +142,11 @@ const DE: Texts = Texts {
         over: "Das Backup ist wieder vollständig",
         hint: "Das Backup lässt sich wiederherstellen, aber einige Dateien waren nicht lesbar. Welche, siehst du in der Weboberfläche, wenn du den Lauf öffnest.",
     },
+    warned: Words {
+        wrong: "Ein Backup endete mit einer Warnung",
+        over: "Das Backup endet wieder ohne Warnung",
+        hint: "Alle Dateien sind im Backup. Aber das Programm danach ist gescheitert, oder eine Datei hat sich beim Lesen geändert. Was es war, siehst du in der Weboberfläche, wenn du den Lauf öffnest.",
+    },
     overdue: Words {
         wrong: "Seit mehr als {days} Tagen gibt es kein gutes Backup",
         over: "Es gibt wieder ein neues Backup",
@@ -184,6 +198,11 @@ const EL: Texts = Texts {
         wrong: "Λείπουν αρχεία από ένα αντίγραφο ασφαλείας",
         over: "Το αντίγραφο ασφαλείας είναι ξανά πλήρες",
         hint: "Το αντίγραφο μπορεί να επαναφερθεί, αλλά ορισμένα αρχεία δεν διαβάστηκαν. Άνοιξε την εκτέλεση στη διεπαφή ιστού για να δεις ποια.",
+    },
+    warned: Words {
+        wrong: "Ένα αντίγραφο ασφαλείας ολοκληρώθηκε με προειδοποίηση",
+        over: "Το αντίγραφο ασφαλείας ολοκληρώνεται ξανά χωρίς προειδοποίηση",
+        hint: "Όλα τα αρχεία βρίσκονται στο αντίγραφο. Όμως το πρόγραμμα μετά από αυτό απέτυχε ή κάποιο αρχείο άλλαξε ενώ διαβαζόταν. Άνοιξε την εκτέλεση στη διεπαφή ιστού για να δεις τι από τα δύο.",
     },
     overdue: Words {
         wrong: "Εδώ και πάνω από {days} ημέρες δεν υπάρχει καλό αντίγραφο ασφαλείας",
@@ -237,6 +256,11 @@ const ES: Texts = Texts {
         over: "La copia de seguridad vuelve a estar completa",
         hint: "La copia se puede restaurar, pero algunos archivos no se pudieron leer. Abre la ejecución en la interfaz web para ver cuáles.",
     },
+    warned: Words {
+        wrong: "Una copia de seguridad terminó con una advertencia",
+        over: "La copia de seguridad vuelve a terminar sin advertencias",
+        hint: "Todos los archivos están en la copia. Pero el programa posterior falló o un archivo cambió mientras se leía. Abre la ejecución en la interfaz web para ver qué fue.",
+    },
     overdue: Words {
         wrong: "Hace más de {days} días que no hay una buena copia de seguridad",
         over: "Vuelve a haber una copia de seguridad nueva",
@@ -288,6 +312,11 @@ const FR: Texts = Texts {
         wrong: "Il manque des fichiers dans une sauvegarde",
         over: "La sauvegarde est de nouveau complète",
         hint: "La sauvegarde peut être restaurée, mais certains fichiers n'ont pas pu être lus. Ouvre l'exécution dans l'interface web pour voir lesquels.",
+    },
+    warned: Words {
+        wrong: "Une sauvegarde s'est terminée avec un avertissement",
+        over: "La sauvegarde se termine de nouveau sans avertissement",
+        hint: "Tous les fichiers sont dans la sauvegarde. Mais le programme lancé après a échoué, ou un fichier a changé pendant sa lecture. Ouvre l'exécution dans l'interface web pour voir ce que c'était.",
     },
     overdue: Words {
         wrong: "Aucune bonne sauvegarde depuis plus de {days} jours",
@@ -341,6 +370,11 @@ const IT: Texts = Texts {
         over: "Il backup è di nuovo completo",
         hint: "Il backup si può ripristinare, ma alcuni file non erano leggibili. Apri l'esecuzione nell'interfaccia web per vedere quali.",
     },
+    warned: Words {
+        wrong: "Un backup è terminato con un avviso",
+        over: "Il backup termina di nuovo senza avvisi",
+        hint: "Tutti i file sono nel backup. Ma il programma successivo non è riuscito, oppure un file è cambiato durante la lettura. Apri l'esecuzione nell'interfaccia web per vedere quale dei due.",
+    },
     overdue: Words {
         wrong: "Da più di {days} giorni non c'è un backup riuscito",
         over: "C'è di nuovo un backup recente",
@@ -392,6 +426,11 @@ const JA: Texts = Texts {
         wrong: "バックアップに含まれていないファイルがあります",
         over: "バックアップは再び完全です",
         hint: "このバックアップは復元できますが、読み取れなかったファイルがあります。どのファイルかは、ウェブ画面でその実行を開くと確認できます。",
+    },
+    warned: Words {
+        wrong: "バックアップが警告付きで終了しました",
+        over: "バックアップが再び警告なしで終了しています",
+        hint: "すべてのファイルはバックアップに入っています。ただし、バックアップ後のプログラムが失敗したか、読み取り中にファイルが変更されました。どちらかを確認するには、ウェブ画面でその実行を開いてください。",
     },
     overdue: Words {
         wrong: "{days} 日を超えて正常なバックアップがありません",
@@ -445,6 +484,11 @@ const PL: Texts = Texts {
         over: "Kopia zapasowa znów jest kompletna",
         hint: "Kopię można przywrócić, ale niektórych plików nie dało się odczytać. Otwórz przebieg w interfejsie WWW, aby zobaczyć których.",
     },
+    warned: Words {
+        wrong: "Kopia zapasowa zakończyła się ostrzeżeniem",
+        over: "Kopia zapasowa znów kończy się bez ostrzeżeń",
+        hint: "Wszystkie pliki są w kopii. Jednak program uruchamiany po niej nie powiódł się albo jakiś plik zmienił się podczas odczytu. Otwórz przebieg w interfejsie WWW, aby zobaczyć, co się stało.",
+    },
     overdue: Words {
         wrong: "Od ponad {days} dni nie ma dobrej kopii zapasowej",
         over: "Znów jest nowa kopia zapasowa",
@@ -496,6 +540,11 @@ const PT: Texts = Texts {
         wrong: "Faltam ficheiros numa cópia de segurança",
         over: "A cópia de segurança está de novo completa",
         hint: "A cópia pode ser restaurada, mas não foi possível ler alguns ficheiros. Abre a execução na interface web para veres quais.",
+    },
+    warned: Words {
+        wrong: "Uma cópia de segurança terminou com um aviso",
+        over: "A cópia de segurança volta a terminar sem avisos",
+        hint: "Todos os ficheiros estão na cópia. Mas o programa seguinte falhou ou um ficheiro mudou enquanto era lido. Abre a execução na interface web para veres o que foi.",
     },
     overdue: Words {
         wrong: "Há mais de {days} dias que não há uma boa cópia de segurança",
@@ -549,6 +598,11 @@ const RU: Texts = Texts {
         over: "Резервная копия снова полная",
         hint: "Копию можно восстановить, но некоторые файлы не удалось прочитать. Открой этот запуск в веб-интерфейсе, чтобы увидеть какие.",
     },
+    warned: Words {
+        wrong: "Резервное копирование завершилось с предупреждением",
+        over: "Резервное копирование снова завершается без предупреждений",
+        hint: "Все файлы есть в резервной копии. Но программа после копирования завершилась с ошибкой, или какой-то файл изменился во время чтения. Открой этот запуск в веб-интерфейсе, чтобы увидеть, что именно.",
+    },
     overdue: Words {
         wrong: "Уже больше {days} дн. нет хорошей резервной копии",
         over: "Снова есть новая резервная копия",
@@ -601,6 +655,11 @@ const TR: Texts = Texts {
         over: "Yedek yeniden eksiksiz",
         hint: "Yedek geri yüklenebilir, ama bazı dosyalar okunamadı. Hangileri olduğunu görmek için web arayüzünde bu çalıştırmayı aç.",
     },
+    warned: Words {
+        wrong: "Bir yedekleme uyarıyla bitti",
+        over: "Yedekleme yeniden uyarısız bitiyor",
+        hint: "Tüm dosyalar yedekte. Ancak yedekten sonraki program başarısız oldu ya da bir dosya okunurken değişti. Hangisi olduğunu görmek için web arayüzünde bu çalıştırmayı aç.",
+    },
     overdue: Words {
         wrong: "{days} günden uzun süredir iyi bir yedek yok",
         over: "Yeniden yeni bir yedek var",
@@ -652,6 +711,11 @@ const ZH: Texts = Texts {
         wrong: "备份中缺少文件",
         over: "备份重新完整",
         hint: "该备份可以恢复，但有些文件无法读取。请在网页界面中打开该次运行查看是哪些文件。",
+    },
+    warned: Words {
+        wrong: "备份结束时有警告",
+        over: "备份重新正常结束，没有警告",
+        hint: "所有文件都在备份中。但备份后的程序失败了，或者有文件在读取时发生了变化。请在网页界面中打开该次运行查看具体情况。",
     },
     overdue: Words {
         wrong: "已超过 {days} 天没有成功的备份",
@@ -708,6 +772,7 @@ mod tests {
                 &texts.disk,
                 &texts.tried,
                 &texts.untried,
+                &texts.warned,
             ];
             for (index, words) in kinds.iter().enumerate() {
                 assert_ne!(words.wrong, words.over, "{code}");

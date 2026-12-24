@@ -1,5 +1,7 @@
 //! Reading one file into chunks.
 
+use crate::shared::Said;
+use hangar_backup_protocol::reason;
 use std::cell::Cell;
 use std::fs::{File, Metadata};
 use std::io::{self, Read as _};
@@ -155,8 +157,7 @@ pub enum Outcome {
     /// caller looks again before it gives up, see [`Failure::Swapped`].
     Swapped,
     TooManyChunks,
-    /// A short English reason.
-    Failed(String),
+    Failed(Said),
 }
 
 /// Cuts `path` with the server's seed. `emit` gets each chunk with its id, in file order;
@@ -185,7 +186,8 @@ pub fn read_file(
             Err(Failure::Stopped) => return Err(Stopped),
             Err(Failure::Gone) if attempt == 1 => return Ok(Outcome::Gone),
             Err(Failure::Gone) => {
-                return Ok(Outcome::Failed("Disappeared while being read.".into()))
+                let text = "Disappeared while being read.";
+                return Ok(Outcome::Failed(Said::new(reason::FILE_GONE, text)));
             }
             Err(Failure::Swapped) => return Ok(Outcome::Swapped),
             Err(Failure::TooMany) => return Ok(Outcome::TooManyChunks),
@@ -194,7 +196,7 @@ pub fn read_file(
                     counted: counted.get(),
                 })
             }
-            Err(failure) => return Ok(Outcome::Failed(failure.reason())),
+            Err(failure) => return Ok(Outcome::Failed(failure.said())),
         };
         if !read.changed || attempt == ATTEMPTS {
             return Ok(Outcome::Read(read));
@@ -222,26 +224,37 @@ pub enum Failure {
 }
 
 impl Failure {
-    /// A short English reason for a warning.
-    pub fn reason(&self) -> String {
-        let fixed = match self {
+    /// What a warning says of it.
+    pub fn said(&self) -> Said {
+        let (code, text) = match self {
             Self::Io(error) => return describe("Cannot be read", error),
-            Self::Stopped => "Stopped.",
-            Self::Gone => "Cannot be read: not found.",
-            Self::TooMany => "The file is too large for one backup.",
-            Self::NotRegular => "Is no regular file any more.",
-            Self::Swapped => "Replaced by something else while it was opened.",
+            Self::Stopped => (reason::AGENT_STOPPED, "Stopped."),
+            Self::Gone => (reason::FILE_GONE, "Cannot be read: not found."),
+            Self::TooMany => (
+                reason::FILE_TOO_LARGE,
+                "The file is too large for one backup.",
+            ),
+            Self::NotRegular => (reason::LINK_NOT_FOLLOWED, "Is no regular file any more."),
+            Self::Swapped => (
+                reason::LINK_NOT_FOLLOWED,
+                "Replaced by something else while it was opened.",
+            ),
             #[cfg(windows)]
-            Self::NotInShadow => "In use by another program, and newer than the shadow copy.",
+            Self::NotInShadow => (
+                reason::FILE_IN_USE,
+                "In use by another program, and newer than the shadow copy.",
+            ),
             #[cfg(windows)]
-            Self::NotTheSame => {
-                "In use by another program, and not the same file in the shadow copy."
-            }
-            Self::StrangeLink => {
-                "A link on the way there can be changed by others; name the folder it leads to."
-            }
+            Self::NotTheSame => (
+                reason::FILE_IN_USE,
+                "In use by another program, and not the same file in the shadow copy.",
+            ),
+            Self::StrangeLink => (
+                reason::LINK_NOT_FOLLOWED,
+                "A link on the way there can be changed by others; name the folder it leads to.",
+            ),
         };
-        fixed.to_owned()
+        Said::new(code, text)
     }
 }
 
@@ -342,14 +355,18 @@ fn is_locked(error: &io::Error) -> bool {
 
 /// A short English reason for a warning. Never the operating system's own text, which is in the
 /// system's language and may carry the path.
-pub fn describe(what: &str, error: &io::Error) -> String {
+pub fn describe(what: &str, error: &io::Error) -> Said {
     let reason = match error.kind() {
         io::ErrorKind::PermissionDenied => "access denied",
         io::ErrorKind::NotFound => "not found",
         _ if is_locked(error) => "in use by another program",
         _ => "read error",
     };
-    format!("{what}: {reason}.")
+    let text = format!("{what}: {reason}.");
+    if is_locked(error) {
+        return Said::new(reason::FILE_IN_USE, text);
+    }
+    Said::about(reason::FILE_UNREADABLE, reason, text)
 }
 
 /// Windows marks files that only a cloud service holds; reading one would download it.
@@ -537,7 +554,7 @@ mod tests {
         else {
             panic!("expected a failure");
         };
-        assert_eq!(message, "Cannot be read: access denied.");
+        assert_eq!(message.message, "Cannot be read: access denied.");
     }
 
     #[test]
@@ -563,8 +580,8 @@ mod tests {
     fn failed(path: std::path::PathBuf, expected: Option<FileId>) -> String {
         with_timeout(move || {
             match read_alone(&path, expected, 0, &mut |_, _| Ok(()), &|_| (), &|| false) {
-                Ok(Outcome::Failed(message)) => message,
-                Ok(Outcome::Swapped) => Failure::Swapped.reason(),
+                Ok(Outcome::Failed(said)) => said.message,
+                Ok(Outcome::Swapped) => Failure::Swapped.said().message,
                 _ => "not a failure".to_owned(),
             }
         })

@@ -60,6 +60,14 @@ impl ApiError {
         }
     }
 
+    /// The work is not done yet; the same request goes on with it.
+    pub fn unfinished() -> Self {
+        Self {
+            message: "not everything is read yet; ask again".to_owned(),
+            ..Self::busy(1)
+        }
+    }
+
     fn internal(cause: &dyn std::fmt::Display) -> Self {
         eprintln!("error: {cause}");
         Self::new(
@@ -193,6 +201,9 @@ impl From<JobsError> for ApiError {
             JobsError::NoBackup => (StatusCode::CONFLICT, "no_backup"),
             JobsError::TrialDays => (StatusCode::UNPROCESSABLE_ENTITY, "trials"),
             JobsError::Move => (StatusCode::UNPROCESSABLE_ENTITY, "move"),
+            JobsError::Never => (StatusCode::NOT_FOUND, "never"),
+            JobsError::Hidden => (StatusCode::UNPROCESSABLE_ENTITY, "path"),
+            JobsError::RequestUsed => (StatusCode::CONFLICT, "request_used"),
             JobsError::Paths => (StatusCode::UNPROCESSABLE_ENTITY, "paths"),
             JobsError::Target => (StatusCode::UNPROCESSABLE_ENTITY, "target"),
             JobsError::Platform => (StatusCode::CONFLICT, "platform"),
@@ -203,9 +214,10 @@ impl From<JobsError> for ApiError {
             JobsError::Restoring => (StatusCode::CONFLICT, "restoring"),
             JobsError::RestoringFiles => (StatusCode::CONFLICT, "restoring_files"),
             JobsError::Answer => (StatusCode::UNPROCESSABLE_ENTITY, "answer"),
-            JobsError::Database(_) | JobsError::Damaged(_) | JobsError::Seal(_) => {
-                return Self::internal(&error)
-            }
+            JobsError::Stopping
+            | JobsError::Database(_)
+            | JobsError::Damaged(_)
+            | JobsError::Seal(_) => return Self::internal(&error),
         };
         Self::new(status, code, error.to_string())
     }
@@ -283,6 +295,7 @@ impl From<StoreError> for ApiError {
             | StoreError::InUse(_)
             | StoreError::DatabaseLost(_)
             | StoreError::DatabaseThere(_)
+            | StoreError::NotWritten
             | StoreError::NoManifests(_)
             | StoreError::ManifestDamaged(_)
             | StoreError::Conflict(_)

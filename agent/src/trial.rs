@@ -5,6 +5,7 @@
 //! The folder lies in the agent's data, which no other restore may write to. That this one may is
 //! decided here and by nothing the server says: it names the files, never the place.
 
+use hangar_backup_protocol::reason;
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read as _};
@@ -25,6 +26,7 @@ use crate::control::Control;
 use crate::log::log;
 use crate::read::modified_ns;
 use crate::restore::{self, Listing, Written};
+use crate::shared::Said;
 use crate::{access, paths, place};
 
 /// The folder of the trials, in the agent's data.
@@ -247,11 +249,15 @@ fn free_space(folder: &Path) -> io::Result<u64> {
     Ok(found.f_bavail.saturating_mul(found.f_frsize))
 }
 
+/// The order asks for more than a trial may.
+fn too_large(message: impl Into<String>) -> Option<CommandResult> {
+    Some(Said::new(reason::TRIAL_TOO_LARGE, message).failed())
+}
+
+/// The trial could not be made, which says nothing about the backup.
 fn failed(message: impl Into<String>) -> Option<CommandResult> {
-    Some(CommandResult::Failed {
-        message: message.into(),
-        warnings: Vec::new(),
-    })
+    let message = message.into();
+    Some(Said::about(reason::TRIAL_NOT_POSSIBLE, message.clone(), message).failed())
 }
 
 /// Runs a trial. `dir` is the agent's folder. `Ok(None)` when there is nobody to answer, as for a
@@ -272,7 +278,7 @@ pub async fn execute(
     paths.sort_unstable();
     paths.dedup();
     if paths.is_empty() || paths.len() > MAX_TRIAL_FILES {
-        return Ok(failed(format!(
+        return Ok(too_large(format!(
             "A trial takes 1 to {MAX_TRIAL_FILES} files."
         )));
     }
@@ -281,10 +287,12 @@ pub async fn execute(
     }
     let deep = |path: &String| path.split('/').filter(|name| !name.is_empty()).count() > DEEPEST;
     if paths.iter().any(deep) {
-        return Ok(failed("A path is nested too deeply for a trial restore."));
+        return Ok(too_large(
+            "A path is nested too deeply for a trial restore.",
+        ));
     }
-    if let Some(message) = restore::still_waiting(lane) {
-        return Ok(failed(message));
+    if let Some(said) = restore::still_waiting(lane) {
+        return Ok(Some(said.failed()));
     }
     let files = match listed(api, command, &paths, &control).await {
         Ok(files) => files,
@@ -305,7 +313,7 @@ pub async fn execute(
         .fold(0_u64, |total, entry| total.saturating_add(size_of(entry)));
     // One file alone may be larger: there is no other way to try such a job.
     if total > MAX_TRIAL_BYTES && paths.len() > 1 {
-        return Ok(failed("A trial takes at most 200 MiB in several files."));
+        return Ok(too_large("A trial takes at most 200 MiB in several files."));
     }
     let scratch = match Scratch::new(&dir) {
         Ok(scratch) => scratch,
@@ -318,9 +326,8 @@ pub async fn execute(
     match free_space(&scratch.0) {
         Ok(free) if free >= total.saturating_add(SPARE) => {}
         Ok(_) => {
-            return Ok(failed(
-                "There is not enough free space for a trial restore.",
-            ))
+            let text = "There is not enough free space for a trial restore.";
+            return Ok(Some(Said::new(reason::NO_SPACE_FOR_TRIAL, text).failed()));
         }
         Err(error) => return Ok(failed(format!("The free space cannot be asked: {error}."))),
     }
@@ -331,7 +338,7 @@ pub async fn execute(
     };
     let too_long = |path: &String| restore::below(&folder, platform, path).len() > LONGEST_PATH;
     if paths.iter().any(too_long) {
-        return Ok(failed(
+        return Ok(too_large(
             "A path is too long for a trial restore on this system.",
         ));
     }
@@ -360,7 +367,7 @@ pub async fn execute(
             let _ = tokio::task::spawn_blocking(move || scratch.remove()).await;
             return match other? {
                 Some(Written::Failed(end, _)) => {
-                    Ok(failed(format!("The trial ended early: {end}.")))
+                    Ok(failed(format!("The trial ended early: {}.", end.message)))
                 }
                 _ => Ok(None),
             };
@@ -426,20 +433,20 @@ fn compare(
         let written = paths::to_system(&restore::below(folder, platform, path));
         let checked = match files.get(path) {
             Some(entry) => check(&written, entry),
-            None => Err("The backup does not have this."),
+            None => Err(Said::new(
+                reason::NOT_IN_BACKUP,
+                "The backup does not have this.",
+            )),
         };
         match checked {
             Ok(size) => {
                 same += 1;
                 bytes += size;
             }
-            Err(reason) => {
+            Err(why) => {
                 // What the restore itself said of it tells more.
                 let said = told.iter().find(|warning| warning.path == *path);
-                warnings.push(Warning {
-                    path: path.clone(),
-                    message: said.map_or_else(|| reason.to_owned(), |said| said.message.clone()),
-                });
+                warnings.push(said.cloned().unwrap_or_else(|| why.warning(path)));
             }
         }
     }
@@ -453,23 +460,33 @@ fn compare(
 }
 
 /// The size of the file at `path` when it is what `entry` says, by content, size and time.
-fn check(path: &Path, entry: &Entry) -> Result<u64, &'static str> {
+fn check(path: &Path, entry: &Entry) -> Result<u64, Said> {
     let EntryKind::File { size, chunks } = &entry.kind else {
-        return Err("It is not a file.");
+        return Err(Said::about(
+            reason::TRIAL_NOT_POSSIBLE,
+            "It is not a file.",
+            "It is not a file.",
+        ));
     };
-    let meta = fs::symlink_metadata(path).map_err(|_| "It was not restored.")?;
+    let differs = |what: &str, text: &str| Said::about(reason::CAME_BACK_DIFFERENT, what, text);
+    let meta = fs::symlink_metadata(path)
+        .map_err(|_| Said::about(reason::WRITE_FAILED, "not there", "It was not restored."))?;
     if !meta.is_file() || meta.len() != *size {
-        return Err("It came back with another size.");
+        return Err(differs("size", "It came back with another size."));
     }
     // NTFS keeps tenths of microseconds.
     let step = if cfg!(windows) { 100 } else { 1 };
     if modified_ns(&meta).div_euclid(step) != entry.modified_ns.div_euclid(step) {
-        return Err("It came back with another time.");
+        return Err(differs("time", "It came back with another time."));
     }
     match holds(path, chunks) {
         Ok(true) => Ok(*size),
-        Ok(false) => Err("It came back with other content."),
-        Err(_) => Err("It cannot be read back."),
+        Ok(false) => Err(differs("content", "It came back with other content.")),
+        Err(_) => Err(Said::about(
+            reason::TRIAL_NOT_POSSIBLE,
+            "It cannot be read back.",
+            "It cannot be read back.",
+        )),
     }
 }
 
@@ -558,8 +575,51 @@ mod tests {
             .set_modified(std::time::UNIX_EPOCH + Duration::from_nanos(entry.modified_ns as u64))
             .unwrap();
         assert_eq!(
-            check(&path, &entry),
-            Err("It came back with other content.")
+            check(&path, &entry).map_err(|said| said.message),
+            Err("It came back with other content.".to_owned())
+        );
+    }
+}
+
+#[cfg(all(test, windows))]
+mod reasons {
+    use std::os::windows::fs::OpenOptionsExt as _;
+
+    use super::*;
+    use crate::testutil::TempDir;
+
+    /// A file that cannot be read back says nothing about what it holds.
+    #[test]
+    fn a_file_that_cannot_be_read_back_has_not_come_back_different() {
+        let dir = TempDir::new("trial-held");
+        let path = dir.path().join("a");
+        fs::write(&path, b"x").unwrap();
+        let entry = Entry {
+            path: "a".into(),
+            modified_ns: modified_ns(&fs::metadata(&path).unwrap()),
+            changed_ns: None,
+            mode: None,
+            uid: None,
+            gid: None,
+            readonly: false,
+            hidden: false,
+            system: false,
+            kind: EntryKind::File {
+                size: 1,
+                chunks: Vec::new(),
+            },
+        };
+        let _held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        let why = check(&path, &entry).unwrap_err();
+        assert_eq!(
+            why.reason.code,
+            reason::TRIAL_NOT_POSSIBLE,
+            "{}",
+            why.message
         );
     }
 }

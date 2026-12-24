@@ -152,7 +152,7 @@ GGYCIQCjwaGC85B7ETCzQM/IDlxfA0VZJE1lSPa3rdfJU56e0w==
 
     #[test]
     fn the_pin_is_the_hash_of_the_public_key_not_of_the_certificate() {
-        let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/.tmp/tls-pin");
+        let folder = crate::place::place("tls-pin");
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
         let identity = Identity::load_or_make(&folder).unwrap();

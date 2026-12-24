@@ -187,8 +187,7 @@ mod tests {
 
     #[test]
     fn the_copy_lies_outside_the_store() {
-        let root =
-            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/.tmp/copy-folder");
+        let root = crate::place::place("copy-folder");
         for folder in ["data/copy", "config", "copy"] {
             std::fs::create_dir_all(root.join(folder)).unwrap();
         }

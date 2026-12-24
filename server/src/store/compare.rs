@@ -43,6 +43,8 @@ pub(super) struct List<'a> {
     store: &'a Store,
     snapshot: i64,
     pages: std::vec::IntoIter<(ObjectName, Option<u32>)>,
+    /// How many there are.
+    length: usize,
     /// What is left of the page read last.
     open: std::vec::IntoIter<Entry>,
     /// Pages read so far.
@@ -76,6 +78,7 @@ impl<'a> List<'a> {
         Ok(Self {
             store,
             snapshot,
+            length: pages.len(),
             pages: pages.into_iter(),
             open: Vec::new().into_iter(),
             reads: 0,
@@ -108,6 +111,23 @@ impl<'a> List<'a> {
     pub(super) async fn next(&mut self) -> Result<Option<Entry>, StoreError> {
         self.fill().await?;
         Ok(self.open.next())
+    }
+
+    /// What is left of the page the list is at, or the next one; `None` at the end.
+    pub(super) async fn take_page(&mut self) -> Result<Option<Vec<Entry>>, StoreError> {
+        self.fill().await?;
+        let entries: Vec<Entry> = std::mem::take(&mut self.open).collect();
+        Ok((!entries.is_empty()).then_some(entries))
+    }
+
+    /// How many pages lie behind, counting the one it is at.
+    pub(super) fn position(&self) -> usize {
+        self.length - self.pages.len()
+    }
+
+    /// Passes over so many pages unread, right after it was opened.
+    pub(super) fn skip(&mut self, pages: usize) {
+        self.pages.by_ref().take(pages).for_each(drop);
     }
 
     /// The page that comes next, when the last one is read to its end.

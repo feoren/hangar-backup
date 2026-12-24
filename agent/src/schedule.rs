@@ -270,6 +270,7 @@ mod tests {
                 retention: Retention::default(),
                 image: None,
                 hooks: None,
+                on_connect: None,
             },
         }
     }

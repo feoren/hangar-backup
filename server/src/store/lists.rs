@@ -1,5 +1,6 @@
 //! What a run has sent so far, checked while it comes in.
 
+use hangar_backup_protocol::agent::Platform;
 use hangar_backup_protocol::image::{total_blocks, ImagePage, ImagePart};
 use hangar_backup_protocol::{compare_paths, is_below, Entry, EntryKind};
 
@@ -43,6 +44,7 @@ pub(super) struct RunList {
     pub(super) job: i64,
     /// What the job backs up; the list has nothing outside.
     pub(super) paths: Vec<String>,
+    pub(super) platform: Platform,
     pub(super) next_page: u32,
     pub(super) last: Option<Listed>,
     /// Set when the job backs up an image: its pages are block lists.
@@ -53,8 +55,10 @@ pub(super) struct RunList {
 pub(super) struct Listed {
     path: String,
     folder: bool,
-    /// The folders it lies in, as far as they are listed, and itself when it is one.
-    open: Vec<String>,
+    /// The folders it lies in, as far as they are listed, and itself when it is one: how long the path
+    /// of each is, which `path` begins with. All of them in full would be hundreds of megabytes when
+    /// thousands lie in each other.
+    open: Vec<usize>,
 }
 
 impl RunList {
@@ -62,43 +66,45 @@ impl RunList {
     pub(super) fn check(&self, page: u32, entries: &[Entry]) -> Result<Option<Listed>, StoreError> {
         // A page that comes again was checked against the one before it the first time.
         let known = page == self.next_page;
-        let mut before = self.last.clone().filter(|_| known);
+        let last = self.last.as_ref().filter(|_| known);
+        let mut before = last.map(|last| (last.path.as_str(), last.folder));
+        let mut open = last.map(|last| last.open.clone()).unwrap_or_default();
         for entry in entries {
             let path = with_upper_drive(&entry.path);
             let in_job = |root: &String| path == *root || is_below(&path, root);
             if !self.paths.iter().any(in_job) {
                 return Err(StoreError::Order);
             }
-            let mut open = Vec::new();
-            if let Some(before) = before {
-                if compare_paths(&before.path, &entry.path).is_ge()
-                    || (!before.folder && is_below(&entry.path, &before.path))
+            if let Some((before, folder)) = before {
+                if compare_paths(before, &entry.path).is_ge()
+                    || (!folder && is_below(&entry.path, before))
                 {
                     return Err(StoreError::Order);
                 }
-                open = before.open;
+                while open
+                    .pop_if(|len| !is_below(&entry.path, &before[..*len]))
+                    .is_some()
+                {}
             }
-            while open
-                .pop_if(|folder| !is_below(&entry.path, folder))
-                .is_some()
-            {}
             // Only what the job names itself may stand without its folder. A restore would have to
             // guess what the folder was, or find something else in its place.
-            let listed = open.last().is_some_and(|folder| is_in(&entry.path, folder));
+            let listed = open
+                .last()
+                .is_some_and(|len| is_in(&entry.path, &entry.path[..*len]));
             if known && !listed && !self.paths.contains(&path) {
                 return Err(StoreError::Order);
             }
             let folder = entry.kind == EntryKind::Directory;
             if folder {
-                open.push(entry.path.clone());
+                open.push(entry.path.len());
             }
-            before = Some(Listed {
-                path: entry.path.clone(),
-                folder,
-                open,
-            });
+            before = Some((&entry.path, folder));
         }
-        Ok(before)
+        Ok(before.map(|(path, folder)| Listed {
+            path: path.to_owned(),
+            folder,
+            open,
+        }))
     }
 }
 

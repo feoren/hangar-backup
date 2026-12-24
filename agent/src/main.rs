@@ -5,7 +5,7 @@ use std::process::ExitCode;
 use anyhow::{bail, Context as _, Result};
 use hangar_backup_agent::{
     connect, default_dir, only_system_libraries, platform, run_in_foreground, setup, system,
-    ServiceError, Settings, DIR_VARIABLE,
+    write_template, ServiceError, Settings, Template, DIR_VARIABLE,
 };
 #[cfg(windows)]
 use hangar_backup_agent::{Access, AccessError};
@@ -20,6 +20,8 @@ const USAGE: &str = "usage:
   by hand, for the files you may read yourself:
     hangar-backup-agent connect <invite> [--name <name>] [--replace]
     hangar-backup-agent run
+  ready programs for before and after a backup (administrator):
+    hangar-backup-agent hook-template <postgresql|mariadb|sqlite|docker>
   hangar-backup-agent --version";
 
 fn main() -> ExitCode {
@@ -87,6 +89,13 @@ fn start() -> Result<()> {
                 );
             }
             Ok(())
+        }
+        Some("hook-template") => {
+            let template = args.next().and_then(|name| name.parse::<Template>().ok());
+            let (Some(template), None) = (template, args.next()) else {
+                bail!("{USAGE}");
+            };
+            hook_template(template)
         }
         // Only for the system.
         Some("service") if args.next().is_none() => Ok(system::serve()?),
@@ -287,6 +296,27 @@ impl Wanted {
         }
         Ok(wanted)
     }
+}
+
+/// Into the folder of the installed service, or of the agent run by hand that
+/// the variable names.
+fn hook_template(template: Template) -> Result<()> {
+    system::check_admin()?;
+    let dir = match std::env::var_os(DIR_VARIABLE) {
+        Some(_) => settings()?.dir,
+        None => system::Layout::system()?.data,
+    };
+    let written = write_template(&dir, template)?;
+    println!(
+        "Written:\n  {}\n  {}",
+        written.before.display(),
+        written.after.display()
+    );
+    println!("Read the first one, fill in what it asks for, and name both in the job.");
+    if let Some(export) = written.export {
+        println!("The job has to back up this folder: {}", export.display());
+    }
+    Ok(())
 }
 
 fn settings() -> Result<Settings> {

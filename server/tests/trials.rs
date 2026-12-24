@@ -256,6 +256,7 @@ async fn what_the_device_does_not_name_is_not_restored() {
     let order = || app.commands.order_trial(&app.store, job.job, now);
     let failed = CommandResult::Failed {
         message: "no room in /secret".into(),
+        reason: None,
         warnings: Vec::new(),
     };
     for (result, files, wrong) in [
@@ -344,6 +345,7 @@ async fn what_could_not_be_tried_is_tried_the_next_day_and_told_the_third_time()
     };
     let no_room = || CommandResult::Failed {
         message: "no room for /home/me/00000.txt".into(),
+        reason: None,
         warnings: Vec::new(),
     };
     for time in 1..=4 {
@@ -594,6 +596,7 @@ async fn trials_by_hand_count_once_a_day() {
     let times = async |now: i64| -> i64 {
         let failed = CommandResult::Failed {
             message: "busy".into(),
+            reason: None,
             warnings: Vec::new(),
         };
         let order = app.commands.order_trial(&app.store, job.job, now);

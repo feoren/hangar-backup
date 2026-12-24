@@ -137,7 +137,7 @@ impl Notices {
             at_ms: now_ms,
             days: None,
             trial: true,
-            untried: false,
+            milder: false,
         };
         let mut sending = JoinSet::new();
         for (index, channel) in settings.channels.iter().cloned().enumerate() {

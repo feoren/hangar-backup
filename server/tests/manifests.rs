@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use hangar_backup_protocol::{BackupKind, RunState, Trigger};
 use hangar_backup_server::app::App;
 use hangar_backup_server::store::{KeyError, NewRun, Store, StoreError};
+use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePool};
 
 mod common;
 use common::backups::*;
@@ -280,6 +281,12 @@ async fn a_backup_that_only_lacks_its_end_in_the_database_counts() {
     .unwrap();
     let store = folders.open().await.unwrap();
     assert_eq!(read_back(&store, snapshot).await, [b"one"]);
+    // The start gives the run up first, and that must not stay with a good backup.
+    let run: (String, Option<String>) = sqlx::query_as("SELECT state, ended_by FROM runs")
+        .fetch_one(&store.pool())
+        .await
+        .unwrap();
+    assert_eq!(run, ("succeeded".to_owned(), None));
     assert_eq!(done(store.sweep().await.unwrap()), (0, 0));
     assert!(!folders.data().join("manifests/9.manifest.new").exists());
 }
@@ -450,5 +457,118 @@ async fn no_file_name_uses_up_the_numbers_of_the_runs() {
     fs::write(folders.database(), copy).unwrap();
     let store = folders.open().await.unwrap();
     assert_eq!(done(store.sweep().await.unwrap()), (0, 0));
+    assert_eq!(read_back(&store, snapshot).await, [b"one"]);
+}
+
+#[tokio::test]
+async fn a_backup_because_of_a_drive_is_still_one_after_the_database_is_made_anew() {
+    let folders = Folders::new("manifest-connected");
+    let store = folders.open().await.unwrap();
+    let job = NewRun {
+        trigger: Trigger::Connected,
+        ..add_job(&store, 1).await
+    };
+    let snapshot = back_up(&store, job, &[b"one"]).await;
+    let connected = "SELECT connected, started_by FROM runs WHERE id = ?";
+    let of = async |store: &Store| -> (bool, String) {
+        sqlx::query_as(connected)
+            .bind(snapshot)
+            .fetch_one(&store.pool())
+            .await
+            .unwrap()
+    };
+    let before = of(&store).await;
+    assert!(before.0);
+    store.close().await;
+    fs::remove_file(folders.database()).unwrap();
+    folders.rebuild().await.unwrap();
+    let store = folders.open().await.unwrap();
+    assert_eq!(of(&store).await, before);
+    assert_eq!(read_back(&store, snapshot).await, [b"one"]);
+    store.close().await;
+}
+
+fn journal(database: &std::path::Path) -> u64 {
+    let journal = PathBuf::from(format!("{}-wal", database.display()));
+    fs::metadata(journal).map_or(0, |file| file.len())
+}
+
+/// Whoever copies the one file after the server stopped has all of it. SQLite alone does that only
+/// when the last connection closes, and of two that close at once none is the last.
+#[tokio::test]
+async fn a_closed_database_is_whole_without_its_journal() {
+    let folders = Folders::new("manifest-journal");
+    let store = folders.open().await.unwrap();
+    let other = connect(&folders.database()).await;
+    let count = sqlx::query("SELECT COUNT(*) FROM runs");
+    count.execute(&other).await.unwrap();
+    let job = add_job(&store, 1).await;
+    back_up(&store, job, &[b"one"]).await;
+    store.close().await;
+    assert_eq!(journal(&folders.database()), 0);
+    other.close().await;
+}
+
+#[tokio::test]
+async fn a_database_made_anew_is_whole_every_time() {
+    let folders = Folders::new("manifest-again");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let snapshot = back_up(&store, job, &[b"one"]).await;
+    store.close().await;
+    for _ in 0..5 {
+        fs::remove_file(folders.database()).unwrap();
+        assert_eq!(folders.rebuild().await.unwrap().snapshots, 1);
+        for end in ["-wal", "-shm"] {
+            let left = format!("{}.new{end}", folders.database().display());
+            assert!(!fs::exists(&left).unwrap(), "{left}");
+        }
+        let pool = connect(&folders.database()).await;
+        let runs: Vec<i64> = sqlx::query_scalar("SELECT id FROM runs WHERE has_snapshot = 1")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(runs, [snapshot]);
+        pool.close().await;
+    }
+    let store = folders.open().await.unwrap();
+    assert_eq!(read_back(&store, snapshot).await, [b"one"]);
+}
+
+/// 0.1.0 could leave a database without a single table behind, and then neither started nor made it
+/// anew.
+#[tokio::test]
+async fn a_database_with_nothing_in_it_is_made_anew_and_any_other_is_left_alone() {
+    let folders = Folders::new("manifest-nothing");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let snapshot = back_up(&store, job, &[b"one"]).await;
+    store.close().await;
+    let whole = fs::read(folders.database()).unwrap();
+
+    fs::remove_file(folders.database()).unwrap();
+    let empty = SqliteConnectOptions::new()
+        .filename(folders.database())
+        .create_if_missing(true)
+        .journal_mode(SqliteJournalMode::Wal);
+    let pool = SqlitePool::connect_with(empty).await.unwrap();
+    pool.close().await;
+    let nothing = fs::read(folders.database()).unwrap();
+    assert!(!nothing.is_empty());
+
+    // Something of somebody, and what cannot be read as a database.
+    run_sql(&folders, "CREATE TABLE notes (text TEXT)").await;
+    let foreign = fs::read(folders.database()).unwrap();
+    for other in [&foreign[..], b"no database at all", &whole] {
+        fs::write(folders.database(), other).unwrap();
+        let refused = folders.rebuild().await;
+        assert!(matches!(refused, Err(StoreError::DatabaseThere(_))));
+        assert!(fs::read(folders.database()).unwrap() == other);
+    }
+    fs::write(folders.database(), nothing).unwrap();
+    let error = folders.open().await.err();
+    assert!(matches!(error, Some(StoreError::DatabaseLost(_))));
+    assert_eq!(folders.rebuild().await.unwrap().snapshots, 1);
+    let store = folders.open().await.unwrap();
     assert_eq!(read_back(&store, snapshot).await, [b"one"]);
 }

@@ -753,3 +753,63 @@ async fn unencrypted_only_inside_the_own_network() {
     assert!(errors[0].as_ref().unwrap().contains("own network"));
     assert!(errors[1].as_ref().unwrap().contains("not allowed"));
 }
+
+/// Only the program after the backup failed, or a file changed while it was read.
+#[tokio::test]
+async fn a_warning_without_a_gap_is_told_in_other_words() {
+    let folders = Folders::new("notice-whole");
+    let web = Web::start().await;
+    let app = watched(&folders, &web).await;
+    let job = add_job(&app.store, 1).await;
+    let warnings = async |skipped: u64| {
+        let run = start(&app.store, job).await;
+        app.store.put_page(run, 0, home()).await.unwrap();
+        let mut end = end(RunState::Warnings, 1);
+        end.stats.files_skipped = skipped;
+        app.store.finish_run(run, end).await.unwrap();
+        let now = now_ms();
+        app.notices.look(PLENTY, now).await.unwrap();
+        app.notices.deliver(&app.outgoing, now).await.unwrap();
+        let got = web.take();
+        assert!(got.len() < 2);
+        got.first().map(|got| {
+            assert_eq!(
+                (&got.body["event"], &got.body["over"]),
+                (&json!("backup_gaps"), &json!(false))
+            );
+            got.body.to_string()
+        })
+    };
+    let whole = warnings(0).await.unwrap();
+    assert!(whole.contains("Alle Dateien sind im Backup"), "{whole}");
+    assert_eq!(warnings(0).await, None, "told once");
+    // Now files are missing, which was not told so far.
+    let gaps = warnings(2).await.unwrap();
+    assert!(!gaps.contains("Alle Dateien sind im Backup"), "{gaps}");
+    assert_eq!(warnings(1).await, None);
+    assert_eq!(warnings(0).await, None);
+    close(app).await;
+}
+
+/// A drive may lie in a drawer for months: only what the schedules say can be overdue.
+#[tokio::test]
+async fn a_job_that_only_waits_for_a_drive_is_never_overdue() {
+    let folders = Folders::new("notice-drive");
+    let web = Web::start().await;
+    let app = watched(&folders, &web).await;
+    let job = add_job(&app.store, 1).await;
+    let now = now_ms();
+    schedule_as(&app, job, now, json!([])).await;
+    sqlx::query(
+        "UPDATE jobs SET settings = json_set(settings, '$.on_connect',
+           json('{\"volume\":\"7a1b\",\"every_hours\":24}'))",
+    )
+    .execute(&app.store.pool())
+    .await
+    .unwrap();
+    assert!(round(&app, &web, PLENTY, now + 90 * DAY).await.is_empty());
+    schedule(&app, job, now).await;
+    let late = round(&app, &web, PLENTY, now + 90 * DAY).await;
+    assert_eq!(late, told("backup_overdue", false));
+    close(app).await;
+}

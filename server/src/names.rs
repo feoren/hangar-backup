@@ -3,6 +3,16 @@
 use serde::de::{DeserializeOwned, IntoDeserializer as _};
 use serde::Serialize;
 
+/// In a query on `runs`: whether every file is in the backup. A warning alone, such as a program that
+/// failed after it, takes nothing from it.
+macro_rules! is_whole {
+    () => {
+        "(state = 'succeeded' OR (state = 'warnings'
+            AND COALESCE(json_extract(stats, '$.files_skipped'), 0) = 0))"
+    };
+}
+pub(crate) use is_whole;
+
 /// The wire name of an enum without fields.
 pub fn name<T: Serialize>(value: T) -> Result<String, sqlx::Error> {
     match serde_json::to_value(value) {

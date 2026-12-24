@@ -722,7 +722,7 @@ impl Shadow {
         // elsewhere, and a service that reads with the agent's rights must not follow.
         let (live, real) = match within.real(path) {
             Ok(found) => found,
-            Err(failure) => return Err(brief(&failure.reason())),
+            Err(failure) => return Err(brief(&failure.said().message)),
         };
         if matches!(self.state, State::Idle) {
             self.state = match Snapshot::create(&self.roots, halted) {
@@ -796,7 +796,7 @@ mod tests {
     fn a_reason_fits_into_another_sentence() {
         assert_eq!(brief("Cannot be read: access denied."), "access denied");
         assert_eq!(
-            brief(&Failure::Swapped.reason()),
+            brief(&Failure::Swapped.said().message),
             "replaced by something else while it was opened"
         );
         assert_eq!(brief(""), "");
@@ -841,7 +841,7 @@ mod tests {
         assert_eq!(fs::read(&file).unwrap(), b"secret", "the attack works");
         let mut shadow = Shadow::new(&[crate::paths::to_protocol(&root).unwrap()]);
         let reason = shadow.opener(&within, &file, &|| false).err().unwrap();
-        assert_eq!(reason, brief(&Failure::Swapped.reason()));
+        assert_eq!(reason, brief(&Failure::Swapped.said().message));
         fs::remove_dir(root.join("sub")).unwrap();
     }
 

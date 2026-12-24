@@ -4,14 +4,16 @@
 use std::collections::{HashMap, HashSet};
 
 use hangar_backup_protocol::agent::{
-    Action, CommandResult, Existing, Platform, RestoreOrder, RestoreTarget, FEATURE_MOVED,
+    Action, CommandResult, Existing, Platform, RestoreOrder, RestoreTarget, FEATURE_DRIVES,
+    FEATURE_MOVED,
 };
 use hangar_backup_protocol::ease::{MoveAnswer, MoveRequest, MovedFolder};
 use hangar_backup_protocol::{fold_case, rest_below, validate_path, JobSettings};
+use serde::{Deserialize, Serialize};
 use sqlx::SqliteConnection;
 
 use super::trials::newest;
-use super::{is_path_of, Commands};
+use super::{is_path_of, Commands, Part};
 use crate::devices::has_feature;
 use crate::jobs::{check_features, current, insert, raise_revision, switch_on, JobsError};
 use crate::names::parse;
@@ -28,6 +30,14 @@ struct Has {
     to: bool,
 }
 
+/// A move that was made, for when its request comes again.
+#[derive(Serialize, Deserialize)]
+struct Made {
+    from: i64,
+    request: MoveRequest,
+    answer: MoveAnswer,
+}
+
 /// How far a move got.
 enum Attempt {
     Done(MoveAnswer),
@@ -39,7 +49,9 @@ enum Attempt {
 }
 
 impl Commands {
-    /// Copies jobs to another device and orders their restores there, all of it or nothing.
+    /// Copies jobs to another device and orders their restores there, all of it or nothing. A
+    /// request with an id that was answered before makes nothing: a browser sends one again by
+    /// itself when the line breaks.
     pub async fn move_jobs(
         &self,
         store: &Store,
@@ -47,6 +59,9 @@ impl Commands {
         request: MoveRequest,
         now_ms: i64,
     ) -> Result<MoveAnswer, RestoreError> {
+        if !is_request_id(&request.request_id) {
+            return Err(JobsError::Move.into());
+        }
         // A backup does not change, so each is looked into once.
         let mut known = HashMap::new();
         loop {
@@ -76,6 +91,9 @@ impl Commands {
         now_ms: i64,
     ) -> Result<Attempt, JobsError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        if let Some(answer) = self.made_before(&mut tx, from, request).await? {
+            return Ok(Attempt::Done(answer));
+        }
         let (mut platforms, mut features) = (Vec::new(), String::new());
         for device in [from, request.to_device] {
             let row: Option<(String, String)> =
@@ -120,6 +138,10 @@ impl Commands {
             };
             if device != from {
                 return Err(JobsError::Move);
+            }
+            // Without it the job still has its schedule.
+            if !has_feature(&features, FEATURE_DRIVES) {
+                settings.on_connect = None;
             }
             check_features(&mut tx, request.to_device, &settings).await?;
             let snapshot = match request.restore && settings.image.is_none() {
@@ -207,8 +229,56 @@ impl Commands {
             return Err(JobsError::Move);
         }
         raise_revision(&mut tx, request.to_device).await?;
+        let made = Made {
+            from,
+            request: request.clone(),
+            answer,
+        };
+        self.keep_move(&mut tx, &made, now_ms).await?;
         tx.commit().await?;
-        Ok(Attempt::Done(answer))
+        Ok(Attempt::Done(made.answer))
+    }
+
+    async fn made_before(
+        &self,
+        tx: &mut SqliteConnection,
+        from: i64,
+        request: &MoveRequest,
+    ) -> Result<Option<MoveAnswer>, JobsError> {
+        let row: Option<(i64, Vec<u8>)> =
+            sqlx::query_as("SELECT id, sealed FROM moves WHERE request_id = ?")
+                .bind(&request.request_id)
+                .fetch_optional(tx)
+                .await?;
+        let Some((id, sealed)) = row else {
+            return Ok(None);
+        };
+        let made: Made = self.unlock(Part::Move, id, &sealed)?;
+        match made.from == from && made.request == *request {
+            true => Ok(Some(made.answer)),
+            false => Err(JobsError::RequestUsed),
+        }
+    }
+
+    async fn keep_move(
+        &self,
+        tx: &mut SqliteConnection,
+        made: &Made,
+        now_ms: i64,
+    ) -> Result<(), JobsError> {
+        // The id is part of the encryption, so the row comes first.
+        let id = sqlx::query("INSERT INTO moves (request_id, made_ms, sealed) VALUES (?, ?, x'')")
+            .bind(&made.request.request_id)
+            .bind(now_ms)
+            .execute(&mut *tx)
+            .await?
+            .last_insert_rowid();
+        sqlx::query("UPDATE moves SET sealed = ? WHERE id = ?")
+            .bind(self.lock(Part::Move, id, made)?)
+            .bind(id)
+            .execute(tx)
+            .await?;
+        Ok(())
     }
 
     /// Turns on the jobs that waited for a restore. Without all of its files they stay off: a backup
@@ -241,6 +311,13 @@ impl Commands {
         }
         Ok(())
     }
+}
+
+fn is_request_id(id: &str) -> bool {
+    (16..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
 }
 
 async fn look_into(

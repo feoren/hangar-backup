@@ -2,6 +2,7 @@
 //! the database.
 
 mod moving;
+mod suggestions;
 pub(crate) mod trials;
 
 use std::collections::BTreeMap;
@@ -12,8 +13,8 @@ use hangar_backup_protocol::admin::{
 };
 use hangar_backup_protocol::agent::{
     Action, BrowseEntry, Command, CommandResult, Existing, ImageRestoreOrder, Platform,
-    RestoreOrder, RestoreTarget, FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_KEEP_BOTH, FEATURE_MOVED,
-    FEATURE_TRIAL, MAX_BROWSE_ENTRIES, MAX_RESTORE_PATHS,
+    RestoreOrder, RestoreTarget, FEATURE_FOLDERS, FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_KEEP_BOTH,
+    FEATURE_MOVED, FEATURE_TRIAL, MAX_BROWSE_ENTRIES, MAX_RESTORE_PATHS,
 };
 use hangar_backup_protocol::copy::{copy_suffix, is_copy_label, is_copy_suffix};
 use hangar_backup_protocol::image::validate_image_path;
@@ -27,7 +28,7 @@ use crate::clock::now_ms;
 use crate::devices::has_feature;
 use crate::jobs::{current, is_being_filled, JobsError};
 use crate::names::{parse, to_json};
-use crate::store::{shortened, Report, Seal};
+use crate::store::{shortened, sound, Report, Seal};
 
 /// An order nobody took for so long is withdrawn: a device that comes back after weeks should not
 /// start what somebody wanted then. One the device works on lives as long as the device says so.
@@ -79,6 +80,8 @@ enum Question {
     Folder(Option<String>),
     /// The programs in its hook folder.
     Hooks,
+    /// The usual folders and the drives, in the form of its platform.
+    Folders(Platform),
 }
 
 impl Question {
@@ -86,6 +89,7 @@ impl Question {
         match self {
             Self::Folder(path) => Action::Browse { path: path.clone() },
             Self::Hooks => Action::ListHooks,
+            Self::Folders(_) => Action::ListFolders,
         }
     }
 }
@@ -115,6 +119,7 @@ struct RestoreRow {
     snapshot_id: i64,
     job_name: String,
     started_ms: i64,
+    device_id: i64,
     device_name: String,
     created_ms: i64,
     result: Option<Vec<u8>>,
@@ -128,6 +133,11 @@ enum Part {
     Result,
     /// How the last trial of a job went; of the job and not of a command.
     Trial,
+    /// A move and its answer.
+    Move,
+    /// What a device said is worth a backup, and what of it is hidden; both of the device.
+    Folders,
+    Hidden,
 }
 
 impl Part {
@@ -136,6 +146,9 @@ impl Part {
             Self::Action => b'a',
             Self::Result => b'r',
             Self::Trial => b't',
+            Self::Move => b'm',
+            Self::Folders => b'f',
+            Self::Hidden => b'h',
         };
         [&[part], id.to_be_bytes().as_slice()].concat()
     }
@@ -404,6 +417,9 @@ impl Commands {
             (Question::Hooks, CommandResult::Browsed { entries, more }) => {
                 hooks(entries, more).ok_or(JobsError::Answer)?
             }
+            (Question::Folders(platform), CommandResult::Folders { folders, drives }) => {
+                suggestions::sound(*platform, folders, drives)
+            }
             (_, result @ CommandResult::Failed { .. }) => result,
             _ => return Err(JobsError::Answer),
         };
@@ -437,7 +453,8 @@ impl Commands {
                     | Action::RestoreImage(_)
                     | Action::TryRestore { .. }
                     | Action::Browse { .. }
-                    | Action::ListHooks => None,
+                    | Action::ListHooks
+                    | Action::ListFolders => None,
                 }
             })
             .collect())
@@ -457,7 +474,7 @@ impl Commands {
     async fn listed_restores(&self, only: Option<i64>) -> Result<Vec<Restore>, JobsError> {
         let rows: Vec<RestoreRow> = sqlx::query_as(
             "SELECT commands.id, snapshot_id, json_extract(settings, '$.name') AS job_name,
-                    started_ms, devices.name AS device_name, created_ms, result
+                    started_ms, commands.device_id, devices.name AS device_name, created_ms, result
              FROM commands JOIN runs ON runs.id = snapshot_id JOIN jobs ON jobs.id = job_id
                JOIN devices ON devices.id = commands.device_id
              WHERE trial = 0 AND (?1 IS NULL OR commands.id = ?1)
@@ -486,6 +503,7 @@ impl Commands {
                     snapshot_id: row.snapshot_id,
                     job_name: row.job_name,
                     snapshot_at: row.started_ms / 1000,
+                    device_id: row.device_id,
                     device_name: row.device_name,
                     ordered_at: row.created_ms / 1000,
                     state,
@@ -515,7 +533,10 @@ impl Commands {
             Action::Restore(order) => Some(order.snapshot_id),
             Action::RestoreImage(order) => Some(order.snapshot_id),
             Action::TryRestore { snapshot_id, .. } => Some(*snapshot_id),
-            Action::RunJob { .. } | Action::Browse { .. } | Action::ListHooks => None,
+            Action::RunJob { .. }
+            | Action::Browse { .. }
+            | Action::ListHooks
+            | Action::ListFolders => None,
         };
         let trial = matches!(action, Action::TryRestore { .. });
         let restores = open
@@ -675,9 +696,10 @@ impl Commands {
                 same_device: true,
                 copy_suffix: None,
             })),
-            Action::RunJob { .. } | Action::Browse { .. } | Action::ListHooks => {
-                Err(JobsError::Over)
-            }
+            Action::RunJob { .. }
+            | Action::Browse { .. }
+            | Action::ListHooks
+            | Action::ListFolders => Err(JobsError::Over),
         }
     }
 
@@ -731,10 +753,15 @@ impl Commands {
         for id in silent {
             self.close(id, &withdrawn, now_ms).await?;
         }
-        sqlx::query("DELETE FROM commands WHERE answered_ms <= ?")
-            .bind(now_ms - ANSWER_LIFE_MS)
-            .execute(&self.pool)
-            .await?;
+        for forget in [
+            "DELETE FROM commands WHERE answered_ms <= ?",
+            "DELETE FROM moves WHERE made_ms <= ?",
+        ] {
+            sqlx::query(forget)
+                .bind(now_ms - ANSWER_LIFE_MS)
+                .execute(&self.pool)
+                .await?;
+        }
         Ok(())
     }
 
@@ -845,6 +872,9 @@ fn lacks_feature(command: &Command, features: &str) -> Option<&'static str> {
         Action::ListHooks if !has_feature(features, FEATURE_HOOKS) => {
             Some("the agent does not know programs around a backup")
         }
+        Action::ListFolders if !has_feature(features, FEATURE_FOLDERS) => {
+            Some("the agent does not know the usual folders")
+        }
         Action::TryRestore { .. } if !has_feature(features, FEATURE_TRIAL) => {
             Some("the agent cannot try out a restore")
         }
@@ -855,6 +885,7 @@ fn lacks_feature(command: &Command, features: &str) -> Option<&'static str> {
 fn failed(message: &str) -> CommandResult {
     CommandResult::Failed {
         message: message.into(),
+        reason: None,
         warnings: Vec::new(),
     }
 }
@@ -870,7 +901,7 @@ fn answers(result: &CommandResult, action: &Action) -> bool {
             )
         }
         // Never in the database.
-        CommandResult::Browsed { .. } => false,
+        CommandResult::Browsed { .. } | CommandResult::Folders { .. } => false,
         CommandResult::Failed { .. } => true,
         // Only the server withdraws a command.
         CommandResult::Cancelled => false,
@@ -904,13 +935,21 @@ fn cut(result: CommandResult) -> CommandResult {
             bytes,
             kept,
             failed,
-            warnings: Report::new(warnings, None).warnings,
+            warnings: Report::new(warnings, None, None).warnings,
         },
-        CommandResult::Failed { message, warnings } => CommandResult::Failed {
+        CommandResult::Failed {
+            message,
+            reason,
+            warnings,
+        } => CommandResult::Failed {
             message: shortened(&message),
-            warnings: Report::new(warnings, None).warnings,
+            reason: reason.and_then(sound),
+            warnings: Report::new(warnings, None, None).warnings,
         },
-        CommandResult::Browsed { .. } | CommandResult::Done | CommandResult::Cancelled => result,
+        CommandResult::Browsed { .. }
+        | CommandResult::Folders { .. }
+        | CommandResult::Done
+        | CommandResult::Cancelled => result,
     }
 }
 

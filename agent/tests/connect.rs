@@ -137,7 +137,7 @@ async fn a_folder_others_can_change_is_refused_and_the_invite_stays() {
     let refused = connect(&in_the_open, &text, None, false).await.unwrap_err();
     let refused = refused.to_string();
     assert!(
-        refused.starts_with("the access file is not safe: the folder"),
+        refused.starts_with("the folder for the agent is not safe: the folder"),
         "{refused}"
     );
     assert!(mock.state().enrolled.is_empty());

@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::admin::SnapshotEntryKind;
 use crate::agent::Platform;
-use crate::Job;
+use crate::{Job, Reason};
 
 /// `PUT /trials`: how often every job proves that it restores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -40,6 +40,8 @@ pub struct TrialResult {
     /// nothing about the backup: the device had no room or was busy, or the server could not read
     /// the list. It is tried again the next day.
     pub message: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<Reason>,
 }
 
 /// Answer to `GET /snapshots/{id}/changes?since=<older>&cursor=`: both of one job. One request
@@ -127,6 +129,10 @@ pub struct MoveRequest {
     pub folder: Option<MovedFolder>,
     /// Whether the files of the newest backups are restored there as well. What is there stays.
     pub restore: bool,
+    /// Drawn by the browser for each move, 16 to 64 letters, digits and `-`. A browser sends a
+    /// request again by itself when the line breaks; the same id gets the same answer and makes
+    /// nothing twice, for a day at least.
+    pub request_id: String,
 }
 
 /// What lies in or below `from` belongs in or below `to`.
@@ -192,11 +198,15 @@ pub struct SuggestedDrive {
     pub hidden: bool,
 }
 
-/// `PUT /devices/{id}/suggestions/hidden`: replaces the paths nobody wants to hear of.
+/// `PUT /devices/{id}/suggestions/hidden`: what else nobody wants to hear of, and what somebody does
+/// again. Paths not named stay as they are, also those of a drive that is not there just now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HiddenSuggestions {
-    pub paths: Vec<String>,
+    #[serde(default)]
+    pub hide: Vec<String>,
+    #[serde(default)]
+    pub show: Vec<String>,
 }
 
 /// A folder worth a backup, as the agent finds it. Only what is there.
@@ -207,9 +217,22 @@ pub struct KnownFolder {
     pub path: String,
     /// Whose it is.
     pub user: String,
-    /// What to leave out of it, such as the cache of a browser: patterns as in the job settings.
+    /// What to leave out of it, as patterns of the job settings: for [`FolderKind::Browser`] the
+    /// folders of [`BROWSER_CACHES`] in it, each as `{path}/**/{name}`. The server drops all others.
     pub exclude: Vec<String>,
 }
+
+/// What browsers fetch or build again by themselves: names of folders.
+pub const BROWSER_CACHES: &[&str] = &[
+    "Cache",
+    "Code Cache",
+    "GPUCache",
+    "cache2",
+    "ShaderCache",
+    "GrShaderCache",
+    "CacheStorage",
+    "Crashpad",
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

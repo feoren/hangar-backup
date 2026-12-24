@@ -25,6 +25,7 @@ pub(crate) mod folder;
 mod intake;
 mod keep;
 mod key;
+mod large;
 mod lists;
 mod manifest;
 mod objects;
@@ -68,7 +69,8 @@ use manifest::Manifests;
 use objects::Objects;
 pub use objects::{ObjectError, ObjectKind, ObjectName, Removed, Stored};
 use reading::{count_files, parse_listing, read_listing, read_page};
-pub use report::{shortened, Report};
+pub use report::{shortened, sound, Report};
+use runs::GivenUp;
 pub use runs::{NewRun, RunOf};
 pub use seal::{Seal, SealError};
 pub use sweep::{Sweep, Swept};
@@ -110,6 +112,8 @@ pub struct Store {
     searches: Semaphore,
     /// What each search over all backups of a device has told already.
     told: std::sync::Mutex<seek::Sessions>,
+    /// What takes most room in the backups somebody looked at last.
+    sums: std::sync::Mutex<large::Kept>,
     device_work: std::sync::Mutex<HashMap<i64, Arc<Semaphore>>>,
     /// How far the file list of each running run is. Only in memory, because it names files; a run
     /// ends with the server anyway.
@@ -175,7 +179,7 @@ impl Store {
             db.set_key_id(&key.id()).await?;
         }
         // Cut off by the end of the last server.
-        db.fail_runs(i64::MAX).await?;
+        db.fail_runs(i64::MAX, GivenUp::ServerStopped).await?;
         db.skip_used_ids(now_ms()).await?;
         let [chunks, pages] = roots;
         let chunks = Objects::open(chunks, &key, "chunk", MAX_CHUNK_BYTES as usize)
@@ -192,6 +196,7 @@ impl Store {
             work: Arc::new(Semaphore::new(MAX_WORK)),
             searches: Semaphore::new(MAX_SEARCHES),
             told: std::sync::Mutex::default(),
+            sums: std::sync::Mutex::default(),
             device_work: std::sync::Mutex::default(),
             lists: std::sync::Mutex::default(),
             counted_up_to: std::sync::Mutex::default(),
@@ -213,11 +218,14 @@ impl Store {
         Ok(store)
     }
 
-    /// Stops a sweep and writes the database's journal back; nothing is lost without it.
+    /// Stops a sweep and writes the database's journal back; nothing is lost without it, as long as
+    /// nobody takes the database away from its journal.
     pub async fn close(self) {
         // Never taken back: for the sweep a run waits from now on.
         self.waiting_runs.fetch_add(1, Ordering::SeqCst);
-        self.db.close().await;
+        if let Err(error) = self.db.close().await {
+            eprintln!("warning: a part of the database is still in its journal: {error}");
+        }
     }
 
     /// The database, for what is not a backup: admin, sessions, devices.

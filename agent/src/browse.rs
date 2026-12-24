@@ -1,5 +1,7 @@
 //! Lists one folder for the folder picker of the web interface.
 
+use crate::shared::Said;
+use hangar_backup_protocol::reason;
 use std::cmp::Ordering;
 use std::fs;
 use std::path::Path;
@@ -25,10 +27,7 @@ pub fn list(path: Option<&str>) -> CommandResult {
 }
 
 fn failed(message: String) -> CommandResult {
-    CommandResult::Failed {
-        message,
-        warnings: Vec::new(),
-    }
+    Said::about(reason::FILE_UNREADABLE, message.clone(), message).failed()
 }
 
 fn folder(path: &str) -> BrowseEntry {

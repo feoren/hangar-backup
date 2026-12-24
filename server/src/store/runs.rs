@@ -2,14 +2,16 @@
 
 use std::sync::Arc;
 
-use hangar_backup_protocol::agent::FinishRun;
-use hangar_backup_protocol::{BackupKind, RunState, RunStats, Trigger};
+use hangar_backup_protocol::agent::{FinishRun, Platform};
+use hangar_backup_protocol::{reason, BackupKind, Reason, RunState, RunStats, Trigger};
+use serde::{Deserialize, Serialize};
 
 use sqlx::SqliteConnection;
 
 use super::db::Db;
 use super::manifest::{self, Manifests};
 use super::objects::ObjectName;
+use super::report::Report;
 use super::{blocking, StoreError};
 use crate::clock::now_ms;
 use crate::jobs::is_being_filled;
@@ -34,6 +36,7 @@ pub struct Registered {
     pub resumes: Option<i64>,
     /// The paths of the job, which the file list has to keep to.
     pub paths: Vec<String>,
+    pub platform: Platform,
     /// The job backs up an image: its pages are block lists, and it always reads everything.
     pub image: bool,
 }
@@ -43,6 +46,42 @@ pub struct Registered {
 pub struct RunOf {
     pub device: i64,
     pub run: i64,
+}
+
+/// Why the server ended a run its device did not end.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GivenUp {
+    Silent,
+    ServerStopped,
+    AgentStopped,
+}
+
+impl GivenUp {
+    pub(super) fn report(self) -> Report {
+        let (code, message) = match self {
+            Self::Silent => (
+                reason::SILENT,
+                "nothing came from the device for ten minutes",
+            ),
+            Self::ServerStopped => (
+                reason::SERVER_STOPPED,
+                "the server stopped in the middle of the backup",
+            ),
+            Self::AgentStopped => (
+                reason::AGENT_STOPPED,
+                "the agent or the computer stopped in the middle of the backup",
+            ),
+        };
+        Report {
+            warnings: Vec::new(),
+            message: Some(message.to_owned()),
+            reason: Some(Reason {
+                code: code.to_owned(),
+                detail: None,
+            }),
+        }
+    }
 }
 
 impl Db {
@@ -58,10 +97,12 @@ impl Db {
             return Err(StoreError::RestoringFiles);
         }
         let dead: Vec<i64> = sqlx::query_scalar(
-            "UPDATE runs SET state = iif(cancel, 'cancelled', 'failed'), finished_ms = ?
+            "UPDATE runs SET state = iif(cancel, 'cancelled', 'failed'), finished_ms = ?,
+               ended_by = iif(cancel, NULL, ?)
              WHERE state = 'running' AND job_id = ? AND device_id = ? RETURNING id",
         )
         .bind(now_ms())
+        .bind(name(GivenUp::AgentStopped)?)
         .bind(new.job)
         .bind(new.device)
         .fetch_all(&mut *tx)
@@ -126,14 +167,15 @@ impl Db {
         .await?;
         let run: Option<i64> = sqlx::query_scalar(
             "INSERT INTO runs (device_id, job_id, kind, started_by, started_ms, sign_ms, baseline,
-                               resumes, first_try, local)
-             SELECT device_id, id, ?1, ?2, ?3, ?3, ?4, ?5, ?6, ?9 FROM jobs
+                               resumes, first_try, local, connected)
+             SELECT device_id, id, ?1, ?2, ?3, ?3, ?4, ?5, ?6, ?9, ?10 FROM jobs
              WHERE id = ?7 AND device_id = ?8
              RETURNING id",
         )
         .bind(name(kind)?)
         .bind(name(match new.trigger {
             Trigger::Local => Trigger::Manual,
+            Trigger::Connected => Trigger::Schedule,
             other => other,
         })?)
         .bind(now_ms())
@@ -143,14 +185,17 @@ impl Db {
         .bind(new.job)
         .bind(new.device)
         .bind(new.trigger == Trigger::Local)
+        .bind(new.trigger == Trigger::Connected)
         .fetch_optional(&mut *tx)
         .await?;
         let run = run.ok_or(StoreError::NoJob(new.job))?;
-        let paths: Option<String> =
-            sqlx::query_scalar("SELECT json_extract(settings, '$.paths') FROM jobs WHERE id = ?")
-                .bind(new.job)
-                .fetch_one(&mut *tx)
-                .await?;
+        let (paths, platform): (Option<String>, String) = sqlx::query_as(
+            "SELECT json_extract(settings, '$.paths'), platform
+             FROM jobs JOIN devices ON devices.id = device_id WHERE jobs.id = ?",
+        )
+        .bind(new.job)
+        .fetch_one(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(Registered {
             run,
@@ -161,6 +206,7 @@ impl Db {
                 .map(|paths| from_json(&paths))
                 .transpose()?
                 .unwrap_or_default(),
+            platform: parse(&platform)?,
             image,
         })
     }
@@ -168,14 +214,16 @@ impl Db {
     /// Ends runs without a sign of life since `before_ms`, and those that go on although the admin
     /// cancelled them before that. Left running they would block every sweep. What they had listed
     /// stays for the next run of the job.
-    pub async fn fail_runs(&self, before_ms: i64) -> Result<Vec<i64>, StoreError> {
+    pub async fn fail_runs(&self, before_ms: i64, why: GivenUp) -> Result<Vec<i64>, StoreError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let ended: Vec<i64> = sqlx::query_scalar(
-            "UPDATE runs SET state = iif(cancel, 'cancelled', 'failed'), finished_ms = ?1
+            "UPDATE runs SET state = iif(cancel, 'cancelled', 'failed'), finished_ms = ?1,
+               ended_by = iif(cancel, NULL, ?3)
              WHERE state = 'running' AND (sign_ms < ?2 OR cancel_ms < ?2) RETURNING id",
         )
         .bind(now_ms())
         .bind(before_ms)
+        .bind(name(why)?)
         .fetch_all(&mut *tx)
         .await?;
         forget_cancelled(&mut tx, &ended).await?;
@@ -326,6 +374,7 @@ impl Db {
         of: RunOf,
         end: &FinishRun,
         report: Option<&ObjectName>,
+        lacks_path: bool,
         manifests: &Arc<Manifests>,
     ) -> Result<(), StoreError> {
         let (state, pages, stats) = (end.state, end.pages, &end.stats);
@@ -333,7 +382,7 @@ impl Db {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let changed = sqlx::query(
             "UPDATE runs SET state = ?, finished_ms = ?, has_snapshot = ?, pages = ?, stats = ?,
-             report = ?,
+             report = ?, lacks_path = ?,
              to_compare = (? AND EXISTS (SELECT 1 FROM jobs WHERE jobs.id = job_id
                                          AND json_type(settings, '$.image') IS NULL))
              WHERE id = ? AND device_id = ? AND state = 'running'",
@@ -344,6 +393,7 @@ impl Db {
         .bind(snapshot.then_some(pages))
         .bind(to_json(stats)?)
         .bind(report.map(|report| report.as_bytes().as_slice()))
+        .bind(lacks_path)
         .bind(snapshot)
         .bind(of.run)
         .bind(of.device)
@@ -455,13 +505,21 @@ impl Db {
             .collect()
     }
 
-    pub async fn report(&self, run: i64) -> Result<Option<ObjectName>, StoreError> {
-        let report: Option<Option<Vec<u8>>> =
-            sqlx::query_scalar("SELECT report FROM runs WHERE id = ?")
+    /// Where the report of a run lies, and why the server gave the run up.
+    pub async fn report(
+        &self,
+        run: i64,
+    ) -> Result<(Option<ObjectName>, Option<GivenUp>), StoreError> {
+        let row: Option<(Option<Vec<u8>>, Option<String>)> =
+            sqlx::query_as("SELECT report, ended_by FROM runs WHERE id = ?")
                 .bind(run)
                 .fetch_optional(&self.pool)
                 .await?;
-        report.flatten().map(object_name).transpose()
+        let (report, given_up) = row.unwrap_or_default();
+        Ok((
+            report.map(object_name).transpose()?,
+            given_up.as_deref().map(parse).transpose()?,
+        ))
     }
 
     pub async fn reports_in_use(&self) -> Result<Vec<ObjectName>, StoreError> {

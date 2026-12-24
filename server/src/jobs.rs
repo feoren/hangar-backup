@@ -5,16 +5,19 @@ use std::collections::HashMap;
 use hangar_backup_protocol::admin::{
     DayFigures, Overview, PastRun, Run, HISTORY_DAYS, MAX_STATISTICS_DAYS,
 };
-use hangar_backup_protocol::agent::{AgentConfig, Command, FEATURE_HOOKS, FEATURE_IMAGE};
+use hangar_backup_protocol::agent::{
+    AgentConfig, Command, FEATURE_DRIVES, FEATURE_HOOKS, FEATURE_IMAGE,
+};
 use hangar_backup_protocol::ease::HeldJob;
 use hangar_backup_protocol::watch::{JobStorage, StorageDay, StorageFigures};
 use hangar_backup_protocol::{BackupKind, Job, JobError, JobSettings, Trigger};
 use sqlx::SqlitePool;
 
 use crate::clock::now_ms;
+use crate::commands::trials::newest;
 use crate::commands::Commands;
 use crate::devices::{has_feature, limits_of};
-use crate::names::{from_json, parse, to_json};
+use crate::names::{from_json, is_whole, parse, to_json};
 use crate::store::SealError;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
@@ -26,11 +29,24 @@ const MAX_HISTORY: u32 = 1000;
 macro_rules! run_columns {
     () => {
         "SELECT runs.id, job_id, json_extract(settings, '$.name') AS job_name,
-            runs.device_id, devices.name AS device_name, kind, started_by, local, state,
-            started_ms, finished_ms, stats, has_snapshot, kept,
+            runs.device_id, devices.name AS device_name, kind, started_by, local,
+            connected, state, started_ms, finished_ms, stats, has_snapshot, kept,
+            has_snapshot AND runs.id IN (SELECT run_id FROM damaged_snapshots) AS damaged,
             json_type(settings, '$.image') IS NOT NULL AS image
      FROM runs JOIN jobs ON jobs.id = job_id JOIN devices ON devices.id = runs.device_id"
     };
+}
+
+#[derive(sqlx::FromRow)]
+struct PastRow {
+    id: i64,
+    job_id: i64,
+    kind: String,
+    state: String,
+    started_ms: i64,
+    has_snapshot: bool,
+    files_skipped: i64,
+    damaged: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -67,6 +83,12 @@ pub enum JobsError {
     Unsupported,
     #[error("the word or the clock for the name of a copy is not valid")]
     Copy,
+    #[error("the device never said which folders and drives it has")]
+    Never,
+    #[error("at most 1000 valid paths of that device can be hidden")]
+    Hidden,
+    #[error("this id belongs to another move")]
+    RequestUsed,
     #[error("too many restores already wait for this device")]
     TooMany,
     #[error("the command is answered or withdrawn")]
@@ -77,6 +99,8 @@ pub enum JobsError {
     RestoringFiles,
     #[error("this is no answer to that command")]
     Answer,
+    #[error("the server stops")]
+    Stopping,
     #[error("command {0} cannot be read")]
     Damaged(i64),
     #[error(transparent)]
@@ -109,12 +133,14 @@ struct RunRow {
     kind: String,
     started_by: String,
     local: bool,
+    connected: bool,
     state: String,
     started_ms: i64,
     finished_ms: Option<i64>,
     stats: String,
     has_snapshot: bool,
     kept: Option<String>,
+    damaged: bool,
     image: bool,
 }
 
@@ -276,10 +302,17 @@ impl Jobs {
             if !has_feature(&features, FEATURE_HOOKS) {
                 jobs.retain(|job| job.settings.hooks.is_none());
             }
+            // One that does not know this field still makes the backups of the schedule.
+            if !has_feature(&features, FEATURE_DRIVES) {
+                for job in &mut jobs {
+                    job.settings.on_connect = None;
+                }
+            }
             Some(AgentConfig {
                 revision: current,
                 jobs,
                 limits: limits_of(&limits)?,
+                takes_reasons: true,
             })
         };
         let commands = commands.for_device(&mut tx, device, working).await?;
@@ -325,8 +358,11 @@ impl Jobs {
         ))
         .fetch_all(&mut *tx)
         .await?;
-        let history: Vec<(i64, i64, String, String, i64, bool)> = sqlx::query_as(
-            "SELECT runs.id, job_id, kind, state, started_ms, has_snapshot
+        let history: Vec<PastRow> = sqlx::query_as(
+            "SELECT runs.id, job_id, kind, state, started_ms, has_snapshot,
+               CAST(COALESCE(json_extract(stats, '$.files_skipped'), 0) AS INTEGER)
+                 AS files_skipped,
+               has_snapshot AND runs.id IN (SELECT run_id FROM damaged_snapshots) AS damaged
              FROM jobs JOIN runs ON runs.id IN
                (SELECT id FROM runs AS own
                 WHERE own.job_id = jobs.id AND own.state <> 'running' AND own.started_ms > ?
@@ -337,15 +373,16 @@ impl Jobs {
         .bind(MAX_HISTORY)
         .fetch_all(&mut *tx)
         .await?;
-        let past = |row: (i64, i64, String, String, i64, bool)| {
-            let (id, job_id, kind, state, started_ms, restorable) = row;
+        let past = |row: PastRow| {
             Ok(PastRun {
-                id,
-                job_id,
-                kind: parse(&kind)?,
-                state: parse(&state)?,
-                started_at: started_ms / 1000,
-                restorable,
+                id: row.id,
+                job_id: row.job_id,
+                kind: parse(&row.kind)?,
+                state: parse(&row.state)?,
+                started_at: row.started_ms / 1000,
+                restorable: row.has_snapshot,
+                files_skipped: row.files_skipped.unsigned_abs(),
+                damaged: row.damaged,
             })
         };
         let runs = |rows: Vec<RunRow>| rows.into_iter().map(RunRow::run).collect::<Result<_, _>>();
@@ -377,16 +414,20 @@ impl Jobs {
     ) -> Result<Vec<DayFigures>, JobsError> {
         let (first, offset_ms) = first_day(now_ms, days, offset_minutes);
         // TOTAL as in the overview.
-        let rows: Vec<(i64, i64, i64, i64, i64, f64)> = sqlx::query_as(
+        let rows: Vec<(i64, i64, i64, i64, i64, f64)> = sqlx::query_as(concat!(
             "SELECT (started_ms + ?1) / 86400000 AS day, device_id,
-                    COUNT(*) FILTER (WHERE state = 'succeeded'),
-                    COUNT(*) FILTER (WHERE state = 'warnings'),
+                    COUNT(*) FILTER (WHERE ",
+            is_whole!(),
+            "),
+                    COUNT(*) FILTER (WHERE state = 'warnings' AND NOT ",
+            is_whole!(),
+            "),
                     COUNT(*) FILTER (WHERE state = 'failed'),
                     TOTAL(json_extract(stats, '$.bytes_uploaded'))
              FROM runs
              WHERE started_ms >= ?2 AND state IN ('succeeded', 'warnings', 'failed')
-             GROUP BY day, device_id ORDER BY day, device_id",
-        )
+             GROUP BY day, device_id ORDER BY day, device_id"
+        ))
         .bind(offset_ms)
         .bind(first * DAY_MS - offset_ms)
         .fetch_all(&self.pool)
@@ -456,6 +497,17 @@ impl Jobs {
                 )
                 .collect(),
         })
+    }
+
+    /// The newest backup of a job of files.
+    pub async fn newest_files(&self, id: i64) -> Result<i64, JobsError> {
+        let mut connection = self.pool.acquire().await?;
+        if current(&mut connection, id).await?.1.image.is_some() {
+            return Err(JobsError::Content);
+        }
+        newest(&mut connection, id)
+            .await?
+            .ok_or(JobsError::NoBackup)
     }
 
     pub async fn run(&self, id: i64) -> Result<Run, JobsError> {
@@ -549,7 +601,8 @@ pub async fn is_being_filled(
     .await
 }
 
-/// An agent that does not know images or programs around a backup could not read the job.
+/// An agent that does not know images or programs around a backup could not read the job, and one
+/// that does not know drives would never begin it.
 pub async fn check_features(
     tx: &mut sqlx::SqliteConnection,
     device: i64,
@@ -563,6 +616,7 @@ pub async fn check_features(
     let needs = [
         (settings.image.is_some(), FEATURE_IMAGE),
         (settings.hooks.is_some(), FEATURE_HOOKS),
+        (settings.on_connect.is_some(), FEATURE_DRIVES),
     ];
     needs
         .iter()
@@ -602,9 +656,10 @@ impl RunRow {
             device_id: self.device_id,
             device_name: self.device_name,
             kind: parse(&self.kind)?,
-            trigger: match self.local {
-                true => Trigger::Local,
-                false => parse(&self.started_by)?,
+            trigger: match (self.local, self.connected) {
+                (true, _) => Trigger::Local,
+                (_, true) => Trigger::Connected,
+                _ => parse(&self.started_by)?,
             },
             state: parse(&self.state)?,
             started_at: self.started_ms / 1000,
@@ -617,6 +672,7 @@ impl RunRow {
             message: None,
             restorable: self.has_snapshot,
             image: self.image,
+            damaged: self.damaged,
             // A backup that is gone keeps nothing.
             kept: self.kept.filter(|_| self.has_snapshot),
         })

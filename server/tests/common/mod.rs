@@ -5,6 +5,7 @@
 
 pub mod backups;
 pub mod fakes;
+pub mod place;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -66,9 +67,7 @@ impl Answer {
 
 /// Where the server of a test keeps everything.
 pub fn folder_of(test: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../tests/.tmp/access")
-        .join(test)
+    place::place("access").join(test)
 }
 
 /// The same, empty.

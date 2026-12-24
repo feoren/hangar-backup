@@ -121,9 +121,7 @@ mod tests {
     use crate::store::{NewRun, RunOf};
 
     fn folder(test: &str) -> PathBuf {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../tests/.tmp/sweep")
-            .join(test);
+        let root = crate::place::place("sweep").join(test);
         let _ = std::fs::remove_dir_all(&root);
         root
     }
@@ -171,6 +169,7 @@ mod tests {
             stats: RunStats::default(),
             warnings: Vec::new(),
             message: None,
+            reason: None,
         }
     }
 

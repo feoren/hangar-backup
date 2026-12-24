@@ -179,6 +179,9 @@ pub struct CopyStatus {
     /// Whether the server has a folder for [`CopyTarget::Folder`].
     pub folder_available: bool,
     pub running: Option<CheckProgress>,
+    /// Whether the server still has to look at a new place, before which nobody can tell what is
+    /// there.
+    pub looking: bool,
     /// When the copy last held every backup there was.
     pub complete_at: Option<i64>,
     /// How many backups the copy holds.

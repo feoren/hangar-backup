@@ -24,6 +24,8 @@ pub enum StoreError {
     DatabaseLost(PathBuf),
     #[error("the database {0} is there; move it away first to make it anew")]
     DatabaseThere(PathBuf),
+    #[error("the database could not be written back into its file; try again")]
+    NotWritten,
     #[error("there are no manifests in {0} to make the database from")]
     NoManifests(PathBuf),
     #[error("the database: {0}")]

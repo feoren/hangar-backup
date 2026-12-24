@@ -85,6 +85,11 @@ pub fn run_elevated(argument: &str) -> Result<u32, SystemError> {
     os::run_elevated(argument)
 }
 
+/// Fails when this program does not run as an administrator or root.
+pub fn check_admin() -> Result<(), SystemError> {
+    os::check_admin()
+}
+
 fn hint() -> &'static str {
     match cfg!(windows) {
         true => "; open the terminal as administrator",

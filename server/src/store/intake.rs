@@ -11,7 +11,8 @@ use super::error::StoreError;
 use super::lists::{with_upper_drive, ImageList, RunList};
 use super::objects::{Objects, Sent};
 use super::reading::count_files;
-use super::report::Report;
+use super::report::{lacks_path, missing, Report};
+use super::runs::GivenUp;
 use super::turns::{blocking, Waiting};
 use super::{NewRun, ObjectError, ObjectKind, ObjectName, RunOf, Store, Stored};
 
@@ -42,6 +43,7 @@ impl Store {
                 .iter()
                 .map(|path| with_upper_drive(path))
                 .collect(),
+            platform: run.platform,
             next_page: 0,
             last: None,
             image: run.image.then(ImageList::default),
@@ -283,7 +285,7 @@ impl Store {
 
     /// Ends the runs without a sign of life since `before_ms` and names them.
     pub async fn fail_runs(&self, before_ms: i64) -> Result<Vec<i64>, StoreError> {
-        let failed = self.db.fail_runs(before_ms).await?;
+        let failed = self.db.fail_runs(before_ms, GivenUp::Silent).await?;
         self.lists().retain(|run, _| !failed.contains(run));
         Ok(failed)
     }
@@ -315,7 +317,17 @@ impl Store {
         if end.state == RunState::Succeeded && hides {
             end.state = RunState::Warnings;
         }
-        let report = Report::new(std::mem::take(&mut end.warnings), end.message.take());
+        let report = Report::new(
+            std::mem::take(&mut end.warnings),
+            end.message.take(),
+            end.reason.take(),
+        );
+        // An agent that counts less than it warns of must not make a backup with gaps a whole one.
+        end.stats.files_skipped = end.stats.files_skipped.max(missing(&report.warnings));
+        let lacks_path = self
+            .lists()
+            .get(&of.run)
+            .is_some_and(|list| lacks_path(&report.warnings, &list.paths, list.platform));
         let report = if report == Report::default() {
             None
         } else {
@@ -327,7 +339,11 @@ impl Store {
                     match put_json(&pages, &report, reserve) {
                         // That the disk is full must still fit on it, a long list need not.
                         Err(StoreError::Object(ObjectError::Full(_) | ObjectError::NoSpace)) => {
-                            put_json(&pages, &Report::new(Vec::new(), report.message), 0)
+                            let short = Report {
+                                warnings: Vec::new(),
+                                ..report
+                            };
+                            put_json(&pages, &short, 0)
                         }
                         stored => stored,
                     }
@@ -336,16 +352,18 @@ impl Store {
             )
         };
         self.db
-            .finish_run(of, &end, report.as_ref(), &self.manifests)
+            .finish_run(of, &end, report.as_ref(), lacks_path, &self.manifests)
             .await?;
         self.lists().remove(&of.run);
         Ok(())
     }
 
-    /// What a run had to say at its end; empty when it ended without words.
+    /// What a run had to say at its end, or the server when it gave the run up; empty when it ended
+    /// without words.
     pub async fn report(&self, run: i64) -> Result<Report, StoreError> {
-        let Some(name) = self.db.report(run).await? else {
-            return Ok(Report::default());
+        let (name, given_up) = self.db.report(run).await?;
+        let Some(name) = name else {
+            return Ok(given_up.map(GivenUp::report).unwrap_or_default());
         };
         let pages = self.pages.clone();
         self.work(move || {

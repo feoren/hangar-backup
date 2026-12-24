@@ -1,6 +1,6 @@
 //! Adding a computer (ADR 0004): programs for everyone, the list and the installer for the admin.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use hangar_backup_protocol::read_tag;
@@ -21,10 +21,7 @@ fn program(seed: u8) -> Vec<u8> {
 
 /// The folder `Server::start` names; created only now.
 fn agents(test: &str) -> PathBuf {
-    let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../tests/.tmp/access")
-        .join(test)
-        .join("agents");
+    let folder = common::folder_of(test).join("agents");
     std::fs::create_dir_all(&folder).unwrap();
     folder
 }

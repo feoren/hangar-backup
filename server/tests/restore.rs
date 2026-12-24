@@ -127,10 +127,7 @@ impl Setup {
 
     /// Cuts every chunk on the disk short.
     fn damage_chunks(&self, test: &str) {
-        let chunks = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../tests/.tmp/access")
-            .join(test)
-            .join("data/chunks");
+        let chunks = common::folder_of(test).join("data/chunks");
         for folder in std::fs::read_dir(chunks).unwrap() {
             for file in std::fs::read_dir(folder.unwrap().path()).unwrap() {
                 std::fs::write(file.unwrap().path(), [1; 60]).unwrap();
@@ -441,8 +438,7 @@ async fn the_database_names_no_file_of_an_order_or_its_result() {
         .agent("POST", &path, &setup.device.token, result);
     assert_eq!(answer.await.status, 204);
     setup.server.stop().await;
-    let data = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../tests/.tmp/access/secret-orders/data");
+    let data = common::folder_of("secret-orders").join("data");
     let database = std::fs::read(data.join("hangar-backup.db")).unwrap();
     assert!(!database.windows(6).any(|part| part == b"secret"));
 }

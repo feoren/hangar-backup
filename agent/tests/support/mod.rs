@@ -210,7 +210,11 @@ pub struct State {
     pub starts: Vec<StartRun>,
     pub progress: Vec<Progress>,
     pub finish: Option<FinishRun>,
+    /// Every end that was taken.
+    pub finishes: Vec<FinishRun>,
     pub cancel: bool,
+    /// What the config says of the reasons.
+    pub takes_reasons: bool,
     /// The next upload loses its connection after the first part of the body.
     pub drop_next_put: bool,
     pub put_attempts: u32,
@@ -463,6 +467,7 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
                     config: (revision != state.revision).then(|| AgentConfig {
                         revision: state.revision,
                         jobs: state.jobs.clone(),
+                        takes_reasons: state.takes_reasons,
                         ..AgentConfig::default()
                     }),
                     commands: state
@@ -614,6 +619,7 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
             if finish.state.has_snapshot() && finish.pages as usize != state.pages.len() {
                 return status(422);
             }
+            state.finishes.push(finish.clone());
             state.finish = Some(finish);
             nothing()
         }
@@ -635,6 +641,7 @@ pub fn job(id: i64, paths: Vec<String>, excludes: &[&str]) -> Job {
             retention: Retention::default(),
             image: None,
             hooks: None,
+            on_connect: None,
         },
     }
 }
@@ -657,6 +664,8 @@ pub fn fast() -> Timing {
         schedule_interval: Duration::from_millis(50),
         final_limit: Duration::from_secs(2),
         settle: Duration::from_secs(3),
+        listing_limit: Duration::from_millis(500),
+        owed_limit: Duration::from_secs(30),
     }
 }
 

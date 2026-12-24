@@ -179,6 +179,9 @@ async fn the_original_place_keeps_or_gives_way_as_chosen() {
         set_old(&source.join("a/b/c/deep.txt"));
     };
     spoil();
+    // At the original place the folders are whose they were: nothing to say of who may open them.
+    #[cfg(windows)]
+    support::open_to_others(&source);
     let mut protected = fs::metadata(source.join("a.txt")).unwrap().permissions();
     protected.set_readonly(true);
     fs::set_permissions(source.join("a.txt"), protected).unwrap();
