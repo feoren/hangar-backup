@@ -1,8 +1,11 @@
 //! Trials of a restore: what is picked, when it is ordered, and what counts as a failure.
 
+use std::sync::Arc;
+use std::time::Duration;
+
 use hangar_backup_protocol::agent::{Action, CommandResult};
 use hangar_backup_protocol::ease::TrialSettings;
-use hangar_backup_protocol::proof::{FileProof, ProofRequest, ProofState, Prover};
+use hangar_backup_protocol::proof::{FileProof, ProofRequest, ProofState, Prover, ReadTicket};
 use hangar_backup_protocol::{reason, BackupKind, ChunkId, ChunkRef, Entry, EntryKind, RunState};
 use hangar_backup_server::app::App;
 use hangar_backup_server::jobs::JobsError;
@@ -95,9 +98,14 @@ fn proof(asked: &ProofRequest, path: &str, content: &[u8]) -> FileProof {
 
 /// Shows the files of the trial as a device does that still has all of them. Returns those it got.
 async fn show(app: &App, job: NewRun, id: i64, snapshot: i64) -> Vec<String> {
+    shown(app, job, id, snapshot).await.0
+}
+
+/// The same with what they are read with.
+async fn shown(app: &App, job: NewRun, id: i64, snapshot: i64) -> (Vec<String>, Vec<ReadTicket>) {
     let asked = app.commands.proof_request(&app.store, job.device, id);
     let asked = asked.await.unwrap();
-    let mut proven = Vec::new();
+    let (mut proven, mut tickets) = (Vec::new(), Vec::new());
     for file in &asked.files {
         let content = content(app, snapshot, &file.path).await;
         assert_eq!(content.len() as u64, file.size);
@@ -106,11 +114,12 @@ async fn show(app: &App, job: NewRun, id: i64, snapshot: i64) -> Vec<String> {
         let answer = answer.await.unwrap();
         assert_eq!(answer.state, ProofState::Proven);
         proven.push(file.path.clone());
+        tickets.push(answer.ticket.unwrap());
         if answer.enough {
             break;
         }
     }
-    proven
+    (proven, tickets)
 }
 
 /// The device answers, for a result with files after it has shown that it has them.
@@ -776,30 +785,47 @@ async fn a_trial_by_hand_reads_only_its_files_and_is_no_restore() {
     let stranger = json!({ "path": "/etc/shadow", "proof": "00".repeat(32) });
     let refused = server.agent("POST", &route, token, stranger).await;
     assert_eq!((refused.status, refused.code()), (403, "not_included"));
-    let mut proven = Vec::new();
+    let (mut proven, mut tickets) = (Vec::new(), Vec::new());
     for (number, file) in asked.files.iter().enumerate() {
         let content = content(&server.app, snapshot, &file.path).await;
         // The first has changed since.
         let content = if number == 0 { vec![0; 100] } else { content };
         let given = proof(&asked, &file.path, &content);
         let given = serde_json::to_value(given).unwrap();
-        let answer = server.agent("POST", &route, token, given).await.body;
+        let mut answer = server.agent("POST", &route, token, given).await.body;
+        let ticket = answer.as_object_mut().unwrap().remove("ticket");
         let state =
             ["refused", "proven", "refused"][usize::from(number > 0) + usize::from(number > 5)];
         assert_eq!(answer, json!({ "state": state, "enough": number >= 5 }));
-        if state == "proven" {
+        assert_eq!(ticket.is_some(), state == "proven");
+        if let Some(ticket) = ticket {
             proven.push(json!(file.path));
+            tickets.push(ticket.as_str().unwrap().to_owned());
         }
     }
 
+    // The key of the device alone is not enough.
     let page = server.agent("GET", &list, token, Value::Null).await;
+    assert_eq!((page.status, page.code()), (409, "over"));
+    let read = async |path: &str| {
+        let headers = format!(
+            "hangar-backup-protocol: 1\r\nAuthorization: Bearer {token}\r\n\
+             hangar-backup-read-tickets: {}\r\n",
+            tickets.join(",")
+        );
+        let path = format!("/agent/v1{path}");
+        server.raw("GET", &path, &headers, "").await
+    };
+    let page = read(&list).await;
     let mut readable = 0;
     for entry in page.body["entries"].as_array().unwrap() {
         if entry["kind"]["type"] == "file" {
             assert!(proven.contains(&entry["path"]));
             let chunk = entry["kind"]["chunks"][0]["id"].as_str().unwrap();
             let path = format!("/commands/{id}/chunks/{chunk}?page=0");
-            let chunk = server.agent("GET", &path, token, Value::Null).await;
+            let closed = server.agent("GET", &path, token, Value::Null).await;
+            assert_eq!(closed.status, 409);
+            let chunk = read(&path).await;
             assert_eq!((chunk.status, chunk.bytes.len()), (200, 100));
             readable += 1;
         }
@@ -808,7 +834,7 @@ async fn a_trial_by_hand_reads_only_its_files_and_is_no_restore() {
     for content in &contents {
         let chunk = hangar_backup_protocol::ChunkId::of(content);
         let path = format!("/commands/{id}/chunks/{chunk}?page=0");
-        let answer = server.agent("GET", &path, token, Value::Null).await;
+        let answer = read(&path).await;
         readable += usize::from(answer.status == 403);
     }
     assert_eq!(readable, 9, "the other four are closed");
@@ -901,15 +927,15 @@ async fn the_key_of_a_device_alone_gets_nothing_in_plain() {
         let closed = async || {
             let list = app
                 .restores
-                .entries(&app.store, commands, job.device, id, 0);
+                .entries(&app.store, commands, job.device, id, 0, &[]);
             assert!(matches!(
                 list.await,
                 Err(RestoreError::Order(JobsError::Over))
             ));
             for chunk in &chunks {
-                let got = app
-                    .restores
-                    .chunk(&app.store, commands, job.device, id, 0, chunk.id);
+                let got =
+                    app.restores
+                        .chunk(&app.store, commands, job.device, id, 0, chunk.id, &[]);
                 assert!(got.await.is_err());
             }
         };
@@ -948,6 +974,156 @@ async fn the_key_of_a_device_alone_gets_nothing_in_plain() {
     }
     assert_eq!(told, [0, 0, 1], "the admin hears of it");
     close(app).await;
+}
+
+/// Whoever stole the key picks the file, the device itself shows it, and the thief asks at that
+/// moment.
+#[tokio::test]
+async fn a_thief_does_not_read_what_the_device_has_shown() {
+    let folders = Folders::new("trial-parallel-thief");
+    let app = app(&folders).await;
+    let now = now_ms();
+    let job = able(&app, 1, now).await;
+    let wanted = vec![9_u8; 300_000];
+    let victim = back_up(&app.store, job, &[&[1; 300_000], &wanted]).await;
+    let kind = BackupKind::Incremental;
+    let run = start(&app.store, NewRun { kind, ..job }).await;
+    let (entries, _) = app.store.earlier_files(run, victim, 0).await.unwrap();
+    let chosen = |entry: &Entry| entry.path.ends_with("00001.txt");
+    let chosen = entries.into_iter().find(chosen).unwrap();
+    let path = chosen.path.clone();
+    let list = [home(), vec![chosen]].concat();
+    app.store.put_page(run, 0, list).await.unwrap();
+    let ended = app.store.finish_run(run, end(RunState::Succeeded, 1));
+    ended.await.unwrap();
+
+    assert!(next(&app, now).await);
+    let (id, snapshot, paths) = asked(&app, job).await.unwrap();
+    assert_eq!((snapshot, &paths), (run.run, &vec![path.clone()]));
+    let (_, tickets) = shown(&app, job, id, snapshot).await;
+
+    let (store, commands, device) = (&app.store, &app.commands, job.device);
+    let chunk = ChunkId::of(&wanted);
+    for guessed in [vec![], vec![ReadTicket::from_bytes([0; 32]); 5]] {
+        let list = app
+            .restores
+            .entries(store, commands, device, id, 0, &guessed);
+        let list = list.await;
+        assert!(matches!(list, Err(RestoreError::Order(JobsError::Over))));
+        let got = app
+            .restores
+            .chunk(store, commands, device, id, 0, chunk, &guessed);
+        let got = got.await;
+        assert!(matches!(got, Err(RestoreError::Order(JobsError::Over))));
+    }
+    // Asking for the ticket again takes the same proof again.
+    let request = commands.proof_request(store, device, id).await.unwrap();
+    let wrong = proof(&request, &path, chunk.as_bytes());
+    let answer = commands
+        .check_proof(store, device, id, &wrong)
+        .await
+        .unwrap();
+    assert_eq!((answer.state, answer.ticket), (ProofState::Refused, None));
+    let right = proof(&request, &path, &wanted);
+    let answer = commands
+        .check_proof(store, device, id, &right)
+        .await
+        .unwrap();
+    assert_eq!(answer.state, ProofState::Proven);
+    assert_eq!(answer.ticket.as_ref(), tickets.first());
+
+    // The device itself reads on.
+    let list = app
+        .restores
+        .entries(store, commands, device, id, 0, &tickets);
+    assert_eq!(list.await.unwrap().entries.len(), 1);
+    let got = app
+        .restores
+        .chunk(store, commands, device, id, 0, chunk, &tickets);
+    assert!(got.await.unwrap() == wanted);
+    close(app).await;
+}
+
+/// One proof opens one file.
+#[tokio::test]
+async fn a_ticket_reads_only_its_own_file() {
+    let folders = Folders::new("trial-tickets");
+    let app = app(&folders).await;
+    let now = now_ms();
+    let job = able(&app, 1, now).await;
+    let contents = [vec![1_u8; 300_000], vec![2_u8; 300_000]];
+    let refs: Vec<&[u8]> = contents.iter().map(Vec::as_slice).collect();
+    back_up(&app.store, job, &refs).await;
+    assert!(next(&app, now).await);
+    let (id, snapshot, _) = asked(&app, job).await.unwrap();
+    let (paths, tickets) = shown(&app, job, id, snapshot).await;
+    assert_eq!(paths.len(), 2);
+    assert!(tickets[0] != tickets[1]);
+    let (store, commands, device) = (&app.store, &app.commands, job.device);
+    for (path, ticket) in paths.iter().zip(&tickets) {
+        let one = [*ticket];
+        let list = app.restores.entries(store, commands, device, id, 0, &one);
+        let list = list.await.unwrap().entries;
+        assert_eq!(list.len(), 1);
+        assert_eq!(&list[0].path, path);
+        for (at, content) in contents.iter().enumerate() {
+            let chunk = ChunkId::of(content);
+            let got = app
+                .restores
+                .chunk(store, commands, device, id, 0, chunk, &one);
+            assert_eq!(got.await.is_ok(), path.ends_with(&format!("{at}.txt")));
+        }
+    }
+    let list = app
+        .restores
+        .entries(store, commands, device, id, 0, &tickets);
+    assert_eq!(list.await.unwrap().entries.len(), 2);
+    close(app).await;
+}
+
+/// The key of the device allows two connections. Whoever goes back and forth between two files gets
+/// neither read more than once, and who ends the reading is not who began it.
+#[tokio::test]
+async fn going_back_and_forth_reads_no_file_twice() {
+    let folders = Folders::new("trial-back-and-forth");
+    let mut app = Arc::into_inner(app(&folders).await).unwrap();
+    app.commands.set_read_at_once(Duration::ZERO);
+    let now = now_ms();
+    let job = able(&app, 1, now).await;
+    let run = start(&app.store, job).await;
+    let pieces: Vec<Vec<u8>> = (1..=6).map(|byte| vec![byte; 300_000]).collect();
+    for piece in &pieces {
+        put(&app.store, run, piece).await.unwrap();
+    }
+    let parts = &pieces;
+    let of =
+        |at: std::ops::Range<usize>| -> Vec<&[u8]> { at.map(|at| parts[at].as_slice()).collect() };
+    let files = vec![file("/home/me/a", &of(0..3)), file("/home/me/b", &of(3..6))];
+    let list = [home(), files].concat();
+    app.store.put_page(run, 0, list).await.unwrap();
+    let ended = app.store.finish_run(run, end(RunState::Succeeded, 1));
+    ended.await.unwrap();
+    assert!(next(&app, now).await);
+    let (id, _, _) = asked(&app, job).await.unwrap();
+    let (store, commands, device) = (&app.store, &app.commands, job.device);
+    let request = commands.proof_request(store, device, id).await.unwrap();
+    let a = proof(&request, "/home/me/a", &pieces[..3].concat());
+    let b = proof(&request, "/home/me/b", &pieces[3..].concat());
+    let wrong = proof(&request, "/home/me/b", b"wrong");
+    let mut answers = Vec::new();
+    for given in [&a, &b, &a, &b, &a, &wrong, &b] {
+        let answer = commands.check_proof(store, device, id, given);
+        let answer = answer.await.unwrap();
+        answers.push((answer.state, answer.ticket.is_some()));
+    }
+    let checking = (ProofState::Checking, false);
+    let proven = (ProofState::Proven, true);
+    // The one with the wrong proof made the server read the last part, and hears nothing of it.
+    let refused = (ProofState::Refused, false);
+    assert_eq!(
+        answers,
+        [checking, checking, checking, checking, proven, refused, proven]
+    );
 }
 
 #[tokio::test]

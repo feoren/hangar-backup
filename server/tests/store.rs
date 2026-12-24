@@ -1036,10 +1036,10 @@ async fn only_files_with_all_their_chunks_are_taken_over() {
     }
     let (entries, page) = store.earlier_files(next, run.run, 0).await.unwrap();
     assert_eq!((entries.len(), page), (0, Some(1)));
-    // Deleted meanwhile: nothing to build upon any more, and no error.
+    // Deleted meanwhile: the run that builds upon it has its list until it ends.
     store.delete_snapshot(run.run).await.unwrap();
     let (entries, page) = store.earlier_files(next, run.run, 0).await.unwrap();
-    assert_eq!((entries.len(), page), (0, None));
+    assert_eq!((entries.len(), page), (0, Some(1)));
 }
 
 #[tokio::test]

@@ -6,7 +6,7 @@ use hangar_backup_protocol::{
     reason, BackupKind, ChunkId, ChunkRef, EntryKind, RunState, RunStats, MIN_CHUNK_BYTES,
 };
 use hangar_backup_server::person::Person;
-use hangar_backup_server::store::{NewRun, Search, Store, StoreError, Sweep};
+use hangar_backup_server::store::{NewRun, RunOf, Search, Store, StoreError, Sweep};
 
 mod common;
 use common::backups::*;
@@ -515,4 +515,129 @@ async fn looking_into_a_backup_takes_no_lists_of_chunks_along() {
         let chunks = Vec::new();
         assert_eq!(entries[0].kind, EntryKind::File { size: 7, chunks });
     }
+}
+
+/// Two jobs of one device: one run stays open and counts on what the runs of the other sent, which
+/// then break off. `lists`: it also names each chunk at once.
+async fn carried(test: &str, lists: bool) -> (usize, u64) {
+    const LIMIT: u64 = 1_000_000;
+    let folders = Folders::new(test);
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let second: i64 = sqlx::query_scalar(
+        "INSERT INTO jobs (device_id, settings) SELECT device_id, settings FROM jobs WHERE id = ?
+         RETURNING id",
+    )
+    .bind(job.job)
+    .fetch_one(&store.pool())
+    .await
+    .unwrap();
+    set_quota(&store, LIMIT as i64).await;
+    let keeper = NewRun { job: second, ..job };
+    let keeper = start(&store, keeper).await;
+    let mut kept = 0;
+    for round in 0..6 {
+        let run = match store.start_run(job, None).await {
+            Ok(started) => RunOf {
+                device: job.device,
+                run: started.run_id,
+            },
+            Err(StoreError::Quota) => break,
+            Err(error) => panic!("{error:?}"),
+        };
+        let content = noise(400_000, round);
+        match put(&store, run, &content).await {
+            Ok(_) => {}
+            Err(StoreError::Quota) => break,
+            Err(error) => panic!("{error:?}"),
+        }
+        let missing = store.missing_chunks(keeper, vec![ChunkId::of(&content)]);
+        assert_eq!(missing.await.unwrap(), []);
+        if lists {
+            let mut list = if round == 0 { home() } else { Vec::new() };
+            list.push(file(&format!("/home/me/{round}"), &[&content]));
+            store.put_page(keeper, round, list).await.unwrap();
+        }
+        kept += 1;
+        let failed = end(RunState::Failed, 0);
+        store.finish_run(run, failed).await.unwrap();
+        done(store.sweep().await.unwrap());
+        // Nothing counts twice, however often it is swept.
+        done(store.sweep().await.unwrap());
+    }
+    let files = folders.files("chunks");
+    let sizes = files.iter().map(|file| file.metadata().unwrap().len());
+    (kept, sizes.sum())
+}
+
+#[tokio::test]
+async fn an_open_run_does_not_carry_more_than_the_limit() {
+    for (test, lists) in [("limit-carried", false), ("limit-listed", true)] {
+        let (kept, bytes) = carried(test, lists).await;
+        assert_eq!(kept, 2, "{test}: 800 000 bytes fit");
+        // The one that went beyond it has yet to be swept.
+        assert!(bytes < 1_300_000, "{test}: {bytes}");
+    }
+}
+
+#[tokio::test]
+async fn tiny_chunks_count_for_the_blocks_they_take() {
+    let folders = Folders::new("limit-tiny");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    set_quota(&store, 1_000_000).await;
+    let run = start(&store, job).await;
+    let mut sent = 0_u32;
+    let refused = loop {
+        match put(&store, run, &sent.to_be_bytes()).await {
+            Ok(_) => sent += 1,
+            Err(error) => break error,
+        }
+        assert!(sent < 1000, "far more than the limit in blocks");
+    };
+    assert!(matches!(refused, StoreError::Quota), "{refused:?}");
+    assert_eq!(sent, 1_050_000 / 4096);
+}
+
+/// Its base is deleted while a run goes by it: the sweep goes on, the run may go on as well, and
+/// the space comes back once it is over.
+#[tokio::test]
+async fn a_run_keeps_its_base_and_holds_no_sweep_up() {
+    let folders = Folders::new("base-deleted");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    let base = back_up(&store, job, &[b"base", b"changed"]).await;
+    let unused = back_up(&store, add_job(&store, 2).await, &[b"unused"]).await;
+    let incremental = NewRun {
+        kind: BackupKind::Incremental,
+        ..job
+    };
+    let run = start(&store, incremental).await;
+    store.delete_snapshot(base).await.unwrap();
+    store.delete_snapshot(unused).await.unwrap();
+    assert_eq!(store.unswept().await.unwrap(), [unused]);
+    assert_eq!(done(store.sweep().await.unwrap()), (1, 1));
+    assert_eq!(store.unswept().await.unwrap(), [0; 0]);
+
+    // It reads the list only now.
+    let (entries, _) = store.earlier_files(run, base, 0).await.unwrap();
+    assert_eq!(entries.len(), 2);
+    let list = [home(), entries[..1].to_vec()].concat();
+    store.put_page(run, 0, list).await.unwrap();
+    let succeeded = end(RunState::Succeeded, 1);
+    store.finish_run(run, succeeded).await.unwrap();
+    assert_eq!(store.unswept().await.unwrap(), [base]);
+    assert_eq!(done(store.sweep().await.unwrap()), (1, 1));
+    assert_eq!(read_back(&store, run.run).await, [b"base"]);
+
+    // The same when it breaks off.
+    let next = start(&store, incremental).await;
+    store.delete_snapshot(run.run).await.unwrap();
+    assert_eq!(done(store.sweep().await.unwrap()), (0, 0));
+    let failed = end(RunState::Failed, 0);
+    store.finish_run(next, failed).await.unwrap();
+    store.drop_gone().await.unwrap();
+    assert_eq!(store.unswept().await.unwrap(), [run.run]);
+    assert_eq!(done(store.sweep().await.unwrap()), (1, 1));
+    assert!(folders.files("chunks").is_empty());
 }

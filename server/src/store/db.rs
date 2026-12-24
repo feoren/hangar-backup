@@ -15,6 +15,7 @@ use super::StoreError;
 const MAX_CONNECTIONS: u32 = 8;
 const BUSY_TIMEOUT: Duration = Duration::from_secs(10);
 
+#[derive(Clone)]
 pub struct Db {
     pub(super) pool: SqlitePool,
     /// Does not wait for the disk with every write: for what a power failure may take back, such

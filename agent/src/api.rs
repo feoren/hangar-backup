@@ -18,7 +18,9 @@ use hangar_backup_protocol::disk::{
     RescueImages, RescueResult, RescueSession, RescueSessionRequest, RESCUE_HALF_BYTES,
 };
 use hangar_backup_protocol::image::ImagePage;
-use hangar_backup_protocol::proof::{FileProof, ProofAnswer, ProofRequest};
+use hangar_backup_protocol::proof::{
+    FileProof, ProofAnswer, ProofRequest, ReadTicket, READ_TICKETS_HEADER,
+};
 use hangar_backup_protocol::{
     validate_address, ChunkId, Fingerprint, InviteError, Target, PROTOCOL_HEADER, PROTOCOL_VERSION,
     VERSION,
@@ -112,6 +114,8 @@ impl ApiError {
 #[derive(Clone)]
 pub struct Api {
     inner: Arc<Inner>,
+    /// Goes along with every request, see [`Api::with_tickets`].
+    tickets: Option<HeaderValue>,
 }
 
 struct Inner {
@@ -213,6 +217,7 @@ impl Api {
             .pool_idle_timeout(Duration::from_secs(30))
             .build(connector);
         Ok(Self {
+            tickets: None,
             inner: Arc::new(Inner {
                 client,
                 origin: address.to_owned(),
@@ -376,6 +381,17 @@ impl Api {
         self.post(path, result, self.retry(), &Control::idle())
             .await
             .map(drop)
+    }
+
+    /// The same server, asked for the files of a trial that were shown to it.
+    pub fn with_tickets(&self, tickets: &[ReadTicket]) -> Result<Self, ApiError> {
+        let value = HeaderValue::from_str(&ReadTicket::join(tickets));
+        let mut value = value.map_err(|_| ApiError::Answer)?;
+        value.set_sensitive(true);
+        Ok(Self {
+            inner: self.inner.clone(),
+            tickets: Some(value),
+        })
     }
 
     /// The next part of the file list a restore needs, from this page on.
@@ -711,6 +727,10 @@ impl Api {
                 .map_err(|_| ApiError::Token)?;
             value.set_sensitive(true);
             request.headers_mut().insert(AUTHORIZATION, value);
+        }
+        if let Some(tickets) = &self.tickets {
+            let headers = request.headers_mut();
+            headers.insert(READ_TICKETS_HEADER, tickets.clone());
         }
         let exchange = async {
             let response = inner

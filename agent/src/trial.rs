@@ -21,7 +21,7 @@ use hangar_backup_protocol::agent::{
 };
 use hangar_backup_protocol::ease::{MAX_TRIAL_BYTES, MAX_TRIAL_CANDIDATES, MAX_TRIAL_FILE_BYTES};
 use hangar_backup_protocol::proof::{
-    FileProof, FileToProve, Nonce, Proof, ProofState, Prover, Taken,
+    FileProof, FileToProve, Nonce, Proof, ProofState, Prover, ReadTicket, Taken,
 };
 use hangar_backup_protocol::{
     compare_paths, validate_path, ChunkId, ChunkRef, Entry, EntryKind, Warning,
@@ -301,14 +301,15 @@ pub async fn execute(
     if let Some(said) = restore::still_waiting(lane) {
         return Ok(Some(said.failed()));
     }
-    let paths = match show(api, command, &paths, &control).await {
-        Ok(paths) if paths.is_empty() => return Ok(Some(unproven().failed())),
-        Ok(paths) => paths,
+    let (paths, tickets) = match show(api, command, &paths, &control).await {
+        Ok((paths, _)) if paths.is_empty() => return Ok(Some(unproven().failed())),
+        Ok(shown) => shown,
         Err(error @ ApiError::Removed) => return Err(error),
         Err(ApiError::Halted(_) | ApiError::Protocol) => return Ok(None),
         Err(error) if error.status() == Some(409) => return Ok(None),
         Err(error) => return Ok(failed(format!("The files cannot be shown: {error}."))),
     };
+    let api = &api.with_tickets(&tickets)?;
     let files = match listed(api, command, &paths, &control).await {
         Ok(files) => files,
         Err(error @ ApiError::Removed) => return Err(error),
@@ -408,16 +409,16 @@ fn unproven() -> Said {
 }
 
 /// Shows the server which of these files are still here as they were backed up, until it has enough.
-/// Returns those it may be asked for, sorted.
+/// Returns those it may be asked for, sorted, and what they are read with.
 async fn show(
     api: &Api,
     command: i64,
     paths: &[String],
     control: &Arc<Control>,
-) -> Result<Vec<String>, ApiError> {
+) -> Result<(Vec<String>, Vec<ReadTicket>), ApiError> {
     let asked = api.proof_request(command, control).await?;
     let mut taken = Taken::default();
-    let mut proven = Vec::new();
+    let (mut proven, mut tickets) = (Vec::new(), Vec::new());
     for file in asked.files {
         let FileToProve { path, size } = file;
         // Only what the order names and was checked.
@@ -439,8 +440,9 @@ async fn show(
                 break answer;
             }
         };
-        if answer.state == ProofState::Proven {
+        if let (ProofState::Proven, Some(ticket)) = (answer.state, answer.ticket) {
             taken.add(size);
+            tickets.push(ticket);
             proven.push(shown.path);
         }
         if answer.enough {
@@ -448,7 +450,7 @@ async fn show(
         }
     }
     proven.sort_unstable();
-    Ok(proven)
+    Ok((proven, tickets))
 }
 
 /// The proof for the file at `path`, `None` when it is not there, cannot be read or has another size.

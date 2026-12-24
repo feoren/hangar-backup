@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 
 use hangar_backup_protocol::agent::Action;
 use hangar_backup_protocol::proof::{
-    FileProof, FileToProve, Nonce, Proof, ProofAnswer, ProofRequest, ProofState, Prover, Taken,
+    FileProof, FileToProve, Nonce, Proof, ProofAnswer, ProofRequest, ProofState, Prover,
+    ReadTicket, Taken,
 };
 use hangar_backup_protocol::{Entry, EntryKind};
 
@@ -23,34 +24,47 @@ use crate::store::{ObjectError, Store, StoreError};
 const READ_AT_ONCE: Duration = Duration::from_secs(15);
 
 /// The files of all open trials.
-#[derive(Default)]
-pub(super) struct Proofs(Mutex<HashMap<i64, Arc<Trial>>>);
+pub(super) struct Proofs {
+    open: Mutex<HashMap<i64, Arc<Trial>>>,
+    read_at_once: Duration,
+}
+
+impl Default for Proofs {
+    fn default() -> Self {
+        Self {
+            open: Mutex::default(),
+            read_at_once: READ_AT_ONCE,
+        }
+    }
+}
 
 struct Trial {
     nonce: Nonce,
     files: Vec<Candidate>,
     verdicts: Mutex<Vec<Option<Verdict>>>,
-    /// The one file that is being compared. Whoever holds this reads; the same device cannot have the
-    /// server read for it many times over.
-    reading: tokio::sync::Mutex<Option<Reading>>,
+    /// How far each file is compared. Whoever holds this reads, one at a time, and every chunk is read
+    /// once: the same device cannot have the server read for it many times over.
+    reading: tokio::sync::Mutex<HashMap<usize, Reading>>,
 }
 
 struct Candidate {
     path: String,
     /// `None` when the list that names it is damaged.
     entry: Option<Entry>,
+    /// Told only to whoever sends the right proof.
+    ticket: ReadTicket,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Verdict {
-    Proven,
+    /// With the right proof, for whoever sends one again.
+    Proven(Proof),
     Refused,
     /// The server cannot read it itself any more, whatever the device has.
     Damaged,
 }
 
 struct Reading {
-    file: usize,
     /// The first answer for a file is the one that counts.
     given: Proof,
     /// Chunks read so far.
@@ -67,7 +81,7 @@ pub(super) struct Shown {
 
 impl Proofs {
     fn open(&self) -> MutexGuard<'_, HashMap<i64, Arc<Trial>>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.open.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn of(&self, command: i64) -> Option<Arc<Trial>> {
@@ -77,28 +91,31 @@ impl Proofs {
     pub(super) fn shown(&self, command: i64) -> Shown {
         self.of(command).map_or_else(Shown::default, |trial| {
             let verdicts = trial.verdicts();
-            let count = |of| {
-                verdicts
-                    .iter()
-                    .filter(|verdict| **verdict == Some(of))
-                    .count() as u64
+            let count = |is: fn(&Verdict) -> bool| {
+                let all = verdicts.iter().flatten();
+                all.filter(|verdict| is(verdict)).count() as u64
             };
             Shown {
-                proven: count(Verdict::Proven),
-                damaged: count(Verdict::Damaged),
+                proven: count(|verdict| matches!(verdict, Verdict::Proven(_))),
+                damaged: count(|verdict| matches!(verdict, Verdict::Damaged)),
             }
         })
     }
 
-    /// The entries the device may read, with their chunks.
-    pub(super) fn proven(&self, command: i64) -> Vec<Entry> {
+    /// The entries that may be read with these tickets, with their chunks.
+    pub(super) fn proven(&self, command: i64, tickets: &[ReadTicket]) -> Vec<Entry> {
         let Some(trial) = self.of(command) else {
             return Vec::new();
         };
         let verdicts = trial.verdicts();
         let proven = trial.files.iter().zip(verdicts.iter());
         proven
-            .filter(|(_, verdict)| **verdict == Some(Verdict::Proven))
+            .filter(|(_, verdict)| matches!(verdict, Some(Verdict::Proven(_))))
+            // Every one is looked at, so the time does not tell which.
+            .filter(|(file, _)| {
+                let right = tickets.iter().filter(|ticket| **ticket == file.ticket);
+                right.count() > 0
+            })
             .filter_map(|(file, _)| file.entry.clone())
             .collect()
     }
@@ -121,7 +138,7 @@ impl Trial {
     fn taken(&self) -> Taken {
         let mut taken = Taken::default();
         for (file, verdict) in self.files.iter().zip(self.verdicts().iter()) {
-            if *verdict == Some(Verdict::Proven) {
+            if matches!(verdict, Some(Verdict::Proven(_))) {
                 taken.add(file.size());
             }
         }
@@ -138,6 +155,19 @@ impl Trial {
         ProofAnswer {
             state,
             enough: self.taken().is_enough(),
+            ticket: None,
+        }
+    }
+
+    /// What somebody hears who says `given` of a file with this verdict. That the file was shown
+    /// before is no answer: whoever only has the key must not get its ticket.
+    fn told(&self, file: usize, verdict: Verdict, given: Proof) -> ProofAnswer {
+        match verdict {
+            Verdict::Proven(right) if right == given => ProofAnswer {
+                ticket: self.files.get(file).map(|file| file.ticket),
+                ..self.answer(ProofState::Proven)
+            },
+            _ => self.answer(ProofState::Refused),
         }
     }
 }
@@ -152,6 +182,12 @@ impl Candidate {
 }
 
 impl Commands {
+    /// How long one request compares, for tests. At least one chunk is read each time.
+    #[doc(hidden)]
+    pub fn set_read_at_once(&mut self, time: Duration) {
+        self.proofs.read_at_once = time;
+    }
+
     /// What a trial asks the device to show. The same for one order however often it is asked.
     pub async fn proof_request(
         &self,
@@ -200,50 +236,43 @@ impl Commands {
         let mut reading = trial.reading.lock().await;
         // Not in the `match`: it would hold the lock, which the answer takes as well.
         let known = trial.verdicts()[at];
-        match known {
-            Some(Verdict::Proven) => return Ok(trial.answer(ProofState::Proven)),
-            Some(_) => return Ok(trial.answer(ProofState::Refused)),
-            None => {}
+        if let Some(verdict) = known {
+            return Ok(trial.told(at, verdict, given.proof));
         }
         if !trial.taken().has_room_for(*size) {
             return Ok(trial.answer(ProofState::Refused));
         }
-        if reading.as_ref().is_none_or(|reading| reading.file != at) {
-            *reading = Some(Reading {
-                file: at,
-                given: given.proof,
-                read: 0,
-                prover: Prover::new(&trial.nonce, &given.path, *size),
-            });
-        }
-        let Some(open) = reading.as_mut() else {
-            return Err(JobsError::Over.into());
-        };
+        let open = reading.entry(at).or_insert_with(|| Reading {
+            given: given.proof,
+            read: 0,
+            prover: Prover::new(&trial.nonce, &given.path, *size),
+        });
         let begun = Instant::now();
         while let Some(chunk) = chunks.get(open.read) {
-            if begun.elapsed() >= READ_AT_ONCE {
-                return Ok(trial.answer(ProofState::Checking));
-            }
             match store.chunk_for(device, chunk.id).await {
                 Ok(content) => open.prover.update(&content),
                 Err(error) if error.is_damage() => {
                     eprintln!("error: trying out a restore: {error}");
-                    *reading = None;
+                    reading.remove(&at);
                     trial.settle(at, Verdict::Damaged);
                     return Ok(trial.answer(ProofState::Refused));
                 }
                 Err(error) => return Err(error.into()),
             }
             open.read += 1;
+            if open.read < chunks.len() && begun.elapsed() >= self.proofs.read_at_once {
+                return Ok(trial.answer(ProofState::Checking));
+            }
         }
-        let is_the_same = open.prover.clone().finish() == open.given;
-        *reading = None;
-        let (verdict, state) = match is_the_same {
-            true => (Verdict::Proven, ProofState::Proven),
-            false => (Verdict::Refused, ProofState::Refused),
+        let right = open.prover.clone().finish();
+        let verdict = match right == open.given {
+            true => Verdict::Proven(right),
+            false => Verdict::Refused,
         };
+        reading.remove(&at);
         trial.settle(at, verdict);
-        Ok(trial.answer(state))
+        // Not the first answer but this one: another client may have begun.
+        Ok(trial.told(at, verdict, given.proof))
     }
 
     /// The snapshot and the files of a trial this device has not answered.
@@ -257,9 +286,13 @@ impl Commands {
     }
 }
 
+fn random() -> Result<[u8; 32], ObjectError> {
+    let mut bytes = [0; 32];
+    getrandom::fill(&mut bytes).map_err(|_| ObjectError::Random)?;
+    Ok(bytes)
+}
+
 async fn draw(store: &Store, snapshot: i64, paths: Vec<String>) -> Result<Trial, StoreError> {
-    let mut nonce = [0; 32];
-    getrandom::fill(&mut nonce).map_err(|_| ObjectError::Random)?;
     let mut files = Vec::with_capacity(paths.len());
     let mut verdicts = Vec::with_capacity(paths.len());
     for path in paths {
@@ -277,10 +310,14 @@ async fn draw(store: &Store, snapshot: i64, paths: Vec<String>) -> Result<Trial,
             Some(entry) if is_file(entry) => None,
             Some(_) => Some(Verdict::Refused),
         });
-        files.push(Candidate { path, entry });
+        files.push(Candidate {
+            path,
+            entry,
+            ticket: ReadTicket::from_bytes(random()?),
+        });
     }
     Ok(Trial {
-        nonce: Nonce::from_bytes(nonce),
+        nonce: Nonce::from_bytes(random()?),
         files,
         verdicts: Mutex::new(verdicts),
         reading: tokio::sync::Mutex::default(),

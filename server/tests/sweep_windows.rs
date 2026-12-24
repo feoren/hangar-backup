@@ -1,0 +1,131 @@
+//! What happens in the moments between two steps of a sweep or of the end of a run, one after the
+//! other instead of by chance. The store is held up by `store::faults`.
+
+use std::sync::Arc;
+
+use hangar_backup_protocol::RunState;
+use hangar_backup_server::store::faults::{hold_up, Point};
+use hangar_backup_server::store::{RunOf, Store};
+
+mod common;
+use common::backups::*;
+
+/// A run with everything a backup needs but its end.
+async fn before_its_end(store: &Store, token: u8) -> RunOf {
+    let job = add_job(store, token).await;
+    let run = start(store, job).await;
+    put(store, run, b"content").await.unwrap();
+    let list = [home(), vec![file("/home/me/a", &[b"content"])]].concat();
+    store.put_page(run, 0, list).await.unwrap();
+    run
+}
+
+async fn backups(store: &Store) -> Vec<i64> {
+    sqlx::query_scalar("SELECT id FROM runs WHERE has_snapshot = 1 ORDER BY id")
+        .fetch_all(&store.pool())
+        .await
+        .unwrap()
+}
+
+/// Its manifest is written, the database fails.
+async fn fail_to_end(folders: &Folders, store: &Arc<Store>, run: RunOf) -> Vec<u8> {
+    let mut held = hold_up(&folders.data(), Point::Written);
+    let ending = tokio::spawn({
+        let store = store.clone();
+        async move { store.finish_run(run, end(RunState::Succeeded, 1)).await }
+    });
+    held.reached().await;
+    let written = std::fs::read(manifest(folders, run)).unwrap();
+    held.go_on(true);
+    ending.await.unwrap().unwrap_err();
+    written
+}
+
+fn manifest(folders: &Folders, run: RunOf) -> std::path::PathBuf {
+    let name = format!("{}.manifest", run.run);
+    folders.data().join("manifests").join(name)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_whose_end_failed_can_end_again_and_leaves_no_manifest() {
+    let folders = Folders::new("window-again");
+    let store = Arc::new(folders.open().await.unwrap());
+    let run = before_its_end(&store, 1).await;
+    fail_to_end(&folders, &store, run).await;
+    assert!(!manifest(&folders, run).exists());
+    assert!(backups(&store).await.is_empty());
+    store
+        .finish_run(run, end(RunState::Succeeded, 1))
+        .await
+        .unwrap();
+    store.sweep().await.unwrap();
+    assert_eq!(read_back(&store, run.run).await, [b"content"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_removed_device_does_not_come_back_with_a_run_that_did_not_end() {
+    let folders = Folders::new("window-device");
+    let store = Arc::new(folders.open().await.unwrap());
+    let run = before_its_end(&store, 1).await;
+    fail_to_end(&folders, &store, run).await;
+    sqlx::query("DELETE FROM devices")
+        .execute(&store.pool())
+        .await
+        .unwrap();
+    store.sweep().await.unwrap();
+    let devices: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM devices")
+        .fetch_one(&store.pool())
+        .await
+        .unwrap();
+    assert_eq!((devices, backups(&store).await), (0, vec![]));
+}
+
+/// Whoever has the key of a device decides when a connection breaks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_ends_also_when_its_device_hangs_up() {
+    let folders = Folders::new("window-hang-up");
+    let store = Arc::new(folders.open().await.unwrap());
+    let run = before_its_end(&store, 1).await;
+    let mut held = hold_up(&folders.data(), Point::Written);
+    tokio::select! {
+        ended = store.finish_run(run, end(RunState::Succeeded, 1)) => panic!("{ended:?}"),
+        () = held.reached() => {}
+    }
+    held.go_on(false);
+    for _ in 0..200 {
+        if backups(&store).await == [run.run] {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("the run did not end");
+}
+
+/// The manifest is there because the server itself ended at that moment. While the sweep looks,
+/// somebody cancels the run: the backup comes back, and what it names must still be there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_run_that_is_cancelled_beside_a_sweep_is_gone_or_whole() {
+    let folders = Folders::new("window-cancelled");
+    let store = Arc::new(folders.open().await.unwrap());
+    let run = before_its_end(&store, 1).await;
+    let written = fail_to_end(&folders, &store, run).await;
+    std::fs::write(manifest(&folders, run), written).unwrap();
+
+    let mut held = hold_up(&folders.data(), Point::Adopted);
+    let sweep = tokio::spawn({
+        let store = store.clone();
+        async move { store.sweep().await }
+    });
+    held.reached().await;
+    store.cancel_run(run.run).await.unwrap();
+    store
+        .finish_run(run, end(RunState::Cancelled, 0))
+        .await
+        .unwrap();
+    held.go_on(false);
+    sweep.await.unwrap().unwrap();
+    store.sweep().await.unwrap();
+    for backup in backups(&store).await {
+        assert_eq!(read_back(&store, backup).await, [b"content"]);
+    }
+}

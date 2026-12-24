@@ -19,6 +19,19 @@ pub struct Unmeasured {
     backups: String,
 }
 
+/// A file system gives a file whole blocks, and an entry on top: a million tiny chunks take far more
+/// than their bytes.
+const SMALLEST_BYTES: u64 = 4096;
+
+/// What an object of so many bytes counts for the use and the limit of a device. 0 is one that is
+/// not there.
+pub(super) fn charged(bytes: u64) -> u64 {
+    match bytes {
+        0 => 0,
+        bytes => bytes.max(SMALLEST_BYTES),
+    }
+}
+
 impl Store {
     /// The devices whose use has to be measured anew, those with a limit first.
     pub async fn unmeasured(&self) -> Result<Vec<Unmeasured>, StoreError> {
@@ -35,9 +48,10 @@ impl Store {
         .await?)
     }
 
-    /// Measures what the chunks of a device's backups take on the disk, each once, and keeps it. Reads
-    /// each page of its lists once: backups share those that did not change. A list that is damaged
-    /// or went meanwhile counts for nothing. `false` once `stop` says so.
+    /// Measures what the chunks of a device's backups take on the disk, each once and as
+    /// [`charged`] says, and keeps it. Reads each page of its lists once: backups share those that did
+    /// not change. A list that is damaged or went meanwhile counts for nothing. `false` once `stop`
+    /// says so.
     pub async fn measure_device(
         &self,
         of: &Unmeasured,
@@ -71,7 +85,7 @@ impl Store {
                     for chunk in refs {
                         let name = chunks.name_of(&chunk.id);
                         if known.insert(name.short()) {
-                            bytes += chunks.stored_len(&name).map_err(ObjectError::Io)?;
+                            bytes += charged(chunks.stored_len(&name).map_err(ObjectError::Io)?);
                         }
                     }
                     Ok((known, bytes))

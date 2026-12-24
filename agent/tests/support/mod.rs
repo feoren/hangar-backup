@@ -18,7 +18,8 @@ use hangar_backup_protocol::agent::*;
 use hangar_backup_protocol::ease::{Pause, PausedBy};
 use hangar_backup_protocol::image::ImagePage;
 use hangar_backup_protocol::proof::{
-    FileProof, FileToProve, Nonce, ProofAnswer, ProofRequest, ProofState, Prover, Taken,
+    FileProof, FileToProve, Nonce, ProofAnswer, ProofRequest, ProofState, Prover, ReadTicket,
+    Taken, READ_TICKETS_HEADER,
 };
 use hangar_backup_protocol::{
     BackupKind, ChunkId, Entry, EntryKind, Job, JobSettings, Retention, PROTOCOL_HEADER,
@@ -203,6 +204,11 @@ pub fn remove_deep(top: &Path) {
             at.pop();
         }
     }
+}
+
+/// The ticket of a file.
+fn ticket(path: &str) -> ReadTicket {
+    ReadTicket::from_bytes(*ChunkId::of(path.as_bytes()).as_bytes())
 }
 
 fn trial_paths(state: &State) -> Vec<String> {
@@ -601,6 +607,7 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
                 return json(&ProofAnswer {
                     state: ProofState::Checking,
                     enough: false,
+                    ticket: None,
                 });
             }
             let content = held(&state, &given.path);
@@ -608,6 +615,7 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
             let mut prover = Prover::new(&nonce, &given.path, content.len() as u64);
             prover.update(&content);
             let proven = prover.finish() == given.proof;
+            let ticket = proven.then(|| ticket(&given.path));
             state.shown.push((given.path, proven));
             let mut taken = Taken::default();
             let proven_files = state.shown.iter().filter(|(_, proven)| *proven);
@@ -618,6 +626,7 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
                     false => ProofState::Refused,
                 },
                 enough: taken.is_enough(),
+                ticket,
             })
         }
         (&Method::GET, route) if route.starts_with("/commands/") => {
@@ -635,6 +644,18 @@ async fn handle(state: Arc<Mutex<State>>, request: Request<Incoming>) -> Answer 
             if state.restore_outdated > 0 {
                 state.restore_outdated -= 1;
                 return status(426);
+            }
+            // The files of a trial open with their tickets only.
+            let shown = state.shown.iter().filter(|(_, proven)| *proven);
+            let tickets: Vec<ReadTicket> = shown.map(|(path, _)| ticket(path)).collect();
+            let sent = header(READ_TICKETS_HEADER).map(|value| ReadTicket::split(&value));
+            let is_trial = state.commands.iter().any(|command| {
+                matches!(command.action, Action::TryRestore { .. })
+                    && route.starts_with(&format!("/commands/{}/", command.id))
+            });
+            if is_trial && sent != Some(tickets) {
+                state.violations.push(format!("tickets on {route}"));
+                return status(409);
             }
             match route.split_once("/chunks/") {
                 Some((_, id)) => {

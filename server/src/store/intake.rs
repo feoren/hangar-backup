@@ -18,6 +18,7 @@ use super::reading::count_files;
 use super::report::{lacks_path, missing, Report};
 use super::runs::{Ending, GivenUp};
 use super::turns::{blocking, Waiting};
+use super::usage::charged;
 use super::{NewRun, ObjectError, ObjectKind, ObjectName, RunOf, Store, Stored};
 use crate::clock::now_ms;
 
@@ -179,7 +180,7 @@ impl Store {
             let _turn = turn;
             let (name, stored) = chunks.put(&id, &plain, reserve, sent)?;
             let bytes = chunks.stored_len(&name).map_err(ObjectError::Io)?;
-            Ok((name, stored, bytes))
+            Ok((name, stored, charged(bytes)))
         })
         .await?;
         self.note_data(of);
@@ -506,19 +507,19 @@ impl Store {
                 .0,
             )
         };
-        self.db
-            .finish_run(
-                of,
-                &end,
-                Ending {
-                    report: report.as_ref(),
-                    lacks_path,
-                    paused,
-                },
-                &self.manifests,
-                &self.lock_clock,
-            )
-            .await?;
+        let (db, manifests) = (self.db.clone(), self.manifests.clone());
+        let lock_clock = self.lock_clock.clone();
+        // On its own: a device that hangs up must not leave a manifest behind whose run did not end.
+        let ended = tokio::spawn(async move {
+            let found = Ending {
+                report: report.as_ref(),
+                lacks_path,
+                paused,
+            };
+            db.finish_run(of, &end, found, &manifests, &lock_clock)
+                .await
+        });
+        ended.await.map_err(|_| StoreError::Stopping)??;
         self.forget_runs(&[of]);
         Ok(())
     }
@@ -540,7 +541,7 @@ impl Store {
 }
 
 /// Calls `hold` with the name before looking whether the object is there. Says how many bytes it added
-/// to the disk.
+/// for the limit of its device.
 fn put_json(
     pages: &Objects,
     value: &impl Serialize,
@@ -553,7 +554,7 @@ fn put_json(
     // Looked at when there: nobody guesses a whole page of another device, as one could a file.
     let (name, stored) = pages.put(&id, &plain, reserve, Sent::Before)?;
     let added = match stored {
-        Stored::New => pages.stored_len(&name).map_err(ObjectError::Io)?,
+        Stored::New => charged(pages.stored_len(&name).map_err(ObjectError::Io)?),
         Stored::Known => 0,
     };
     Ok((name, added))

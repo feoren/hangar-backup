@@ -7,7 +7,7 @@ use std::path::Path;
 
 use hangar_backup_protocol::agent::FinishRun;
 use hangar_backup_protocol::{ChunkId, RunState, Warning, MAX_PATH_BYTES, MAX_WARNINGS};
-use hangar_backup_server::store::faults::{fill_disk, free_disk};
+use hangar_backup_server::store::faults::{fill_disk, free_disk, take_files};
 use hangar_backup_server::store::{ObjectError, RunOf, Store, StoreError};
 use serde_json::{json, Value};
 
@@ -258,4 +258,33 @@ async fn the_agent_hears_that_the_disk_is_full_and_nothing_else() {
         .await;
     assert_eq!(asked.body["ids"], Value::from(vec![id.to_string()]));
     server.stop().await;
+}
+
+/// Bytes are free, but the file system can make no more files (`files::has_room_for_files`).
+#[tokio::test]
+async fn a_disk_without_room_for_more_files_is_full() {
+    let folders = Folders::new("full-files");
+    let mut store = folders.open().await.unwrap();
+    store.set_reserve(1);
+    let job = add_job(&store, 1).await;
+    let run = start(&store, job).await;
+    put(&store, run, b"before").await.unwrap();
+    take_files(&folders.data(), false);
+    let error = put(&store, run, b"after").await.unwrap_err();
+    assert!(error.is_disk_full(), "{error:?}");
+    names_nothing(&error.to_string(), &folders);
+    let list = [home(), vec![file("/home/me/a", &[b"before"])]].concat();
+    let error = store.put_page(run, 0, list.clone()).await.unwrap_err();
+    assert!(error.is_disk_full(), "{error:?}");
+    // That it is full still fits: the reserve is for this.
+    let mut failed = end(RunState::Failed, 0);
+    failed.message = Some("the server is full".into());
+    store.finish_run(run, failed).await.unwrap();
+    assert_eq!(state(&store, run).await, "failed");
+    let report = store.report(run.run).await.unwrap();
+    assert_eq!(report.message.as_deref(), Some("the server is full"));
+
+    take_files(&folders.data(), true);
+    let run = start(&store, job).await;
+    put(&store, run, b"after").await.unwrap();
 }

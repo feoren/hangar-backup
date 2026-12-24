@@ -9,7 +9,7 @@ use std::time::Duration;
 use axum::body::{Body as AnswerBody, Bytes, HttpBody};
 use axum::extract::rejection::{PathRejection, QueryRejection};
 use axum::extract::{Extension, Path, Query, Request, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::{from_fn, from_fn_with_state, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -20,7 +20,9 @@ use hangar_backup_protocol::agent::{
     MAX_CHUNK_QUERY, MAX_PAGE_BYTES,
 };
 use hangar_backup_protocol::image::ImagePage;
-use hangar_backup_protocol::proof::{FileProof, ProofAnswer, ProofRequest};
+use hangar_backup_protocol::proof::{
+    FileProof, ProofAnswer, ProofRequest, ReadTicket, READ_TICKETS_HEADER,
+};
 use hangar_backup_protocol::{ChunkId, MAX_CHUNK_BYTES, PROTOCOL_HEADER, PROTOCOL_VERSION};
 use hyper::body::{Frame, SizeHint};
 use serde::de::DeserializeOwned;
@@ -234,18 +236,26 @@ pub(super) struct PageQuery {
     pub(super) page: u32,
 }
 
+/// What a trial is read with. Without the header there are none, as for every other restore.
+fn tickets(headers: &HeaderMap) -> Vec<ReadTicket> {
+    let value = headers.get(READ_TICKETS_HEADER);
+    let value = value.and_then(|value| value.to_str().ok());
+    value.map(ReadTicket::split).unwrap_or_default()
+}
+
 /// The next part of the file list for a restore.
 async fn restore_entries(
     State(app): State<Arc<App>>,
     Extension(device): Extension<DeviceId>,
     path: Result<Path<i64>, PathRejection>,
     query: Result<Query<PageQuery>, QueryRejection>,
+    headers: HeaderMap,
 ) -> ApiResult<Response> {
-    let (id, page) = (path?.0, query?.0.page);
+    let (id, page, tickets) = (path?.0, query?.0.page, tickets(&headers));
     let place = room(&app, device.0, PAGE_ROOM).await?;
     let answer = app
         .restores
-        .entries(&app.store, &app.commands, device.0, id, page);
+        .entries(&app.store, &app.commands, device.0, id, page, &tickets);
     page_answer(&app, reader(&app, device), answer.await?, place).await
 }
 
@@ -375,12 +385,19 @@ async fn restore_chunk(
     Extension(device): Extension<DeviceId>,
     path: Result<Path<(i64, ChunkId)>, PathRejection>,
     query: Result<Query<PageQuery>, QueryRejection>,
+    headers: HeaderMap,
 ) -> ApiResult<AnswerBody> {
-    let ((id, chunk), page) = (path?.0, query?.0.page);
+    let ((id, chunk), page, tickets) = (path?.0, query?.0.page, tickets(&headers));
     let place = room(&app, device.0, u64::from(MAX_CHUNK_BYTES)).await?;
-    let answer = app
-        .restores
-        .chunk(&app.store, &app.commands, device.0, id, page, chunk);
+    let answer = app.restores.chunk(
+        &app.store,
+        &app.commands,
+        device.0,
+        id,
+        page,
+        chunk,
+        &tickets,
+    );
     Ok(held(&app, reader(&app, device), answer.await?, place))
 }
 
@@ -455,13 +472,14 @@ async fn restore_progress(
     State(app): State<Arc<App>>,
     Extension(device): Extension<DeviceId>,
     path: Result<Path<i64>, PathRejection>,
+    headers: HeaderMap,
     Body(count): Body<RestoreCount>,
 ) -> ApiResult<StatusCode> {
-    let id = path?.0;
-    let opened = app.commands.opened(device.0, id).await?;
+    let (id, tickets) = (path?.0, tickets(&headers));
+    let opened = app.commands.opened(device.0, id, &tickets).await?;
     let counting = app.restores.note(device.0, id, count, now_ms());
     // Withdrawn or answered while this was noted: nothing of it may stay in memory.
-    if let Err(error) = app.commands.opened(device.0, id).await {
+    if let Err(error) = app.commands.opened(device.0, id, &tickets).await {
         app.restores.forget_command(id);
         return Err(error.into());
     }

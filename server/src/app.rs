@@ -657,7 +657,6 @@ impl App {
         let mut sweeps = locked(&self.sweeps);
         match &swept {
             // Nothing was looked at: the next round asks again.
-            Ok(Sweep::BackupRunning) => return sweeps.put_off(WaitsFor::Backups, !gone.is_empty()),
             Ok(Sweep::CopyRunning) => return sweeps.put_off(WaitsFor::Copy, !gone.is_empty()),
             Ok(Sweep::Interrupted(_)) => {
                 sweeps.complete = None;

@@ -43,12 +43,15 @@ Custom → Releases** and **Security alerts**).
   trial restore, up to 5 random files of its own newest backup, the device first has to show for each
   that it still has the same content; a program that only has the key cannot, although it can read the
   names, sizes and chunk hashes of the device's own backups, which going on with a backup needs. Of a
-  file so small or so plain that all its contents can be tried out, the hash tells the content. The
-  limits: while an order is open, whoever has the key can read along what it hands out, so also the
-  files the real agent has shown just then. A trial finds damage, not a device that lies about the
+  file so small or so plain that all its contents can be tried out, the hash tells the content. Nor
+  can it read along what the real agent has shown: each file is read with a random ticket that comes
+  only with the right proof. The limits: while a restore that was ordered is open, whoever has the
+  key can read along what it hands out. A trial finds damage, not a device that lies about the
   result; one that cannot or does not answer is told after three such days.
 - A device can fill the disk only up to its limit and a twentieth more, if the admin has set one, and
-  cannot keep the server from clearing up with a backup that never ends.
+  cannot keep the server from clearing up with a backup that never ends. Each part it sends counts for
+  at least 4 KiB, so many tiny ones do not get past the limit, and neither do backups that break off
+  while another one goes on. Without a limit a device can fill the disk up to the last GiB.
 - A member can write files to the devices given to them with the rights of the agent, also over
   newer versions in their original place. On Linux and macOS a folder that was there keeps its owner
   and permissions unless it belongs to the same user as in the backup. Give a device only to people

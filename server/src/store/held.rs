@@ -76,6 +76,14 @@ impl Held {
         self.state().holds(name)
     }
 
+    /// A run of this device that holds it, the oldest of them.
+    pub(super) fn holder(&self, device: i64, name: u128) -> Option<i64> {
+        let state = self.state();
+        let runs = state.runs.iter().filter(|(of, _)| of.device == device);
+        let holders = runs.filter(|(_, held)| held.contains(&name));
+        holders.map(|(of, _)| of.run).min()
+    }
+
     /// `None` when a run holds it. Otherwise nobody can begin to as long as the answer lives, which
     /// is for one file only: everybody who sends waits.
     pub(super) fn release(&self, name: u128) -> Option<impl Drop + '_> {
