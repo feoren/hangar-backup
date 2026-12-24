@@ -256,6 +256,9 @@ export const pl: Messages = {
   "error.too_many": "To za dużo naraz. Wybierz najwyżej 1000 kopii.",
   "error.check": "Wybierz od 1 do 365 dni między sprawdzeniami.",
   "error.busy": "Serwer jest teraz zajęty. Spróbuj ponownie za chwilę.",
+  "error.busy.after": "Trwa zbyt wiele pobrań. Spróbuj ponownie {when}.",
+  "error.http_version":
+    "Pobieranie ZIP wymaga HTTP/1.1 aż do serwera. Ustaw w nginx „proxy_http_version 1.1”.",
   "error.copy_place":
     "Miejsce drugiej kopii jest nieosiągalne albo odmawia dostępu. Sprawdź, czy jest podłączone i czy dane dostępu są poprawne.",
   "error.name": "Podaj nazwę o długości od 1 do 100 znaków.",
@@ -1197,6 +1200,10 @@ export const pl: Messages = {
     "Nie można stąd wyjąć pojedynczych plików. Cały dysk i tak wróci w komplecie.",
   "disk.files.none": "W tej kopii nie widać żadnych partycji. Cały dysk i tak wróci w komplecie.",
   "disk.partition.closed": "Bez pojedynczych plików.",
+  "disk.partition.only": "Cały wolumin",
+  "disk.partition.encrypted": "Zaszyfrowane, bez pojedynczych plików.",
+  "disk.partition.ntfs": "Pojedyncze pliki tylko z NTFS.",
+  "disk.list.broken": "Lista nie ma tu dalszego ciągu. Wczytaj folder ponownie.",
   "disk.entry.closed": "To, czego nie da się tu odczytać, wraca tylko z całym dyskiem.",
   "disk.entry.compressed": "Skompresowane, nie do odczytania osobno",
   "disk.entry.encrypted": "Zaszyfrowane, nie do odczytania osobno",
@@ -1284,7 +1291,12 @@ export const pl: Messages = {
     "Pendrive ratunkowy zapisuje, a potem sprawdza każdy blok. Postęp widać na ekranie komputera.",
   "restore.by_stick": "z pendrive'a ratunkowego",
   "restore.disk": "Dysk docelowy: {size}, numer seryjny {serial}",
-  "error.image_limit": "Ten folder jest za duży, żeby go tu otworzyć. Wróci z całym dyskiem.",
+  "error.image_compressed":
+    "Windows to skompresował i nie da się tego odczytać osobno. Wróci z całym dyskiem.",
+  "error.image_encrypted":
+    "Windows to zaszyfrował i nie da się tego odczytać osobno. Wróci z całym dyskiem.",
+  "error.image_link": "To tylko dowiązanie. Wróci z całym dyskiem.",
+  "error.image_limit": "To jest za duże albo otwieranie trwa tu zbyt długo. Wróci z całym dyskiem.",
   "error.image_damaged": "Ta część dysku jest uszkodzona i nie da się jej tu odczytać.",
   "error.image_unsupported": "Tego nie da się tu odczytać osobno. Wróci z całym dyskiem.",
   "deed.rescue_code": "Utworzono kod dla pendrive'a ratunkowego",

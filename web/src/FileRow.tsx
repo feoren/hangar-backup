@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 
 import type { SnapshotEntry } from "./api";
 import { FileIcon } from "./FileIcon";
@@ -81,10 +81,12 @@ interface SignLinkProps {
   download: string;
   label: string;
   zip?: boolean;
+  /** Before the browser takes it. */
+  start?: (event: MouseEvent<HTMLAnchorElement>) => void;
 }
 
 /** A download as a sign of its own at the end of a line. */
-export function SaveLink({ href, download, label, zip }: SignLinkProps) {
+export function SaveLink({ href, download, label, zip, start }: SignLinkProps) {
   return (
     <a
       className="button quiet download"
@@ -92,6 +94,7 @@ export function SaveLink({ href, download, label, zip }: SignLinkProps) {
       download={download}
       aria-label={label}
       title={label}
+      onClick={start}
     >
       <FileIcon name={zip ? "zip" : "download"} />
     </a>

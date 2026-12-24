@@ -259,6 +259,9 @@ export const it: Messages = {
   "error.too_many": "Sono troppi in una volta. Scegli al massimo 1000 backup.",
   "error.check": "Scegli da 1 a 365 giorni tra due controlli.",
   "error.busy": "Il server è occupato. Riprova tra un momento.",
+  "error.busy.after": "Ci sono troppi download in corso. Riprova {when}.",
+  "error.http_version":
+    "I download ZIP richiedono HTTP/1.1 fino al server. In nginx imposta “proxy_http_version 1.1”.",
   "error.copy_place":
     "Il posto della seconda copia non è raggiungibile o rifiuta l'accesso. Controlla che sia collegato e che i dati di accesso siano giusti.",
   "error.name": "Inserisci un nome da 1 a 100 caratteri.",
@@ -1210,6 +1213,10 @@ export const it: Messages = {
   "disk.files.none":
     "In questo backup non si riconoscono partizioni. Il disco intero torna comunque completo.",
   "disk.partition.closed": "Nessun singolo file da qui.",
+  "disk.partition.only": "Unità intera",
+  "disk.partition.encrypted": "Cifrata, nessun singolo file da qui.",
+  "disk.partition.ntfs": "Singoli file solo da NTFS.",
+  "disk.list.broken": "L'elenco non prosegue qui. Ricarica la cartella.",
   "disk.entry.closed": "Ciò che qui non è leggibile torna solo con il disco intero.",
   "disk.entry.compressed": "Compresso, non leggibile singolarmente",
   "disk.entry.encrypted": "Cifrato, non leggibile singolarmente",
@@ -1299,8 +1306,13 @@ export const it: Messages = {
     "La chiavetta di avvio sta scrivendo e poi controlla ogni blocco. Lo schermo del computer mostra a che punto è.",
   "restore.by_stick": "con la chiavetta di avvio",
   "restore.disk": "Disco di destinazione: {size}, numero di serie {serial}",
+  "error.image_compressed":
+    "Windows lo ha compresso e non si può leggere singolarmente. Torna con il disco intero.",
+  "error.image_encrypted":
+    "Windows lo ha cifrato e non si può leggere singolarmente. Torna con il disco intero.",
+  "error.image_link": "Questo è solo un collegamento. Torna con il disco intero.",
   "error.image_limit":
-    "Questa cartella è troppo grande per aprirla qui. Torna con il disco intero.",
+    "È troppo grande o ci vuole troppo tempo per aprirlo qui. Torna con il disco intero.",
   "error.image_damaged": "Questa parte dell'unità è danneggiata e qui non si può leggere.",
   "error.image_unsupported": "Qui non si può leggere singolarmente. Torna con il disco intero.",
   "deed.rescue_code": "Codice per la chiavetta di avvio creato",

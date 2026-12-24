@@ -1,6 +1,6 @@
 import { useCallback, useState, type ReactNode } from "react";
 
-import { fetchJobs, type Answer, type Device, type DiskId, type Run } from "./api";
+import { fetchJobs, type Answer, type Device, type DiskId, type ErrorCode, type Run } from "./api";
 import { DiskRestoreDialog } from "./DiskRestore";
 import { fetchImagePartitions, knowsDisks, type ImagePartition } from "./disks";
 import { FileIcon } from "./FileIcon";
@@ -128,9 +128,26 @@ function FileWays({ run, source, devices }: ImageWaysProps) {
   );
 }
 
-/** What a partition is called: its own name, or its number. */
-export const partitionName = ({ label, number }: ImagePartition) =>
-  plain(label?.trim() ?? "") || text("disk.partition", { number });
+/** What a partition is called: its own name, or its number. An image without a table of partitions
+ * is one with the number 0. */
+export const partitionName = ({ label, number }: Pick<ImagePartition, "label" | "number">) =>
+  plain(label?.trim() ?? "") ||
+  (number === 0 ? text("disk.partition.only") : text("disk.partition", { number }));
+
+/** Why no files come out of a partition. */
+function whyClosed(fileSystem: string | null) {
+  if (fileSystem === "BitLocker" || fileSystem === "LUKS") return "disk.partition.encrypted";
+  // One the server knows, but could not read.
+  return fileSystem === "NTFS" ? "disk.partition.closed" : "disk.partition.ntfs";
+}
+
+/** What only says that the image of a file is none of a disk. */
+const NO_DISK: readonly (ErrorCode | null)[] = [
+  "not_found",
+  "not_image",
+  "image_damaged",
+  "image_unsupported",
+];
 
 interface PartitionsProps {
   run: Run;
@@ -142,6 +159,13 @@ function Partitions({ run, whole = false }: PartitionsProps) {
   const load = useCallback(() => fetchImagePartitions(run.id), [run.id]);
   const { value, error, reload } = useLoaded(load, null);
   if (!whole) {
+    if (error !== null && !NO_DISK.includes(error)) {
+      return (
+        <Way id="way-files" title={text("disk.files")}>
+          <Waiting error={error} retry={reload} />
+        </Way>
+      );
+    }
     return value?.some(({ readable }) => readable) ? (
       <Way id="way-files" title={text("disk.files")}>
         <PartitionList run={run} partitions={value} />
@@ -178,7 +202,7 @@ function PartitionList({ run, partitions }: { run: Run; partitions: ImagePartiti
               )}
               <small>
                 {[part.fileSystem, bytes(part.bytes)].filter(Boolean).join(", ")}
-                {!part.readable && `. ${text("disk.partition.closed")}`}
+                {!part.readable && `. ${text(whyClosed(part.fileSystem))}`}
               </small>
             </span>
           </li>

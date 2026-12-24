@@ -263,6 +263,9 @@ export const fr: Messages = {
   "error.too_many": "C'est trop à la fois. Choisis au plus 1000 sauvegardes.",
   "error.check": "Choisis 1 à 365 jours entre deux vérifications.",
   "error.busy": "Le serveur est occupé. Réessaie dans un instant.",
+  "error.busy.after": "Trop de téléchargements sont en cours. Réessaie {when}.",
+  "error.http_version":
+    "Les téléchargements ZIP ont besoin de HTTP/1.1 jusqu'au serveur. Dans nginx, règle « proxy_http_version 1.1 ».",
   "error.copy_place":
     "L'emplacement de la deuxième copie est inaccessible ou refuse l'accès. Vérifie qu'il est connecté et que les identifiants sont corrects.",
   "error.name": "Donne un nom de 1 à 100 caractères.",
@@ -1238,6 +1241,10 @@ export const fr: Messages = {
   "disk.files.none":
     "Aucune partition n'est reconnue dans cette sauvegarde. Le disque entier revient quand même au complet.",
   "disk.partition.closed": "Pas de fichiers isolés ici.",
+  "disk.partition.only": "Lecteur entier",
+  "disk.partition.encrypted": "Chiffré, pas de fichiers isolés ici.",
+  "disk.partition.ntfs": "Fichiers isolés uniquement avec NTFS.",
+  "disk.list.broken": "La liste ne continue pas ici. Recharge le dossier.",
   "disk.entry.closed": "Ce qui est illisible ici ne revient qu'avec le disque entier.",
   "disk.entry.compressed": "Compressé, illisible séparément",
   "disk.entry.encrypted": "Chiffré, illisible séparément",
@@ -1327,8 +1334,13 @@ export const fr: Messages = {
     "La clé de secours écrit, puis vérifie chaque bloc. L'écran de l'ordinateur montre où elle en est.",
   "restore.by_stick": "avec la clé de secours",
   "restore.disk": "Disque cible : {size}, numéro de série {serial}",
+  "error.image_compressed":
+    "Windows l'a compressé, il est illisible séparément. Il revient avec le disque entier.",
+  "error.image_encrypted":
+    "Windows l'a chiffré, il est illisible séparément. Il revient avec le disque entier.",
+  "error.image_link": "Ce n'est qu'un lien. Il revient avec le disque entier.",
   "error.image_limit":
-    "Ce dossier est trop grand pour être ouvert ici. Il revient avec le disque entier.",
+    "C'est trop grand ou trop long à ouvrir ici. Cela revient avec le disque entier.",
   "error.image_damaged": "Cette partie du lecteur est endommagée et illisible ici.",
   "error.image_unsupported":
     "Ceci ne peut pas être lu séparément ici. Cela revient avec le disque entier.",

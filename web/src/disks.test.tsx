@@ -228,7 +228,7 @@ describe("a backup of a whole disk", () => {
     expect(document.querySelector('a[href="/devices/1/rescue"]')).not.toBeNull();
     // The largest one that can be opened stands first; the others say that they stay closed.
     expect(document.querySelector(".entries .entry-name")?.textContent).toContain("Windows");
-    expect(shown()).toContain(text("disk.partition.closed"));
+    expect(shown()).toContain(text("disk.partition.ntfs"));
   });
 
   it("opens folders, names what cannot be read and saves the rest", async () => {

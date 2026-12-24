@@ -262,6 +262,9 @@ export const pt: Messages = {
   "error.too_many": "São demasiadas de uma vez. Escolhe no máximo 1000 cópias.",
   "error.check": "Escolhe de 1 a 365 dias entre duas verificações.",
   "error.busy": "O servidor está ocupado. Tenta novamente daqui a pouco.",
+  "error.busy.after": "Há demasiadas transferências em curso. Tenta novamente {when}.",
+  "error.http_version":
+    "As transferências ZIP precisam de HTTP/1.1 até ao servidor. No nginx, define “proxy_http_version 1.1”.",
   "error.copy_place":
     "O local da segunda cópia está inacessível ou recusa o acesso. Verifica se está ligado e se os dados de acesso estão certos.",
   "error.name": "Escreve um nome com 1 a 100 caracteres.",
@@ -1199,6 +1202,10 @@ export const pt: Messages = {
   "disk.files.none":
     "Não se reconhecem partições nesta cópia. O disco inteiro volta na mesma completo.",
   "disk.partition.closed": "Daqui não saem ficheiros soltos.",
+  "disk.partition.only": "Unidade inteira",
+  "disk.partition.encrypted": "Cifrada, daqui não saem ficheiros soltos.",
+  "disk.partition.ntfs": "Ficheiros soltos só com NTFS.",
+  "disk.list.broken": "A lista não continua aqui. Volta a carregar a pasta.",
   "disk.entry.closed": "O que aqui não se consegue ler só volta com o disco inteiro.",
   "disk.entry.compressed": "Comprimido, não se lê isoladamente",
   "disk.entry.encrypted": "Cifrado, não se lê isoladamente",
@@ -1286,7 +1293,13 @@ export const pt: Messages = {
     "A pen de arranque está a escrever e depois verifica cada bloco. O ecrã do computador mostra até onde chegou.",
   "restore.by_stick": "com a pen de arranque",
   "restore.disk": "Disco de destino: {size}, número de série {serial}",
-  "error.image_limit": "Esta pasta é demasiado grande para abrir aqui. Volta com o disco inteiro.",
+  "error.image_compressed":
+    "O Windows comprimiu isto e não se lê isoladamente. Volta com o disco inteiro.",
+  "error.image_encrypted":
+    "O Windows cifrou isto e não se lê isoladamente. Volta com o disco inteiro.",
+  "error.image_link": "Isto é só uma ligação. Volta com o disco inteiro.",
+  "error.image_limit":
+    "É demasiado grande ou demora demasiado a abrir aqui. Volta com o disco inteiro.",
   "error.image_damaged": "Esta parte da unidade está danificada e não se consegue ler aqui.",
   "error.image_unsupported":
     "Isto não se consegue ler aqui isoladamente. Volta com o disco inteiro.",

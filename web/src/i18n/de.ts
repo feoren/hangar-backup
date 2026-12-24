@@ -260,6 +260,9 @@ export const de: Messages = {
   "error.too_many": "Das sind zu viele auf einmal. Wähle höchstens 1000 Backups.",
   "error.check": "Wähle 1 bis 365 Tage zwischen zwei Prüfungen.",
   "error.busy": "Der Server ist gerade ausgelastet. Bitte versuche es gleich noch einmal.",
+  "error.busy.after": "Gerade laufen zu viele Downloads. Versuche es {when} noch einmal.",
+  "error.http_version":
+    "ZIP-Downloads brauchen HTTP/1.1 bis zum Server. Stelle in nginx „proxy_http_version 1.1“ ein.",
   "error.copy_place":
     "Der Ort der zweiten Kopie ist nicht erreichbar oder lehnt den Zugriff ab. Prüfe, ob er verbunden ist und die Zugangsdaten stimmen.",
   "error.name": "Gib einen Namen mit 1 bis 100 Zeichen ein.",
@@ -1224,6 +1227,10 @@ export const de: Messages = {
   "disk.files.none":
     "In diesem Backup sind keine Partitionen zu erkennen. Die ganze Festplatte kommt trotzdem vollständig zurück.",
   "disk.partition.closed": "Einzelne Dateien gehen hier nicht.",
+  "disk.partition.only": "Gesamtes Laufwerk",
+  "disk.partition.encrypted": "Verschlüsselt, einzelne Dateien gehen hier nicht.",
+  "disk.partition.ntfs": "Einzelne Dateien gehen nur bei NTFS.",
+  "disk.list.broken": "Hier geht die Liste nicht weiter. Lade den Ordner neu.",
   "disk.entry.closed": "Was hier nicht lesbar ist, kommt nur mit der ganzen Festplatte zurück.",
   "disk.entry.compressed": "Komprimiert, einzeln nicht lesbar",
   "disk.entry.encrypted": "Verschlüsselt, einzeln nicht lesbar",
@@ -1315,8 +1322,13 @@ export const de: Messages = {
     "Der Boot-Stick schreibt gerade und prüft danach jeden Block. Wie weit er ist, steht auf dem Bildschirm des Computers.",
   "restore.by_stick": "mit dem Boot-Stick",
   "restore.disk": "Zielfestplatte: {size}, Seriennummer {serial}",
+  "error.image_compressed":
+    "Das ist von Windows komprimiert und lässt sich nicht einzeln lesen. Es kommt mit der ganzen Festplatte zurück.",
+  "error.image_encrypted":
+    "Das ist von Windows verschlüsselt und lässt sich nicht einzeln lesen. Es kommt mit der ganzen Festplatte zurück.",
+  "error.image_link": "Das ist nur eine Verknüpfung. Sie kommt mit der ganzen Festplatte zurück.",
   "error.image_limit":
-    "Dieser Ordner ist zu groß, um ihn hier zu öffnen. Er kommt mit der ganzen Festplatte zurück.",
+    "Das ist zu groß oder dauert zu lange, um es hier zu öffnen. Es kommt mit der ganzen Festplatte zurück.",
   "error.image_damaged":
     "Dieser Teil des Laufwerks ist beschädigt und lässt sich hier nicht lesen.",
   "error.image_unsupported":

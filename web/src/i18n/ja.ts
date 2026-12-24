@@ -261,6 +261,9 @@ export const ja: Messages = {
   "error.too_many": "一度に選べる数を超えています。1000 件以下にしてください。",
   "error.check": "確認の間隔は 1 から 365 日で選んでください。",
   "error.busy": "サーバーが混み合っています。少し待ってからもう一度お試しください。",
+  "error.busy.after": "ダウンロードが多すぎます。{when}にもう一度お試しください。",
+  "error.http_version":
+    "ZIP のダウンロードには、サーバーまで HTTP/1.1 が必要です。nginx で「proxy_http_version 1.1」を設定してください。",
   "error.copy_place":
     "2 つ目のコピーの場所に接続できないか、アクセスが拒否されました。接続とアクセス情報を確認してください。",
   "error.name": "1 から 100 文字の名前を入力してください。",
@@ -1213,6 +1216,10 @@ export const ja: Messages = {
   "disk.files.none":
     "このバックアップにはパーティションが見つかりません。ディスク全体は完全に元に戻せます。",
   "disk.partition.closed": "個々のファイルは取り出せません。",
+  "disk.partition.only": "ドライブ全体",
+  "disk.partition.encrypted": "暗号化されているため、個々のファイルは取り出せません。",
+  "disk.partition.ntfs": "個々のファイルを取り出せるのは NTFS だけです。",
+  "disk.list.broken": "リストの続きを読み込めません。フォルダーを読み込み直してください。",
   "disk.entry.closed": "ここで読めないものは、ディスク全体を書き戻したときだけ戻ります。",
   "disk.entry.compressed": "圧縮されているため、単独では読めません",
   "disk.entry.encrypted": "暗号化されているため、単独では読めません",
@@ -1302,8 +1309,13 @@ export const ja: Messages = {
     "起動用 USB が書き込んでいます。その後、すべてのブロックを確認します。進み具合はコンピューターの画面に表示されます。",
   "restore.by_stick": "起動用 USB で",
   "restore.disk": "書き込み先ディスク: {size}、シリアル番号 {serial}",
+  "error.image_compressed":
+    "Windows によって圧縮されているため、単独では読めません。ディスク全体と一緒に戻ります。",
+  "error.image_encrypted":
+    "Windows によって暗号化されているため、単独では読めません。ディスク全体と一緒に戻ります。",
+  "error.image_link": "これはリンクです。ディスク全体と一緒に戻ります。",
   "error.image_limit":
-    "このフォルダーは大きすぎて、ここでは開けません。ディスク全体と一緒に戻ります。",
+    "大きすぎるか時間がかかりすぎるため、ここでは開けません。ディスク全体と一緒に戻ります。",
   "error.image_damaged": "ドライブのこの部分は破損していて、ここでは読めません。",
   "error.image_unsupported": "ここでは単独で読めません。ディスク全体と一緒に戻ります。",
   "deed.rescue_code": "起動用 USB のコードを作成",

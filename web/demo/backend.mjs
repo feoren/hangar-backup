@@ -442,6 +442,16 @@ export function createBackend({
     return ok({ id: command, result: null });
   }
 
+  /** What the image of a disk holds at the place that is asked for, or why nothing comes out. */
+  function fromImage(id, query, answer) {
+    const run = runOf(id);
+    if (!run) return NOT_FOUND;
+    if (!run.image) return refused(409, "not_image");
+    const place = data.inImage(Number(query.get("partition")), query.get("path") ?? "");
+    if (!place.code) return answer(place);
+    return refused(place.code === "not_found" ? 404 : 409, place.code);
+  }
+
   /** An image, or a whole disk, goes back in one piece. */
   function restoreImage(run, body) {
     if (!run.image) return refused(409, "not_image");
@@ -895,14 +905,17 @@ export function createBackend({
           ? ok({ partitions: data.IMAGE_PARTITIONS })
           : refused(409, "not_image");
       case "GET /snapshots/#/image/entries":
-        return found(
-          runOf(id)?.image &&
-            data.imageFolder(
-              runOf(id),
-              Number(query.get("partition")),
-              query.get("path") ?? "",
-              query.get("cursor"),
-            ),
+        return fromImage(id, query, ({ folder }) => {
+          const part = folder && data.imageFolder(runOf(id), folder, query.get("cursor"));
+          return part ? ok(part) : folder ? refused(422, "query") : NOT_FOUND;
+        });
+      case "GET /snapshots/#/image/file":
+        return fromImage(id, query, ({ file }) =>
+          file ? { ...ok(), file: { type: "application/octet-stream", text: "Demo" } } : NOT_FOUND,
+        );
+      case "GET /snapshots/#/image/zip":
+        return fromImage(id, query, ({ folder }) =>
+          folder ? { ...ok(), file: { type: "application/zip", text: "Demo" } } : NOT_FOUND,
         );
       case "GET /snapshots/#/entries":
         if (runOf(id)?.image) return refused(409, "image");

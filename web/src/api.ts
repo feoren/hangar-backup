@@ -76,7 +76,11 @@ export const ERROR_CODES = [
   "lock",
   "detached",
   "notices_waiting",
+  "http_version",
   "image_limit",
+  "image_compressed",
+  "image_encrypted",
+  "image_link",
   "image_damaged",
   "image_unsupported",
 ] as const;
