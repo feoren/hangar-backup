@@ -29,6 +29,19 @@ const withoutSecret = (channel) => ({
   ...(channel.password && { password: "********" }),
   ...(channel.token && { token: "********" }),
 });
+/** What nobody turns off without showing the password, not even before there is a channel. */
+const GUARDED = [
+  "lock_raised",
+  "lock_lowering",
+  "rescue_code",
+  "rescue_used",
+  "password_known",
+  "member_added",
+  "backups_deleted",
+  "copy_weakened",
+  "backups_weakened",
+  "member_access",
+];
 /** Whether a rule for old backups keeps fewer than the one before; without any it keeps all. */
 const keepsFewer = (before, after) => {
   const fields = ["keep_last", "keep_days"];
@@ -247,20 +260,26 @@ export function createBackend({
     Object.fromEntries(
       Object.entries(body).filter(([name]) => name !== "password" && name !== "code"),
     );
+  /** The same for the same fields, whichever came first. */
+  const inOrder = (some) => JSON.stringify(some && Object.entries(some).sort());
+  /** Whether a channel is not among the saved ones: nothing goes there with a session alone. */
+  const goesElsewhere = (wanted) => {
+    const known = notices.channels.map(inOrder);
+    return wanted.channels.some((one) => !known.includes(inOrder(one)));
+  };
   /** Whether somebody hears of less than before, or later. */
   const tellsLess = (wanted) => {
-    const goal = ({ type, to, url, topic }) => JSON.stringify([type, to, url, topic]);
-    const goals = wanted.channels.map(goal);
+    const goals = wanted.channels.map(inOrder);
+    const gone = (event) => notices.events.includes(event) && !wanted.events.includes(event);
     return (
-      notices.channels.some((one) => !goals.includes(goal(one))) ||
+      notices.channels.some((one) => !goals.includes(inOrder(one))) ||
+      GUARDED.some(gone) ||
       (notices.channels.length > 0 &&
-        (notices.events.some((one) => !wanted.events.includes(one)) ||
+        (notices.events.some(gone) ||
           (notices.weekly !== null && !wanted.weekly) ||
           wanted.overdue_days > notices.overdue_days))
     );
   };
-  /** The same for the same fields, whichever came first. */
-  const inOrder = (some) => JSON.stringify(some && Object.entries(some).sort());
   const placeOf = (target) =>
     JSON.stringify(target && [target.type, target.endpoint, target.bucket, target.prefix]);
 
@@ -1034,11 +1053,12 @@ export function createBackend({
       case "GET /notices":
         return ok(notices);
       case "PUT /notices":
-        if (tellsLess(body) && notShown(body)) return notShown(body);
+        if ((goesElsewhere(body) || tellsLess(body)) && notShown(body)) return notShown(body);
         // As the server does: a stored secret is never handed out again.
         notices = { ...settingsOf(body), channels: body.channels.map(withoutSecret) };
         return ok();
       case "POST /notices/test":
+        if (goesElsewhere(body) && notShown(body)) return notShown(body);
         return ok({ errors: body.channels.map(() => null) });
       case "POST /notices/weekly/test":
         return ok({ errors: notices.channels.map(() => null) });
@@ -1067,7 +1087,7 @@ export function createBackend({
           const { target, keep_deleted_days: before } = copy.settings;
           const elsewhere = target !== null && placeOf(target) !== placeOf(body.target);
           const shorter = target !== null && body.keep_deleted_days < before;
-          const changed = target !== null && inOrder(target) !== inOrder(body.target);
+          const changed = inOrder(target) !== inOrder(body.target);
           if ((changed || body.keep_deleted_days !== before) && notShown(body)) {
             return notShown(body);
           }

@@ -672,7 +672,8 @@ async fn secrets_stay_on_the_server_and_go_nowhere_else() {
     let server = Server::start("notices-secrets").await;
     let cookie = server.set_up().await;
     let put = |channels: Value| {
-        let body = serde_json::to_value(settings(channels)).unwrap();
+        let mut body = serde_json::to_value(settings(channels)).unwrap();
+        body["password"] = json!(common::PASSWORD);
         server.web("PUT", "/notices", &cookie, body)
     };
     let hook = "https://hooks.example.org/services/T0/verysecretword";

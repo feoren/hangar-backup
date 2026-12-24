@@ -164,9 +164,9 @@ session the answer is 401. A session ends 24 hours after its last use and 30 day
 | ✓ `GET /commands/{id}`, `POST /commands/{id}/cancel` | `CommandStatus`, kept for 7 days after the answer; withdraws the command, the device hears of it with its next request, and its result is `cancelled`. An `update_agent` order can only be withdrawn until a poll handed it out, 409 `handed_out` from then on: the agent would not hear of it |
 | ✓ `GET /second-factor`, `POST /second-factor/begin` | `SecondFactor`; `PasswordRequest`, `SecondFactorSecret`: nothing is on yet, 409 `already_on` |
 | ✓ `POST /second-factor/confirm`, `POST /second-factor/disable` | `SecondFactorCode`, `RecoveryCodes` (10, shown once), 401 `code`, 409 `not_begun` more than 15 minutes after `begin` or after a restart; other sessions end. `LoginRequest`: password and a code, 401 as for `/login` |
-| ✓ `GET /notices`, `PUT /notices`, `POST /notices/test` | `NoticeSettings`, secrets as `SECRET_KEPT`; `NoticeSettings`: `SECRET_KEPT` keeps the secret only for the same place and user, a webhook goes by its hidden address; `NoticeSettings`, `NoticeTest`: one trial notice per channel, nothing is saved. 422 `notices`. With the password when a channel goes or changes, or somebody hears of less than before. Saving may send a last word to the channels of before, 429 `notices_waiting` when too many of them wait, see below |
+| ✓ `GET /notices`, `PUT /notices`, `POST /notices/test` | `NoticeSettings`, secrets as `SECRET_KEPT`; `NoticeSettings`: `SECRET_KEPT` keeps the secret only for the same place and user, a webhook goes by its hidden address; `NoticeSettings`, `NoticeTest`: one trial notice per channel, nothing is saved; with the password when a channel is not among the saved ones. 422 `notices`. Saving with the password when a channel comes, goes or changes, or somebody hears of less than before. Saving may send a last word to the channels of before, 429 `notices_waiting` when too many of them wait, see below |
 | ✓ `GET /check`, `PUT /check`, `POST /check/start` | `CheckStatus`, `CheckSettings`, none; 422 `check` for days other than 1 to 365, 409 `running`. `last.damaged` and `last.snapshots` go down as soon as something came back or no backup needs it any more; while `running`, `total` is an estimate until the lists are read |
-| ✓ `GET /copy`, `PUT /copy` | `CopyStatus`, the secret as `SECRET_KEPT`; `CopySettings`: `SECRET_KEPT` only for the same endpoint, bucket and access key. 422 `copy_target`, also for `folder` without `HANGAR_BACKUP_COPY`. With the password for any change of a place that is there and for another number of `keep_deleted_days`. Fewer hold only once the days of before have passed, and `lowering` says how many still hold and up to when (`from`, seconds). A new place ends a copying that is going on; nothing is deleted at the old one. In `running`, `checked` and `total` are lists of files |
+| ✓ `GET /copy`, `PUT /copy` | `CopyStatus`, the secret as `SECRET_KEPT`; `CopySettings`: `SECRET_KEPT` only for the same endpoint, bucket and access key. 422 `copy_target`, also for `folder` without `HANGAR_BACKUP_COPY`. With the password for a first or other place, any change of it and another number of `keep_deleted_days`; the server talks to no place before. Fewer hold only once the days of before have passed, and `lowering` says how many still hold and up to when (`from`, seconds). A new place ends a copying that is going on; nothing is deleted at the old one. In `running`, `checked` and `total` are lists of files |
 | ✓ `POST /copy/prepare` | none; makes the folder or bucket the place of the copy, and does nothing when it is already. The copy of another server with the same key, of a clone of this one, or of this one before `rebuild-database`, is taken over; the other server stops. 409 `foreign` when a copy with another key, or a store or files without a marker, lie there, 409 `running`, 422 `copy_target` without a target, 502 `copy_place` when the place does not answer or refuses. A bucket needs it too. Copying begins by itself afterwards |
 | ✓ `POST /copy/start` | none; 409 `running`, 422 `copy_target` without a target |
 | ✓ `POST /alarms/{id}/dismiss` | none; retention of the job goes on. `Overview.alarms` lists the open ones |
@@ -261,9 +261,9 @@ a jump of it lets a backup go early. It does not guard against somebody with acc
 The event `lock_lowering` tells that a shorter period was asked for, and that it is in force or withdrawn; `lock_raised` that
 the period was made longer or turned on; `clock_jumped` that the clock of the server jumped by more than a day while it ran.
 
-**Asking for the password again.** <a id="asking-for-the-password-again"></a>`PUT /copy`, `PUT /notices`, `PUT /jobs/{id}`, `POST /members`,
+**Asking for the password again.** <a id="asking-for-the-password-again"></a>`PUT /copy`, `PUT /notices`, `POST /notices/test`, `PUT /jobs/{id}`, `POST /members`,
 `PUT /members/{id}` and `PUT /members/{id}/locked` take the fields `password` and `code` beside their own. The first request goes without them. When it would
-take protection away or let somebody in, the answer is 403 `wrong_password` and nothing is changed: then ask for the password, and
+take protection away, let somebody in or have the server talk to an address it was not told of with the password, the answer is 403 `wrong_password` and nothing is changed: then ask for the password, and
 for the code when 401 `code_needed` comes, and send the same again with both. What is wrong with the settings themselves is told
 first. A request that needs neither ignores them. `POST /members/{id}/invite` and `POST /members/{id}/second-factor/disable`
 always need them. They are needed for:
@@ -274,8 +274,9 @@ always need them. They are needed for:
 | `PUT /members/{id}/locked` | `locked` is `false` and the member is locked |
 | `POST /members` | always |
 | `PUT /members/{id}` | there is a device more than before |
-| `PUT /copy` | another number of days than before (30 before the first time), also a larger one: it cannot be taken back until they have passed. Any change of a place that is there, also only its keys |
-| `PUT /notices` | a channel goes or changes; or, while there is a channel, an event or the weekly report goes or `overdue_days` grows |
+| `PUT /copy` | another number of days than before (30 before the first time), also a larger one: it cannot be taken back until they have passed. A first place, and any change of it, also only its keys |
+| `PUT /notices` | a channel comes, goes or changes; one of the events that [every channel is told of when they are turned off](#the-last-word) goes, also without a channel; or, while there is a channel, another event or the weekly report goes or `overdue_days` grows |
+| `POST /notices/test` | a channel is not among the saved ones; trying those is free |
 
 Answers: 403 `wrong_password`, 401 `code_needed` and `code`, 429 `too_many_attempts` and `code_paused`.
 
@@ -290,7 +291,7 @@ several times in one minute is told once. Settings saved before there were these
 within ten minutes), `copy_changed`, `copy_weakened`, `retention_shortened`, `job_narrowed` (a folder gone from the job, an exclude more, another image file, or no schedule any more), `job_off`, `device_paused`, `quota_set`, `check_changed`,
 `alarm_dismissed` and `backup_released`.
 
-**The last word to a channel.** Nobody makes the server silent without a word. A channel that `PUT /notices` takes out or changes, also only its
+**The last word to a channel.** <a id="the-last-word"></a>Nobody makes the server silent without a word. A channel that `PUT /notices` takes out or changes, also only its
 password, still gets the event `notices_changed` with its old settings, and before it what waits for it about the lock period, rescue codes and access. When
 `lock_lowering`, `lock_raised`, `rescue_code`, `rescue_used`, `password_known`, `member_added`, `backups_deleted`, `copy_weakened`, `backups_weakened` or `member_access` is turned off, every channel gets `notices_changed`. It cannot be chosen: in `events` it is 422 `notices`.
 Such a channel is kept sealed until that is sent, or for 3 days when it takes nothing; other notices that wait for it go. At most 20 are

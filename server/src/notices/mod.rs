@@ -103,8 +103,8 @@ pub enum NoticeError {
     /// Nothing was saved.
     #[error("too many channels of before still wait for their last notice; try again later")]
     FormerChannels,
-    /// A session alone does not make the server silent.
-    #[error("a channel that goes or changes, and fewer events, need the password")]
+    /// A session alone does not make the server silent, nor have it talk to an address of its choice.
+    #[error("a channel that comes, goes or changes, and fewer events, need the password")]
     Unconfirmed,
     #[error("encrypting the settings of the notices: {0}")]
     Seal(#[from] SealError),
@@ -130,16 +130,29 @@ fn is_same(one: &NoticeSettings, other: &NoticeSettings) -> bool {
     events(one) == events(other) && rest(one) == rest(other)
 }
 
+/// Whether the server would talk to somebody it was not told of with the password. A session alone
+/// could look around the network of the server with it: what a trial says tells whether something
+/// answers there.
+fn goes_elsewhere(old: &NoticeSettings, new: &NoticeSettings) -> bool {
+    let is_new = |channel| !old.channels.contains(channel);
+    new.channels.iter().any(is_new)
+}
+
 /// Whether somebody who heard of something before does not any more, or only much later.
 fn silences(old: &NoticeSettings, new: &NoticeSettings) -> bool {
     let channel_goes = old
         .channels
         .iter()
         .any(|channel| !new.channels.contains(channel));
-    let event_goes = old.events.iter().any(|event| !new.events.contains(event));
+    let gone = |event: &NoticeEvent| old.events.contains(event) && !new.events.contains(event);
+    let event_goes = old.events.iter().any(gone);
+    // Also while nobody hears of anything yet: a channel that is added later does not say it.
+    let guarded_goes = former::GUARDED.iter().any(gone);
     let is_later = new.overdue_days > old.overdue_days;
     let report_goes = old.weekly.is_some() && new.weekly.is_none();
-    channel_goes || ((event_goes || is_later || report_goes) && !old.channels.is_empty())
+    channel_goes
+        || guarded_goes
+        || ((event_goes || is_later || report_goes) && !old.channels.is_empty())
 }
 
 pub struct Notices {
@@ -229,7 +242,8 @@ impl Notices {
         let now_ms = now_ms();
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let before = self.stored_in(&mut tx).await?;
-        if silences(&before, &settings) && !asked.is_enough(&mut tx).await? {
+        let needs_more = goes_elsewhere(&before, &settings) || silences(&before, &settings);
+        if needs_more && !asked.is_enough(&mut tx).await? {
             return Err(NoticeError::Unconfirmed);
         }
         self.take_leave(&mut tx, &before, &settings, now_ms).await?;
@@ -255,14 +269,32 @@ impl Notices {
         Ok(())
     }
 
-    /// Sends a trial through every channel and saves nothing.
+    /// For whoever answers for it, not for a request: see [`Notices::test_asked`].
     pub async fn test(
         &self,
         out: &Outgoing,
         settings: NoticeSettings,
         now_ms: i64,
     ) -> Result<NoticeTest, NoticeError> {
+        self.test_asked(out, settings, Asked::Trusted, now_ms).await
+    }
+
+    /// Sends a trial through every channel and saves nothing. The saved channels are free to try.
+    pub async fn test_asked(
+        &self,
+        out: &Outgoing,
+        settings: NoticeSettings,
+        asked: Asked<'_>,
+        now_ms: i64,
+    ) -> Result<NoticeTest, NoticeError> {
         let settings = self.completed(settings).await?;
+        let mut connection = self.pool.acquire().await?;
+        let stored = self.stored_in(&mut connection).await?;
+        if goes_elsewhere(&stored, &settings) && !asked.is_enough(&mut connection).await? {
+            return Err(NoticeError::Unconfirmed);
+        }
+        // Sending may take long.
+        drop(connection);
         let notice = Notice {
             event: NoticeEvent::BackupFailed,
             over: false,

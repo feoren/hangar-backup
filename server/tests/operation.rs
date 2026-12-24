@@ -851,9 +851,9 @@ async fn the_time_of_the_weekly_report_is_checked() {
     event["events"] = json!(["weekly"]);
     assert_eq!(test.web("PUT", "/notices", event).await.code(), "notices");
     let good = plan(7, 23, -840);
-    let answer = test
-        .web("PUT", "/notices", weekly(&web, good.clone()))
-        .await;
+    let mut proven = weekly(&web, good.clone());
+    proven["password"] = json!(common::PASSWORD);
+    let answer = test.web("PUT", "/notices", proven).await;
     assert_eq!(answer.status, 204, "{}", answer.text);
     let kept = test.web("GET", "/notices", Value::Null).await;
     assert_eq!(kept.body["weekly"], good);

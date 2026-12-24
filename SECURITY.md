@@ -67,13 +67,18 @@ Custom → Releases** and **Security alerts**).
   the agent's own folders are closed to restores.
 - A session of the admin alone, without the password and the second factor, adds no member, lets no
   locked one in again, removes nobody's second factor and gives nobody more computers. It has no job
-  keep fewer backups, changes neither the place nor the days of a second copy that is set up, and
-  silences no channel of the notices and makes none of them hear later. The limit: it can read and
+  keep fewer backups, sets up no second copy and changes neither the place nor the days of one, and
+  silences no channel of the notices, adds none and makes none of them hear later. So it has the server
+  talk to no address of its choice, not even for a test message. The limit: it can read and
   restore the backups, delete those the lock period does not hold, and stop new ones: have a job back up
   less or nothing, turn it off, pause a computer, give it a small limit or end its access. The activity
   lists each of these changes, and a notice tells of deleted backups, of a job that backs up less or is
   off, and of an ended access; of a pause it tells once the backups of a planned job are overdue. The
   second copy keeps what was deleted for its days.
+- The limit of network shares: whoever may browse a computer or make a job for it can name a share
+  such as `\\server\share`. The agent then signs in there as its computer, and a hostile machine in the
+  same network could try to use that sign-in elsewhere. Block outgoing SMB (port 445) to addresses that
+  hold no share of yours, and require SMB signing.
 - While the lock period is on, nobody can delete a backup before its time through the web interface,
   the API or a rule, not even the admin. A shorter period waits until the present one has passed; a
   longer one holds at once and needs the password and the second factor again. A notice tells of

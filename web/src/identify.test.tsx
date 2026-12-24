@@ -236,6 +236,22 @@ describe("the second copy", () => {
     expect(dialogs()).toHaveLength(0);
     expect(shown()).toContain(text("copy2.set_up"));
   });
+
+  it("asks before the server talks to a first place, too", async () => {
+    serveInvented();
+    await fetch("/api/v1/copy", {
+      method: "PUT",
+      body: JSON.stringify({ target: null, keep_deleted_days: 30, password: PASSWORD }),
+    });
+    await show(<SecondCopy />);
+    await click(text("copy2.set_up"));
+    await answer(text("save"));
+    expect(title()).toBe(text("identify"));
+    type(field(text("password.label")), PASSWORD);
+    await answer(text("factor.confirm"));
+    expect(sent.at(-1)?.body).toMatchObject({ target: { type: "folder" }, password: PASSWORD });
+    expect(dialogs()).toHaveLength(0);
+  });
 });
 
 it("keeps a notice of who gets in until the password is shown", async () => {
@@ -261,6 +277,63 @@ it("keeps a notice of who gets in until the password is shown", async () => {
   await click(label);
   expect(dialogs()).toHaveLength(0);
   expect(box()?.checked).toBe(true);
+});
+
+describe("a channel the server does not know yet", () => {
+  const add = async () => {
+    await click(text("notices.add"));
+    await answer(text("notices.webhook"));
+    type(field(text("notices.webhook.url")), "https://hooks.example.org/new");
+    await answer(text("save"));
+  };
+
+  it("is saved with the password, and stays typed for whoever says no", async () => {
+    serveInvented();
+    await show(<NoticeCard />);
+    await add();
+    expect(title()).toBe(text("identify"));
+    await answer(text("cancel"));
+    expect(dialogs()).toHaveLength(1);
+    expect(field(text("notices.webhook.url")).value).toBe("https://hooks.example.org/new");
+    await answer(text("save"));
+    type(field(text("password.label")), PASSWORD);
+    await answer(text("factor.confirm"));
+    expect(dialogs()).toHaveLength(0);
+    expect(sent.at(-1)?.body).toMatchObject({ password: PASSWORD });
+    expect(shown()).toContain("https://hooks.example.org/new");
+    // What is saved is free to try.
+    await click(text("notices.test"));
+    expect(sent.at(-1)?.path).toBe("/notices/test");
+    expect(sent.at(-1)?.body).not.toHaveProperty("password");
+    expect(dialogs()).toHaveLength(0);
+    expect(shown()).toContain(text("notices.arrived"));
+  });
+
+  it("is tried only with the password, and not at all for whoever says no", async () => {
+    serveInvented();
+    await show(<NoticeCard />);
+    // Taken out in another window meanwhile.
+    await fetch("/api/v1/notices", {
+      method: "PUT",
+      body: JSON.stringify({
+        channels: [],
+        events: [],
+        overdue_days: 3,
+        language: "en",
+        password: PASSWORD,
+      }),
+    });
+    await click(text("notices.test"));
+    expect(title()).toBe(text("identify"));
+    await answer(text("cancel"));
+    expect(shown()).not.toContain(text("notices.arrived"));
+    await click(text("notices.test"));
+    type(field(text("password.label")), PASSWORD);
+    await answer(text("factor.confirm"));
+    expect(sent.at(-1)).toMatchObject({ path: "/notices/test", body: { password: PASSWORD } });
+    expect(dialogs()).toHaveLength(0);
+    expect(shown()).toContain(text("notices.arrived"));
+  });
 });
 
 it("asks when a missing backup is told later than before, and not when earlier", async () => {

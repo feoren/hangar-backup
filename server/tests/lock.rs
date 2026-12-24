@@ -1085,8 +1085,7 @@ async fn a_longer_period_needs_the_password_and_the_code() {
 #[tokio::test]
 async fn the_list_of_what_happened_tells_of_other_notices() {
     let test = Setup::new("lock-notices-changed").await;
-    let settings =
-        |days: u32| json!({ "channels": [], "events": [], "overdue_days": days, "language": "en" });
+    let settings = |days: u32| json!({ "channels": [], "events": [], "overdue_days": days, "language": "en", "password": PASSWORD });
     for days in [5, 5, 6] {
         let saved = test.web("PUT", "/notices", settings(days)).await;
         assert_eq!(saved.status, 204, "{}", saved.text);

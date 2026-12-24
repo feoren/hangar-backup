@@ -1191,7 +1191,9 @@ async fn the_key_of_the_bucket_stays_on_the_server() {
     back_up(&server.app.store, job, &[b"one"]).await;
     let s3 = S3::start().await;
     let mut target = bucket(&s3);
-    let answer = web("PUT", "/copy", body(target.clone())).await;
+    let mut first = body(target.clone());
+    first["password"] = json!(common::PASSWORD);
+    let answer = web("PUT", "/copy", first).await;
     assert_eq!(answer.status, 204);
     let shown = web("GET", "/copy", Value::Null).await;
     assert!(!shown.text.contains(S3_SECRET), "{}", shown.text);

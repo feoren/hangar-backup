@@ -52,12 +52,24 @@ pub(super) async fn save_notices(
 }
 
 pub(super) async fn test_notices(
-    _: AdminSession,
+    session: AdminSession,
     State(app): State<Arc<App>>,
-    Body(settings): Body<NoticeSettings>,
+    client: Client,
+    headers: HeaderMap,
+    Body(Confirming { settings, shown }): Body<Confirming<NoticeSettings>>,
 ) -> ApiResult<Json<NoticeTest>> {
-    let test = app.notices.test(&app.outgoing, settings, now_ms());
-    Ok(Json(test.await?))
+    let try_out = |settings, asked| {
+        app.notices
+            .test_asked(&app.outgoing, settings, asked, now_ms())
+    };
+    let tested = match try_out(settings.clone(), Asked::Session).await {
+        Err(NoticeError::Unconfirmed) => {
+            let confirmed = confirm_with(&app, session, client, &headers, shown).await?;
+            try_out(settings, Asked::Confirmed(&confirmed)).await
+        }
+        answer => answer,
+    };
+    Ok(Json(tested?))
 }
 
 /// Sends the report of the last 7 days now.

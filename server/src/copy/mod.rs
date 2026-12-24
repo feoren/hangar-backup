@@ -62,8 +62,9 @@ pub enum CopyingError {
     /// Only what is wrong, never the value.
     #[error("the place of the second copy is not valid: {0}")]
     Target(&'static str),
-    /// A session alone does not take away what the copy still has, nor fill its place for a year.
-    #[error("a change of the place that is there, and of the days, needs the password")]
+    /// A session alone does not take away what the copy still has, nor fill its place for a year, nor
+    /// have the server talk to an address of its choice.
+    #[error("a new or other place, and other days, need the password")]
     Unconfirmed,
     #[error("the second copy is being made")]
     Running,
@@ -313,8 +314,9 @@ impl SecondCopy {
         let shorter = !is_first && new.keep_deleted_days < old.keep_deleted_days;
         let weaker = shorter || (moved && old.target.is_some());
         // Against the usual days also the first time: a database made anew forgot those of before.
-        let needs_more = new.keep_deleted_days != old.keep_deleted_days
-            || (old.target.is_some() && old.target != new.target);
+        // The first place needs it as well: the server talks to it by itself once it is saved, and
+        // what comes of that tells whether something answers there.
+        let needs_more = new.keep_deleted_days != old.keep_deleted_days || old.target != new.target;
         if needs_more && matches!(asked, Asked::Session) {
             return Err(CopyingError::Unconfirmed);
         }

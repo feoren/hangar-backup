@@ -368,6 +368,15 @@ const buttonIn = (id: string, label: string) =>
 const NO_NOTICES = { channels: [], events: ["backup_failed"], overdue_days: 3, language: "en" };
 const NTFY = { type: "ntfy", url: "https://ntfy.sh", topic: "backup-invented", token: null };
 
+/** In the question that lies above the dialog of the settings. */
+const showPassword = async () => {
+  const question = [...document.querySelectorAll("dialog")].at(-1);
+  if (question?.querySelector("h2")?.textContent !== text("identify")) throw new Error("not asked");
+  type(field(text("password.label"), question), "invented password");
+  const buttons = [...question.querySelectorAll("button")];
+  await press(buttons.find((one) => one.textContent === text("factor.confirm")));
+};
+
 /** Two recipients; what is saved stays saved, and `broken` tells how a change is refused. */
 const serveNotices = (
   broken: () => Response | undefined = () => undefined,
@@ -399,6 +408,8 @@ it("saves a new recipient at once, tries it and keeps its password", async () =>
   const channel = { type: "mail", to: ["alex@example.org", "sam@example.org"] };
   expect(sent.length).toBe(1);
   expect(sent[0]).toMatchObject({ method: "PUT", path: "/notices" });
+  // The server talks to nobody new before the password is shown.
+  await showPassword();
   expect(sent[0]?.body).toMatchObject({ channels: [{ ...channel, password: "invented" }] });
   expect(document.querySelector("dialog")).toBeNull();
   expect(card("notices").textContent).toContain(text("saved"));
@@ -907,5 +918,6 @@ it("says at the field that the address of ntfy takes no query", async () => {
   expect(field(text("notices.ntfy.url"), dialog()).getAttribute("aria-invalid")).toBe("true");
   type(field(text("notices.ntfy.url"), dialog()), "https://ntfy.example.com");
   await answer(text("save"));
+  await showPassword();
   expect(document.querySelector("dialog")).toBeNull();
 });

@@ -142,7 +142,8 @@ const noticeBody = ({ overdueDays, weekly, ...settings }: NoticeSettings) => ({
 
 export const fetchNotices = () => get("/notices", noticeSettings);
 
-/** The password is asked for when somebody is no longer told, or no longer of who gets in. */
+/** The password is asked for when the notices go somewhere else, when somebody is no longer told, or
+ * no longer of who gets in. */
 export const saveNotices = (settings: NoticeSettings, identity?: Identity) =>
   send("PUT", "/notices", { ...noticeBody(settings), ...withIdentity(identity) }, nothing);
 
@@ -150,9 +151,14 @@ const trialErrors: Check<(string | null)[]> = (value) =>
   field(value, "errors", list(optional(text)));
 
 /** Sends a trial notice through each channel and saves nothing. One entry per channel, `null` for
- * one that worked. */
-export const testNotices = (settings: NoticeSettings) =>
-  send("POST", "/notices/test", noticeBody(settings), trialErrors);
+ * one that worked. The password is asked for when a channel is not among the saved ones. */
+export const testNotices = (settings: NoticeSettings, identity?: Identity) =>
+  send(
+    "POST",
+    "/notices/test",
+    { ...noticeBody(settings), ...withIdentity(identity) },
+    trialErrors,
+  );
 
 /** Sends the report of the last 7 days now, by the settings that are saved. */
 export const testWeekly = () => send("POST", "/notices/weekly/test", {}, trialErrors);

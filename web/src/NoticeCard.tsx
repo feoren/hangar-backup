@@ -95,7 +95,7 @@ function useNotices(start: NoticeSettings) {
     working.current ??= work();
     return working.current;
   };
-  return { shown: chosen ?? known, saving: chosen !== null, save, question };
+  return { shown: chosen ?? known, saving: chosen !== null, save, confirming, question };
 }
 
 /** A channel as it was when its dialog opened. The list changes behind it while it is saved, and
@@ -122,7 +122,7 @@ const GONE: Answer<unknown> = { ok: false, error: "not_found" };
 const DAYS = [1, 2, 3, 5, 7, 14, 30];
 
 function NoticeForm({ start }: { start: NoticeSettings }) {
-  const { shown, saving, save, question } = useNotices(start);
+  const { shown, saving, save, confirming, question } = useNotices(start);
   const { channels, events } = shown;
   const [editing, setEditing] = useState<Picked | "new" | null>(null);
   const [removing, setRemoving] = useState<Picked | null>(null);
@@ -157,7 +157,10 @@ function NoticeForm({ start }: { start: NoticeSettings }) {
   const test = async () => {
     setTested(null);
     setNews(null);
-    const answer = await send(() => testNotices({ ...shown, language }));
+    // The saved channels may have changed elsewhere: one that is new to the server needs the password.
+    const answer = await send(() =>
+      confirming((identity) => testNotices({ ...shown, language }, identity)),
+    );
     if (answer?.ok) setTested(answer.value);
   };
   return (

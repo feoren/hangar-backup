@@ -19,7 +19,7 @@ const CONTEXT: &[u8] = b"notices/former";
 /// that adds one: dropping one instead would be a way to make the server silent.
 const MAX_FORMER: i64 = 20;
 /// What nobody turns off without a word.
-const GUARDED: [NoticeEvent; 10] = [
+pub(super) const GUARDED: [NoticeEvent; 10] = [
     NoticeEvent::LockRaised,
     NoticeEvent::LockLowering,
     NoticeEvent::RescueCode,
