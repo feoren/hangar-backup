@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode, type SubmitEvent } from "react";
+import { useRef, useState, type ComponentProps, type ReactNode, type SubmitEvent } from "react";
 
 import type { Answer, ErrorCode } from "./api";
 import { count } from "./format";
@@ -138,11 +138,11 @@ export function usePasswordAgain() {
 }
 
 /** What went wrong where the password was asked for again. */
-export function AgainError({ error }: { error: ErrorCode | null }) {
+export function AgainError({ error, retryAfter }: ComponentProps<typeof ErrorText>) {
   return error === "wrong_password" ? (
     <p className="error">{text("error.wrong_password.again")}</p>
   ) : (
-    <ErrorText error={error} />
+    <ErrorText error={error} retryAfter={retryAfter} />
   );
 }
 
@@ -179,7 +179,7 @@ function Enable({ close }: { close: () => void }) {
   const [secret, setSecret] = useState<SecondFactorSecret | null>(null);
   const [code, setCode] = useState("");
   const [codes, setCodes] = useState<string[] | null>(null);
-  const { sending, error, send } = useSending();
+  const { sending, error, retryAfter, send } = useSending();
   const begin = async (event: SubmitEvent) => {
     event.preventDefault();
     const answer = await send(() => beginSecondFactor(again.password));
@@ -195,7 +195,7 @@ function Enable({ close }: { close: () => void }) {
   const end = (action: string, wait: boolean): ReactNode => (
     <>
       <div role="alert">
-        <AgainError error={error} />
+        <AgainError error={error} retryAfter={retryAfter} />
       </div>
       <div className="actions">
         <button type="button" className="quiet" onClick={close}>
@@ -257,7 +257,7 @@ function Enable({ close }: { close: () => void }) {
 function Disable({ close }: { close: () => void }) {
   const again = usePasswordAgain();
   const [code, setCode] = useState("");
-  const { sending, error, send } = useSending();
+  const { sending, error, retryAfter, send } = useSending();
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
     const answer = await send(() => disableSecondFactor(again.password, code.trim()));
@@ -272,7 +272,7 @@ function Disable({ close }: { close: () => void }) {
         <Field label={text("password.label")} {...again.input} autoFocus />
         <CodeField value={code} change={setCode} hint={text("factor.code.hint")} />
         <div role="alert">
-          <AgainError error={error} />
+          <AgainError error={error} retryAfter={retryAfter} />
         </div>
         <div className="actions">
           <button type="button" className="quiet" onClick={close}>

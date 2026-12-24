@@ -141,6 +141,22 @@ const draft: Check<JobDraft> = (value) => ({
   connect: field(value, "connect", optional(connect)),
 });
 
+// Whose drafts lie here, so nobody who signs in later in this tab gets to see them.
+const OWNER = "hangar-backup-drafts-of";
+let owner: string | null = null;
+
+const draftNames = () => Object.keys(sessionStorage).filter((name) => name.startsWith(PREFIX));
+
+/** `who` is signed in now: what somebody else typed in this tab is gone, also after a reload. */
+export function draftsBelongTo(who: string) {
+  owner = who;
+  try {
+    if (draftNames().length > 0 && sessionStorage.getItem(OWNER) !== who) forgetDrafts();
+  } catch {
+    // Nothing was kept then.
+  }
+}
+
 /** `null` when there is none, or none this page can read. */
 export function readDraft(place: string): JobDraft | null {
   try {
@@ -154,8 +170,13 @@ export function readDraft(place: string): JobDraft | null {
 /** Keeps `stored`, a draft as text, or nothing when it is just what the form started with. */
 export function writeDraft(place: string, stored: string, start: string) {
   try {
-    if (stored === start) sessionStorage.removeItem(PREFIX + place);
-    else sessionStorage.setItem(PREFIX + place, stored);
+    if (stored === start) {
+      forgetDraft(place);
+      return;
+    }
+    // First whose it is: a draft without that is thrown away.
+    if (owner !== null) sessionStorage.setItem(OWNER, owner);
+    sessionStorage.setItem(PREFIX + place, stored);
   } catch {
     // Without a place to keep it, a draft lasts as long as the form.
   }
@@ -164,6 +185,7 @@ export function writeDraft(place: string, stored: string, start: string) {
 export function forgetDraft(place: string) {
   try {
     sessionStorage.removeItem(PREFIX + place);
+    if (draftNames().length === 0) sessionStorage.removeItem(OWNER);
   } catch {
     // Nothing was kept then.
   }
@@ -173,9 +195,7 @@ export function forgetDraft(place: string) {
 export function forgetDrafts() {
   releaseDrafts();
   try {
-    for (const name of Object.keys(sessionStorage)) {
-      if (name.startsWith(PREFIX)) sessionStorage.removeItem(name);
-    }
+    for (const name of [...draftNames(), OWNER]) sessionStorage.removeItem(name);
   } catch {
     // Nothing was kept then.
   }

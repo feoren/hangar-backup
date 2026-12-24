@@ -1,10 +1,11 @@
 import { useCallback, useState, type SubmitEvent } from "react";
 
-import { fetchDevices, type Answer, type Device, type ErrorCode } from "./api";
+import { fetchDevices, type Answer, type Device, type ErrorCode, type Identity } from "./api";
 import { isLocalHost } from "./address";
 import { serverNow } from "./calendar";
 import { ago, dateTime } from "./format";
 import { Icon } from "./Icon";
+import { PasswordDialog, useConfirming } from "./Identify";
 import { joinAddress } from "./join";
 import {
   addMember,
@@ -233,16 +234,19 @@ function Edit({ devices, member, close, done, invited }: EditProps) {
   const [name, setName] = useState(member?.name ?? "");
   const [given, setGiven] = useState<ReadonlySet<number>>(new Set(member?.devices));
   const { sending, error, send } = useSending();
+  const { confirming, question } = useConfirming();
   const said = error && saidOfMember(error);
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
     const settings = { name: name.trim(), devices: [...given].sort((one, other) => one - other) };
     if (member) {
-      const answer = await send(() => changeMember(member.id, settings));
+      const answer = await send(() =>
+        confirming((identity) => changeMember(member.id, settings, identity)),
+      );
       if (answer?.ok) done?.();
       return;
     }
-    const answer = await send(() => addMember(settings));
+    const answer = await send(() => confirming((identity) => addMember(settings, identity)));
     if (answer?.ok) invited?.(settings.name, answer.value);
   };
   return (
@@ -260,7 +264,9 @@ function Edit({ devices, member, close, done, invited }: EditProps) {
         />
         <fieldset>
           <legend>{text("members.devices")}</legend>
-          {devices.length === 0 && <p className="muted">{text("members.devices.none")}</p>}
+          <p className={devices.length === 0 ? "muted" : "notice"}>
+            {text(devices.length === 0 ? "members.devices.none" : "members.devices.hint")}
+          </p>
           {devices.map((device) => (
             <Toggle
               key={device.id}
@@ -275,7 +281,6 @@ function Edit({ devices, member, close, done, invited }: EditProps) {
               }}
             />
           ))}
-          <p className="muted">{text("members.devices.hint")}</p>
         </fieldset>
         <div role="alert">
           {said === null ? <ErrorText error={error} /> : <p className="error">{said}</p>}
@@ -289,6 +294,7 @@ function Edit({ devices, member, close, done, invited }: EditProps) {
           </button>
         </div>
       </form>
+      {question}
     </Dialog>
   );
 }
@@ -304,23 +310,22 @@ function Question({ what, member, invited, done, close }: QuestionProps) {
   const { id, name } = member;
   switch (what) {
     case "invite": {
-      const request = async () => {
-        const answer = await inviteMember(id);
+      const request = async (identity: Identity) => {
+        const answer = await inviteMember(id, identity);
         if (answer.ok) invited(name, answer.value);
         return answer;
       };
       // The invite takes the place of this question.
       return (
-        <Confirm
+        <PasswordDialog
           title={text("members.invite.title", { name })}
           action={text("members.invite.make")}
-          harmless={member.state === "invited"}
+          danger={member.state !== "invited"}
           request={request}
-          done={() => undefined}
           close={close}
         >
           {text(member.state === "invited" ? "members.invite.again" : "members.invite.text")}
-        </Confirm>
+        </PasswordDialog>
       );
     }
     case "lock":

@@ -1030,7 +1030,8 @@ export const pl: Messages = {
   "members.name.hint": "Do logowania, najwyżej 40 znaków.",
   "members.devices": "Udostępnione komputery",
   "members.devices.none": "Nie ma jeszcze żadnego komputera. Możesz udostępnić go później.",
-  "members.devices.hint": "Widoczne są wszystkie pliki w kopiach tych komputerów.",
+  "members.devices.hint":
+    "Użytkownik może przeczytać wszystko, co zawierają kopie plików z tych komputerów. Dotyczy to także plików, które na samym komputerze może czytać tylko system.",
   "members.no_devices": "Brak udostępnionych komputerów",
   "members.factor": "z drugim krokiem",
   "members.locked": "Zablokowany",
@@ -1307,4 +1308,31 @@ export const pl: Messages = {
   "deed.rescue_ended": "Zakończono dostęp pendrive'a ratunkowego",
   "notices.event.rescue_code": "Utworzono kod dla pendrive'a ratunkowego",
   "notices.event.rescue_used": "Pendrive ratunkowy użył kodu",
+  "error.code_paused":
+    "Zbyt wiele błędnych kodów. Poczekaj chwilę, zanim spróbujesz ponownie. Kod awaryjny działa od razu, tak samo przeglądarka, w której masz już za sobą logowanie.",
+  "error.code_paused.after":
+    "Zbyt wiele błędnych kodów. Spróbuj ponownie {when}. Kod awaryjny działa od razu, tak samo przeglądarka, w której masz już za sobą logowanie.",
+  "error.password_common":
+    "To hasło zbyt łatwo odgadnąć. Wybierz inne, na przykład kilka słów, które nie mają ze sobą nic wspólnego.",
+  identify: "Czy to ty?",
+  "identify.text":
+    "Ten krok osłabia ochronę albo daje komuś dostęp. Dlatego wpisz jeszcze raz swoje hasło.",
+  "copy2.lowering":
+    "Do {when} usunięte dane zostają w drugiej kopii jeszcze {before}, potem {after}.",
+  "deed.code_missing": "Hasło poprawne, ale nie podano kodu",
+  "deed.code_missing.wrong":
+    "Hasło poprawne, ale {count?one=# błędny kod;few=# błędne kody;many=# błędnych kodów;other=# błędnego kodu}",
+  "deed.copy_changed": "Skonfigurowano lub wydłużono drugą kopię",
+  "deed.copy_weakened": "Wyłączono, przeniesiono lub skrócono drugą kopię",
+  "deed.retention_shortened": "Zadanie krócej przechowuje kopie",
+  "deed.job_off": "Wyłączono zadanie",
+  "deed.device_paused": "Wstrzymano kopie komputera",
+  "deed.quota_set": "Zmieniono limit miejsca",
+  "deed.check_changed": "Zmieniono regularne sprawdzanie",
+  "deed.alarm_dismissed": "Odrzucono ostrzeżenie o wielu zmianach",
+  "deed.backup_released": "Zwolniono zachowaną kopię",
+  "notices.event.password_known": "Ktoś zna twoje hasło, ale nie zna kodu",
+  "notices.event.member_added": "Dodano użytkownika lub zaproszono go ponownie",
+  "notices.event.backups_deleted": "Usunięto kopie",
+  "notices.event.copy_weakened": "Druga kopia chroni słabiej niż wcześniej",
 };

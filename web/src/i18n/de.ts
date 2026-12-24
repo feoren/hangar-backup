@@ -1052,7 +1052,8 @@ export const de: Messages = {
   "members.name.hint": "Zum Anmelden, höchstens 40 Zeichen.",
   "members.devices": "Freigegebene Computer",
   "members.devices.none": "Es gibt noch keinen Computer. Du kannst später einen freigeben.",
-  "members.devices.hint": "Zu sehen sind alle Dateien in den Backups dieser Computer.",
+  "members.devices.hint":
+    "Ein Benutzer kann alles lesen, was in den Dateisicherungen dieser Computer steckt. Das gilt auch für Dateien, die am Computer selbst nur das System lesen darf.",
   "members.no_devices": "Kein Computer freigegeben",
   "members.factor": "mit zweitem Schritt",
   "members.locked": "Gesperrt",
@@ -1341,4 +1342,30 @@ export const de: Messages = {
   "deed.rescue_ended": "Zugang des Boot-Sticks beendet",
   "notices.event.rescue_code": "Ein Code für den Boot-Stick wurde erzeugt",
   "notices.event.rescue_used": "Ein Boot-Stick hat den Code benutzt",
+  "error.code_paused":
+    "Zu viele falsche Codes. Warte kurz, bevor du es noch einmal versuchst. Ein Notfallcode geht sofort, ebenso ein Browser, in dem du schon einmal angemeldet warst.",
+  "error.code_paused.after":
+    "Zu viele falsche Codes. Versuche es {when} noch einmal. Ein Notfallcode geht sofort, ebenso ein Browser, in dem du schon einmal angemeldet warst.",
+  "error.password_common":
+    "Dieses Passwort lässt sich zu leicht erraten. Nimm ein anderes, zum Beispiel mehrere Wörter, die nichts miteinander zu tun haben.",
+  identify: "Bist du es?",
+  "identify.text":
+    "Dieser Schritt nimmt Schutz weg oder gibt jemandem Zugang. Gib deshalb noch einmal dein Passwort ein.",
+  "copy2.lowering": "Bis {when} bleibt Gelöschtes noch {before} in der Kopie, danach {after}.",
+  "deed.code_missing": "Passwort richtig, aber kein Code eingegeben",
+  "deed.code_missing.wrong":
+    "Passwort richtig, aber {count?one=# falscher Code;other=# falsche Codes}",
+  "deed.copy_changed": "Zweite Kopie eingerichtet oder verlängert",
+  "deed.copy_weakened": "Zweite Kopie abgeschaltet, verlegt oder verkürzt",
+  "deed.retention_shortened": "Auftrag behält Backups kürzer",
+  "deed.job_off": "Auftrag ausgeschaltet",
+  "deed.device_paused": "Backups eines Computers pausiert",
+  "deed.quota_set": "Speichergrenze geändert",
+  "deed.check_changed": "Regelmäßige Prüfung geändert",
+  "deed.alarm_dismissed": "Warnung vor vielen Änderungen abgehakt",
+  "deed.backup_released": "Aufbewahrtes Backup freigegeben",
+  "notices.event.password_known": "Jemand kennt dein Passwort, aber nicht den Code",
+  "notices.event.member_added": "Ein Benutzer wurde hinzugefügt oder neu eingeladen",
+  "notices.event.backups_deleted": "Backups wurden gelöscht",
+  "notices.event.copy_weakened": "Die zweite Kopie schützt weniger als vorher",
 };

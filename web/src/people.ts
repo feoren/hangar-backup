@@ -1,7 +1,7 @@
 // Several users and the lock period (ADR 0007, crates/hangar-backup-protocol/src/people.rs). Names
 // are the server's.
 
-import { get, nothing, query, send, withCode } from "./api";
+import { get, nothing, query, send, withIdentity, type Identity } from "./api";
 import { field, flag, list, number, oneOf, optional, text, type Check } from "./check";
 
 // Members
@@ -50,16 +50,19 @@ const of = (id: number) => `/members/${String(id)}`;
 
 export const fetchMembers = () => get("/members", list(member));
 
-export const addMember = ({ name, devices }: MemberSettings) =>
-  send("POST", "/members", { name, devices }, memberInvite);
+/** Gives access, so the server asks for the password again. */
+export const addMember = ({ name, devices }: MemberSettings, identity?: Identity) =>
+  send("POST", "/members", { name, devices, ...withIdentity(identity) }, memberInvite);
 
-export const changeMember = (id: number, { name, devices }: MemberSettings) =>
-  send("PUT", of(id), { name, devices }, nothing);
+/** The password is asked for only when they see more devices than before. */
+export const changeMember = (id: number, { name, devices }: MemberSettings, identity?: Identity) =>
+  send("PUT", of(id), { name, devices, ...withIdentity(identity) }, nothing);
 
 export const removeMember = (id: number) => send("DELETE", of(id), {}, nothing);
 
 /** Ends the password, the second factor and every session they have. */
-export const inviteMember = (id: number) => send("POST", `${of(id)}/invite`, {}, memberInvite);
+export const inviteMember = (id: number, identity: Identity) =>
+  send("POST", `${of(id)}/invite`, withIdentity(identity), memberInvite);
 
 export const lockMember = (id: number, locked: boolean) =>
   send("PUT", `${of(id)}/locked`, { locked }, nothing);
@@ -76,6 +79,7 @@ export const join = (code: string, password: string) =>
 export const DEEDS = [
   "signed_in",
   "sign_in_failed",
+  "code_missing",
   "password_changed",
   "second_factor_on",
   "second_factor_off",
@@ -88,10 +92,19 @@ export const DEEDS = [
   "member_unlocked",
   "member_removed",
   "backups_deleted",
+  "backup_released",
+  "alarm_dismissed",
+  "retention_shortened",
+  "job_off",
   "job_deleted",
   "device_deleted",
   "device_detached",
+  "device_paused",
+  "quota_set",
   "notices_changed",
+  "copy_changed",
+  "copy_weakened",
+  "check_changed",
   "lock_raised",
   "lock_lowering",
   "lock_lowering_withdrawn",
@@ -117,7 +130,8 @@ export interface Activity {
   deed: Deed;
   /** The device, job or member it was done to, as it was called then. */
   about: string | null;
-  /** How many, for deleted backups; how often within the hour, for what a member did again. */
+  /** How many, for deleted backups; the wrong codes after the right password, `null` when none
+   * came; how often within the hour, for what a member did again. */
   count: number | null;
   /** Where a boot stick used its code from. */
   address: string | null;
@@ -169,8 +183,8 @@ const lockStatus: Check<LockStatus> = (value) => ({
 export const fetchLock = () => get("/lock", lockStatus);
 
 /** A longer period holds at once and cannot be taken back, so it asks for the password again. */
-export const raiseLock = (days: number, password: string, code?: string) =>
-  send("PUT", "/lock", { days, password, ...withCode(code) }, lockStatus);
+export const raiseLock = (days: number, identity: Identity) =>
+  send("PUT", "/lock", { days, ...withIdentity(identity) }, lockStatus);
 
 /** Asks for a shorter period, or none. */
 export const lowerLock = (days: number | null) => send("PUT", "/lock", { days }, lockStatus);

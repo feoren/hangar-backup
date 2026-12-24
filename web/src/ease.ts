@@ -7,7 +7,9 @@ import {
   commandStatus,
   entryType,
   get,
+  getPatiently,
   nothing,
+  patiently,
   query,
   send,
   type SnapshotEntry,
@@ -114,7 +116,7 @@ const found: Check<Found> = (value) => ({
 });
 
 export const fetchChanges = (snapshot: number, since: number, cursor: string | null) =>
-  get(
+  getPatiently(
     `/snapshots/${String(snapshot)}/changes${query({ since, cursor })}`,
     (value): ChangesPage => ({
       changes: field(
@@ -152,17 +154,19 @@ export function setPreviewSource(other: typeof source) {
 
 /** What kind of preview there is, and the text of one. Pictures and PDF the browser loads itself. */
 export const fetchPreview = (snapshot: number, path: string) =>
-  ask(previewPath(snapshot, path), {}, async (response): Promise<Preview> => {
-    const type = response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
-    if (type === "text/plain") {
-      const cut = response.headers.get("hangar-backup-cut") === "1";
-      return { kind: "text", text: await response.text(), cut };
-    }
-    await response.body?.cancel();
-    if (type === "application/pdf") return { kind: "pdf" };
-    if (type.startsWith("image/") && type !== "image/svg+xml") return { kind: "picture" };
-    throw new WrongAnswer("not a preview");
-  });
+  patiently(() => ask(previewPath(snapshot, path), {}, readPreview));
+
+async function readPreview(response: Response): Promise<Preview> {
+  const type = response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
+  if (type === "text/plain") {
+    const cut = response.headers.get("hangar-backup-cut") === "1";
+    return { kind: "text", text: await response.text(), cut };
+  }
+  await response.body?.cancel();
+  if (type === "application/pdf") return { kind: "pdf" };
+  if (type.startsWith("image/") && type !== "image/svg+xml") return { kind: "picture" };
+  throw new WrongAnswer("not a preview");
+}
 
 /** A folder, or with `null` everything, as a ZIP with the times of this clock. */
 export const zipAddress = (snapshot: number, path: string | null) =>
@@ -189,7 +193,7 @@ export interface DeviceSearch {
 }
 
 export const searchDevice = (device: number, wanted: string, cursor: string | null) =>
-  get(
+  getPatiently(
     `/devices/${String(device)}/search${query({ q: wanted, cursor })}`,
     (value): DeviceSearch => ({
       found: field(

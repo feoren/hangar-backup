@@ -1,4 +1,4 @@
-import { useCallback, useState, type ReactNode, type SubmitEvent } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 
 import {
   fetchDevices,
@@ -7,6 +7,7 @@ import {
   fetchSession,
   type Answer,
   type Device,
+  type Identity,
   type Job,
 } from "./api";
 import { isLocalHost } from "./address";
@@ -22,10 +23,10 @@ import {
 import { FileIcon } from "./FileIcon";
 import { dateTime, release } from "./format";
 import { Icon } from "./Icon";
+import { PasswordDialog } from "./Identify";
 import { Link, newJobAddress } from "./router";
-import { AgainError, useCode, usePasswordAgain } from "./SecondFactor";
 import { text } from "./text";
-import { Confirm, Dialog, Done, Field, PageTitle, useSending, Waiting } from "./ui";
+import { Confirm, Done, PageTitle, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
 interface Situation {
@@ -253,37 +254,20 @@ interface MakeCodeProps {
 
 /** With the password: the code opens every backup of a disk of this computer. */
 function MakeCode({ device, close, done }: MakeCodeProps) {
-  const again = usePasswordAgain();
-  const { sending, error, send } = useSending();
-  const factor = useCode(error);
-  const submit = async (event: SubmitEvent) => {
-    event.preventDefault();
-    const answer = await send(() => createRescueCode(device.id, again.password, factor.code));
-    if (factor.asks(answer) || again.refused(answer)) return;
-    if (answer?.ok) done(answer.value);
+  const request = async (identity: Identity) => {
+    const answer = await createRescueCode(device.id, identity);
+    if (answer.ok) done(answer.value);
+    return answer;
   };
   return (
-    <Dialog title={text("rescue.code.make")} close={close}>
-      <form onSubmit={(event) => void submit(event)}>
-        <p>{text("rescue.code.text", { device: device.name })}</p>
-        <Field label={text("password.label")} {...again.input} autoFocus />
-        {factor.field}
-        <div role="alert">
-          {factor.error === "no_backup" ? (
-            <p className="error">{text("rescue.no_backup")}</p>
-          ) : (
-            <AgainError error={factor.error} />
-          )}
-        </div>
-        <div className="actions">
-          <button type="button" className="quiet" onClick={close}>
-            {text("cancel")}
-          </button>
-          <button type="submit" disabled={sending || again.password === ""}>
-            {text("rescue.code.make")}
-          </button>
-        </div>
-      </form>
-    </Dialog>
+    <PasswordDialog
+      title={text("rescue.code.make")}
+      action={text("rescue.code.make")}
+      request={request}
+      close={close}
+      say={(error) => (error === "no_backup" ? text("rescue.no_backup") : null)}
+    >
+      {text("rescue.code.text", { device: device.name })}
+    </PasswordDialog>
   );
 }

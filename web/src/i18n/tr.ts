@@ -1014,7 +1014,8 @@ export const tr: Messages = {
   "members.name.hint": "Oturum açmak için, en çok 40 karakter.",
   "members.devices": "Paylaşılan bilgisayarlar",
   "members.devices.none": "Henüz bilgisayar yok. Daha sonra paylaşabilirsin.",
-  "members.devices.hint": "Bu bilgisayarların yedeklerindeki tüm dosyalar görülebilir.",
+  "members.devices.hint":
+    "Bir kullanıcı, bu bilgisayarların dosya yedeklerindeki her şeyi okuyabilir. Bilgisayarın kendisinde yalnızca sistemin okuyabildiği dosyalar da buna dahildir.",
   "members.no_devices": "Paylaşılan bilgisayar yok",
   "members.factor": "ikinci adımla",
   "members.locked": "Kilitli",
@@ -1285,4 +1286,30 @@ export const tr: Messages = {
   "deed.rescue_ended": "Kurtarma belleğinin erişimi bitirildi",
   "notices.event.rescue_code": "Kurtarma belleği için bir kod oluşturuldu",
   "notices.event.rescue_used": "Bir kurtarma belleği kodu kullandı",
+  "error.code_paused":
+    "Çok fazla yanlış kod. Yeniden denemeden önce biraz bekle. Acil durum kodu hemen çalışır, daha önce oturum açtığın bir tarayıcı da öyle.",
+  "error.code_paused.after":
+    "Çok fazla yanlış kod. {when} yeniden dene. Acil durum kodu hemen çalışır, daha önce oturum açtığın bir tarayıcı da öyle.",
+  "error.password_common":
+    "Bu parola çok kolay tahmin edilir. Başka bir parola seç, örneğin birbiriyle ilgisi olmayan birkaç kelime.",
+  identify: "Bu sen misin?",
+  "identify.text":
+    "Bu adım korumayı azaltır ya da birine erişim verir. Bu yüzden parolanı yeniden gir.",
+  "copy2.lowering":
+    "Silinenler {when} tarihine kadar kopyada {before} daha kalır, sonrasında {after}.",
+  "deed.code_missing": "Parola doğru, ama kod girilmedi",
+  "deed.code_missing.wrong": "Parola doğru, ama {count?one=# yanlış kod;other=# yanlış kod}",
+  "deed.copy_changed": "İkinci kopya kuruldu ya da uzatıldı",
+  "deed.copy_weakened": "İkinci kopya kapatıldı, taşındı ya da kısaltıldı",
+  "deed.retention_shortened": "Görev yedekleri daha kısa süre tutuyor",
+  "deed.job_off": "Görev kapatıldı",
+  "deed.device_paused": "Bir bilgisayarın yedekleri duraklatıldı",
+  "deed.quota_set": "Depolama sınırı değiştirildi",
+  "deed.check_changed": "Düzenli denetim değiştirildi",
+  "deed.alarm_dismissed": "Çok sayıda değişiklik uyarısı kapatıldı",
+  "deed.backup_released": "Saklanan yedek serbest bırakıldı",
+  "notices.event.password_known": "Biri parolanı biliyor, ama kodu bilmiyor",
+  "notices.event.member_added": "Bir kullanıcı eklendi ya da yeniden davet edildi",
+  "notices.event.backups_deleted": "Yedekler silindi",
+  "notices.event.copy_weakened": "İkinci kopya eskisinden daha az koruyor",
 };

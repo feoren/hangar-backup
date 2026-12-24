@@ -71,8 +71,16 @@ export const change = (part: number) =>
   );
 
 /** "in 8 months", "in 30 seconds". */
-export const inTime = (amount: number, unit: "second" | "day" | "month") =>
+export const inTime = (amount: number, unit: "second" | "minute" | "hour" | "day" | "month") =>
   new Intl.RelativeTimeFormat(language, { numeric: "always" }).format(amount, unit);
+
+/** "in 40 seconds", "in 8 minutes": never sooner than it is. */
+export function inSeconds(seconds: number): string {
+  if (seconds < 90) return inTime(seconds, "second");
+  return seconds < 5_400
+    ? inTime(Math.ceil(seconds / 60), "minute")
+    : inTime(Math.ceil(seconds / 3_600), "hour");
+}
 
 /** "0.2.0" of "0.2.0-57": the build says which state was built, the rest what it can do. */
 export const release = (version: string) => version.split("-")[0] ?? version;

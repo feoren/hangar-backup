@@ -1030,7 +1030,8 @@ export const es: Messages = {
   "members.name.hint": "Para iniciar sesión, 40 caracteres como máximo.",
   "members.devices": "Equipos compartidos",
   "members.devices.none": "Todavía no hay ningún equipo. Puedes compartir uno más adelante.",
-  "members.devices.hint": "Se pueden ver todos los archivos de las copias de estos equipos.",
+  "members.devices.hint":
+    "Un usuario puede leer todo lo que hay en las copias de archivos de estos equipos. También los archivos que en el propio equipo solo puede leer el sistema.",
   "members.no_devices": "Ningún equipo compartido",
   "members.factor": "con segundo paso",
   "members.locked": "Bloqueado",
@@ -1312,4 +1313,31 @@ export const es: Messages = {
   "deed.rescue_ended": "Acceso del USB de arranque terminado",
   "notices.event.rescue_code": "Se ha creado un código para el USB de arranque",
   "notices.event.rescue_used": "Un USB de arranque ha usado el código",
+  "error.code_paused":
+    "Demasiados códigos incorrectos. Espera un poco antes de volver a intentarlo. Un código de emergencia funciona enseguida, igual que un navegador en el que ya hayas iniciado sesión.",
+  "error.code_paused.after":
+    "Demasiados códigos incorrectos. Inténtalo de nuevo {when}. Un código de emergencia funciona enseguida, igual que un navegador en el que ya hayas iniciado sesión.",
+  "error.password_common":
+    "Esta contraseña es demasiado fácil de adivinar. Elige otra, por ejemplo varias palabras que no tengan nada que ver entre sí.",
+  identify: "¿Eres tú?",
+  "identify.text":
+    "Este paso quita protección o da acceso a alguien. Por eso, escribe de nuevo tu contraseña.",
+  "copy2.lowering":
+    "Hasta el {when}, lo borrado permanece todavía {before} en la copia; después, {after}.",
+  "deed.code_missing": "Contraseña correcta, pero sin código",
+  "deed.code_missing.wrong":
+    "Contraseña correcta, pero {count?one=# código incorrecto;many=# códigos incorrectos;other=# códigos incorrectos}",
+  "deed.copy_changed": "Segunda copia configurada o prolongada",
+  "deed.copy_weakened": "Segunda copia desactivada, trasladada o acortada",
+  "deed.retention_shortened": "La tarea conserva las copias menos tiempo",
+  "deed.job_off": "Tarea desactivada",
+  "deed.device_paused": "Copias de un equipo en pausa",
+  "deed.quota_set": "Límite de espacio cambiado",
+  "deed.check_changed": "Comprobación periódica cambiada",
+  "deed.alarm_dismissed": "Aviso de muchos cambios descartado",
+  "deed.backup_released": "Copia conservada liberada",
+  "notices.event.password_known": "Alguien conoce tu contraseña, pero no el código",
+  "notices.event.member_added": "Se ha añadido o vuelto a invitar a un usuario",
+  "notices.event.backups_deleted": "Se han borrado copias",
+  "notices.event.copy_weakened": "La segunda copia protege menos que antes",
 };

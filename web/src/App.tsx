@@ -5,7 +5,7 @@ import { ActivityPage } from "./ActivityPage";
 import { ChangesPage } from "./ChangesPage";
 import { DevicePage } from "./DevicePage";
 import { DeviceSearchPage } from "./DeviceSearchPage";
-import { forgetDrafts, keepDrafts, releaseDrafts } from "./draft";
+import { draftsBelongTo, forgetDrafts, keepDrafts, releaseDrafts } from "./draft";
 import { EditJob, NewJob } from "./JobForm";
 import type { MessageKey } from "./i18n";
 import { Icon, type IconName } from "./Icon";
@@ -95,9 +95,12 @@ export function App() {
   );
 }
 
-/** Once signed in again, a form that closes takes its draft along as before. */
+/** Once signed in again, a form that closes takes its draft along as before. What somebody else
+ * typed before in this tab is thrown away. */
 function take(answer: Awaited<ReturnType<typeof fetchSession>>) {
-  if (answer.ok && answer.value.state === "signed_in") releaseDrafts();
+  if (!answer.ok || answer.value.state !== "signed_in") return;
+  releaseDrafts();
+  draftsBelongTo(`${answer.value.role} ${answer.value.name ?? ""}`);
 }
 
 interface EntranceProps {

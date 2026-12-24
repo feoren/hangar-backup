@@ -12,7 +12,7 @@ import {
 } from "react";
 
 import type { Answer, ErrorCode } from "./api";
-import { dateTime } from "./format";
+import { dateTime, inSeconds } from "./format";
 import { Icon } from "./Icon";
 import { Link } from "./router";
 import { text } from "./text";
@@ -39,18 +39,24 @@ export function PageTitle({ title, children }: { title: string; children?: React
 interface ErrorTextProps {
   error: ErrorCode | null;
   /** From when on the server would do it, when it said so. */
-  until?: number | null;
+  until?: number | null | undefined;
+  /** In how many seconds it may be tried again, when it said so. */
+  retryAfter?: number | null | undefined;
 }
 
-export function ErrorText({ error, until = null }: ErrorTextProps) {
-  if (error === null) return null;
-  return (
-    <p className="error">
-      {error === "locked" && until !== null
-        ? text("error.locked.until", { when: dateTime(until * 1000) })
-        : text(`error.${error}`)}
-    </p>
-  );
+/** What an error says, with the time where the server named one. */
+export function errorText(error: ErrorCode, { until, retryAfter }: Omit<ErrorTextProps, "error">) {
+  if (error === "locked" && until) {
+    return text("error.locked.until", { when: dateTime(until * 1000) });
+  }
+  if (error === "code_paused" && retryAfter) {
+    return text("error.code_paused.after", { when: inSeconds(retryAfter) });
+  }
+  return text(`error.${error}`);
+}
+
+export function ErrorText({ error, ...times }: ErrorTextProps) {
+  return error && <p className="error">{errorText(error, times)}</p>;
 }
 
 /** For a part that takes the place of another one once it is `ready`. What had the focus may have
@@ -131,19 +137,22 @@ export function useSending() {
   const [error, setError] = useState<ErrorCode | null>(null);
   /** From when on it would work, when the server says so. */
   const [until, setUntil] = useState<number | null>(null);
-  const send = async <T,>(request: () => Promise<Answer<T>>): Promise<Answer<T> | null> => {
+  const [retryAfter, setRetryAfter] = useState<number | null>(null);
+  /** `null` is no answer: another one was on its way, or whoever was asked something said no. */
+  const send = async <T,>(request: () => Promise<Answer<T> | null>): Promise<Answer<T> | null> => {
     if (sending) return null;
     setSending(true);
     setError(null);
     const answer = await request();
     setSending(false);
-    if (!answer.ok) {
+    if (answer?.ok === false) {
       setError(answer.error);
       setUntil(answer.until ?? null);
+      setRetryAfter(answer.retryAfter ?? null);
     }
     return answer;
   };
-  return { sending, error, until, send };
+  return { sending, error, until, retryAfter, send };
 }
 
 interface FieldProps extends Omit<ComponentProps<"input">, "onChange" | "value"> {
@@ -288,7 +297,7 @@ interface ConfirmProps {
   action: string;
   /** Nothing is lost: an ordinary question. */
   harmless?: boolean;
-  request: () => Promise<Answer<unknown>>;
+  request: () => Promise<Answer<unknown> | null>;
   done: () => void;
   close: () => void;
   /** What to do where the lock period forbids it. */

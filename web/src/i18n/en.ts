@@ -1021,7 +1021,8 @@ export const en = {
   "members.name.hint": "For signing in, at most 40 characters.",
   "members.devices": "Shared computers",
   "members.devices.none": "There is no computer yet. You can share one later.",
-  "members.devices.hint": "All files in the backups of these computers can be seen.",
+  "members.devices.hint":
+    "A user can read everything in the file backups of these computers. That includes files only the system may read on the computer itself.",
   "members.no_devices": "No computer shared",
   "members.factor": "with second step",
   "members.locked": "Locked",
@@ -1300,4 +1301,30 @@ export const en = {
   "deed.rescue_ended": "Access of the rescue stick ended",
   "notices.event.rescue_code": "A code for the rescue stick was created",
   "notices.event.rescue_used": "A rescue stick used the code",
+  "error.code_paused":
+    "Too many wrong codes. Wait a little before you try again. A recovery code works right away, and so does a browser you have signed in with before.",
+  "error.code_paused.after":
+    "Too many wrong codes. Try again {when}. A recovery code works right away, and so does a browser you have signed in with before.",
+  "error.password_common":
+    "This password is too easy to guess. Take another one, for example several words that have nothing to do with each other.",
+  identify: "Is it you?",
+  "identify.text":
+    "This step takes protection away or gives somebody access. That is why you enter your password again.",
+  "copy2.lowering":
+    "Until {when} what was deleted still stays in the copy for {before}, after that for {after}.",
+  "deed.code_missing": "Right password, but no code entered",
+  "deed.code_missing.wrong": "Right password, but {count?one=# wrong code;other=# wrong codes}",
+  "deed.copy_changed": "Second copy set up or kept longer",
+  "deed.copy_weakened": "Second copy switched off, moved or shortened",
+  "deed.retention_shortened": "Job keeps backups for less time",
+  "deed.job_off": "Job switched off",
+  "deed.device_paused": "Backups of a computer paused",
+  "deed.quota_set": "Storage limit changed",
+  "deed.check_changed": "Regular check changed",
+  "deed.alarm_dismissed": "Warning about many changes dismissed",
+  "deed.backup_released": "Kept backup released",
+  "notices.event.password_known": "Somebody knows your password, but not the code",
+  "notices.event.member_added": "A user was added or invited again",
+  "notices.event.backups_deleted": "Backups were deleted",
+  "notices.event.copy_weakened": "The second copy protects less than before",
 };

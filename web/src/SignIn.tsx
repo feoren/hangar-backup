@@ -4,6 +4,7 @@ import { logIn, setUp, type Answer, type ErrorCode } from "./api";
 import type { MessageKey } from "./i18n";
 import { join } from "./people";
 import { text } from "./text";
+import { errorText } from "./ui";
 
 /** As the server counts them: characters, not UTF-16 units. */
 export const MIN_PASSWORD_CHARS = 10;
@@ -11,7 +12,7 @@ export const MIN_PASSWORD_CHARS = 10;
 type FieldId = "name" | "code" | "password" | "repeated";
 
 interface Problem {
-  text: MessageKey;
+  text: string;
   /** The field to correct, when it is one. */
   field?: FieldId;
 }
@@ -20,6 +21,9 @@ const FIELD_OF_ERROR: Partial<Record<ErrorCode, FieldId>> = {
   wrong_code: "code",
   wrong_password: "password",
   code: "code",
+  code_paused: "code",
+  password_length: "password",
+  password_common: "password",
 };
 
 interface FormProps {
@@ -115,9 +119,9 @@ export function LoginForm({ done, hasMembers }: LoginFormProps) {
 /** What is wrong with a new password that was typed twice. */
 const newPasswordProblem = (password: string, repeated: string): Problem | null => {
   if (Array.from(password).length < MIN_PASSWORD_CHARS) {
-    return { text: "password.short", field: "password" };
+    return { text: text("password.short"), field: "password" };
   }
-  return password === repeated ? null : { text: "password.differs", field: "repeated" };
+  return password === repeated ? null : { text: text("password.differs"), field: "repeated" };
 };
 
 interface JoinFormProps extends FormProps {
@@ -310,11 +314,13 @@ function Form(props: SendingFormProps) {
     setSending(true);
     const answer = await send();
     const code = answer.ok ? null : answer.error;
+    const retryAfter = answer.ok ? undefined : answer.retryAfter;
     setSending(false);
     if (code && goOn?.(code)) return;
     if (code) {
       const field = FIELD_OF_ERROR[code];
-      const said = say?.[code] ?? `error.${code}`;
+      const own = say?.[code];
+      const said = own ? text(own) : errorText(code, { retryAfter });
       show(field ? { text: said, field } : { text: said });
     }
     // Somebody else was faster with the setup: the sign-in form is next.
@@ -325,7 +331,7 @@ function Form(props: SendingFormProps) {
     <form onSubmit={(event) => void handle(event)}>
       {children(problem?.field)}
       <p role="alert" id={ERROR_ID}>
-        {problem && text(problem.text)}
+        {problem?.text}
       </p>
       <button type="submit" disabled={sending}>
         {text(submit)}

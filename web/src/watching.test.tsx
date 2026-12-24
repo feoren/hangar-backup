@@ -384,11 +384,10 @@ const serveNotices = (
 };
 
 it("saves a new recipient at once, tries it and keeps its password", async () => {
-  serveInvented({}, ({ path, method }) =>
-    path === "/notices" && method === "GET" && sent.length === 0
-      ? Response.json(NO_NOTICES)
-      : undefined,
-  );
+  serveInvented();
+  const body = JSON.stringify({ ...NO_NOTICES, password: "invented password" });
+  await fetch("/api/v1/notices", { method: "PUT", body });
+  sent.length = 0;
   await show(<Settings {...SESSION} />);
   await click(text("notices.add"));
   type(field(text("notices.mail.to"), dialog()), "alex@example.org, sam@example.org");

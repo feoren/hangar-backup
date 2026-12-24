@@ -1,8 +1,9 @@
 import { useState, type SubmitEvent } from "react";
 
 import { serverNow } from "./calendar";
-import { ago } from "./format";
+import { ago, dateTime } from "./format";
 import { Icon } from "./Icon";
+import { PasswordDialog, useConfirming } from "./Identify";
 import { StoreProgress } from "./StoreCheck";
 import { text } from "./text";
 import { Choice, Confirm, Dialog, ErrorText, Field, useSending, Waiting } from "./ui";
@@ -14,6 +15,7 @@ import {
   SECRET_KEPT,
   startCopy,
   type BucketTarget,
+  type CopySettings,
   type CopyStatus,
 } from "./watch";
 
@@ -131,10 +133,11 @@ export function SecondCopy() {
         </Confirm>
       )}
       {open === "stop" && value && (
-        <Confirm
+        <PasswordDialog
           title={text("copy2.stop")}
           action={text("switch_off")}
-          request={() => saveCopy({ ...value.settings, target: null })}
+          danger
+          request={(identity) => saveCopy({ ...value.settings, target: null }, identity)}
           done={() => {
             close();
             void reload();
@@ -142,14 +145,14 @@ export function SecondCopy() {
           close={close}
         >
           {text("copy2.stop.text")}
-        </Confirm>
+        </PasswordDialog>
       )}
     </section>
   );
 }
 
 function State({ status }: { status: CopyStatus }) {
-  const { error, completeAt, snapshots, settings } = status;
+  const { error, completeAt, snapshots, settings, lowering } = status;
   const target = settings.target;
   const looking = status.looking && completeAt === null;
   const held =
@@ -179,6 +182,15 @@ function State({ status }: { status: CopyStatus }) {
         </p>
       )}
       <p className="muted break">{place}</p>
+      {lowering && (
+        <p>
+          {text("copy2.lowering", {
+            when: dateTime(lowering.from * 1000),
+            before: text("lock.days", { count: lowering.days }),
+            after: text("lock.days", { count: settings.keepDeletedDays }),
+          })}
+        </p>
+      )}
     </div>
   );
 }
@@ -208,6 +220,7 @@ function Target({ status, close, done }: TargetProps) {
   const [secret, setSecret] = useState("");
   const [days, setDays] = useState(String(settings.keepDeletedDays));
   const { sending, error, send } = useSending();
+  const { confirming, question } = useConfirming();
   const set = (name: Exclude<keyof BucketTarget, "type">) => (value: string) => {
     setBucket({ ...bucket, [name]: value });
   };
@@ -219,15 +232,14 @@ function Target({ status, close, done }: TargetProps) {
     old.accessKey === bucket.accessKey;
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
-    const answer = await send(() =>
-      saveCopy({
-        target:
-          type === "folder"
-            ? { type }
-            : { ...bucket, secretKey: secret === "" && hasSecret ? SECRET_KEPT : secret },
-        keepDeletedDays: Number(days),
-      }),
-    );
+    const wanted: CopySettings = {
+      target:
+        type === "folder"
+          ? { type }
+          : { ...bucket, secretKey: secret === "" && hasSecret ? SECRET_KEPT : secret },
+      keepDeletedDays: Number(days),
+    };
+    const answer = await send(() => confirming((identity) => saveCopy(wanted, identity)));
     if (answer?.ok) done();
   };
   return (
@@ -342,6 +354,7 @@ function Target({ status, close, done }: TargetProps) {
           </button>
         </div>
       </form>
+      {question}
     </Dialog>
   );
 }

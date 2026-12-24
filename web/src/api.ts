@@ -10,6 +10,7 @@ export const ERROR_CODES = [
   "wrong_code",
   "wrong_password",
   "too_many_attempts",
+  "code_paused",
   "already_set_up",
   "signed_out",
   "address",
@@ -60,6 +61,7 @@ export const ERROR_CODES = [
   "copy_place",
   "name",
   "password_length",
+  "password_common",
   "disk_full",
   "timeout",
   "internal",
@@ -155,11 +157,41 @@ export const nothing: Check<null> = () => null;
 
 export const get = <T>(path: string, check: Check<T>) => ask(path, {}, json(check));
 
+/** Longer than this nobody is kept waiting without a word. */
+const SHORT_WAIT_SECONDS = 10;
+const PATIENCE_MS = 30_000;
+const MORE_TRIES = 2;
+
+/** Asks a busy server again by itself after the short while it names. When there is still no room
+ * then, or it names a longer one, the refusal is the answer. */
+export async function patiently<T>(
+  question: () => Promise<Answer<T>>,
+  signal?: AbortSignal,
+): Promise<Answer<T>> {
+  const begun = Date.now();
+  for (let tries = 0; ; tries += 1) {
+    const answer = await question();
+    if (answer.ok || answer.error !== "busy" || answer.retryAfter === undefined) return answer;
+    const seconds = answer.retryAfter;
+    const enough = tries === MORE_TRIES || Date.now() - begun > PATIENCE_MS;
+    if (enough || seconds > SHORT_WAIT_SECONDS) return answer;
+    await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+    if (signal?.aborted) return answer;
+  }
+}
+
+/** For what the server makes only a few of at a time. */
+export const getPatiently = <T>(path: string, check: Check<T>) => patiently(() => get(path, check));
+
 /** Whether the server would send this download (`fileAddress` and its like). Takes nothing.
  * `signal` ends the question, and with it what the server reads for it. */
 export const tryDownload = (address: string, signal?: AbortSignal) =>
-  ask(address.replace("/api/v1", ""), { method: "HEAD", ...(signal && { signal }) }, () =>
-    Promise.resolve(null),
+  patiently(
+    () =>
+      ask(address.replace("/api/v1", ""), { method: "HEAD", ...(signal && { signal }) }, () =>
+        Promise.resolve(null),
+      ),
+    signal,
   );
 
 type Verb = "POST" | "PUT" | "PATCH" | "DELETE";
@@ -219,6 +251,15 @@ export const setUp = (setupCode: string, password: string) =>
 /** The one of the second factor or a recovery code; the server asks for it when needed. */
 export const withCode = (code: string | undefined) =>
   code === undefined ? {} : { code: code.replace(/\s/g, "") };
+
+/** What somebody shows again before protection is taken away or somebody gets access. */
+export interface Identity {
+  password: string;
+  code: string | undefined;
+}
+
+export const withIdentity = (identity: Identity | undefined) =>
+  identity ? { password: identity.password, ...withCode(identity.code) } : {};
 
 /** Without a name it is the admin. */
 export const logIn = (name: string, password: string, code?: string) =>
@@ -1216,7 +1257,7 @@ const snapshotFolder: Check<SnapshotFolder> = (value) => ({
 });
 
 export const fetchFolder = (snapshot: number, path: string | null, after: string | null) =>
-  get(`/snapshots/${String(snapshot)}/entries${query({ path, after })}`, snapshotFolder);
+  getPatiently(`/snapshots/${String(snapshot)}/entries${query({ path, after })}`, snapshotFolder);
 
 /** Entries of a search through a backup have the shape of a folder's; `next` goes on the search. */
 export interface SnapshotSearchOptions {
@@ -1238,7 +1279,7 @@ export const searchSnapshot = (
   text: string,
   options: SnapshotSearchOptions = {},
 ) =>
-  get(
+  getPatiently(
     `/snapshots/${String(snapshot)}/search${query({
       q: text,
       path: options.path ?? null,
@@ -1298,20 +1339,23 @@ export interface FileVersions {
 }
 
 export const fetchVersions = (deviceId: number, path: string) =>
-  get(`/devices/${String(deviceId)}/versions${query({ path })}`, (value): FileVersions => ({
-    versions: field(
-      value,
-      "versions",
-      list((version) => ({
-        snapshotId: field(version, "snapshot_id", number),
-        jobId: field(version, "job_id", number),
-        backedUpAt: field(version, "backed_up_at", number),
-        size: field(version, "size", number),
-        modifiedMs: field(version, "modified_ns", number) / 1e6,
-      })),
-    ),
-    more: field(value, "more", flag),
-  }));
+  getPatiently(
+    `/devices/${String(deviceId)}/versions${query({ path })}`,
+    (value): FileVersions => ({
+      versions: field(
+        value,
+        "versions",
+        list((version) => ({
+          snapshotId: field(version, "snapshot_id", number),
+          jobId: field(version, "job_id", number),
+          backedUpAt: field(version, "backed_up_at", number),
+          size: field(version, "size", number),
+          modifiedMs: field(version, "modified_ns", number) / 1e6,
+        })),
+      ),
+      more: field(value, "more", flag),
+    }),
+  );
 
 /** At most this many paths in one restore. */
 export const MAX_RESTORE_PATHS = 1000;

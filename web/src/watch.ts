@@ -1,7 +1,7 @@
 // Everything that watches over the backups (ADR 0006, crates/hangar-backup-protocol/src/watch.rs):
 // notices, the check of the store, the second copy and the second factor. Names are the server's.
 
-import { get, nothing, send, type Answer } from "./api";
+import { get, nothing, send, withIdentity, type Answer, type Identity } from "./api";
 import { field, flag, list, number, oneOf, optional, text, type Check } from "./check";
 
 /** What the server shows instead of a secret; sent back unchanged it keeps the one it has. */
@@ -24,6 +24,10 @@ export const NOTICE_EVENTS = [
   "clock_jumped",
   "rescue_code",
   "rescue_used",
+  "password_known",
+  "member_added",
+  "backups_deleted",
+  "copy_weakened",
 ] as const;
 export type NoticeEvent = (typeof NOTICE_EVENTS)[number];
 
@@ -136,8 +140,9 @@ const noticeBody = ({ overdueDays, weekly, ...settings }: NoticeSettings) => ({
 
 export const fetchNotices = () => get("/notices", noticeSettings);
 
-export const saveNotices = (settings: NoticeSettings) =>
-  send("PUT", "/notices", noticeBody(settings), nothing);
+/** The password is asked for when somebody is no longer told, or no longer of who gets in. */
+export const saveNotices = (settings: NoticeSettings, identity?: Identity) =>
+  send("PUT", "/notices", { ...noticeBody(settings), ...withIdentity(identity) }, nothing);
 
 const trialErrors: Check<(string | null)[]> = (value) =>
   field(value, "errors", list(optional(text)));
@@ -279,6 +284,8 @@ export interface CopyStatus {
   completeAt: number | null;
   snapshots: number;
   error: CopyError | null;
+  /** What was deleted before `from` still stays for as many days as it did then. */
+  lowering: { days: number; from: number } | null;
 }
 
 const copyTarget: Check<CopyTarget> = (value) => {
@@ -308,9 +315,18 @@ export const fetchCopy = () =>
     completeAt: field(value, "complete_at", optional(number)),
     snapshots: field(value, "snapshots", number),
     error: field(value, "error", optional(oneOf(COPY_ERRORS))),
+    lowering: field(
+      value,
+      "lowering",
+      optional((lowering) => ({
+        days: field(lowering, "days", number),
+        from: field(lowering, "from", number),
+      })),
+    ),
   }));
 
-export const saveCopy = ({ target, keepDeletedDays }: CopySettings) =>
+/** The password is asked for when the copy leaves its place or keeps what was deleted for less long. */
+export const saveCopy = ({ target, keepDeletedDays }: CopySettings, identity?: Identity) =>
   send(
     "PUT",
     "/copy",
@@ -328,6 +344,7 @@ export const saveCopy = ({ target, keepDeletedDays }: CopySettings) =>
             }
           : target,
       keep_deleted_days: keepDeletedDays,
+      ...withIdentity(identity),
     },
     nothing,
   );

@@ -3,6 +3,7 @@ import { useState, type SubmitEvent } from "react";
 import { serverNow } from "./calendar";
 import { date } from "./format";
 import { Icon } from "./Icon";
+import { PasswordDialog } from "./Identify";
 import {
   fetchLock,
   lowerLock,
@@ -11,9 +12,8 @@ import {
   withdrawLowering,
   type LockStatus,
 } from "./people";
-import { AgainError, useCode, usePasswordAgain } from "./SecondFactor";
 import { text } from "./text";
-import { Confirm, Dialog, ErrorText, Field, useSending, Waiting } from "./ui";
+import { Confirm, ErrorText, Field, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
 const REFRESH_MS = 10_000;
@@ -192,36 +192,16 @@ interface RaiseProps {
 
 /** With the password: a longer period cannot be taken back. */
 function Raise({ first, days, close, done }: RaiseProps) {
-  const again = usePasswordAgain();
-  const { sending, error, send } = useSending();
-  const factor = useCode(error);
-  const submit = async (event: SubmitEvent) => {
-    event.preventDefault();
-    const answer = await send(() => raiseLock(days, again.password, factor.code));
-    if (factor.asks(answer) || again.refused(answer)) return;
-    if (answer?.ok) done();
-  };
   return (
-    <Dialog
+    <PasswordDialog
       title={text(first ? "lock.start.title" : "lock.raise.title", { days: allDays(days) })}
+      action={text(first ? "lock.start" : "lock.raise")}
+      danger
+      request={(identity) => raiseLock(days, identity)}
+      done={done}
       close={close}
     >
-      <form onSubmit={(event) => void submit(event)}>
-        <p>{text("lock.raise.text", { days: allDays(days) })}</p>
-        <Field label={text("password.label")} {...again.input} autoFocus />
-        {factor.field}
-        <div role="alert">
-          <AgainError error={factor.error} />
-        </div>
-        <div className="actions">
-          <button type="button" className="quiet" onClick={close}>
-            {text("cancel")}
-          </button>
-          <button type="submit" className="danger" disabled={sending || again.password === ""}>
-            {text(first ? "lock.start" : "lock.raise")}
-          </button>
-        </div>
-      </form>
-    </Dialog>
+      {text("lock.raise.text", { days: allDays(days) })}
+    </PasswordDialog>
   );
 }

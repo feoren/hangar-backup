@@ -22,16 +22,25 @@ const JOB = {
 };
 
 let state: string;
+/** Who signs in next; `null` is the admin. */
+let member: string | null;
 
 beforeEach(() => {
   sessionStorage.clear();
   localStorage.setItem("hangar-backup-seen-version", "9.8.7");
   state = "signed_in";
+  member = null;
   serve(({ path }) => {
     const signedIn = state === "signed_in";
     switch (path) {
       case "/session":
-        return Response.json({ state, server_version: "9.8.7", recovery_key_saved: true });
+        return Response.json({
+          state,
+          server_version: "9.8.7",
+          recovery_key_saved: true,
+          role: signedIn ? (member === null ? "admin" : "member") : null,
+          name: signedIn ? member : null,
+        });
       case "/devices":
         return signedIn ? Response.json([DEVICE]) : problem(401, "signed_out");
       case "/jobs":
@@ -91,6 +100,41 @@ it("brings back what was typed when the session ended while saving", async () =>
   await click(text("save"));
   expect(sent.at(-1)).toMatchObject({ path: "/jobs/3", body: { name: "Photos" } });
   expect(readDraft(draftOfJob(3))).toBeNull();
+});
+
+it("leaves nothing of it for somebody else who signs in in the same tab", async () => {
+  await openForm();
+  rename("Photos");
+  state = "signed_out";
+  await click(text("save"));
+  expect(readDraft(draftOfJob(3))?.name).toBe("Photos");
+  member = "Mara";
+  await signIn();
+  expect(sessionStorage.length).toBe(0);
+});
+
+it("leaves nothing for somebody else after the page was loaded again either", async () => {
+  await openForm();
+  rename("Photos");
+  state = "signed_out";
+  await click(text("save"));
+  clear();
+  member = "Mara";
+  await openForm();
+  expect(readDraft(draftOfJob(3))?.name).toBe("Photos");
+  await signIn();
+  expect(sessionStorage.length).toBe(0);
+  // The one who typed it finds it, though.
+  clear();
+  member = null;
+  await openForm();
+  rename("Videos");
+  state = "signed_out";
+  await click(text("save"));
+  clear();
+  await openForm();
+  await signIn();
+  expect(nameField()?.value).toBe("Videos");
 });
 
 it("throws a restored draft away on request and starts from the job as it is", async () => {

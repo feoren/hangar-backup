@@ -90,9 +90,12 @@ function Row({ at, role, member, deed, about, count: amount, address }: Activity
     <li className="row">
       <span className="row-time">{clock(at * 1000)}</span>
       <span className="row-what">
-        {text(`deed.${deed}`)}
+        {deed === "code_missing" && amount !== null
+          ? text("deed.code_missing.wrong", { count: amount })
+          : text(`deed.${deed}`)}
         {/* How many backups, or how often within the hour. */}
         {amount !== null &&
+          deed !== "code_missing" &&
           (deed === "backups_deleted" ? `: ${count(amount)}` : ` (${count(amount)}×)`)}
         {about !== null && <small>{about}</small>}
       </span>

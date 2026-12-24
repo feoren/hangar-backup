@@ -1040,7 +1040,8 @@ export const it: Messages = {
   "members.name.hint": "Per accedere, al massimo 40 caratteri.",
   "members.devices": "Computer condivisi",
   "members.devices.none": "Non c'è ancora nessun computer. Puoi condividerne uno più tardi.",
-  "members.devices.hint": "Sono visibili tutti i file nei backup di questi computer.",
+  "members.devices.hint":
+    "Un utente può leggere tutto ciò che contengono i backup di file di questi computer. Vale anche per i file che sul computer stesso può leggere solo il sistema.",
   "members.no_devices": "Nessun computer condiviso",
   "members.factor": "con secondo passaggio",
   "members.locked": "Bloccato",
@@ -1323,4 +1324,31 @@ export const it: Messages = {
   "deed.rescue_ended": "Accesso della chiavetta di avvio terminato",
   "notices.event.rescue_code": "È stato creato un codice per la chiavetta di avvio",
   "notices.event.rescue_used": "Una chiavetta di avvio ha usato il codice",
+  "error.code_paused":
+    "Troppi codici errati. Aspetta un po' prima di riprovare. Un codice di emergenza funziona subito, e così anche un browser con cui hai già effettuato l'accesso.",
+  "error.code_paused.after":
+    "Troppi codici errati. Riprova {when}. Un codice di emergenza funziona subito, e così anche un browser con cui hai già effettuato l'accesso.",
+  "error.password_common":
+    "Questa password è troppo facile da indovinare. Scegline un'altra, per esempio più parole che non c'entrano nulla tra loro.",
+  identify: "Sei tu?",
+  "identify.text":
+    "Questo passaggio toglie protezione o dà accesso a qualcuno. Per questo inserisci di nuovo la password.",
+  "copy2.lowering":
+    "Fino al {when} ciò che è stato eliminato resta nella copia ancora {before}, poi {after}.",
+  "deed.code_missing": "Password giusta, ma nessun codice inserito",
+  "deed.code_missing.wrong":
+    "Password giusta, ma {count?one=# codice errato;many=# codici errati;other=# codici errati}",
+  "deed.copy_changed": "Seconda copia configurata o prolungata",
+  "deed.copy_weakened": "Seconda copia disattivata, spostata o abbreviata",
+  "deed.retention_shortened": "L'attività conserva i backup per meno tempo",
+  "deed.job_off": "Attività disattivata",
+  "deed.device_paused": "Backup di un computer sospesi",
+  "deed.quota_set": "Limite di spazio modificato",
+  "deed.check_changed": "Verifica periodica modificata",
+  "deed.alarm_dismissed": "Avviso di molte modifiche chiuso",
+  "deed.backup_released": "Backup conservato sbloccato",
+  "notices.event.password_known": "Qualcuno conosce la tua password, ma non il codice",
+  "notices.event.member_added": "Un utente è stato aggiunto o invitato di nuovo",
+  "notices.event.backups_deleted": "Sono stati eliminati dei backup",
+  "notices.event.copy_weakened": "La seconda copia protegge meno di prima",
 };

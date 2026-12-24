@@ -478,6 +478,34 @@
         "ru": "Если компьютер больше не запускается, загрузочная флешка вернёт его диск с сервера. Страница компьютера проведёт по шагам.",
         "tr": "Bir bilgisayar artık açılmıyorsa kurtarma belleği diskini sunucudan geri getirir. Bilgisayarın sayfası seni adım adım yönlendirir.",
         "zh": "电脑无法启动时，启动 U 盘可以从服务器取回它的硬盘。电脑页面会一步一步引导你。"
+      },
+      {
+        "de": "Sicherheit: Der Computer sichert die eigenen Ordner von Hangar Backup nicht mehr mit. Hast du mit 0.1.0 ein ganzes Laufwerk gesichert, trenne den Computer und füge ihn neu hinzu, damit er einen neuen Schlüssel bekommt.",
+        "en": "Security: a computer no longer backs up the folders of Hangar Backup itself. If you backed up a whole drive with 0.1.0, detach the computer and add it again, so it gets a new key.",
+        "el": "Ασφάλεια: ο υπολογιστής δεν περιλαμβάνει πια τους φακέλους του ίδιου του Hangar Backup. Αν με την 0.1.0 δημιούργησες αντίγραφο ολόκληρης μονάδας, αποσύνδεσε τον υπολογιστή και πρόσθεσέ τον ξανά, για να πάρει νέο κλειδί.",
+        "es": "Seguridad: el equipo ya no copia las carpetas del propio Hangar Backup. Si con 0.1.0 copiaste una unidad entera, desvincula el equipo y vuelve a añadirlo para que reciba una clave nueva.",
+        "fr": "Sécurité : l’ordinateur ne sauvegarde plus les dossiers de Hangar Backup lui-même. Si tu as sauvegardé un lecteur entier avec 0.1.0, détache l’ordinateur et ajoute-le à nouveau pour qu’il reçoive une nouvelle clé.",
+        "it": "Sicurezza: il computer non include più nel backup le cartelle di Hangar Backup stesso. Se con 0.1.0 hai salvato un’intera unità, scollega il computer e aggiungilo di nuovo, così riceve una nuova chiave.",
+        "ja": "セキュリティ: Hangar Backup 自身のフォルダーはバックアップされなくなりました。0.1.0 でドライブ全体をバックアップした場合は、コンピューターを切り離してから追加し直すと、新しいキーが発行されます。",
+        "pl": "Bezpieczeństwo: komputer nie kopiuje już folderów samego Hangar Backup. Jeśli w wersji 0.1.0 powstała kopia całego dysku, odłącz komputer i dodaj go ponownie, aby dostał nowy klucz.",
+        "pt": "Segurança: o computador já não copia as pastas do próprio Hangar Backup. Se copiaste uma unidade inteira com a 0.1.0, desliga o computador do servidor e adiciona-o de novo, para receber uma nova chave.",
+        "ru": "Безопасность: компьютер больше не копирует папки самого Hangar Backup. Если в версии 0.1.0 вы копировали целый диск, отключите компьютер и добавьте его снова, чтобы он получил новый ключ.",
+        "tr": "Güvenlik: Bilgisayar artık Hangar Backup'ın kendi klasörlerini yedeklemez. 0.1.0 ile bütün bir sürücüyü yedeklediysen bilgisayarın bağlantısını kaldır ve onu yeniden ekle; böylece yeni bir anahtar alır.",
+        "zh": "安全：电脑不再备份 Hangar Backup 自身的文件夹。如果你曾用 0.1.0 备份整个驱动器，请断开该电脑并重新添加，使其获得新密钥。"
+      },
+      {
+        "de": "Bevor Schutz abgebaut wird oder jemand Zugang bekommt, fragt der Server noch einmal nach Passwort und Code.",
+        "en": "Before protection is taken away or somebody gets access, the server asks for password and code again.",
+        "el": "Πριν αφαιρεθεί προστασία ή πάρει κάποιος πρόσβαση, ο διακομιστής ζητά ξανά κωδικό πρόσβασης και κωδικό εφαρμογής.",
+        "es": "Antes de quitar protección o dar acceso a alguien, el servidor vuelve a pedir la contraseña y el código.",
+        "fr": "Avant de retirer une protection ou de donner accès à quelqu’un, le serveur redemande le mot de passe et le code.",
+        "it": "Prima di togliere protezione o dare accesso a qualcuno, il server chiede di nuovo password e codice.",
+        "ja": "保護を弱める前や、だれかにアクセスを許可する前に、サーバーがもう一度パスワードとコードを求めます。",
+        "pl": "Zanim ochrona zostanie osłabiona albo ktoś dostanie dostęp, serwer ponownie pyta o hasło i kod.",
+        "pt": "Antes de retirar proteção ou dar acesso a alguém, o servidor volta a pedir a palavra-passe e o código.",
+        "ru": "Прежде чем ослабить защиту или дать кому-то доступ, сервер ещё раз запрашивает пароль и код.",
+        "tr": "Koruma azaltılmadan ya da birine erişim verilmeden önce sunucu parolayı ve kodu yeniden ister.",
+        "zh": "在减少保护或授予他人访问权限之前，服务器会再次要求输入密码和验证码。"
       }
     ]
   },

@@ -145,21 +145,27 @@ function Content({ file, name }: { file: PreviewFile; name: string }) {
   const { snapshot, path } = file;
   const load = useCallback(() => fetchPreview(snapshot, path), [snapshot, path]);
   const { value, error, reload } = useLoaded(load, null);
-  const [broken, setBroken] = useState(false);
+  const [failed, setFailed] = useState<"once" | "again" | null>(null);
   if (error === "no_preview" || error === "too_large") {
     return <NoPreview why={text(`error.${error}`)} />;
   }
-  if (!value) return <Waiting error={error} retry={reload} />;
+  if (!value || error) return <Waiting error={error} retry={reload} />;
   switch (value.kind) {
     case "picture":
-      return broken ? (
+      return failed === "again" ? (
         <NoPreview why={text("preview.broken")} />
       ) : (
         <img
+          key={failed}
           src={previewAddress(snapshot, path)}
           alt={name}
           onError={() => {
-            setBroken(true);
+            // The server may just have had no room: asked again, it says so or has some now.
+            if (failed === null)
+              void reload().then(() => {
+                setFailed("once");
+              });
+            else setFailed("again");
           }}
         />
       );

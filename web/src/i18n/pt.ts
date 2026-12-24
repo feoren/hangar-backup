@@ -1028,7 +1028,8 @@ export const pt: Messages = {
   "members.name.hint": "Para iniciar sessão, no máximo 40 caracteres.",
   "members.devices": "Computadores partilhados",
   "members.devices.none": "Ainda não há nenhum computador. Podes partilhar um mais tarde.",
-  "members.devices.hint": "Ficam visíveis todos os ficheiros nas cópias destes computadores.",
+  "members.devices.hint":
+    "Um utilizador pode ler tudo o que está nas cópias de ficheiros destes computadores. Isto inclui ficheiros que, no próprio computador, só o sistema pode ler.",
   "members.no_devices": "Nenhum computador partilhado",
   "members.factor": "com segundo passo",
   "members.locked": "Bloqueado",
@@ -1311,4 +1312,30 @@ export const pt: Messages = {
   "deed.rescue_ended": "Acesso da pen de arranque terminado",
   "notices.event.rescue_code": "Foi criado um código para a pen de arranque",
   "notices.event.rescue_used": "Uma pen de arranque usou o código",
+  "error.code_paused":
+    "Demasiados códigos errados. Espera um pouco antes de tentares de novo. Um código de emergência funciona logo, tal como um navegador em que já tenhas iniciado sessão.",
+  "error.code_paused.after":
+    "Demasiados códigos errados. Tenta novamente {when}. Um código de emergência funciona logo, tal como um navegador em que já tenhas iniciado sessão.",
+  "error.password_common":
+    "Esta palavra-passe é demasiado fácil de adivinhar. Escolhe outra, por exemplo várias palavras que não tenham nada a ver umas com as outras.",
+  identify: "És tu?",
+  "identify.text":
+    "Este passo retira proteção ou dá acesso a alguém. Por isso, escreve de novo a tua palavra-passe.",
+  "copy2.lowering": "Até {when}, o que foi eliminado ainda fica {before} na cópia, depois {after}.",
+  "deed.code_missing": "Palavra-passe certa, mas sem código",
+  "deed.code_missing.wrong":
+    "Palavra-passe certa, mas {count?one=# código errado;many=# códigos errados;other=# códigos errados}",
+  "deed.copy_changed": "Segunda cópia configurada ou prolongada",
+  "deed.copy_weakened": "Segunda cópia desativada, mudada de local ou encurtada",
+  "deed.retention_shortened": "A tarefa guarda as cópias menos tempo",
+  "deed.job_off": "Tarefa desativada",
+  "deed.device_paused": "Cópias de um computador em pausa",
+  "deed.quota_set": "Limite de espaço alterado",
+  "deed.check_changed": "Verificação regular alterada",
+  "deed.alarm_dismissed": "Aviso de muitas alterações dispensado",
+  "deed.backup_released": "Cópia guardada libertada",
+  "notices.event.password_known": "Alguém sabe a tua palavra-passe, mas não o código",
+  "notices.event.member_added": "Um utilizador foi adicionado ou convidado de novo",
+  "notices.event.backups_deleted": "Foram eliminadas cópias",
+  "notices.event.copy_weakened": "A segunda cópia protege menos do que antes",
 };

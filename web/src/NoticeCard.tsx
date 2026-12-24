@@ -3,6 +3,7 @@ import { useId, useRef, useState, type ReactNode, type SubmitEvent } from "react
 import type { Answer, ErrorCode } from "./api";
 import { count } from "./format";
 import { Icon, type IconName } from "./Icon";
+import { useConfirming } from "./Identify";
 import { LONG_DAYS } from "./Schedule";
 import { language, text } from "./text";
 import { Confirm, Dialog, Done, ErrorText, Field, Toggle, useSending, Waiting } from "./ui";
@@ -63,25 +64,26 @@ type Part = "channels" | "events" | "weekly";
 
 /** Keeps every change at once: nothing waits for a button somebody may overlook. */
 function useNotices(start: NoticeSettings) {
+  const { confirming, question } = useConfirming();
   const [known, setKnown] = useState(start);
   /** As chosen, while the server has not taken it yet. */
   const [chosen, setChosen] = useState<NoticeSettings | null>(null);
   const waiting = useRef<NoticeSettings | null>(null);
-  const working = useRef<Promise<Answer<unknown>> | null>(null);
+  const working = useRef<Promise<Answer<unknown> | null> | null>(null);
 
   // One request at a time: what is chosen meanwhile goes along with the next one.
-  const work = async (): Promise<Answer<unknown>> => {
-    let answer: Answer<unknown> = { ok: true, value: undefined };
-    while (answer.ok && waiting.current) {
+  const work = async (): Promise<Answer<unknown> | null> => {
+    let answer: Answer<unknown> | null = { ok: true, value: undefined };
+    while (answer?.ok && waiting.current) {
       const next = waiting.current;
       waiting.current = null;
-      answer = await saveNotices(next);
-      if (answer.ok) setKnown(next);
+      answer = await confirming((identity) => saveNotices(next, identity));
+      if (answer?.ok) setKnown(next);
     }
     // Read again, as the server hands out no password and shortens addresses with a secret.
     const stored = await fetchNotices();
     if (stored.ok && !waiting.current) setKnown(stored.value);
-    if (answer.ok && waiting.current) return work();
+    if (answer?.ok && waiting.current) return work();
     waiting.current = null;
     working.current = null;
     setChosen(null);
@@ -93,7 +95,7 @@ function useNotices(start: NoticeSettings) {
     working.current ??= work();
     return working.current;
   };
-  return { shown: chosen ?? known, saving: chosen !== null, save };
+  return { shown: chosen ?? known, saving: chosen !== null, save, question };
 }
 
 /** A channel as it was when its dialog opened. The list changes behind it while it is saved, and
@@ -120,7 +122,7 @@ const GONE: Answer<unknown> = { ok: false, error: "not_found" };
 const DAYS = [1, 2, 3, 5, 7, 14, 30];
 
 function NoticeForm({ start }: { start: NoticeSettings }) {
-  const { shown, saving, save } = useNotices(start);
+  const { shown, saving, save, question } = useNotices(start);
   const { channels, events } = shown;
   const [editing, setEditing] = useState<Picked | "new" | null>(null);
   const [removing, setRemoving] = useState<Picked | null>(null);
@@ -132,7 +134,9 @@ function NoticeForm({ start }: { start: NoticeSettings }) {
     setNews(null);
     const answer = await save(next);
     // The dialogs tell their errors themselves.
-    if (answer.ok || part !== "channels") setNews({ part, error: answer.ok ? null : answer.error });
+    // Whoever does not show who they are leaves everything as it was.
+    if (answer && (answer.ok || part !== "channels"))
+      setNews({ part, error: answer.ok ? null : answer.error });
     return answer;
   };
   const put = async (channel: NoticeChannel, picked: Picked | "new") => {
@@ -285,6 +289,7 @@ function NoticeForm({ start }: { start: NoticeSettings }) {
           {text("notices.remove.text", { goal: goal(removing.channel) })}
         </Confirm>
       )}
+      {question}
     </>
   );
 }
@@ -462,7 +467,7 @@ const TYPES = ["mail", "ntfy", "webhook"] as const;
 interface ChannelProps {
   start: NoticeChannel | null;
   close: () => void;
-  save: (channel: NoticeChannel) => Promise<Answer<unknown>>;
+  save: (channel: NoticeChannel) => Promise<Answer<unknown> | null>;
 }
 
 function Channel({ start, close, save }: ChannelProps) {

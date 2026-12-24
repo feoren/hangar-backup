@@ -1043,7 +1043,8 @@ export const ja: Messages = {
   "members.name.hint": "サインインに使います。40 文字まで。",
   "members.devices": "共有するコンピューター",
   "members.devices.none": "まだコンピューターがありません。後から共有できます。",
-  "members.devices.hint": "これらのコンピューターのバックアップにあるすべてのファイルが見えます。",
+  "members.devices.hint":
+    "ユーザーは、これらのコンピューターのファイルバックアップにあるものをすべて読めます。コンピューター上ではシステムしか読めないファイルも含まれます。",
   "members.no_devices": "共有中のコンピューターなし",
   "members.factor": "2 段階サインイン",
   "members.locked": "ロック中",
@@ -1326,4 +1327,30 @@ export const ja: Messages = {
   "deed.rescue_ended": "起動用 USB のアクセスを終了",
   "notices.event.rescue_code": "起動用 USB のコードが作成されました",
   "notices.event.rescue_used": "起動用 USB がコードを使用しました",
+  "error.code_paused":
+    "間違ったコードが多すぎます。少し待ってからもう一度お試しください。緊急コード、または以前にサインインしたことのあるブラウザーなら、すぐに使えます。",
+  "error.code_paused.after":
+    "間違ったコードが多すぎます。{when}にもう一度お試しください。緊急コード、または以前にサインインしたことのあるブラウザーなら、すぐに使えます。",
+  "error.password_common":
+    "このパスワードは簡単に推測されてしまいます。たとえば、互いに関係のない単語をいくつか並べたものなど、別のパスワードにしてください。",
+  identify: "ご本人の確認",
+  "identify.text":
+    "この操作は保護を弱めるか、だれかにアクセスを許可します。そのため、もう一度パスワードを入力してください。",
+  "copy2.lowering":
+    "{when} までは、削除したものがコピーに {before}残ります。その後は {after}です。",
+  "deed.code_missing": "パスワードは正しいが、コードの入力なし",
+  "deed.code_missing.wrong": "パスワードは正しいが、コードの間違い {count?other=# 回}",
+  "deed.copy_changed": "2 つ目のコピーを設定または延長",
+  "deed.copy_weakened": "2 つ目のコピーを停止、移動、または短縮",
+  "deed.retention_shortened": "ジョブのバックアップ保持期間を短縮",
+  "deed.job_off": "ジョブをオフ",
+  "deed.device_paused": "コンピューターのバックアップを一時停止",
+  "deed.quota_set": "容量の上限を変更",
+  "deed.check_changed": "定期検査を変更",
+  "deed.alarm_dismissed": "多数の変更の警告を確認済みに",
+  "deed.backup_released": "保持していたバックアップを解除",
+  "notices.event.password_known": "だれかがパスワードを知っている (コードは不明)",
+  "notices.event.member_added": "ユーザーが追加または再招待された",
+  "notices.event.backups_deleted": "バックアップが削除された",
+  "notices.event.copy_weakened": "2 つ目のコピーの保護が弱くなった",
 };

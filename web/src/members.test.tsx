@@ -53,6 +53,14 @@ async function press(element: HTMLElement | null | undefined) {
   });
   await settle();
 }
+/** Shows who the admin is, in the dialog in front. */
+async function identify(action: string) {
+  const front = [...document.querySelectorAll("dialog")].at(-1);
+  const password = front?.querySelector<HTMLInputElement>("input[type=password]");
+  if (!front || !password) throw new Error("no password asked for");
+  type(password, PASSWORD);
+  await press([...front.querySelectorAll("button")].find((one) => one.textContent === action));
+}
 /** The button of the open dialog, as the page behind it may have one of the same name. */
 const answer = (label: string) =>
   press([...dialog().querySelectorAll("button")].find((button) => button.textContent === label));
@@ -115,7 +123,10 @@ describe("signing in", () => {
 describe("the invite", () => {
   /** Makes one as the admin does, and signs out. */
   async function invited(): Promise<string> {
-    const answered = await fetch("/api/v1/members/2/invite", { method: "POST" });
+    const answered = await fetch("/api/v1/members/2/invite", {
+      method: "POST",
+      body: JSON.stringify({ password: PASSWORD }),
+    });
     const body: unknown = await answered.json();
     const code: unknown = typeof body === "object" && body ? Reflect.get(body, "code") : null;
     if (typeof code !== "string") throw new Error("no code");
@@ -210,6 +221,8 @@ describe("the list of the admin", () => {
     await press(dialog().querySelector<HTMLElement>("input[type=checkbox]"));
     await answer(text("members.invite.make"));
     expect(sent.at(-1)?.body).toEqual({ name: "Ida", devices: [1] });
+    await identify(text("factor.confirm"));
+    expect(sent.at(-1)?.body).toEqual({ name: "Ida", devices: [1], password: PASSWORD });
     const link = dialog().querySelector("pre")?.textContent;
     expect(link).toMatch(/\/#join=.+/);
     expect(dialog().textContent).toContain(text("members.link.text", { name: "Ida" }));
@@ -244,7 +257,8 @@ describe("the list of the admin", () => {
     expect(row("Mara").textContent).not.toContain(text("members.locked"));
     await choose("Mara", text("members.invite"));
     expect(dialog().textContent).toContain(text("members.invite.text"));
-    await answer(text("members.invite.make"));
+    await identify(text("members.invite.make"));
+    expect(sent.at(-1)?.body).toEqual({ password: PASSWORD });
     expect(dialog().querySelector("pre")?.textContent).toContain("#join=");
     await answer(text("close"));
     await choose("Studio help", text("members.factor.end"));
@@ -278,7 +292,7 @@ it("shows the activity and loads older entries, none twice", async () => {
   expect(shown()).toContain(`${text("deed.restored")} (3×)`);
   await click(text("more"));
   expect(asked.at(-1)?.path).toMatch(/^\/activity\?.*before=\d+/);
-  expect(rows()).toBe(72);
+  expect(rows()).toBe(74);
   expect([...document.querySelectorAll("button")].map((one) => one.textContent)).not.toContain(
     text("more"),
   );

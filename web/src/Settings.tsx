@@ -90,7 +90,7 @@ function RecoveryKey({ saved, refresh }: RecoveryKeyProps) {
   const [key, setKey] = useState<string | null>(null);
   // Once it is saved it is rarely needed: the question for the password waits behind a button.
   const [asked, setAsked] = useState(!saved);
-  const { sending, error, send } = useSending();
+  const { sending, error, retryAfter, send } = useSending();
   const factor = useCode(error);
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
@@ -100,7 +100,7 @@ function RecoveryKey({ saved, refresh }: RecoveryKeyProps) {
       !answer ||
       factor.asks(answer) ||
       again.refused(answer) ||
-      (!answer.ok && answer.error === "code")
+      (!answer.ok && (answer.error === "code" || answer.error === "code_paused"))
     )
       return;
     again.clear();
@@ -161,7 +161,7 @@ function RecoveryKey({ saved, refresh }: RecoveryKeyProps) {
         </>
       )}
       <div role="alert">
-        <AgainError error={factor.error} />
+        <AgainError error={factor.error} retryAfter={retryAfter} />
       </div>
     </section>
   );
@@ -175,7 +175,7 @@ function Password() {
   const [problem, setProblem] = useState<"password.short" | "password.differs" | null>(null);
   const [changed, setChanged] = useState(false);
   const [open, setOpen] = useState(false);
-  const { sending, error, send } = useSending();
+  const { sending, error, retryAfter, send } = useSending();
   const factor = useCode(error);
 
   const check = () => {
@@ -243,7 +243,7 @@ function Password() {
             {factor.field}
             <div role="alert">
               {problem && <p className="error">{text(problem)}</p>}
-              <AgainError error={factor.error} />
+              <AgainError error={factor.error} retryAfter={retryAfter} />
             </div>
             <div className="actions">
               <button

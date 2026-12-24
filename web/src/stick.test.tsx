@@ -98,6 +98,11 @@ describe("the notices", () => {
     expect(answer.ok && answer.value.events).toContain("rescue_used");
     await show(<NoticeCard />);
     await click(text("notices.event.rescue_used"));
+    // Nobody ends such a notice in passing.
+    const password = document.querySelector<HTMLInputElement>("dialog input[type=password]");
+    if (!password) throw new Error("no password asked for");
+    type(password, "correct horse battery");
+    await click(text("factor.confirm"));
     const events = NOTICE_EVENTS.filter((event) => event !== "rescue_used");
     expect(sent.at(-1)).toMatchObject({ method: "PUT", path: "/notices", body: { events } });
     await click(text("notices.event.rescue_used"));

@@ -1064,7 +1064,8 @@ export const fr: Messages = {
   "members.name.hint": "Pour se connecter, 40 caractères au plus.",
   "members.devices": "Ordinateurs partagés",
   "members.devices.none": "Il n'y a pas encore d'ordinateur. Tu pourras en partager un plus tard.",
-  "members.devices.hint": "Tous les fichiers des sauvegardes de ces ordinateurs sont visibles.",
+  "members.devices.hint":
+    "Un utilisateur peut lire tout ce que contiennent les sauvegardes de fichiers de ces ordinateurs. Cela vaut aussi pour les fichiers que seul le système peut lire sur l'ordinateur lui-même.",
   "members.no_devices": "Aucun ordinateur partagé",
   "members.factor": "avec deuxième étape",
   "members.locked": "Bloqué",
@@ -1352,4 +1353,31 @@ export const fr: Messages = {
   "deed.rescue_ended": "Accès de la clé de secours terminé",
   "notices.event.rescue_code": "Un code pour la clé de secours a été créé",
   "notices.event.rescue_used": "Une clé de secours a utilisé le code",
+  "error.code_paused":
+    "Trop de codes incorrects. Attends un peu avant de réessayer. Un code de secours fonctionne tout de suite, tout comme un navigateur dans lequel tu t'es déjà connecté.",
+  "error.code_paused.after":
+    "Trop de codes incorrects. Réessaie {when}. Un code de secours fonctionne tout de suite, tout comme un navigateur dans lequel tu t'es déjà connecté.",
+  "error.password_common":
+    "Ce mot de passe est trop facile à deviner. Choisis-en un autre, par exemple plusieurs mots sans rapport entre eux.",
+  identify: "C'est bien toi ?",
+  "identify.text":
+    "Cette étape retire une protection ou donne accès à quelqu'un. Saisis donc à nouveau ton mot de passe.",
+  "copy2.lowering":
+    "Jusqu'au {when}, ce qui a été supprimé reste encore {before} dans la copie, puis {after}.",
+  "deed.code_missing": "Bon mot de passe, mais aucun code saisi",
+  "deed.code_missing.wrong":
+    "Bon mot de passe, mais {count?one=# code incorrect;many=# codes incorrects;other=# codes incorrects}",
+  "deed.copy_changed": "Deuxième copie configurée ou prolongée",
+  "deed.copy_weakened": "Deuxième copie désactivée, déplacée ou raccourcie",
+  "deed.retention_shortened": "La tâche garde les sauvegardes moins longtemps",
+  "deed.job_off": "Tâche désactivée",
+  "deed.device_paused": "Sauvegardes d'un ordinateur suspendues",
+  "deed.quota_set": "Limite d'espace modifiée",
+  "deed.check_changed": "Vérification régulière modifiée",
+  "deed.alarm_dismissed": "Alerte de nombreux changements écartée",
+  "deed.backup_released": "Sauvegarde conservée libérée",
+  "notices.event.password_known": "Quelqu'un connaît ton mot de passe, mais pas le code",
+  "notices.event.member_added": "Un utilisateur a été ajouté ou réinvité",
+  "notices.event.backups_deleted": "Des sauvegardes ont été supprimées",
+  "notices.event.copy_weakened": "La deuxième copie protège moins qu'avant",
 };

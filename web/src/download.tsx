@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
 import { tryDownload, type Answer } from "./api";
-import { inTime } from "./format";
+import { inSeconds } from "./format";
 import { text } from "./text";
 
 /** The answer is mostly there at once: only a longer wait is said, so that nothing flashes. */
@@ -89,7 +89,7 @@ function DownloadError({ refused: { error, retryAfter } }: { refused: Refused })
   return (
     <span role="alert" className="error">
       {error === "busy" && retryAfter !== undefined
-        ? text("error.busy.after", { when: inTime(retryAfter, "second") })
+        ? text("error.busy.after", { when: inSeconds(retryAfter) })
         : text(`error.${error}`)}
     </span>
   );

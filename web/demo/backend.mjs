@@ -180,6 +180,10 @@ export function createBackend({
       "clock_jumped",
       "rescue_code",
       "rescue_used",
+      "password_known",
+      "member_added",
+      "backups_deleted",
+      "copy_weakened",
     ],
     overdue_days: 3,
     language: "en",
@@ -207,6 +211,7 @@ export function createBackend({
     complete_at: clock() - 40 * 60,
     snapshots: kept().length,
     error: null,
+    lowering: null,
   };
   const trials = { settings: { every_days: 7 }, jobs: made.trials };
   /** What each device said last about its folders, in milliseconds, and what nobody wants to see. */
@@ -220,6 +225,35 @@ export function createBackend({
     if (!factor().enabled || /^\d{6}$/.test(code) || CODES.includes(code)) return undefined;
     return refused(401, code ? "code" : "code_needed");
   };
+
+  /** The first request goes without: the password is asked for, then the code. */
+  const notShown = (body) => (body.password ? codeMissing(body) : refused(403, "wrong_password"));
+  /** `body` without what only shows who sent it. */
+  const settingsOf = (body) =>
+    Object.fromEntries(
+      Object.entries(body).filter(([name]) => name !== "password" && name !== "code"),
+    );
+  const ACCESS_EVENTS = [
+    "lock_lowering",
+    "lock_raised",
+    "rescue_code",
+    "rescue_used",
+    "password_known",
+    "member_added",
+    "backups_deleted",
+    "copy_weakened",
+  ];
+  /** Whether somebody is no longer told, or no longer of who gets in. */
+  const tellsLess = (wanted) => {
+    const goal = ({ type, to, url, topic }) => JSON.stringify([type, to, url, topic]);
+    const goals = wanted.channels.map(goal);
+    return (
+      notices.channels.some((one) => !goals.includes(goal(one))) ||
+      ACCESS_EVENTS.some((one) => notices.events.includes(one) && !wanted.events.includes(one))
+    );
+  };
+  const placeOf = (target) =>
+    JSON.stringify(target && [target.type, target.endpoint, target.bucket, target.prefix]);
 
   const places = (id) => data.suggestions(id, jobs, hidden.get(id) ?? [], seen.get(id));
   /** As a list shows a run: damage only where there is some, the reason only on its own page. */
@@ -661,17 +695,23 @@ export function createBackend({
       case "GET /members":
         return ok(members.map((one) => ({ ...withFactor(one), code: undefined })));
       case "POST /members": {
-        const wrong = wrongMember(body, null);
+        const wrong = wrongMember(body, null) ?? notShown(body);
         if (wrong) return wrong;
-        const added = { id: (nextId += 1), ...body, second_factor: false, last_seen_at: null };
+        const added = {
+          id: (nextId += 1),
+          ...settingsOf(body),
+          second_factor: false,
+          last_seen_at: null,
+        };
         members = [...members, added];
         note("member_added", body.name);
         return invite(added);
       }
       case "PUT /members/#": {
-        const wrong = wrongMember(body, id);
+        const more = body.devices.some((one) => !member.devices.includes(one));
+        const wrong = wrongMember(body, id) ?? (more ? notShown(body) : undefined);
         if (wrong) return wrong;
-        Object.assign(member, body);
+        Object.assign(member, settingsOf(body));
         note("member_changed", member.name);
         return ok();
       }
@@ -680,6 +720,7 @@ export function createBackend({
         note("member_removed", member.name);
         return ok();
       case "POST /members/#/invite":
+        if (notShown(body)) return notShown(body);
         note("member_invited", member.name);
         return invite(member);
       case "PUT /members/#/locked":
@@ -709,8 +750,7 @@ export function createBackend({
         if (wanted !== null && (wanted < 1 || wanted > 365)) return refused(422, "lock");
         if (lock.days === null || (wanted !== null && wanted >= lock.days)) {
           if (wanted !== lock.days) {
-            if (!body.password) return refused(403, "wrong_password");
-            if (codeMissing(body)) return codeMissing(body);
+            if (notShown(body)) return notShown(body);
             note("lock_raised");
           }
           Object.assign(lock, { days: wanted, lowering: null });
@@ -976,8 +1016,9 @@ export function createBackend({
       case "GET /notices":
         return ok(notices);
       case "PUT /notices":
+        if (tellsLess(body) && notShown(body)) return notShown(body);
         // As the server does: a stored secret is never handed out again.
-        notices = { ...body, channels: body.channels.map(withoutSecret) };
+        notices = { ...settingsOf(body), channels: body.channels.map(withoutSecret) };
         return ok();
       case "POST /notices/test":
         return ok({ errors: body.channels.map(() => null) });
@@ -1004,7 +1045,15 @@ export function createBackend({
       case "GET /copy":
         return ok({ ...copy, running: progress("copy"), looking: false });
       case "PUT /copy":
-        copy.settings = body;
+        {
+          const { target, keep_deleted_days: before } = copy.settings;
+          const elsewhere = target !== null && placeOf(target) !== placeOf(body.target);
+          const shorter = target !== null && body.keep_deleted_days < before;
+          if ((elsewhere || shorter) && notShown(body)) return notShown(body);
+          copy.lowering = shorter ? { days: before, from: clock() + before * 86_400 } : null;
+          note(elsewhere || shorter ? "copy_weakened" : "copy_changed");
+        }
+        copy.settings = settingsOf(body);
         return ok();
       // Copying begins by itself once the place is prepared.
       case "POST /copy/prepare":

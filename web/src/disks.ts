@@ -4,10 +4,12 @@
 import {
   diskId,
   get,
+  getPatiently,
   nothing,
   query,
   send,
-  withCode,
+  withIdentity,
+  type Identity,
   type Device,
   type DiskId,
   type ErrorCode,
@@ -189,7 +191,7 @@ export const fetchImageFolder = (
   { partition, path }: ImagePlace,
   cursor: string | null,
 ) =>
-  get(
+  getPatiently(
     `/snapshots/${String(snapshot)}/image/entries${query({ partition, path, cursor })}`,
     (value): ImageFolder => ({
       entries: field(
@@ -223,11 +225,11 @@ export interface RescueCode {
 }
 
 /** A code for the stick; it ends whatever an earlier one opened. */
-export const createRescueCode = (device: number, password: string, code?: string) =>
+export const createRescueCode = (device: number, identity: Identity) =>
   send(
     "POST",
     `/devices/${String(device)}/rescue`,
-    { password, ...withCode(code) },
+    withIdentity(identity),
     (value): RescueCode => ({
       code: field(value, "code", text),
       expiresMs: field(value, "expires_ms", number),
