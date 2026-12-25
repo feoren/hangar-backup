@@ -65,7 +65,8 @@ def cargo_version(root: Path = ROOT) -> str:
     found = re.search(r'^version = "([^"]+)"$', text, re.MULTILINE)
     if not found:
         raise SystemExit("no version in Cargo.toml")
-    return found.group(1)
+    # The commit of a release writes the build number behind a "+" (ADR 0003).
+    return found.group(1).split("+", 1)[0]
 
 
 def mark(signed: bool) -> str:

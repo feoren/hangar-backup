@@ -220,3 +220,7 @@ dropping any sync. Added: `raw/2026-12-25-measurements-small-files.md`,
 ## [2026-12-25] update | The build number in everything published
 The owner wants X.Y.Z-Build for all Hangar products: release title, package names, `.deb` and `.rpm`
 release, rescue stick. Changed: `decisions/0003-version-scheme.md`.
+
+## [2026-12-25] update | The build number in the version files
+The commit of a release holds `X.Y.Z+Build` in Cargo.toml, Cargo.lock and web/package.json, and the
+release build checks it. Changed: `decisions/0003-version-scheme.md`.

@@ -32,25 +32,31 @@ class ReleaseTest(unittest.TestCase):
         return (self.root / name).read_text(encoding="utf-8")
 
     def test_a_release_names_one_version_everywhere_and_has_a_date(self):
-        with self.assertRaisesRegex(release.ReleaseError, "docker-compose.yml says 0.1.0.*no date"):
+        with self.assertRaisesRegex(release.ReleaseError, "docker-compose.yml says 0.1.0.*Cargo.toml says 0.2.0;.*no date"):
             release.check(self.root)
-        release.prepare(self.root, "0.2.0", "2027-01-02")
+        release.prepare(self.root, "0.2.0", "2027-01-02", 230)
         self.assertEqual(release.check(self.root), "0.2.0")
         self.assertIn(":-0.2.0}", self.text("docker-compose.yml"))
+        self.assertIn('version = "0.2.0+230"', self.text("Cargo.toml"))
+        self.assertIn('"version": "0.2.0+230"', self.text("web/package.json"))
+        self.assertIn('server"\nversion = "0.2.0+230"', self.text("Cargo.lock"))
         self.assertIn('serde = { version = "1" }', self.text("Cargo.toml"))
         self.assertEqual(release.changelog(self.root)[0]["date"], "2027-01-02")
         self.assertEqual(release.notes(self.root), "- Größer.")
+        release.put(self.root, "web/package.json", release.SOURCES["web/package.json"], "0.2.0+229")
+        with self.assertRaisesRegex(release.ReleaseError, "package.json says 0.2.0.229"):
+            release.check(self.root)
 
     def test_only_what_the_changelog_describes_is_released(self):
         for version in ("0.3.0", "0.2", "0.2.0-1"):
             with self.assertRaises(release.ReleaseError):
-                release.prepare(self.root, version, "2027-01-02")
+                release.prepare(self.root, version, "2027-01-02", 230)
         self.assertEqual(self.text("docker-compose.yml"), FILES["docker-compose.yml"])
 
     def test_the_next_version_leaves_the_published_image_alone(self):
         with self.assertRaisesRegex(release.ReleaseError, "not released yet"):
             release.start_next(self.root, "0.3.0")
-        release.prepare(self.root, "0.2.0", "2027-01-02")
+        release.prepare(self.root, "0.2.0", "2027-01-02", 230)
         with self.assertRaisesRegex(release.ReleaseError, "not after"):
             release.start_next(self.root, "0.2.0")
         release.start_next(self.root, "0.10.0")

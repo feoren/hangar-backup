@@ -11,7 +11,8 @@ const parts = (version: string) => version.split(".").map(Number);
 it("says the same version everywhere, and something new about it", () => {
   const rust = /^version = "([^"]+)"/m.exec(cargo)?.[1];
   expect(manifest.version).toBe(rust);
-  expect(CHANGELOG[0]?.version).toBe(rust);
+  // The commit of a release names the build number too: X.Y.Z+Build.
+  expect(CHANGELOG[0]?.version).toBe(rust?.split("+")[0]);
 });
 
 it("keeps the newest version first and only that one without a date", () => {

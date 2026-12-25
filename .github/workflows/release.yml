@@ -54,7 +54,13 @@ jobs:
         run: |
           set -euo pipefail
           tag="${GITHUB_REF_NAME#v}"
-          cargo_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          build=$(git rev-list --count HEAD)
+          full_version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          cargo_version="${full_version%%+*}"
+          # The commit of a release names X.Y.Z+Build (ADR 0003, tools/release.py prepare).
+          if [ "$full_version" != "$cargo_version+$build" ]; then
+            echo "Cargo.toml says $full_version, this commit is build $build"; exit 1
+          fi
           # The version goes into names, commands and the image tag: nothing but a version.
           if ! [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
             echo "tag is not vX.Y.Z or vX.Y.Z-pre"; exit 1
@@ -73,7 +79,7 @@ jobs:
           fi
           echo "update_key=$UPDATE_KEY" >> "$GITHUB_OUTPUT"
           echo "version=$tag" >> "$GITHUB_OUTPUT"
-          echo "build=$(git rev-list --count HEAD)" >> "$GITHUB_OUTPUT"
+          echo "build=$build" >> "$GITHUB_OUTPUT"
           echo "image=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/hangar-backup-server" >> "$GITHUB_OUTPUT"
       - name: On main, not yet published, the stick's Debian recent
         env:
@@ -476,7 +482,7 @@ jobs:
         run: |
           set -euo pipefail
           # The version of Cargo.toml, which the programs report; a tag may add a suffix to it.
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)
+          version=$(sed -n 's/^version = "\([^"+]*\).*"$/\1/p' Cargo.toml | head -n 1)
           # Exactly the programs of the builds, nothing another job may have left.
           names=$(for os in windows macos linux; do for arch in aarch64 x86_64; do
             ext=""; if [ "$os" = windows ]; then ext=.exe; fi

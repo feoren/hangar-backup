@@ -6,12 +6,15 @@
     python tools/release.py next X.Y.Z      the upcoming version, with an empty changelog entry
 
 `docker-compose.yml` and `.env.example` name the published image, so `next` leaves them alone.
+The commit of a release names X.Y.Z+Build in the sources (ADR 0003): `prepare` counts itself in, so
+its changes have to be the very next commit, and that commit gets the tag.
 The tag starts `.github/workflows/release.yml`, which builds and publishes.
 """
 
 import datetime
 import json
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -79,16 +82,26 @@ def checked(version):
     return version
 
 
-def prepare(root, version, today):
+def next_build():
+    """The build number of the next commit: the number of commits, with it."""
+    count = subprocess.run(
+        ["git", "rev-list", "--count", "HEAD"], cwd=ROOT, check=True, capture_output=True, text=True
+    )
+    return int(count.stdout) + 1
+
+
+def prepare(root, version, today, build):
     entries = changelog(root)
     newest = entries[0]
     if newest["version"] != checked(version):
         raise ReleaseError(f"the newest changelog entry is {newest['version']}, not {version}")
     if not newest["items"]:
         raise ReleaseError(f"the changelog says nothing about {version}")
-    for name, pattern in {**SOURCES, **IMAGES}.items():
+    for name, pattern in SOURCES.items():
+        put(root, name, pattern, f"{version}+{build}")
+    for name, pattern in IMAGES.items():
         put(root, name, pattern, version)
-    lock(root, version)
+    lock(root, f"{version}+{build}")
     newest["date"] = today
     save_changelog(root, entries)
 
@@ -98,8 +111,14 @@ def check(root):
     version = newest["version"]
     wrong = [
         f"{name} says {named}"
-        for name, pattern in {**SOURCES, **IMAGES}.items()
+        for name, pattern in IMAGES.items()
         if (named := found(root, name, pattern)) != version
+    ]
+    sources = {name: found(root, name, pattern) for name, pattern in SOURCES.items()}
+    wrong += [
+        f"{name} says {named}"
+        for name, named in sources.items()
+        if not re.fullmatch(re.escape(version) + r"\+\d+", named) or named != sources["Cargo.toml"]
     ]
     if not newest["date"]:
         wrong.append("the changelog entry has no date")
@@ -131,7 +150,7 @@ def start_next(root, version):
 def main(arguments, root=ROOT):
     match arguments:
         case ["prepare", version]:
-            prepare(root, version, datetime.date.today().isoformat())
+            prepare(root, version, datetime.date.today().isoformat(), next_build())
         case ["check"]:
             print(check(root))
         case ["notes"]:

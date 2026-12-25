@@ -8,7 +8,12 @@ fn the_program_carries_product_name_and_version() {
         let wide: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
         program.windows(wide.len()).any(|at| at == wide)
     };
-    let version = format!("{}.", env!("CARGO_PKG_VERSION"));
+    let version = format!(
+        "{}.{}.{}.",
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        env!("CARGO_PKG_VERSION_MINOR"),
+        env!("CARGO_PKG_VERSION_PATCH")
+    );
     for text in [
         "VS_VERSION_INFO",
         "ProductName",
