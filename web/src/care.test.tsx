@@ -295,7 +295,7 @@ describe("the weekly report", () => {
 
   it("is chosen beside the events and can be tried", async () => {
     serveInvented();
-    await show(<Settings {...SESSION} />);
+    await show(<Settings {...SESSION} tab="told" />);
     const part = () => document.querySelector(".weekly");
     expect(shown()).toContain(text("notices.event.quota_near"));
     const [day, hour] = part()?.querySelectorAll("select") ?? [];

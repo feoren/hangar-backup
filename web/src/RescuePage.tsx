@@ -121,6 +121,9 @@ export function RescuePage({ id }: { id: number }) {
               {text("rescue.guide")}
             </a>
           </p>
+          <p>
+            {text("emergency.text")} <Link to="/emergency">{text("emergency.open")}</Link>
+          </p>
         </>
       )}
     </>

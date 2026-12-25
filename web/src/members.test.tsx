@@ -372,8 +372,16 @@ describe("a member", () => {
     expect(shown()).toContain(text("settings.access.as", { name: "Mara" }));
     await click(text("password.change"));
     expect(shown()).toContain(text("password.change.own"));
-    expect(document.getElementById("people")).toBeNull();
-    expect(document.getElementById("lock-period")).toBeNull();
+    // As if the other parts were not there.
+    expect(document.querySelector(".tabs")).toBeNull();
+    for (const part of ["told", "safe", "people"]) {
+      await go(`/settings/${part}`);
+      expect(shown()).toContain(text("error.not_found"));
+      expect(document.querySelector(".settings-group")).toBeNull();
+    }
+    await go("/emergency");
+    expect(shown()).toContain(text("error.not_found"));
+    expect(document.querySelector(".sheet")).toBeNull();
   });
 
   it("is told when no computer is shared", async () => {

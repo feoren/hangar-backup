@@ -135,6 +135,14 @@ export const fr: Messages = {
   "retention.days": "Sauvegardes d'autant de jours",
   "retention.hint":
     "Une sauvegarde reste tant que l'un des deux réglages la conserve. Toutes les autres sont supprimées définitivement juste après l'enregistrement. La plus récente, la complète la plus récente et, si tu indiques un nombre, toutes celles des 14 derniers jours restent toujours. Si les deux champs sont vides, rien n'est supprimé.",
+  "retention.reach": "Tu peux ainsi remonter d'environ {span}, soit aujourd'hui jusqu'au {date}.",
+  "retention.reach.at_least":
+    "Tu peux ainsi remonter d'au moins {span}. Jusqu'où exactement dépend de la fréquence des sauvegardes.",
+  "retention.reach.all":
+    "Ainsi, toutes les sauvegardes restent, et la place nécessaire augmente avec le temps.",
+  "retention.room":
+    "Place estimée : environ {size}, si autant de choses continuent à changer que ces 30 derniers jours.",
+  "retention.room.grows": "Estimation : environ {size} s'ajoutent chaque mois.",
   "retention.held":
     "La base de données du serveur était plus ancienne que les sauvegardes et a été complétée. Les anciennes sauvegardes ne seront de nouveau supprimées qu'après que tu as vérifié ce que chaque tâche conserve.",
   "retention.resume": "Vérifié, supprimer à nouveau les anciennes",
@@ -653,6 +661,10 @@ export const fr: Messages = {
   "settings.safe.hint": "Pour qu'elles survivent même à une panne du serveur.",
   "settings.access": "Connexion",
   "settings.access.hint": "Qui peut ouvrir cette interface.",
+  "settings.tabs": "Parties des paramètres",
+  "settings.search": "Chercher un paramètre",
+  "settings.search.none": "Il n'y a pas de paramètre pour cela.",
+  "settings.search.found": "{count?one=# paramètre trouvé;other=# paramètres trouvés}",
   notices: "Notifications",
   "notices.text": "Le serveur t'écrit dès que quelque chose demande ton attention.",
   "notices.channels": "Où vont les messages",
@@ -1035,6 +1047,34 @@ export const fr: Messages = {
   "move.lost.none":
     "Aucune réponse n'est arrivée et le nouvel ordinateur n'a pas de nouvelles tâches. Tu peux réessayer.",
   "move.lost.there": "Le transfert a réussi. Ces tâches sont déjà là :",
+  transfer: "Transférer vers d'autres ordinateurs",
+  "transfer.what": "Ce qui est transféré",
+  "transfer.text":
+    "Dossiers, heures, méthode, exceptions et durée de conservation. Les nouvelles tâches suivent leur horaire tout de suite.",
+  "transfer.not_taken":
+    "Les scripts et le démarrage au branchement d'un disque ne sont pas transférés. Configure-les toi-même sur chaque ordinateur.",
+  "transfer.no_times":
+    "Cette tâche n'a pas d'heures fixes. Les nouvelles n'en ont pas non plus et ne démarrent qu'à la main.",
+  "transfer.to": "Vers quels ordinateurs",
+  "transfer.offline": "Injoignable pour l'instant, ses dossiers ne peuvent donc pas être vérifiés",
+  "transfer.none": "Il n'y a pas encore d'autre ordinateur.",
+  "transfer.image": "Une tâche pour un disque entier ou une image ne peut pas être transférée.",
+  "transfer.looking": "Recherche des dossiers sur place …",
+  "transfer.silent": "{device} ne répond pas. Impossible de dire si les dossiers y sont.",
+  "transfer.there": "Existe là-bas",
+  "transfer.gone": "N'existe pas là-bas et est laissé de côté",
+  "transfer.unclear": "Le dossier correspondant là-bas n'est pas clair. Il est laissé de côté.",
+  "transfer.pick": "Choisir un dossier à la place de {folder}",
+  "transfer.lost":
+    "Les exceptions qui ne conviennent pas là-bas sont laissées de côté : {patterns}",
+  "transfer.namesake": "Il y a déjà là-bas une tâche « {name} ». Une deuxième s'ajoute.",
+  "transfer.missing.computer": "Choisis au moins un ordinateur.",
+  "transfer.missing.folder": "Aucun des dossiers n'existe là-bas. Choisis-en au moins un.",
+  "transfer.submit": "{count?one=Créer sur # ordinateur;other=Créer sur # ordinateurs}",
+  "transfer.making": "Création de la tâche …",
+  "transfer.made": "Tâche créée",
+  "transfer.open": "Ouvrir la tâche",
+  "transfer.back": "Retour à la tâche",
   "error.restoring_files":
     "Les fichiers sont encore en train de revenir. Tu pourras sauvegarder dès qu'ils seront là.",
   "job.turns_on": "Dès que les fichiers du transfert sont là, la tâche s'active toute seule.",
@@ -1332,6 +1372,50 @@ export const fr: Messages = {
     "Terminé, ou quelqu'un a vu le code ? Mets fin à l'accès. C'est toujours possible, même si aucun n'est ouvert.",
   "rescue.ended": "Plus aucun accès n'est ouvert.",
   "rescue.guide": "Guide détaillé sur GitHub (en anglais)",
+  emergency: "Fiche d'urgence",
+  "emergency.text": "Imprime ce qu'il te faut pour le jour où cette page n'est plus accessible.",
+  "emergency.open": "Ouvrir la fiche d'urgence",
+  "emergency.intro":
+    "Imprime cette fiche et garde-la loin du serveur. Elle t'aide quand cette page n'est plus accessible.",
+  "emergency.print": "Imprimer",
+  "emergency.as_of": "État au {when}",
+  "emergency.server": "Ton serveur",
+  "emergency.version": "Version",
+  "emergency.copy.none": "Aucune",
+  "emergency.copy.set_up": "Configurer",
+  "emergency.key.where": "Pas sur cette fiche. Elle est rangée ici :",
+  "emergency.key.add": "Mettre la clé sur la fiche",
+  "emergency.key.remove": "Retirer la clé de la fiche",
+  "emergency.key.warning":
+    "Quiconque a la fiche avec la clé et accède aux données du serveur ou à la deuxième copie peut lire toutes tes sauvegardes. La clé n'est pas enregistrée et disparaît dès que tu quittes cette page.",
+  "emergency.key.on":
+    "Cette fiche ouvre toutes tes sauvegardes. Garde-la comme de l'argent liquide et ne l'enregistre pas comme fichier.",
+  "emergency.no_computer": "Aucun ordinateur n'est encore connecté.",
+  "emergency.no_job": "Pas encore de tâche de sauvegarde",
+  "emergency.cases": "Que faire dans quel cas",
+  "emergency.file": "Un fichier manque",
+  "emergency.file.open": "Ouvre {address} dans un navigateur et connecte-toi.",
+  "emergency.file.search": "Ouvre l'ordinateur où se trouvait le fichier et cherches-y son nom.",
+  "emergency.file.back": "Choisis la version voulue, puis restaure-la ou télécharge-la.",
+  "emergency.computer": "Un ordinateur ne démarre pas",
+  "emergency.computer.open":
+    "Sur un autre ordinateur, ouvre {address} et là, l'ordinateur qui ne démarre pas.",
+  "emergency.computer.stick":
+    "Pour {computers}, il y a une tâche pour le disque entier. Choisis-y « {button} » et suis les étapes.",
+  "emergency.computer.others":
+    "Pour tout autre : réinstalle l'ordinateur, connecte-le comme nouveau et choisis « {button} » sur la page de l'ancien. Les fichiers reviennent ainsi.",
+  "emergency.computer.new":
+    "Réinstalle l'ordinateur, connecte-le comme nouveau et choisis « {button} » sur la page de l'ancien. Les fichiers reviennent ainsi.",
+  "emergency.lost": "Le serveur est en panne",
+  "emergency.lost.keep":
+    "Ne supprime rien. Tes sauvegardes sont sur les disques du serveur et dans la deuxième copie, s'il y en a une.",
+  "emergency.lost.need":
+    "Il te faut la clé de récupération, et avec elle les données du serveur ou la deuxième copie.",
+  "emergency.lost.guide":
+    "Ne démarre pas de nouveau serveur avant que les sauvegardes y soient. Ces instructions (en anglais) te guident :",
+  "emergency.notes": "Notes",
+  "emergency.notes.hint":
+    "Par exemple où se trouve le serveur et qui peut aider. N'est pas enregistré, seulement imprimé.",
 
   // What the server says about them
   "disk.fixed": "Une tâche garde son disque. Pour un autre, crée une nouvelle tâche.",

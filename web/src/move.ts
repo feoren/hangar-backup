@@ -35,6 +35,10 @@ export function homeOf(jobs: Pick<Job, "paths">[], platform: Platform): string |
   return first?.[0] ?? null;
 }
 
+/** The folder of a person that a path is or lies in, if any. */
+export const homeAbove = (path: string, platform: Platform): string | null =>
+  HOME[platform].exec(path)?.[0] ?? null;
+
 const same = (one: string, other: string, platform: Platform) =>
   platform === "linux" ? one === other : one.toLowerCase() === other.toLowerCase();
 

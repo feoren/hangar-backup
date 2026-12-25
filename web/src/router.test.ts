@@ -1,6 +1,14 @@
 import { afterEach, expect, it } from "vitest";
 
-import { navigate, parseRoute, setWay, snapshotAddress, versionsAddress } from "./router";
+import {
+  navigate,
+  parseRoute,
+  setWay,
+  settingsAddress,
+  snapshotAddress,
+  transferAddress,
+  versionsAddress,
+} from "./router";
 
 const usual = {
   read: () => location.pathname + location.search,
@@ -28,4 +36,14 @@ it("stays below another address when told to", () => {
   navigate("/statistics");
   expect(location.hash).toBe("#/statistics");
   expect(location.pathname).toBe("/");
+});
+
+it("knows the parts of the settings, and the first one without a name", () => {
+  expect(parseRoute("/settings")).toEqual({ page: "settings", tab: null, card: null });
+  expect(parseRoute(settingsAddress("people"))).toMatchObject({ tab: "people", card: null });
+  expect(parseRoute(settingsAddress("safe", "copy"))).toMatchObject({ tab: "safe", card: "copy" });
+  expect(parseRoute("/settings/other").page).toBe("missing");
+  expect(parseRoute("/emergency")).toEqual({ page: "emergency" });
+  expect(parseRoute(transferAddress(3))).toEqual({ page: "transfer", id: 3 });
+  expect(parseRoute("/jobs/x/transfer").page).toBe("missing");
 });

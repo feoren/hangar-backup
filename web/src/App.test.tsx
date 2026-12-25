@@ -130,7 +130,7 @@ it("reminds of the recovery key until it is saved", async () => {
   await open("signed_in");
   expect(shown()).toContain(text("key.unsaved"));
   await click(text("key.show"));
-  expect(location.pathname).toBe("/settings");
+  expect(location.pathname).toBe("/settings/safe");
 });
 
 it("switches between dark and light and folds the menu, and remembers both", async () => {

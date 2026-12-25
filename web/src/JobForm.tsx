@@ -31,6 +31,7 @@ import { useConfirming } from "./Identify";
 import { IMAGE_EXAMPLES, imageError, imageName, isDevicePath, isImagePath } from "./image";
 import { isPaused } from "./JobRow";
 import { shownPath } from "./paths";
+import { RetentionPreview } from "./RetentionPreview";
 import { navigate } from "./router";
 import { OnConnectFields } from "./OnConnect";
 import { fullOnly, MethodFields, PlanFields, RetentionFields, withMethod } from "./Schedule";
@@ -110,6 +111,7 @@ export function EditJob({ id }: { id: number }) {
     <>
       <JobForm
         title={text("job.edit")}
+        id={id}
         device={value.device}
         settings={value.settings}
         turnsOn={value.settings.held === "restoring"}
@@ -132,6 +134,8 @@ export function EditJob({ id }: { id: number }) {
 
 interface JobFormProps {
   title: string;
+  /** Of a job that exists. */
+  id?: number;
   device: Device;
   settings: JobSettings;
   /** Where what was typed is kept until it is saved or thrown away. */
@@ -553,7 +557,15 @@ function JobFields(props: JobFieldsProps) {
                 }}
               />
             )}
-            <RetentionFields retention={retention} change={setRetention} />
+            <div className="retention">
+              <RetentionFields retention={retention} change={setRetention} />
+              <RetentionPreview
+                job={props.id ?? null}
+                retention={retention}
+                schedules={schedules}
+                connects={isFiles && connect !== null}
+              />
+            </div>
             {isFiles && (
               <div className="field">
                 <label htmlFor="excludes">{text("job.excludes")}</label>

@@ -275,7 +275,7 @@ function CopyTrouble() {
   if (!copy || copy.settings.target === null || copy.error === null) return null;
   return (
     <p className="notice">
-      {text("notices.event.copy_failed")}. <Link to="/settings">{text("nav.settings")}</Link>
+      {text("notices.event.copy_failed")}. <Link to="/settings/safe">{text("nav.settings")}</Link>
     </p>
   );
 }

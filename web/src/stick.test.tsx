@@ -222,14 +222,20 @@ describe("a password that is refused where it is asked for again", () => {
     },
     {
       name: "the recovery key",
-      page: <Settings {...SESSION} />,
+      page: <Settings {...SESSION} tab="safe" />,
       path: "/recovery-key",
       open: () => Promise.resolve(),
       asksForCode: true,
     },
     {
       name: "a new password",
-      page: <Settings {...SESSION} session={{ ...SESSION.session, recoveryKeySaved: true }} />,
+      page: (
+        <Settings
+          {...SESSION}
+          session={{ ...SESSION.session, recoveryKeySaved: true }}
+          tab="access"
+        />
+      ),
       path: "/password",
       open: async () => {
         await click(text("password.change"));

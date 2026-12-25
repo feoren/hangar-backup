@@ -132,6 +132,13 @@ export const pl: Messages = {
   "retention.days": "Kopie z tylu dni",
   "retention.hint":
     "Kopia zostaje, dopóki zachowuje ją jedno z tych ustawień. Wszystkie inne są trwale usuwane zaraz po zapisaniu. Najnowsza, najnowsza pełna i, gdy podasz liczbę, wszystkie z ostatnich 14 dni zostają zawsze. Gdy oba pola są puste, nic nie jest usuwane.",
+  "retention.reach": "Dzięki temu cofniesz się o około {span}, od dziś do {date}.",
+  "retention.reach.at_least":
+    "Dzięki temu cofniesz się co najmniej o {span}. Jak daleko dokładnie, zależy od tego, jak często powstają kopie.",
+  "retention.reach.all": "Dzięki temu zostaje każda kopia, a potrzebne miejsce z czasem rośnie.",
+  "retention.room":
+    "Szacowane miejsce: około {size}, jeśli nadal będzie się zmieniać tyle co w ostatnich 30 dniach.",
+  "retention.room.grows": "Szacunkowo co miesiąc przybywa około {size}.",
   "retention.held":
     "Baza danych serwera była starsza niż kopie zapasowe i została uzupełniona. Stare kopie będą znów usuwane dopiero, gdy sprawdzisz, co przechowuje każde zadanie.",
   "retention.resume": "Sprawdzone, usuwaj znów stare",
@@ -632,6 +639,11 @@ export const pl: Messages = {
   "settings.safe.hint": "Aby przetrwały nawet uszkodzenie serwera.",
   "settings.access": "Logowanie",
   "settings.access.hint": "Kto może otworzyć ten panel.",
+  "settings.tabs": "Części ustawień",
+  "settings.search": "Szukaj ustawienia",
+  "settings.search.none": "Nie ma takiego ustawienia.",
+  "settings.search.found":
+    "{count?one=Znaleziono # ustawienie;few=Znaleziono # ustawienia;many=Znaleziono # ustawień;other=Znaleziono # ustawienia}",
   notices: "Powiadomienia",
   "notices.text": "Serwer pisze do Ciebie, gdy tylko coś wymaga Twojej uwagi.",
   "notices.channels": "Dokąd trafiają wiadomości",
@@ -1003,6 +1015,34 @@ export const pl: Messages = {
   "move.lost.none":
     "Nie przyszła odpowiedź, a na nowym komputerze nie ma nowych zadań. Możesz spróbować ponownie.",
   "move.lost.there": "Przenoszenie się udało. Te zadania już tam są:",
+  transfer: "Przenieś na inne komputery",
+  "transfer.what": "Co zostanie przeniesione",
+  "transfer.text":
+    "Foldery, godziny, metoda, wyjątki i czas przechowywania kopii. Nowe zadania od razu działają według harmonogramu.",
+  "transfer.not_taken":
+    "Skrypty i uruchamianie po podłączeniu dysku nie są przenoszone. Skonfiguruj je samodzielnie na każdym komputerze.",
+  "transfer.no_times":
+    "To zadanie nie ma stałych godzin. Nowe też ich nie mają i uruchamiają się tylko ręcznie.",
+  "transfer.to": "Na które komputery",
+  "transfer.offline": "Teraz nieosiągalny, więc nie da się sprawdzić jego folderów",
+  "transfer.none": "Nie ma jeszcze innego komputera.",
+  "transfer.image": "Zadania całego dysku ani obrazu nie można przenieść.",
+  "transfer.looking": "Trwa szukanie folderów …",
+  "transfer.silent": "{device} nie odpowiada. Nie wiadomo więc, czy foldery tam są.",
+  "transfer.there": "Jest tam",
+  "transfer.gone": "Nie ma go tam i zostanie pominięty",
+  "transfer.unclear": "Nie jest jasne, który folder tam mu odpowiada. Zostanie pominięty.",
+  "transfer.pick": "Wybierz folder zamiast {folder}",
+  "transfer.lost": "Wyjątki, które tam nie pasują, zostaną pominięte: {patterns}",
+  "transfer.namesake": "Jest tam już zadanie „{name}”. Dojdzie drugie.",
+  "transfer.missing.computer": "Wybierz co najmniej jeden komputer.",
+  "transfer.missing.folder": "Nie ma tam żadnego z tych folderów. Wybierz co najmniej jeden.",
+  "transfer.submit":
+    "{count?one=Utwórz na # komputerze;few=Utwórz na # komputerach;many=Utwórz na # komputerach;other=Utwórz na # komputera}",
+  "transfer.making": "Tworzenie zadania …",
+  "transfer.made": "Zadanie utworzone",
+  "transfer.open": "Otwórz zadanie",
+  "transfer.back": "Wróć do zadania",
   "error.restoring_files": "Pliki dopiero wracają. Kopię zrobisz, gdy tylko będą na miejscu.",
   "job.turns_on": "Gdy tylko dotrą pliki z przenosin, zadanie włączy się samo.",
   // Several users and the lock period
@@ -1288,6 +1328,49 @@ export const pl: Messages = {
     "Gotowe albo ktoś widział kod? Zakończ dostęp. Możesz to zrobić zawsze, nawet gdy żaden nie jest otwarty.",
   "rescue.ended": "Żaden dostęp nie jest już otwarty.",
   "rescue.guide": "Szczegółowa instrukcja na GitHubie (po angielsku)",
+  emergency: "Karta awaryjna",
+  "emergency.text": "Wydrukuj to, czego potrzebujesz, gdy ta strona przestanie się otwierać.",
+  "emergency.open": "Otwórz kartę awaryjną",
+  "emergency.intro":
+    "Wydrukuj tę kartę i przechowuj ją z dala od serwera. Pomoże, gdy ta strona przestanie się otwierać.",
+  "emergency.print": "Drukuj",
+  "emergency.as_of": "Stan na {when}",
+  "emergency.server": "Twój serwer",
+  "emergency.version": "Wersja",
+  "emergency.copy.none": "Brak",
+  "emergency.copy.set_up": "Skonfiguruj",
+  "emergency.key.where": "Nie ma go na tej karcie. Leży tutaj:",
+  "emergency.key.add": "Umieść klucz na karcie",
+  "emergency.key.remove": "Usuń klucz z karty",
+  "emergency.key.warning":
+    "Kto ma kartę z kluczem i dostanie się do danych serwera lub drugiej kopii, może przeczytać wszystkie twoje kopie. Klucz nie jest zapisywany i znika, gdy tylko opuścisz tę stronę.",
+  "emergency.key.on":
+    "Ta karta otwiera wszystkie twoje kopie. Przechowuj ją jak gotówkę i nie zapisuj jej jako pliku.",
+  "emergency.no_computer": "Żaden komputer nie jest jeszcze połączony.",
+  "emergency.no_job": "Jeszcze bez zadania kopii",
+  "emergency.cases": "Co robić w którym przypadku",
+  "emergency.file": "Brakuje pliku",
+  "emergency.file.open": "Otwórz {address} w przeglądarce i zaloguj się.",
+  "emergency.file.search": "Otwórz komputer, na którym był plik, i wyszukaj tam jego nazwę.",
+  "emergency.file.back": "Wybierz odpowiednią wersję i przywróć ją albo pobierz.",
+  "emergency.computer": "Komputer się nie uruchamia",
+  "emergency.computer.open":
+    "Na innym komputerze otwórz {address}, a tam komputer, który się nie uruchamia.",
+  "emergency.computer.stick":
+    "Dla {computers} istnieje zadanie całego dysku. Wybierz tam „{button}” i wykonaj kolejne kroki.",
+  "emergency.computer.others":
+    "Przy każdym innym: zainstaluj komputer od nowa, połącz go jako nowy i na stronie starego wybierz „{button}”. Tak wrócą pliki.",
+  "emergency.computer.new":
+    "Zainstaluj komputer od nowa, połącz go jako nowy i na stronie starego wybierz „{button}”. Tak wrócą pliki.",
+  "emergency.lost": "Serwer jest uszkodzony",
+  "emergency.lost.keep":
+    "Niczego nie usuwaj. Twoje kopie są na dyskach serwera i w drugiej kopii, jeśli istnieje.",
+  "emergency.lost.need": "Potrzebujesz klucza odzyskiwania oraz danych serwera albo drugiej kopii.",
+  "emergency.lost.guide":
+    "Nie uruchamiaj nowego serwera, zanim nie znajdą się na nim kopie. Ta instrukcja (po angielsku) poprowadzi cię dalej:",
+  "emergency.notes": "Notatki",
+  "emergency.notes.hint":
+    "Na przykład gdzie stoi serwer i kto może pomóc. Nie jest to zapisywane, tylko drukowane.",
 
   // What the server says about them
   "disk.fixed": "Zadanie pozostaje przy swoim dysku. Dla innego utwórz nowe zadanie.",

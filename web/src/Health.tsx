@@ -149,7 +149,7 @@ export function Health({ jobs, devices, overview, damage, untrusted, nowMs }: Ev
         {damage.parts > 0 && (
           <p>
             {look.length > 0 && `${text("notices.event.store_damaged")}. `}
-            {text("check.damaged.next")} <Link to="/settings">{text("nav.settings")}</Link>
+            {text("check.damaged.next")} <Link to="/settings/safe">{text("nav.settings")}</Link>
           </p>
         )}
         {manage && state === "none" && devices.length > 0 && (

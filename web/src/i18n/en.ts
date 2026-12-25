@@ -132,6 +132,13 @@ export const en = {
   "retention.days": "Backups from this many days",
   "retention.hint":
     "A backup stays as long as one of the two keeps it. All others are deleted for good right after you save. The newest, the newest full one and, when you set a number, all from the last 14 days always stay. With both fields empty nothing is deleted.",
+  "retention.reach": "With this you can go back about {span}, from today to {date}.",
+  "retention.reach.at_least":
+    "With this you can go back at least {span}. How far exactly depends on how often it backs up.",
+  "retention.reach.all": "With this every backup stays, and the space needed grows over time.",
+  "retention.room":
+    "Estimated space for this: about {size}, if as much goes on changing as in the last 30 days.",
+  "retention.room.grows": "Estimated: about {size} are added each month.",
   "retention.held":
     "The server's database was older than the backups and has been completed. Old backups are deleted again only after you have checked what each job keeps.",
   "retention.resume": "Checked, delete old ones again",
@@ -627,6 +634,10 @@ export const en = {
   "settings.safe.hint": "So they survive even damage to the server.",
   "settings.access": "Signing in",
   "settings.access.hint": "Who may open this interface.",
+  "settings.tabs": "Parts of the settings",
+  "settings.search": "Find a setting",
+  "settings.search.none": "There is no setting for that.",
+  "settings.search.found": "{count?one=# setting found;other=# settings found}",
   notices: "Notifications",
   "notices.text": "The server writes to you as soon as something needs your attention.",
   "notices.channels": "Where messages go",
@@ -993,6 +1004,34 @@ export const en = {
   "move.lost.none":
     "No answer came, and there are no new jobs on the new computer. You can try again.",
   "move.lost.there": "The move worked. These jobs are already there:",
+  transfer: "Transfer to other computers",
+  "transfer.what": "What is transferred",
+  "transfer.text":
+    "Folders, times, method, exceptions and how long backups are kept. The new jobs run by their schedule at once.",
+  "transfer.not_taken":
+    "Scripts and starting when a drive is connected are not transferred. Set those up on each computer yourself.",
+  "transfer.no_times":
+    "This job has no fixed times. The new ones have none either and start by hand only.",
+  "transfer.to": "To which computers",
+  "transfer.offline": "Cannot be reached right now, so its folders cannot be checked",
+  "transfer.none": "There is no other computer yet.",
+  "transfer.image": "A job for a whole disk or an image cannot be transferred.",
+  "transfer.looking": "Looking for the folders there …",
+  "transfer.silent":
+    "{device} does not answer. Without it nobody knows whether the folders are there.",
+  "transfer.there": "Is there",
+  "transfer.gone": "Is not there and is left out",
+  "transfer.unclear": "Which folder is meant there is not clear. It is left out.",
+  "transfer.pick": "Choose a folder in place of {folder}",
+  "transfer.lost": "Exceptions that do not fit there are left out: {patterns}",
+  "transfer.namesake": "There already is a job called “{name}” there. A second one is added.",
+  "transfer.missing.computer": "Choose at least one computer.",
+  "transfer.missing.folder": "None of the folders is there. Choose at least one.",
+  "transfer.submit": "{count?one=Create on # computer;other=Create on # computers}",
+  "transfer.making": "Creating the job …",
+  "transfer.made": "Job created",
+  "transfer.open": "Open job",
+  "transfer.back": "Back to the job",
   "error.restoring_files":
     "The files are still coming back. You can back up as soon as they are there.",
   "job.turns_on": "As soon as the files of the move are there, the job turns on by itself.",
@@ -1279,6 +1318,50 @@ export const en = {
     "Done, or did somebody see the code? End the access. You can do so at any time, even if none is open.",
   "rescue.ended": "No access is open any more.",
   "rescue.guide": "Detailed guide on GitHub (in English)",
+  emergency: "Emergency sheet",
+  "emergency.text": "Print what you need when this page cannot be reached any more.",
+  "emergency.open": "Open the emergency sheet",
+  "emergency.intro":
+    "Print this sheet and keep it apart from the server. It helps when this page cannot be reached any more.",
+  "emergency.print": "Print",
+  "emergency.as_of": "As of {when}",
+  "emergency.server": "Your server",
+  "emergency.version": "Version",
+  "emergency.copy.none": "None",
+  "emergency.copy.set_up": "Set one up",
+  "emergency.key.where": "Not on this sheet. It is kept here:",
+  "emergency.key.add": "Put the key on the sheet",
+  "emergency.key.remove": "Take the key off the sheet",
+  "emergency.key.warning":
+    "Whoever has the sheet with the key and gets at the data of the server or the second copy can read all your backups. The key is not saved and is gone as soon as you leave this page.",
+  "emergency.key.on":
+    "This sheet opens all your backups. Keep it like cash and do not store it as a file.",
+  "emergency.no_computer": "No computer is connected yet.",
+  "emergency.no_job": "No backup job yet",
+  "emergency.cases": "What to do when",
+  "emergency.file": "A file is missing",
+  "emergency.file.open": "Open {address} in a browser and sign in.",
+  "emergency.file.search": "Open the computer the file was on, and search for its name there.",
+  "emergency.file.back": "Choose the version you want, then restore it or download it.",
+  "emergency.computer": "A computer does not start",
+  "emergency.computer.open":
+    "On another computer, open {address} and there the computer that does not start.",
+  "emergency.computer.stick":
+    "For {computers} there is a job for the whole disk. Choose “{button}” there and follow the steps.",
+  "emergency.computer.others":
+    "For any other: set the computer up again, connect it as a new one and choose “{button}” on the page of the old one. That brings the files back.",
+  "emergency.computer.new":
+    "Set the computer up again, connect it as a new one and choose “{button}” on the page of the old one. That brings the files back.",
+  "emergency.lost": "The server is broken",
+  "emergency.lost.keep":
+    "Delete nothing. Your backups are on the disks of the server and in the second copy, if there is one.",
+  "emergency.lost.need":
+    "You need the recovery key and either the data of the server or the second copy.",
+  "emergency.lost.guide":
+    "Do not start a new server before the backups are on it. These instructions lead you through it:",
+  "emergency.notes": "Notes",
+  "emergency.notes.hint":
+    "For example where the server stands and who can help. Is not saved, only printed.",
 
   // What the server says about them
   "disk.fixed": "A job stays with its disk. Create a new job for another one.",

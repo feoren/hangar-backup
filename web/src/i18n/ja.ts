@@ -134,6 +134,12 @@ export const ja: Messages = {
   "retention.days": "残す日数",
   "retention.hint":
     "どちらかの条件に当てはまるバックアップは残り、それ以外は保存後すぐに完全に削除されます。最新のもの、最新のフルバックアップ、そして数を指定した場合は直近14日間のものがすべて必ず残ります。両方とも空欄なら何も削除されません。",
+  "retention.reach": "これで約 {span} 前までさかのぼれます（今日からだと {date} まで）。",
+  "retention.reach.at_least":
+    "これで少なくとも {span} 前までさかのぼれます。正確な範囲はバックアップの頻度によって変わります。",
+  "retention.reach.all": "これですべてのバックアップが残り、必要な容量は時間とともに増えます。",
+  "retention.room": "必要な容量の見積もり: 約 {size}（変更の量が直近 30 日間と同じ場合）。",
+  "retention.room.grows": "見積もりでは、毎月約 {size} ずつ増えます。",
   "retention.held":
     "サーバーのデータベースがバックアップより古かったため、補完しました。各ジョブで残すバックアップを確認するまで、古いバックアップは削除されません。",
   "retention.resume": "確認済み、古いものの削除を再開",
@@ -643,6 +649,10 @@ export const ja: Messages = {
   "settings.safe.hint": "サーバーが壊れても残るように。",
   "settings.access": "ログイン",
   "settings.access.hint": "この画面を開ける人。",
+  "settings.tabs": "設定の区分",
+  "settings.search": "設定を検索",
+  "settings.search.none": "該当する設定はありません。",
+  "settings.search.found": "{count?other=# 件の設定が見つかりました}",
   notices: "通知",
   "notices.text": "対応が必要になると、サーバーがすぐに知らせます。",
   "notices.channels": "送信先",
@@ -1016,6 +1026,33 @@ export const ja: Messages = {
   "move.lost.none":
     "応答がなく、新しいコンピューターに新しいジョブはありません。もう一度試せます。",
   "move.lost.there": "引っ越しは成功しました。次のジョブはすでにあります:",
+  transfer: "ほかのコンピューターにも設定する",
+  "transfer.what": "引き継がれるもの",
+  "transfer.text":
+    "フォルダー、時刻、方式、除外、バックアップを残す期間です。新しいジョブはすぐにスケジュールどおり動きます。",
+  "transfer.not_taken":
+    "スクリプトと、ドライブ接続時の開始は引き継がれません。各コンピューターで自分で設定してください。",
+  "transfer.no_times":
+    "このジョブには決まった時刻がありません。新しいジョブも同じで、手動でのみ始まります。",
+  "transfer.to": "対象のコンピューター",
+  "transfer.offline": "今は接続できないため、フォルダーを確認できません",
+  "transfer.none": "ほかのコンピューターはまだありません。",
+  "transfer.image": "ディスク全体やイメージのジョブは引き継げません。",
+  "transfer.looking": "フォルダーを探しています …",
+  "transfer.silent": "{device} が応答しません。フォルダーがあるかどうか分かりません。",
+  "transfer.there": "あります",
+  "transfer.gone": "そこにはないため、除かれます",
+  "transfer.unclear": "どのフォルダーに当たるかはっきりしないため、除かれます。",
+  "transfer.pick": "{folder} の代わりのフォルダーを選ぶ",
+  "transfer.lost": "そこでは合わない除外は除かれます: {patterns}",
+  "transfer.namesake": "「{name}」というジョブがすでにあります。もう 1 つ追加されます。",
+  "transfer.missing.computer": "コンピューターを 1 台以上選んでください。",
+  "transfer.missing.folder": "どのフォルダーもそこにはありません。1 つ以上選んでください。",
+  "transfer.submit": "{count?other=# 台のコンピューターに作成}",
+  "transfer.making": "ジョブを作成しています …",
+  "transfer.made": "ジョブを作成しました",
+  "transfer.open": "ジョブを開く",
+  "transfer.back": "ジョブに戻る",
   "error.restoring_files": "ファイルはまだ戻っている途中です。そろうとバックアップできます。",
   "job.turns_on": "引っ越しのファイルがそろうと、ジョブは自動でオンになります。",
   // Several users and the lock period
@@ -1305,6 +1342,49 @@ export const ja: Messages = {
     "作業が終わったとき、またはコードを誰かに見られたときは、アクセスを終了してください。開いているアクセスがなくても、いつでも実行できます。",
   "rescue.ended": "開いているアクセスはもうありません。",
   "rescue.guide": "GitHub の詳しい手順 (英語)",
+  emergency: "緊急時シート",
+  "emergency.text": "このページを開けなくなったときに必要なことを印刷しておきます。",
+  "emergency.open": "緊急時シートを開く",
+  "emergency.intro":
+    "このシートを印刷し、サーバーとは別の場所に保管してください。このページを開けなくなったときに役立ちます。",
+  "emergency.print": "印刷",
+  "emergency.as_of": "{when} 時点",
+  "emergency.server": "あなたのサーバー",
+  "emergency.version": "バージョン",
+  "emergency.copy.none": "なし",
+  "emergency.copy.set_up": "設定する",
+  "emergency.key.where": "このシートには載せていません。保管場所:",
+  "emergency.key.add": "キーをシートに載せる",
+  "emergency.key.remove": "キーをシートから外す",
+  "emergency.key.warning":
+    "キーの載ったシートを持つ人がサーバーのデータや 2 つ目のコピーに触れると、すべてのバックアップを読めます。キーは保存されず、このページを離れると消えます。",
+  "emergency.key.on":
+    "このシートがあればすべてのバックアップを開けます。現金と同じように保管し、ファイルとして保存しないでください。",
+  "emergency.no_computer": "まだコンピューターが接続されていません。",
+  "emergency.no_job": "バックアップジョブはまだありません",
+  "emergency.cases": "こんなときは",
+  "emergency.file": "ファイルがなくなった",
+  "emergency.file.open": "ブラウザーで {address} を開き、サインインします。",
+  "emergency.file.search": "ファイルがあったコンピューターを開き、そこで名前を検索します。",
+  "emergency.file.back": "必要なバージョンを選び、復元するかダウンロードします。",
+  "emergency.computer": "コンピューターが起動しない",
+  "emergency.computer.open":
+    "別のコンピューターで {address} を開き、起動しないコンピューターを開きます。",
+  "emergency.computer.stick":
+    "{computers} にはディスク全体のジョブがあります。そこで「{button}」を選び、手順に従います。",
+  "emergency.computer.others":
+    "それ以外の場合: コンピューターをセットアップし直し、新しいものとして接続してから、古い方のページで「{button}」を選びます。これでファイルが戻ります。",
+  "emergency.computer.new":
+    "コンピューターをセットアップし直し、新しいものとして接続してから、古い方のページで「{button}」を選びます。これでファイルが戻ります。",
+  "emergency.lost": "サーバーが壊れた",
+  "emergency.lost.keep":
+    "何も削除しないでください。バックアップはサーバーのディスクと、あれば 2 つ目のコピーにあります。",
+  "emergency.lost.need": "復元キーと、サーバーのデータまたは 2 つ目のコピーが必要です。",
+  "emergency.lost.guide":
+    "バックアップを置く前に新しいサーバーを起動しないでください。この手順書（英語）に沿って進めます:",
+  "emergency.notes": "メモ",
+  "emergency.notes.hint":
+    "たとえば、サーバーの場所や助けてくれる人。保存はされず、印刷だけされます。",
 
   // What the server says about them
   "disk.fixed":
