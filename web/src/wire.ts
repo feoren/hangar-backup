@@ -101,6 +101,8 @@ export interface Device {
   wake: boolean;
   quota: Quota | null;
   update: AgentUpdate | null;
+  can_measure: boolean;
+  look: DeviceLook;
 }
 
 export interface Enrollment {
@@ -131,6 +133,7 @@ export interface Run {
   finished_at: number | null;
   stats: RunStats;
   current_path: string | null;
+  expected?: Expected;
   held?: boolean;
   postponed?: boolean;
   message: string | null;
@@ -139,6 +142,12 @@ export interface Run {
   kept: string | null;
   locked_until?: number;
   damaged?: boolean;
+}
+
+export interface Expected {
+  files: number;
+  bytes: number;
+  heard_ms: number;
 }
 
 export type RunDetails = Run & {
@@ -237,6 +246,7 @@ export interface Overview {
   latest: Run[];
   history: PastRun[];
   alarms: Alarm[];
+  concerns: Concern[];
 }
 
 export interface DayFigures {
@@ -669,6 +679,109 @@ export interface Reason {
   detail?: string;
 }
 
+// measure.rs
+
+export interface MeasureRequest {
+  paths: string[];
+  excludes: string[];
+  groups?: PatternGroup[];
+}
+
+export interface PatternGroup {
+  id: string;
+  patterns: string[];
+}
+
+export interface MeasureAnswer {
+  files: number;
+  bytes: number;
+  unreadable: number;
+  partial: boolean;
+  groups: GroupSize[];
+  bytes_per_second: number | null;
+}
+
+export interface GroupSize {
+  id: string;
+  files: number;
+  bytes: number;
+}
+
+export interface CoverRequest {
+  path: string;
+}
+
+export interface CoverAnswer {
+  files: number;
+  bytes: number;
+  covered: number;
+  unreadable: number;
+  partial: boolean;
+  uncovered: Uncovered[];
+  snapshots: CoveringSnapshot[];
+}
+
+export interface Uncovered {
+  path: string;
+  size: number;
+  why: UncoveredWhy;
+}
+
+export const UncoveredWhy = ["missing", "changed", "unreadable"] as const;
+export type UncoveredWhy = (typeof UncoveredWhy)[number];
+
+export interface CoveringSnapshot {
+  snapshot_id: number;
+  job_id: number;
+  job_name: string;
+  backed_up_at: number;
+  kept: boolean;
+  damaged: boolean;
+}
+
+// passkey.rs
+
+export interface Passkeys {
+  host: string | null;
+  keys: Passkey[];
+}
+
+export interface Passkey {
+  id: number;
+  name: string;
+  created_at: number;
+  last_used_at: number | null;
+}
+
+export interface PasskeyCreation {
+  challenge: string;
+  host: string;
+  user_handle: string;
+  user_name: string;
+  exclude: string[];
+}
+
+export interface NewPasskey {
+  name: string;
+  credential: string;
+  client_data: string;
+  authenticator_data: string;
+  public_key: string;
+  algorithm: number;
+}
+
+export interface PasskeyChallenge {
+  challenge: string;
+  host: string;
+}
+
+export interface PasskeyLogin {
+  credential: string;
+  client_data: string;
+  authenticator_data: string;
+  signature: string;
+}
+
 // people.rs
 
 export const Role = ["admin", "member"] as const;
@@ -800,6 +913,7 @@ export interface ShareRequest {
   path: string;
   valid_hours: number;
   max_downloads?: number | null;
+  password?: string | null;
 }
 
 export interface NewShare {
@@ -815,6 +929,8 @@ export interface Share {
   job_name: string;
   path: string;
   size: number;
+  folder: boolean;
+  has_password: boolean;
   created_ms: number;
   expires_ms: number;
   downloads: number;
@@ -823,13 +939,83 @@ export interface Share {
 
 export interface ShareTokenRequest {
   token: string;
+  password?: string | null;
 }
 
 export interface SharedFile {
   name: string;
   size: number;
+  folder: boolean;
   expires_ms: number;
   downloads_left: number | null;
+}
+
+// upkeep.rs
+
+export interface DrillStatus {
+  every_days: number | null;
+  last_at: number | null;
+  due_at: number | null;
+  done: DrillStep[];
+}
+
+export const DrillStep = ["key", "copy", "restore", "stick", "sheet"] as const;
+export type DrillStep = (typeof DrillStep)[number];
+
+export interface DrillSettings {
+  every_days: number | null;
+}
+
+export interface DrillDone {
+  step: DrillStep;
+  skipped: boolean;
+}
+
+export interface DrillKey {
+  recovery_key: string;
+}
+
+export interface ServerUpdate {
+  looks: boolean;
+  checked_at: number | null;
+  failed: boolean;
+  newer: string | null;
+}
+
+export interface ServerUpdateSettings {
+  looks: boolean;
+}
+
+export interface DeviceLook {
+  group: string | null;
+  icon: DeviceIcon;
+  color: DeviceColor;
+  position: number;
+}
+
+export const DeviceIcon = [
+  "computer",
+  "laptop",
+  "server",
+  "home",
+  "work",
+  "game",
+  "media",
+] as const;
+export type DeviceIcon = (typeof DeviceIcon)[number];
+
+export const DeviceColor = ["none", "red", "orange", "green", "teal", "blue", "violet"] as const;
+export type DeviceColor = (typeof DeviceColor)[number];
+
+export interface ExportRequest {
+  path?: string | null;
+  password: string;
+  offset_minutes?: number;
+}
+
+export interface ExportTicket {
+  ticket: string;
+  name: string;
 }
 
 // watch.rs
@@ -969,6 +1155,17 @@ export interface Alarm {
   total: number;
   before: number | null;
 }
+
+export interface Concern {
+  id: number;
+  job_id: number;
+  at: number;
+  what: ConcernKind;
+  path: string | null;
+}
+
+export const ConcernKind = ["folder_empty", "nothing_new"] as const;
+export type ConcernKind = (typeof ConcernKind)[number];
 
 export interface KeepRequest {
   label: string;

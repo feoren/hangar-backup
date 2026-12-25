@@ -70,6 +70,7 @@ impl OpenShare {
         SharedFile {
             name: name_of(&self.path).to_owned(),
             size: self.size,
+            folder: false,
             expires_ms: self.expires_ms,
             downloads_left: self.downloads_left,
         }
@@ -233,6 +234,8 @@ impl Shares {
                 job_name: listed.job_name,
                 path,
                 size,
+                folder: false,
+                has_password: false,
                 created_ms: listed.created_ms,
                 expires_ms: listed.row.expires_ms,
                 downloads: listed.row.downloads,

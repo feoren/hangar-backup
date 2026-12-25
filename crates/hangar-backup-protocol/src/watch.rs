@@ -276,6 +276,28 @@ pub struct Alarm {
     pub before: Option<i64>,
 }
 
+/// A job whose backups end well and yet may no longer hold what they should. Unlike an [`Alarm`] it
+/// holds nothing back. It is gone by itself once it is no longer so, or with
+/// `POST /api/v1/concerns/{id}/dismiss` until it comes anew.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Concern {
+    pub id: i64,
+    pub job_id: i64,
+    pub at: i64,
+    pub what: ConcernKind,
+    /// For [`ConcernKind::FolderEmpty`], the path of the job.
+    pub path: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConcernKind {
+    /// A path of the job had files in the backup before and has none now.
+    FolderEmpty,
+    /// Nothing was new or changed for weeks, although there used to be something nearly each time.
+    NothingNew,
+}
+
 /// `PUT /api/v1/snapshots/{id}/keep`: retention never deletes it. `DELETE` ends that.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

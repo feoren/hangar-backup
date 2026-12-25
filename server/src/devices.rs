@@ -492,6 +492,8 @@ impl Row {
             }),
             // [`crate::app::App::devices`] knows the programs.
             update: None,
+            can_measure: false,
+            look: Default::default(),
         })
     }
 }

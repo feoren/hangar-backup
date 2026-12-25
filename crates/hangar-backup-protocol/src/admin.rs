@@ -154,6 +154,11 @@ pub struct Device {
     pub quota: Option<Quota>,
     #[serde(default)]
     pub update: Option<AgentUpdate>,
+    /// Whether the agent answers [`crate::measure::MeasureRequest`] and [`crate::measure::CoverRequest`].
+    #[serde(default)]
+    pub can_measure: bool,
+    #[serde(default)]
+    pub look: crate::upkeep::DeviceLook,
 }
 
 /// Answer to `POST /api/v1/enrollments`: the text the admin hands to the agent. See
@@ -198,6 +203,10 @@ pub struct Run {
     pub finished_at: Option<i64>,
     pub stats: RunStats,
     pub current_path: Option<String>,
+    /// While it runs: how much it will be about, from the newest backup of the job or what the device
+    /// counted. `None` when nobody knows yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<Expected>,
     /// It runs, and waits for the end of a pause.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub held: bool,
@@ -221,6 +230,16 @@ pub struct Run {
     /// Whether the check of the store found damage in its snapshot that is still there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub damaged: bool,
+}
+
+/// Files and their plain size a running backup will go through, not how much of it is new.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Expected {
+    pub files: u64,
+    pub bytes: u64,
+    /// When the server last heard how far it is, in milliseconds. The speed is the difference
+    /// between two answers with another `heard_ms`.
+    pub heard_ms: i64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -430,6 +449,8 @@ pub struct Overview {
     /// The open ones, newest first.
     #[serde(default)]
     pub alarms: Vec<Alarm>,
+    #[serde(default)]
+    pub concerns: Vec<crate::watch::Concern>,
 }
 
 pub const HISTORY_DAYS: u64 = 30;

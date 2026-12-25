@@ -700,6 +700,7 @@ impl Jobs {
                 .map(past)
                 .collect::<Result<_, JobsError>>()?,
             alarms: Vec::new(),
+            concerns: Vec::new(),
         })
     }
 
@@ -1050,6 +1051,7 @@ impl RunRow {
                 text => from_json(text)?,
             },
             current_path: None,
+            expected: None,
             held: self.held,
             postponed: self.postponed,
             message: None,

@@ -13,6 +13,8 @@ mod hex;
 pub mod image;
 mod invite;
 mod job;
+pub mod measure;
+pub mod passkey;
 pub mod pattern;
 pub mod people;
 pub mod proof;
@@ -20,6 +22,7 @@ pub mod reason;
 mod setup;
 pub mod share;
 mod text;
+pub mod upkeep;
 pub mod watch;
 
 pub use chunk::{
