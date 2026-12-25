@@ -663,7 +663,9 @@ Look through the list of computers as well.
 
 Without other settings the server keeps its data in `data/` and its key in `config/` of the current
 folder; `HANGAR_BACKUP_DATA` and `HANGAR_BACKUP_CONFIG` name others, and `HANGAR_BACKUP_COPY` the
-folder of the second copy. `HANGAR_BACKUP_AGENTS` names the
+folder of the second copy. It listens on `127.0.0.1`, port 8080: only the computer itself reaches it.
+`HANGAR_BACKUP_BIND=0.0.0.0` opens it to the network, and `HANGAR_BACKUP_PORT` names another port.
+`HANGAR_BACKUP_AGENTS` names the
 folder with the agent programs the web interface offers for download when you add a computer; without
 it there are none. The image sets `/agents`, which holds the programs for Windows and macOS and the
 Linux agent of its own architecture.

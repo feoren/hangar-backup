@@ -465,9 +465,6 @@ struct Slot {
     fresh: bool,
 }
 
-/// Whether what lies there is the file or link that the backup has: the same size, for a file,
-/// and the same time. The content is not read: a file that was changed and given its old size and
-/// time again counts as the same. Nothing needs to be written for it.
 /// What a restore says of a place that cannot be written.
 fn placed(error: &PlaceError) -> Said {
     let text = format!("Not restored: {error}.");
@@ -482,6 +479,9 @@ fn placed(error: &PlaceError) -> Said {
     Said::new(code, text)
 }
 
+/// Whether what lies there is the file or link that the backup has: the same size, for a file,
+/// and the same time. The content is not read: a file that was changed and given its old size and
+/// time again counts as the same. Nothing needs to be written for it.
 fn is_same(entry: &Entry, found: &Found) -> bool {
     let kind = match &entry.kind {
         EntryKind::File { size, .. } => found.kind == Kind::File && found.size == *size,
