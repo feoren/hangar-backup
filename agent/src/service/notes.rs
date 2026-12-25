@@ -103,6 +103,7 @@ impl Shared {
                 stats: RunStats::default(),
                 current_path: None,
                 held: false,
+                expected: None,
             };
             let control = Control::new(shutdown.clone());
             let answer = api.progress(run_id, &progress, &control).await;

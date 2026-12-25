@@ -32,6 +32,7 @@ use crate::pause::{Book, Gate};
 use crate::place::Private;
 use crate::running;
 use crate::shared::{Said, Shared};
+use crate::survey::Ahead;
 use crate::system::private_folders;
 use crate::upload::{ChannelSink, Uploader, BUDGET_KIB, QUEUE_ITEMS};
 use crate::walk::{Stopped, Summary, Walker};
@@ -317,6 +318,18 @@ pub async fn execute(
         paths = sorted.walk;
     }
     let excludes = Excludes::new(&job.settings.excludes, platform());
+    // Without an earlier backup nobody else can say how far the run is.
+    let _ahead = (started.baseline.is_none()
+        && job.settings.image.is_none()
+        && api.takes_expected())
+    .then(|| {
+        Ahead::count(
+            shared.clone(),
+            paths.clone(),
+            job.settings.excludes.clone(),
+            private_folders(dir, status_dir),
+        )
+    });
     let mut progress = tokio::spawn(report(
         api.clone(),
         run_id,
@@ -742,6 +755,7 @@ async fn keep_alive(api: Api, run_id: i64, shared: Arc<Shared>, interval: Durati
             stats: shared.stats(),
             current_path: None,
             held: false,
+            expected: shared.expected(),
         };
         let _ = api.progress(run_id, &progress, &Control::idle()).await;
     }
@@ -767,6 +781,7 @@ async fn report(
             stats: shared.stats(),
             current_path: shared.current(),
             held: gate.holding(),
+            expected: shared.expected(),
         };
         match api.progress(run_id, &progress, &control).await {
             Ok(answer) if answer.cancel => {

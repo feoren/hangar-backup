@@ -276,11 +276,25 @@ pub fn register(layout: &Layout) -> Result<(), SystemError> {
     if let Some(tray) = layout.tray.as_ref().filter(|tray| tray.exists()) {
         start_with_windows(tray).map_err(failed("the icon beside the clock"))?;
         // The backups need no entry in a menu.
-        if let Err(error) = menu::add(HKEY_LOCAL_MACHINE, menu::KEY, tray, menu::label()) {
+        let added = menu::add_all(HKEY_LOCAL_MACHINE, MENU_KEYS, tray, menu::label());
+        if let Err(error) = added {
             log(format!("the entry in the Explorer's menu: {error}"));
         }
     }
     Ok(())
+}
+
+const MENU_KEYS: [&str; 2] = [menu::KEY, menu::FOLDER_KEY];
+
+/// An agent that replaced itself brings the entries of the Explorer's menu up to date: nobody
+/// installs again after an update.
+fn refresh_menu(layout: &Layout) {
+    let Some(tray) = layout.tray.as_ref().filter(|tray| tray.exists()) else {
+        return;
+    };
+    if let Err(error) = menu::refresh(HKEY_LOCAL_MACHINE, MENU_KEYS, tray) {
+        log(format!("the entry in the Explorer's menu: {error}"));
+    }
 }
 
 /// The icon starts for everybody who signs in.
@@ -403,8 +417,10 @@ pub fn unregister() -> Result<bool, SystemError> {
     // SAFETY: both strings end with a zero and outlive the call. That there is no such value is
     // fine.
     unsafe { RegDeleteKeyValueW(HKEY_LOCAL_MACHINE, key.as_ptr(), value.as_ptr()) };
-    if let Err(error) = menu::remove(HKEY_LOCAL_MACHINE, menu::KEY) {
-        log(format!("the entry in the Explorer's menu: {error}"));
+    for key in MENU_KEYS {
+        if let Err(error) = menu::remove(HKEY_LOCAL_MACHINE, key) {
+            log(format!("the entry in the Explorer's menu: {error}"));
+        }
     }
     let service = installed(ServiceAccess::DELETE)?;
     if let Some(service) = &service {
@@ -427,6 +443,7 @@ fn service_main(_arguments: Vec<OsString>) {
         return;
     };
     crate::log::to_file(&layout.log());
+    refresh_menu(&layout);
     if let Err(error) = run_service(&layout) {
         log(format!("the service ended: {error}"));
     }

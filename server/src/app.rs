@@ -4,8 +4,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use hangar_backup_protocol::admin::{CommandStatus, Device, Run, SweepBlocked};
-use hangar_backup_protocol::agent::{BrowseEntry, CommandResult, RUN_TIMEOUT_SECONDS};
+use hangar_backup_protocol::admin::{CommandStatus, Device, Expected, Run, SweepBlocked};
+use hangar_backup_protocol::agent::{BrowseEntry, CommandResult, Counted, RUN_TIMEOUT_SECONDS};
 use hangar_backup_protocol::disk::DiskList;
 use hangar_backup_protocol::ease::{AgentUpdate, Suggestions, UpdateOrder};
 use hangar_backup_protocol::{Fingerprint, RunState, Target, MAX_PATH_BYTES};
@@ -38,6 +38,14 @@ use crate::shares::Shares;
 use crate::store::{RunOf, Store, StoreError, Sweep};
 use crate::tickets::Tickets;
 use crate::tls::Identity;
+
+/// The last word of a running backup that is not worth keeping in the database.
+struct Heard {
+    run: i64,
+    path: Option<String>,
+    counted: Option<Counted>,
+    at_ms: i64,
+}
 
 /// Memory for the bodies of chunks and pages, received or sent, altogether and for each device, in
 /// KiB: six of the largest chunks for one device. Large bodies have a place of their own instead.
@@ -134,6 +142,8 @@ pub struct App {
     pub heartbeat: Option<Heartbeat>,
     /// How long a device may take to list a folder.
     pub browse_wait: Duration,
+    /// The same for a measure and a check before deleting, which take longer.
+    pub measure_wait: Duration,
     stored: Mutex<Stored>,
     /// When the use of each device was measured, and how long that took.
     measured: Mutex<HashMap<i64, (Instant, Duration)>>,
@@ -141,7 +151,7 @@ pub struct App {
     /// The open poll of each device. A new one ends it, so no device holds many connections.
     polls: Mutex<HashMap<i64, Arc<Notify>>>,
     /// What each device works on: the run and a path. Only in memory, because it names files.
-    paths: Mutex<HashMap<i64, (i64, String)>>,
+    paths: Mutex<HashMap<i64, Heard>>,
     /// How slowly a client may take its answers or send its bodies.
     pub paces: Paces,
     /// How often silent runs and old orders are looked for.
@@ -376,6 +386,7 @@ impl App {
             changes: watch::Sender::new(()),
             gone: watch::Sender::default(),
             browse_wait: Duration::from_secs(20),
+            measure_wait: crate::measure::MEASURE_WAIT,
             stored: Mutex::default(),
             measured: Mutex::default(),
             sweeps: Mutex::default(),
@@ -397,20 +408,50 @@ impl App {
         own
     }
 
-    /// One per device, so dead runs leave nothing behind.
-    pub fn set_path(&self, of: RunOf, path: Option<String>) {
-        let mut paths = locked(&self.paths);
-        match path.filter(|path| path.len() <= MAX_PATH_BYTES) {
-            Some(path) => paths.insert(of.device, (of.run, path)),
-            None => paths.remove(&of.device),
+    /// What a running backup just said. One per device, so dead runs leave nothing behind.
+    pub fn heard(&self, of: RunOf, path: Option<String>, counted: Option<Counted>) {
+        let limited = |number: u64| number.min(1 << 53);
+        let heard = Heard {
+            run: of.run,
+            path: path.filter(|path| path.len() <= MAX_PATH_BYTES),
+            counted: counted.map(|counted| Counted {
+                files: limited(counted.files),
+                bytes: limited(counted.bytes),
+            }),
+            at_ms: now_ms(),
         };
+        locked(&self.paths).insert(of.device, heard);
     }
 
-    /// Only while the run is running: its last progress may come in after its end.
-    pub fn path(&self, run: &Run) -> Option<String> {
+    pub fn forget_run(&self, of: RunOf) {
+        locked(&self.paths).remove(&of.device);
+    }
+
+    /// Adds to a run what only memory knows. Only while it is running: its last progress may come
+    /// in after its end.
+    pub fn live(&self, run: &mut Run) {
+        if run.state != RunState::Running {
+            run.expected = None;
+            return;
+        }
         let paths = locked(&self.paths);
-        let (of, path) = paths.get(&run.device_id)?;
-        (*of == run.id && run.state == RunState::Running).then(|| path.clone())
+        let Some(heard) = paths
+            .get(&run.device_id)
+            .filter(|heard| heard.run == run.id)
+        else {
+            return;
+        };
+        run.current_path = heard.path.clone();
+        // What the device counted is what is there now; the backup before is what was.
+        if let Some(counted) = heard.counted {
+            run.expected = Some(Expected {
+                files: counted.files,
+                bytes: counted.bytes,
+                heard_ms: heard.at_ms,
+            });
+        } else if let Some(expected) = &mut run.expected {
+            expected.heard_ms = heard.at_ms;
+        }
     }
 
     /// Of a device that may not ask any more; what it asks for right now ends.

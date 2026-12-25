@@ -38,6 +38,8 @@ const MAX_UNREAD_BYTES: usize = 1024 * 1024;
 const UNREAD_TIME: Duration = Duration::from_secs(5);
 /// Longer than a poll is held.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(60);
+/// Longer than the server waits for a device to look through folders.
+const ASKING_TIMEOUT: Duration = Duration::from_secs(crate::measure::MEASURE_WAIT.as_secs() + 30);
 
 pub fn router(app: Arc<App>) -> Router {
     let api = Router::new()
@@ -49,6 +51,14 @@ pub fn router(app: Arc<App>) -> Router {
             deadline(REQUEST_TIMEOUT, request, next)
         }))
         .layer(from_fn(announced))
+        .merge(
+            Router::new()
+                .nest("/api/v1", admin::asking(&app))
+                .layer(from_fn(|request, next| {
+                    deadline(ASKING_TIMEOUT, request, next)
+                }))
+                .layer(from_fn(announced)),
+        )
         .merge(
             Router::new()
                 .nest("/agent/v1", agent::uploads(&app))

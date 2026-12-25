@@ -1,5 +1,5 @@
-//! What the Explorer's menu starts: `--versions <file>` opens the earlier versions of the file in
-//! the web interface.
+//! What the Explorer's menu starts: `--versions <path>` opens the earlier versions of the file or
+//! folder in the web interface.
 
 use std::path::Path;
 
@@ -11,8 +11,8 @@ use hangar_backup_agent::{
 use crate::desktop;
 use crate::texts::Texts;
 
-pub fn show(file: &Path) {
-    if let Err(error) = open(file) {
+pub fn show(path: &Path) {
+    if let Err(error) = open(path) {
         eprintln!("hangar-backup-tray: {error:#}");
         let language = sys_locale::get_locale().unwrap_or_default();
         desktop::tell(
@@ -22,7 +22,7 @@ pub fn show(file: &Path) {
     }
 }
 
-fn open(file: &Path) -> anyhow::Result<()> {
+fn open(path: &Path) -> anyhow::Result<()> {
     // The service's word counts; otherwise an agent somebody runs by hand.
     let service = system::Layout::system().ok().map(|layout| layout.status);
     let server = match service.and_then(|dir| read_server(&dir)) {
@@ -33,6 +33,8 @@ fn open(file: &Path) -> anyhow::Result<()> {
             read_server(&own).context("this computer is not connected to a server")?
         }
     };
-    desktop::open_in_browser(&versions_address(&server, file)?)?;
+    // A link is backed up as itself, so it is shown like a file.
+    let folder = std::fs::symlink_metadata(path).is_ok_and(|found| found.is_dir());
+    desktop::open_in_browser(&versions_address(&server, path, folder)?)?;
     Ok(())
 }

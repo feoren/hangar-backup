@@ -401,9 +401,24 @@ backup there leaves out what lies deeper, with a warning.
 
 ## Earlier versions of a file
 
-On Windows the installation adds **Earlier versions (Hangar Backup)** to the menu of files in the
-Explorer (on Windows 11 under **Show more options**). It opens the web interface at that file, where
-you sign in as the admin. The agent itself hands out no old files.
+On Windows the installation adds **Earlier versions (Hangar Backup)** to the menu of files and
+folders in the Explorer (on Windows 11 under **Show more options**), in the language of whoever
+installed. It opens the web interface at that file, or at that folder in the newest backup that has
+it, where you sign in as the admin. The agent itself hands out no old files. An agent that updates
+itself adds what is new in the menu when it starts again.
+
+There is no such entry on Linux and macOS: the server's address lies in a folder only root may read
+on Linux, Nautilus has no menu entry for all users without an extension, and a quick action of macOS
+is an Automator package of its own.
+
+## Measuring and checking before deleting
+
+The web interface can ask a device what a job would take, and whether everything in a folder is
+backed up. The agent walks the folders by the rules of a backup (links are not followed, its own
+files and what only lies in the cloud are not looked into) and reads folders and metadata, never a
+file. It looks for at most 60 seconds and then says that the answer is a part. It needs no rights
+beyond those of a backup. A first backup is counted the same way beside the backup itself, so that
+the web interface can say how far it is.
 
 ## Waking the computer
 

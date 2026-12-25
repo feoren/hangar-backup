@@ -15,9 +15,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use hangar_backup_protocol::agent::{
-    ChunkQuery, DevicePause, EnrollRequest, EnrollResponse, EntryPage, EntryPageResponse,
-    MissingChunks, PollResponse, Progress, ProgressResponse, RestoreCount, StartRun, StartedRun,
-    MAX_CHUNK_QUERY, MAX_PAGE_BYTES,
+    ChunkQuery, CoverPage, DevicePause, EnrollRequest, EnrollResponse, EntryPage,
+    EntryPageResponse, MissingChunks, PollResponse, Progress, ProgressResponse, RestoreCount,
+    StartRun, StartedRun, MAX_CHUNK_QUERY, MAX_PAGE_BYTES,
 };
 use hangar_backup_protocol::image::ImagePage;
 use hangar_backup_protocol::proof::{
@@ -37,6 +37,7 @@ use crate::attempts::Guesser;
 use crate::clock::now_ms;
 use crate::commands::Opened;
 use crate::devices::DeviceError;
+use crate::jobs::JobsError;
 use crate::limits::Pace;
 use crate::room::bytes_with;
 use crate::store::{NewRun, RunOf};
@@ -52,6 +53,7 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/runs", post(start_run))
         .route("/runs/{id}/progress", post(progress))
         .route("/commands/{id}/progress", post(restore_progress))
+        .route("/commands/{id}/listing", post(listing))
         .route_layer(from_fn_with_state(app.clone(), require_token));
     Router::new()
         .route("/enroll", post(enroll))
@@ -462,8 +464,21 @@ async fn progress(
         .store
         .progress(of, &progress.stats, progress.held)
         .await?;
-    app.set_path(of, progress.current_path);
+    app.heard(of, progress.current_path, progress.expected);
     Ok(Json(ProgressResponse { cancel }))
+}
+
+/// A page of a check before deleting. 404 once nobody waits for it, which ends the check.
+async fn listing(
+    State(app): State<Arc<App>>,
+    Extension(device): Extension<DeviceId>,
+    path: Result<Path<i64>, PathRejection>,
+    Body(page): Body<CoverPage>,
+) -> ApiResult<StatusCode> {
+    let pages = app.commands.listing(device.0, path?.0);
+    let pages = pages.ok_or(JobsError::Unknown)?;
+    pages.send(page).await.map_err(|_| JobsError::Unknown)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// How far a restore is. The answer is 409 `over` once the command is answered or withdrawn, which
@@ -570,7 +585,7 @@ async fn finish(
     let of = run_of(device, path)?;
     let (bytes, _place) = upload(&app, device, request, MAX_PAGE_BYTES).await?;
     app.store.finish_run(of, parse(bytes).await?).await?;
-    app.set_path(of, None);
+    app.forget_run(of);
     Ok(StatusCode::NO_CONTENT)
 }
 

@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use hangar_backup_protocol::agent::MAX_HOLD_SECONDS;
+use hangar_backup_protocol::measure::MEASURE_SECONDS;
 
 /// How long the server may give no answer before the icon says so: longer than an update of the
 /// server, a restart of it or of the router and most maintenance take, and short enough to be heard
@@ -43,6 +44,9 @@ pub struct Timing {
     /// How long the folders and drives of the computer may take to be asked. A dead drive answers
     /// never.
     pub listing_limit: Duration,
+    /// How long folders are looked through for a measure or a check before deleting; then the
+    /// answer has what was found until then.
+    pub measure_limit: Duration,
     /// How long one try of a program after a backup that is still owed may take: everything else
     /// waits for it.
     pub owed_limit: Duration,
@@ -74,6 +78,7 @@ impl Default for Timing {
             final_limit: Duration::from_secs(10),
             settle: Duration::from_secs(60),
             listing_limit: Duration::from_secs(30),
+            measure_limit: Duration::from_secs(MEASURE_SECONDS),
             owed_limit: Duration::from_secs(5 * 60),
             hold_limit: Duration::from_secs(MAX_HOLD_SECONDS),
             unreachable_after: UNREACHABLE_AFTER,

@@ -44,6 +44,7 @@ mod shadow;
 mod shared;
 mod status;
 mod streak;
+mod survey;
 pub mod system;
 mod templates;
 #[cfg(feature = "test-hooks")]

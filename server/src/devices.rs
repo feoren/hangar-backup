@@ -6,8 +6,8 @@ use hangar_backup_protocol::admin::Device;
 use hangar_backup_protocol::agent::{
     DeviceLimits, DevicePause, DeviceToken, EnrollRequest, EnrollResponse, FEATURE_DISKS,
     FEATURE_DRIVES, FEATURE_FOLDERS, FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_KEEP_BOTH,
-    FEATURE_LIMITS, FEATURE_MOVED, FEATURE_NO_LINKS, FEATURE_PAUSE, FEATURE_TRIAL, FEATURE_UPDATE,
-    FEATURE_WAKE,
+    FEATURE_LIMITS, FEATURE_MEASURE, FEATURE_MOVED, FEATURE_NO_LINKS, FEATURE_PAUSE, FEATURE_TRIAL,
+    FEATURE_UPDATE, FEATURE_WAKE,
 };
 use hangar_backup_protocol::ease::{
     Pause, PauseRequest, PausedBy, Quota, MAX_PAUSE_MINUTES, MIN_QUOTA,
@@ -492,14 +492,14 @@ impl Row {
             }),
             // [`crate::app::App::devices`] knows the programs.
             update: None,
-            can_measure: false,
+            can_measure: has_feature(&self.features, FEATURE_MEASURE),
             look: Default::default(),
         })
     }
 }
 
 /// What a poll may name; the rest is not kept.
-const KNOWN_FEATURES: [&str; 13] = [
+const KNOWN_FEATURES: [&str; 14] = [
     FEATURE_KEEP_BOTH,
     FEATURE_IMAGE,
     FEATURE_DISKS,
@@ -513,6 +513,7 @@ const KNOWN_FEATURES: [&str; 13] = [
     FEATURE_WAKE,
     FEATURE_UPDATE,
     FEATURE_NO_LINKS,
+    FEATURE_MEASURE,
 ];
 
 fn check_pause(request: Option<PauseRequest>) -> Result<(), DeviceError> {

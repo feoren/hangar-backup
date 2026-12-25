@@ -155,6 +155,8 @@ pub(super) struct Shared {
     /// The same for browsing and for the list of disks.
     pub(super) browsing: Arc<()>,
     pub(super) disk_listing: Arc<()>,
+    /// The same for measures and checks before deleting.
+    pub(super) measuring: Arc<()>,
     /// Where the icon reads.
     pub(super) status_dir: PathBuf,
     /// Told after every poll the server answered.

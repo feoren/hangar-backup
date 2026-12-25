@@ -1,6 +1,6 @@
 //! Polls the server, takes in its commands and hands back their results.
 
-use super::lookups::{browse, list_disks, list_folders};
+use super::lookups::{browse, cover, list_disks, list_folders, measure};
 use super::parts;
 use super::reach::Reach;
 use super::restores::forget_disk_order;
@@ -61,6 +61,7 @@ pub(super) async fn poll_loop(
                     let rate = config.limits.is_valid();
                     api.limit_upload(config.limits.upload_kib_per_second.filter(|_| rate));
                     api.send_reasons(config.takes_reasons);
+                    api.send_expected(config.takes_expected);
                     shared.set_limits(config.limits);
                     shared.upkeep.set_wake(config.wake);
                     let server_now = api.server_now_ms();
@@ -172,6 +173,36 @@ async fn answer(
                     shutdown.clone(),
                     fatal.clone(),
                     command.id,
+                ));
+            }
+            None
+        }
+        Action::Measure { request } => {
+            let mut state = shared.state();
+            if !state.working.contains(&command.id) {
+                state.working.push(command.id);
+                tokio::spawn(measure(
+                    api.clone(),
+                    shared.clone(),
+                    shutdown.clone(),
+                    fatal.clone(),
+                    command.id,
+                    request,
+                ));
+            }
+            None
+        }
+        Action::Cover { path } => {
+            let mut state = shared.state();
+            if !state.working.contains(&command.id) {
+                state.working.push(command.id);
+                tokio::spawn(cover(
+                    api.clone(),
+                    shared.clone(),
+                    shutdown.clone(),
+                    fatal.clone(),
+                    command.id,
+                    path,
                 ));
             }
             None

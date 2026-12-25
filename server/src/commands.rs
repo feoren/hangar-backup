@@ -1,6 +1,7 @@
 //! What devices are asked to do, and what they answered. Both name files, so they are encrypted in
 //! the database.
 
+mod measuring;
 mod moving;
 mod proofs;
 mod rescue;
@@ -19,14 +20,15 @@ use hangar_backup_protocol::admin::{
     CommandStatus, ImageRestoreRequest, Restore, RestoreRequest, WaitingRun,
 };
 use hangar_backup_protocol::agent::{
-    Action, BrowseEntry, Command, CommandResult, Existing, ImageRestoreOrder, Platform,
+    Action, BrowseEntry, Command, CommandResult, CoverPage, Existing, ImageRestoreOrder, Platform,
     RestoreOrder, RestoreTarget, FEATURE_DISKS, FEATURE_FOLDERS, FEATURE_HOOKS, FEATURE_IMAGE,
-    FEATURE_KEEP_BOTH, FEATURE_MOVED, FEATURE_NO_LINKS, FEATURE_TRIAL, FEATURE_UPDATE,
-    MAX_BROWSE_ENTRIES, MAX_RESTORE_PATHS,
+    FEATURE_KEEP_BOTH, FEATURE_MEASURE, FEATURE_MOVED, FEATURE_NO_LINKS, FEATURE_TRIAL,
+    FEATURE_UPDATE, MAX_BROWSE_ENTRIES, MAX_RESTORE_PATHS,
 };
 use hangar_backup_protocol::copy::{copy_suffix, is_copy_label, is_copy_suffix};
 use hangar_backup_protocol::disk::DiskList;
 use hangar_backup_protocol::image::validate_image_path;
+use hangar_backup_protocol::measure::MeasureRequest;
 use hangar_backup_protocol::people::Deed;
 use hangar_backup_protocol::proof::ReadTicket;
 use hangar_backup_protocol::{
@@ -36,7 +38,7 @@ use hangar_backup_protocol::{
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use sqlx::{SqliteConnection, SqlitePool};
-use tokio::sync::oneshot;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::activity::{device_name, note};
 use crate::clock::now_ms;
@@ -128,6 +130,12 @@ enum Question {
     Disks,
     /// The usual folders and the drives, in the form of its platform.
     Folders(Platform),
+    Measure(Box<MeasureRequest>),
+    /// What lies at `path`, which comes in pages before the answer.
+    Cover {
+        path: String,
+        pages: mpsc::Sender<CoverPage>,
+    },
 }
 
 impl Question {
@@ -137,6 +145,10 @@ impl Question {
             Self::Hooks => Action::ListHooks,
             Self::Disks => Action::ListDisks,
             Self::Folders(_) => Action::ListFolders,
+            Self::Measure(request) => Action::Measure {
+                request: (**request).clone(),
+            },
+            Self::Cover { path, .. } => Action::Cover { path: path.clone() },
         }
     }
 }
@@ -562,6 +574,11 @@ impl Commands {
                 }
                 CommandResult::Disks { disks: list.disks }
             }
+            (Question::Measure(request), CommandResult::Measured { answer }) => {
+                let answer = measuring::sound(request, answer).ok_or(JobsError::Answer)?;
+                CommandResult::Measured { answer }
+            }
+            (Question::Cover { .. }, result @ CommandResult::Covered { .. }) => result,
             (_, result @ CommandResult::Failed { .. }) => result,
             _ => return Err(JobsError::Answer),
         };
@@ -601,6 +618,8 @@ impl Commands {
                     | Action::ListDisks
                     | Action::ListHooks
                     | Action::ListFolders
+                    | Action::Measure { .. }
+                    | Action::Cover { .. }
                     | Action::UpdateAgent { .. } => None,
                 }
             })
@@ -705,6 +724,8 @@ impl Commands {
             | Action::ListDisks
             | Action::ListHooks
             | Action::ListFolders
+            | Action::Measure { .. }
+            | Action::Cover { .. }
             | Action::UpdateAgent { .. } => None,
         };
         let trial = matches!(action, Action::TryRestore { .. });
@@ -966,6 +987,8 @@ impl Commands {
             | Action::ListDisks
             | Action::ListHooks
             | Action::ListFolders
+            | Action::Measure { .. }
+            | Action::Cover { .. }
             | Action::UpdateAgent { .. } => Err(JobsError::Over),
         }
     }
@@ -1360,6 +1383,11 @@ fn lacks_feature(command: &Command, features: &str) -> Option<&'static str> {
         {
             Some("the agent cannot write a whole disk; update it and give the order again")
         }
+        Action::Measure { .. } | Action::Cover { .. }
+            if !has_feature(features, FEATURE_MEASURE) =>
+        {
+            Some("the agent cannot measure folders; update it")
+        }
         Action::ListDisks if !has_feature(features, FEATURE_DISKS) => {
             Some("the agent does not know whole disks")
         }
@@ -1407,7 +1435,9 @@ fn answers(result: &CommandResult, action: &Action) -> bool {
         // Never in the database.
         CommandResult::Browsed { .. }
         | CommandResult::Folders { .. }
-        | CommandResult::Disks { .. } => false,
+        | CommandResult::Disks { .. }
+        | CommandResult::Measured { .. }
+        | CommandResult::Covered { .. } => false,
         CommandResult::Failed { .. } => true,
         // Only the server withdraws a command.
         CommandResult::Cancelled => false,
@@ -1455,6 +1485,8 @@ fn cut(result: CommandResult) -> CommandResult {
         CommandResult::Browsed { .. }
         | CommandResult::Folders { .. }
         | CommandResult::Disks { .. }
+        | CommandResult::Measured { .. }
+        | CommandResult::Covered { .. }
         | CommandResult::Done
         | CommandResult::Cancelled => result,
     }

@@ -535,6 +535,7 @@ async fn an_invite_connects_one_device_which_stays_until_it_is_removed() {
     });
     let config = json!({
         "revision": 0, "jobs": [], "limits": limits, "takes_reasons": true, "takes_pause": true,
+        "takes_expected": true,
         "pause": null, "wake": false
     });
     assert_eq!(answer.body["config"], config);

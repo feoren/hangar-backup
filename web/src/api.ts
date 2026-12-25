@@ -1328,6 +1328,8 @@ const commandResult = tagged<wire.CommandResult, "result", CommandResult>("resul
   browsed: null,
   folders: null,
   disks: null,
+  measured: null,
+  covered: null,
 });
 
 export const commandStatus = object<wire.CommandStatus, CommandStatus>((value) => ({

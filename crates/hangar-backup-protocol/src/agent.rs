@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::disk::{DiskId, DiskInfo};
 use crate::ease::{Drive, KnownFolder, Pause, PauseRequest};
 use crate::image::ImagePage;
+use crate::measure::{MeasureAnswer, MeasureRequest};
 use crate::{
     is_below, BackupKind, ChunkId, Entry, EntryKind, Job, Reason, RunState, RunStats, Trigger,
     Warning,
@@ -79,6 +80,9 @@ pub struct AgentConfig {
     /// Whether to wake the computer for the schedule.
     #[serde(default)]
     pub wake: bool,
+    /// Whether the server takes [`Progress::expected`].
+    #[serde(default)]
+    pub takes_expected: bool,
 }
 
 /// `PUT /agent/v1/pause`: somebody at the computer paused the backups or goes on. What was changed
@@ -166,6 +170,42 @@ pub enum Action {
     UpdateAgent {
         version: String,
     },
+    /// Counts what a job with these paths would take, looking at folders and metadata only,
+    /// answered as [`CommandResult::Measured`] while somebody waits, like [`Action::Browse`]. Only
+    /// for agents that report [`FEATURE_MEASURE`].
+    Measure {
+        request: MeasureRequest,
+    },
+    /// Names every file and link in this folder, or the file, with size and time of change, in
+    /// pages of [`CoverPage`] and then [`CommandResult::Covered`]. No pattern leaves anything out.
+    /// Only for agents that report [`FEATURE_MEASURE`].
+    Cover {
+        path: String,
+    },
+}
+
+/// `POST /agent/v1/commands/{id}/listing`: some of what an [`Action::Cover`] found, in the order of
+/// [`crate::compare_paths`] over all pages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoverPage {
+    pub entries: Vec<CoverEntry>,
+}
+
+/// A file or a link that is there, or a place that could not be looked at.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoverEntry {
+    pub path: String,
+    #[serde(flatten)]
+    pub found: CoverFound,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CoverFound {
+    File { size: u64, modified_ns: i64 },
+    Symlink { target: String },
+    Unreadable,
 }
 
 /// Writes the image of a snapshot to a file or a device and reads it back to check every block.
@@ -243,9 +283,11 @@ pub const FEATURE_UPDATE: &str = "update";
 /// Lists its disks, backs a whole one up and writes one back ([`crate::disk`]). On macOS the list
 /// is empty.
 pub const FEATURE_DISKS: &str = "disks";
+/// The agent answers [`Action::Measure`] and [`Action::Cover`].
+pub const FEATURE_MEASURE: &str = "measure";
 /// Everything this version of the agent knows everywhere, as the poll names it.
 pub const AGENT_FEATURES: &str =
-    "keep_both,image,hooks,limits,trial_proof,moved,no_links,folders,drives,pause,disks";
+    "keep_both,image,hooks,limits,trial_proof,moved,no_links,folders,drives,pause,disks,measure";
 
 pub const MAX_RESTORE_PATHS: usize = 1000;
 
@@ -339,6 +381,17 @@ pub enum CommandResult {
     Disks {
         /// At most [`crate::disk::MAX_DISKS`].
         disks: Vec<DiskInfo>,
+    },
+    /// To [`Action::Measure`]; without the speed, which only the server knows.
+    Measured {
+        answer: MeasureAnswer,
+    },
+    /// The end of an [`Action::Cover`], after its pages.
+    Covered {
+        /// Places that could not be looked at, as the pages name them as far as there was room.
+        unreadable: u64,
+        /// It was not looked through to the end.
+        partial: bool,
     },
 }
 
@@ -458,6 +511,18 @@ pub struct Progress {
     /// It waits for the end of a pause. Only to a server that [`AgentConfig::takes_pause`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub held: bool,
+    /// What the device counted ahead for a run that builds upon nothing. Only to a server that
+    /// [`AgentConfig::takes_expected`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected: Option<Counted>,
+}
+
+/// Files and their plain size, as [`crate::RunStats::files`] and `bytes` count them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Counted {
+    pub files: u64,
+    pub bytes: u64,
 }
 
 /// A held run keeps deleted data on the server and the snapshot of the disk on the device, so after
@@ -589,6 +654,7 @@ mod tests {
             FEATURE_DRIVES,
             FEATURE_PAUSE,
             FEATURE_DISKS,
+            FEATURE_MEASURE,
         ];
         assert_eq!(named, all);
     }

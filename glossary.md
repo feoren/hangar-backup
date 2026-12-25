@@ -95,3 +95,6 @@ One English term per German domain term. Code, comments and documentation use th
 | Notfallblatt | emergency sheet | one page to print: where the server is, what is backed up and what to do in which case |
 | Schutz-Check | protection check | the points on the overview that say what the protection of the backups still lacks |
 | Auftrag übertragen | transfer a job | make the same job on other computers; the original stays |
+| Messen | measure | counts what folders of a device would take in a backup, without reading a file |
+| Prüfen vor dem Löschen | cover | whether everything in a folder is in the newest backups just as it is there now; `covered` / `uncovered` |
+| Vorausgezählt | expected | how many files and bytes a running backup will go through |
