@@ -1285,6 +1285,7 @@ export const fr: Messages = {
   "activity.text":
     "Qui a fait quoi au cours des 180 derniers jours. Aucun fichier n'est jamais nommé.",
   "activity.unknown": "Nom inconnu",
+  "activity.guest": "Une personne ayant le lien",
   "activity.address": "Adresse {address}",
   "activity.none": "Rien ne s'est passé pour l'instant.",
   lock: "Délai de protection",
@@ -1483,6 +1484,7 @@ export const fr: Messages = {
   "emergency.as_of": "État au {when}",
   "emergency.server": "Ton serveur",
   "emergency.version": "Version",
+  "emergency.fingerprint": "Empreinte du certificat (SHA-256)",
   "emergency.copy.none": "Aucune",
   "emergency.copy.set_up": "Configurer",
   "emergency.key.where": "Pas sur cette fiche. Elle est rangée ici :",

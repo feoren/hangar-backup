@@ -6,6 +6,7 @@ import { useId, useState } from "react";
 import { isLocalHost } from "./address";
 import {
   fetchDevices,
+  fetchDownloads,
   fetchJobs,
   fetchRecoveryKey,
   type Answer,
@@ -30,11 +31,18 @@ interface Sheet {
   jobs: Job[];
   /** Where the second copy lies; `undefined` when nobody could say. */
   copy: CopyTarget | null | undefined;
+  /** Of the certificate of the server; `null` without one of its own or when nobody could say. */
+  fingerprint: string | null;
   nowMs: number;
 }
 
 async function fetchSheet(): Promise<Answer<Sheet>> {
-  const [devices, jobs, copy] = await Promise.all([fetchDevices(), fetchJobs(), fetchCopy()]);
+  const [devices, jobs, copy, downloads] = await Promise.all([
+    fetchDevices(),
+    fetchJobs(),
+    fetchCopy(),
+    fetchDownloads(),
+  ]);
   if (!devices.ok) return devices;
   if (!jobs.ok) return jobs;
   return {
@@ -43,6 +51,7 @@ async function fetchSheet(): Promise<Answer<Sheet>> {
       devices: devices.value.filter((device) => !device.detached),
       jobs: jobs.value,
       copy: copy.ok ? copy.value.settings.target : undefined,
+      fingerprint: downloads.ok ? downloads.value.fingerprint : null,
       nowMs: serverNow(),
     },
   };
@@ -68,7 +77,7 @@ export function EmergencyPage({ version }: { version: string | null }) {
       {isLocalHost(location.hostname) && <p className="notice off-paper">{text("rescue.local")}</p>}
       <article className="sheet">
         <p className="muted">{text("emergency.as_of", { when: date(nowMs) })}</p>
-        <Server version={version} copy={value.copy} />
+        <Server version={version} copy={value.copy} fingerprint={value.fingerprint} />
         <Computers {...value} />
         <Cases {...value} version={version} />
         <Notes />
@@ -83,7 +92,11 @@ const copyText = (copy: CopyTarget | null) => {
   return [copy.endpoint, copy.bucket, copy.prefix].filter((part) => part !== "").join(", ");
 };
 
-function Server({ version, copy }: Pick<Sheet, "copy"> & { version: string | null }) {
+function Server({
+  version,
+  copy,
+  fingerprint,
+}: Pick<Sheet, "copy" | "fingerprint"> & { version: string | null }) {
   // Only here, for as long as the page is open: it is never kept anywhere.
   const [key, setKey] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
@@ -118,6 +131,14 @@ function Server({ version, copy }: Pick<Sheet, "copy"> & { version: string | nul
                   {text("emergency.copy.set_up")}
                 </Link>
               )}
+            </dd>
+          </div>
+        )}
+        {fingerprint !== null && (
+          <div className="whole">
+            <dt>{text("emergency.fingerprint")}</dt>
+            <dd>
+              <code>{fingerprint}</code>
             </dd>
           </div>
         )}

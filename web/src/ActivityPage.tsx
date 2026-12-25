@@ -83,7 +83,12 @@ function Deeds({ deeds: newest, nowMs }: Loaded) {
 }
 
 /** Who did it when it was no member with a name. */
-const ACTOR = { admin: "admin", member: "activity.unknown", stick: "rescue" } as const;
+const ACTOR = {
+  admin: "admin",
+  member: "activity.unknown",
+  stick: "rescue",
+  guest: "activity.guest",
+} as const;
 
 function Row({ at, role, member, deed, about, count: amount, address }: Activity) {
   return (

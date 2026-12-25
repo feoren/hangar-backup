@@ -597,6 +597,8 @@ export interface Downloads {
   targets: Target[];
   /** For `curl --pinnedpubkey`; none behind a proxy with a certificate of its own. */
   pin: string | null;
+  /** SHA-256 of the certificate of the server itself, as a browser shows it. */
+  fingerprint: string | null;
 }
 
 export const fetchDownloads = () =>
@@ -605,6 +607,7 @@ export const fetchDownloads = () =>
     object<wire.Downloads, Downloads>((value) => ({
       targets: value("targets", list(target)),
       pin: value("pin", optional(text)),
+      fingerprint: value("fingerprint", optional(text)),
     })),
   );
 

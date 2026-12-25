@@ -7,40 +7,7 @@ import { useSyncExternalStore } from "react";
 import { get, nothing, send } from "./api";
 import { list, number, object, optional, text } from "./check";
 import { wholeAddress } from "./router";
-
-// What the server sends and takes.
-
-interface WireNewShare {
-  id: number;
-  token: string;
-  expires_ms: number;
-}
-
-interface WireShareRequest {
-  path: string;
-  valid_hours: number;
-  max_downloads: number | null;
-}
-
-interface WireShare {
-  id: number;
-  snapshot_id: number;
-  device_name: string;
-  job_name: string;
-  path: string;
-  size: number;
-  created_ms: number;
-  expires_ms: number;
-  downloads: number;
-  max_downloads: number | null;
-}
-
-interface WireSharedFile {
-  name: string;
-  size: number;
-  expires_ms: number;
-  downloads_left: number | null;
-}
+import type * as wire from "./wire";
 
 // For the admin
 
@@ -67,8 +34,8 @@ export const shareFile = (snapshot: number, path: string, days: number, once: bo
   send(
     "POST",
     `/snapshots/${String(snapshot)}/shares`,
-    { path, valid_hours: days * 24, max_downloads: once ? 1 : null } satisfies WireShareRequest,
-    object<WireNewShare, NewShare>((value) => ({
+    { path, valid_hours: days * 24, max_downloads: once ? 1 : null } satisfies wire.ShareRequest,
+    object<wire.NewShare, NewShare>((value) => ({
       token: value("token", text),
       expiresMs: value("expires_ms", number),
     })),
@@ -79,7 +46,7 @@ export const fetchShares = () =>
   get(
     "/shares",
     list(
-      object<WireShare, Share>((value) => ({
+      object<wire.Share, Share>((value) => ({
         id: value("id", number),
         snapshotId: value("snapshot_id", number),
         deviceName: value("device_name", text),
@@ -110,8 +77,8 @@ export const fetchShared = (token: string) =>
   send(
     "POST",
     "/share",
-    { token },
-    object<WireSharedFile, SharedFile>((value) => ({
+    { token } satisfies wire.ShareTokenRequest,
+    object<wire.SharedFile, SharedFile>((value) => ({
       name: value("name", text),
       size: value("size", number),
       expiresMs: value("expires_ms", number),

@@ -1128,6 +1128,7 @@ export const enrollment = (now) => ({
 export const downloads = {
   targets: ["windows-x86_64", "linux-x86_64", "macos-aarch64", "macos-x86_64"],
   pin: null,
+  fingerprint: "7a027ea4ab80fe222822766d925e3e1d72a7a47e252d8640b2f5af9c1073c338",
 };
 
 /** What the icon beside the clock of the Office PC shows (`Shown` in tray/src/window.rs). */

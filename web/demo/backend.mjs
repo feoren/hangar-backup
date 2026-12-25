@@ -187,7 +187,10 @@ export function createBackend({
   let shares = [];
 
   function note(deed, about = null, count = null, member = user?.name ?? null) {
-    const role = member === null ? "admin" : "member";
+    record(member === null ? "admin" : "member", deed, about, count, member);
+  }
+
+  function record(role, deed, about, count, member) {
     deeds = [{ id: (nextId += 1), at: clock(), role, member, deed, about, count }, ...deeds];
   }
 
@@ -725,6 +728,7 @@ export function createBackend({
       downloads: 0,
       max_downloads: most,
     });
+    note("share_created", run.device_name);
     return ok(made);
   }
 
@@ -749,6 +753,7 @@ export function createBackend({
       if (!shared) return refused(404, "share_gone");
       if (path === "/share/download") {
         shared.downloads += 1;
+        record("guest", "share_used", shared.device_name, null, null);
         return { ...ok(), file: DEMO_FILE };
       }
       return ok({
@@ -1138,10 +1143,13 @@ export function createBackend({
         return shareFile(runOf(id), body);
       case "GET /shares":
         return ok(shares.filter(isOpen).map((one) => ({ ...one, token: undefined })));
-      case "DELETE /shares/#":
-        if (!shares.some((one) => one.id === id && isOpen(one))) return NOT_FOUND;
-        shares = shares.filter((one) => one.id !== id);
+      case "DELETE /shares/#": {
+        const ended = shares.find((one) => one.id === id && isOpen(one));
+        if (!ended) return NOT_FOUND;
+        shares = shares.filter((one) => one !== ended);
+        note("share_ended", ended.device_name);
         return ok();
+      }
       case "POST /snapshots/delete":
         return remove(body.ids);
       case "PUT /snapshots/#/keep":

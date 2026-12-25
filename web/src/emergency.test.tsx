@@ -47,6 +47,21 @@ it("names the server, every computer with its jobs, and what to do", async () =>
   expect(asked.some(({ path }) => path === "/recovery-key")).toBe(false);
 });
 
+it("carries the fingerprint only when the server has a certificate of its own", async () => {
+  serveInvented();
+  await show(<App />);
+  expect(sheet()).toMatch(/[0-9a-f]{64}/);
+  clear();
+  serveInvented({}, ({ path }) =>
+    path === "/downloads"
+      ? Response.json({ targets: [], pin: null, fingerprint: null })
+      : undefined,
+  );
+  await show(<App />);
+  expect(sheet()).toContain(location.origin);
+  expect(sheet()).not.toContain(text("emergency.fingerprint"));
+});
+
 it("promises no boot stick where no disk is backed up", async () => {
   serveInvented();
   await show(<App />);
