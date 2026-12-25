@@ -211,6 +211,9 @@ async fn a_job_that_finds_nothing_new_any_more_is_missed() {
     assert_eq!(still.len(), 1);
     assert_eq!(still[0].what, ConcernKind::NothingNew);
     assert_eq!(still[0].path, None);
+    // The beginning of the time without anything new, not the backup that showed it.
+    let began = (now_ms() - 28 * DAY) / 1000;
+    assert!((still[0].at - began).abs() < 60, "{}", still[0].at - began);
     daily(&app, job, 6, 6, false).await;
     assert_eq!(concerns(&app).await, still, "the same one");
 

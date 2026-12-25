@@ -295,7 +295,7 @@ async fn the_server_asks_only_when_it_may_and_once_a_day() {
     let updates = &app.server_update;
     releases.answer(
         200,
-        json!({ "tag_name": "v999.1.2-7", "name": "<b>hello</b>" }),
+        json!({ "tag_name": "v999.1.2", "name": "Hangar Backup 999.1.2-7" }),
     );
     let now = now_ms();
     let look = async |now| updates.look(&app.outgoing, now).await;
@@ -309,12 +309,14 @@ async fn the_server_asks_only_when_it_may_and_once_a_day() {
     let agent = releases.headers.lock().unwrap()["user-agent"].clone();
     assert_eq!(agent, "hangar-backup", "nothing about this server");
     let status = updates.status().await.unwrap();
-    assert_eq!(status.newer.as_deref(), Some("999.1.2-7"));
+    assert_eq!(status.newer.as_deref(), Some("999.1.2"));
+    assert_eq!(status.build, Some(7));
     assert_eq!(status.checked_at, Some(now / 1000));
 
     // Neither later that day nor after turning it off and on again.
     updates.save(false).await.unwrap();
-    assert_eq!(updates.status().await.unwrap().newer, None);
+    let status = updates.status().await.unwrap();
+    assert_eq!((status.newer, status.build), (None, None));
     updates.save(true).await.unwrap();
     look(now + DAY - 1).await.unwrap();
     assert_eq!(releases.asked(), 0);
@@ -325,13 +327,62 @@ async fn the_server_asks_only_when_it_may_and_once_a_day() {
     assert_eq!(releases.asked(), 1);
     let status = updates.status().await.unwrap();
     assert!(status.failed);
-    assert_eq!(status.newer.as_deref(), Some("999.1.2-7"));
+    assert_eq!(status.checked_at, Some((now + DAY) / 1000));
+    assert_eq!(status.newer.as_deref(), Some("999.1.2"));
+    assert_eq!(status.build, Some(7));
     // The clock was wrong and is set back.
     releases.answer(200, json!({ "tag_name": format!("v{VERSION}") }));
     look(now).await.unwrap();
     assert_eq!(releases.asked(), 1);
     let status = updates.status().await.unwrap();
     assert_eq!((status.failed, status.newer), (false, None));
+    // A build belongs to its version only.
+    releases.answer(200, json!({ "tag_name": "v999.1.3", "name": null }));
+    look(now + DAY).await.unwrap();
+    let status = updates.status().await.unwrap();
+    assert_eq!(status.newer.as_deref(), Some("999.1.3"));
+    assert_eq!(status.build, None);
+}
+
+#[tokio::test]
+async fn a_question_broken_off_is_no_answer_and_soon_asked_again() {
+    const MINUTE: i64 = 60 * 1000;
+    let folders = Folders::new("server-update-broken-off");
+    let releases = Releases::start().await;
+    releases.answer(200, json!({ "tag_name": "v999.0.0" }));
+    let mut app = app_asking(&folders, &releases).await;
+    app.server_update.save(true).await.unwrap();
+    let now = now_ms();
+    // Takes the question and never answers; then the server is stopped.
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    app.server_update.releases = format!("http://{}/latest", silent.local_addr().unwrap());
+    {
+        let look = app.server_update.look(&app.outgoing, now);
+        tokio::pin!(look);
+        tokio::select! {
+            _ = &mut look => panic!("nobody answered"),
+            taken = silent.accept() => drop(taken.unwrap()),
+        }
+        let status = app.server_update.status().await.unwrap();
+        assert_eq!((status.checked_at, status.failed), (None, false));
+    }
+
+    app.server_update.releases = releases.url.clone();
+    let updates = &app.server_update;
+    for later in [0, 1, 15 * MINUTE - 1] {
+        updates.look(&app.outgoing, now + later).await.unwrap();
+    }
+    assert_eq!(releases.asked(), 0, "a server that starts over and over");
+    assert_eq!(updates.status().await.unwrap().checked_at, None);
+    let again = now + 15 * MINUTE;
+    updates.look(&app.outgoing, again).await.unwrap();
+    assert_eq!(releases.asked(), 1);
+    let status = updates.status().await.unwrap();
+    assert_eq!(status.checked_at, Some(again / 1000));
+    assert_eq!(status.newer.as_deref(), Some("999.0.0"));
+    // Answered, it is once a day again.
+    updates.look(&app.outgoing, again + DAY - 1).await.unwrap();
+    assert_eq!(releases.asked(), 0);
 }
 
 #[tokio::test]
@@ -402,7 +453,9 @@ async fn turned_on_it_looks_right_away() {
     });
     let admin = Admin::of(server.await).await;
     let off = admin.ask("GET", "/server-update", Value::Null).await.body;
-    let nothing = json!({ "looks": false, "checked_at": null, "failed": false, "newer": null });
+    let nothing = json!({
+        "looks": false, "checked_at": null, "failed": false, "newer": null, "build": null
+    });
     assert_eq!(off, nothing);
     let on = admin
         .ask("PUT", "/server-update", json!({ "looks": true }))

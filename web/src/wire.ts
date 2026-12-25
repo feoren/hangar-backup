@@ -986,6 +986,7 @@ export interface ServerUpdate {
   checked_at: number | null;
   failed: boolean;
   newer: string | null;
+  build: number | null;
 }
 
 export interface ServerUpdateSettings {

@@ -270,8 +270,8 @@ pub(super) async fn note(
     .bind(MAX_LOOKED_AT)
     .fetch_all(&mut *tx)
     .await?;
-    if is_still(&looked_at) {
-        raise(tx, job, ConcernKind::NothingNew, "", at_ms).await?;
+    if let Some(since_ms) = still_since(&looked_at) {
+        raise(tx, job, ConcernKind::NothingNew, "", since_ms).await?;
     }
     Ok(())
 }
@@ -310,14 +310,12 @@ async fn raise(
     Ok(())
 }
 
-/// Whether a job that used to find something finds nothing any more. The backups with their start,
-/// newest first, and whether each brought something.
-fn is_still(backups: &[(i64, bool)]) -> bool {
+/// Since when a job that used to find something finds nothing any more: the start of the first backup
+/// without anything new. The backups with their start, newest first, and whether each brought something.
+fn still_since(backups: &[(i64, bool)]) -> Option<i64> {
     let streak = backups.iter().take_while(|(_, brought)| !brought).count();
     let (still, before) = backups.split_at(streak);
-    let Some((first_ms, _)) = still.last().filter(|_| streak >= STILL_RUNS) else {
-        return false;
-    };
+    let (first_ms, _) = *still.last().filter(|_| streak >= STILL_RUNS)?;
     let gaps = still.windows(2).map(|pair| pair[0].0 - pair[1].0);
     let lasted: i64 = gaps.map(|gap| gap.clamp(0, LONGEST_GAP_MS)).sum();
     let usual: Vec<bool> = before
@@ -326,12 +324,28 @@ fn is_still(backups: &[(i64, bool)]) -> bool {
         .map(|(_, brought)| *brought)
         .collect();
     let with_something = usual.iter().filter(|brought| **brought).count();
-    lasted >= STILL_MS && usual.len() >= USUAL_RUNS && with_something * 2 >= usual.len()
+    let is_still =
+        lasted >= STILL_MS && usual.len() >= USUAL_RUNS && with_something * 2 >= usual.len();
+    is_still.then_some(first_ms)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn is_still(backups: &[(i64, bool)]) -> bool {
+        still_since(backups).is_some()
+    }
+
+    #[test]
+    fn it_began_with_the_first_backup_without_anything_new() {
+        // The backups of the days 39 to 60 brought nothing.
+        let since = still_since(&backups(&daily(60, 1), 22));
+        assert_eq!(since, Some(39 * DAY_MS));
+        // Later backups do not move it.
+        let since = still_since(&backups(&daily(65, 1), 27));
+        assert_eq!(since, Some(39 * DAY_MS));
+    }
 
     /// Backups at these days, newest first, of which the first `still` brought nothing.
     fn backups(days: &[i64], still: usize) -> Vec<(i64, bool)> {
