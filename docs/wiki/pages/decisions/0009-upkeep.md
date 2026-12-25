@@ -22,10 +22,13 @@ Part of 0.4.0, see [[0002-roadmap]]. Builds upon [[0006-watching-over-backups]].
 - The agent is different: it replaces only its own program and checks a signature
   ([[0008-waking-and-self-update]]).
 - Off until the admin turns it on: until then the server calls nobody by itself. The request goes to
-  GitHub at most once a day, noted before it goes out, so neither failures nor restarts make it more. It
+  GitHub at most once a day, noted before it goes out, so neither failures nor restarts make it more. A
+  question broken off before its answer is asked again after 15 minutes at the earliest: otherwise one
+  restart at the wrong moment would cost a day, and until then nothing is said about the version. It
   names neither this server nor its version. GitHub still sees the address it comes from.
 - The answer is foreign: at most 1 MiB, no redirect, and only a tag of the form `v1.2.3` or
-  `v1.2.3-456` counts, written anew from its numbers. No text of it is shown or logged.
+  `v1.2.3-456` counts, written anew from its numbers. The build number comes from the title when that is
+  exactly `Hangar Backup 1.2.3-456` or `1.2.3-456` of the same version. No text of it is shown or logged.
 
 ## Silent gaps
 

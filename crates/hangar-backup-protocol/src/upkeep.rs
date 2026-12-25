@@ -61,11 +61,14 @@ pub struct DrillKey {
 pub struct ServerUpdate {
     /// Whether the server asks GitHub once a day. Off until the admin turns it on.
     pub looks: bool,
+    /// Of the last look that ended, with an answer or an error. None while the first one is under way.
     pub checked_at: Option<i64>,
     /// The last look did not work.
     pub failed: bool,
-    /// The version there is, only when it is newer than this server.
+    /// The version there is as N.N.N, only when it is newer than this server.
     pub newer: Option<String>,
+    /// The build number of `newer`, to be shown as N.N.N-BUILD, when the release names it.
+    pub build: Option<u32>,
 }
 
 /// `PUT /server-update`, answer [`ServerUpdate`]; turned on, it looks right away.

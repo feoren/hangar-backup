@@ -453,7 +453,7 @@ twice `every_days` when that is longer, and so does a good trial once it was tol
 **Silent gaps.** <a id="silent-gaps"></a>Backups that succeed and yet lack something. The server finds them while it compares a new backup with the
 one before it, only for jobs with files, and they hold nothing back. `folder_empty`: a path of the job had at least 10 files in the backup before
 and has none now. A path that is missing altogether is a gap of the backup and told as one. `nothing_new`: at least 10 backups in a row over 21 days had no new or
-changed file, although at least half of those of the 60 days before had one, and at least 5 are known. A time of more than 3 days between two backups counts as 3 days, so a pause is none.
+changed file, although at least half of those of the 60 days before had one, and at least 5 are known. A time of more than 3 days between two backups counts as 3 days, so a pause is none. Its `at` is the start of the first backup without anything new.
 Backups from before the settings of the job were last changed do not count, nor do those made before the server knew these warnings.
 A warning ends by itself with the first file that is there again, or that is new or changed; a dismissed one stays silent until then. The events have the same names.
 
@@ -463,8 +463,12 @@ With the fifth one the drill is finished, `last_at` is set and `done` is empty a
 `every_days` after that, or after the server was set up, updated to this or the reminder was turned on, whichever is latest. `drill_due` tells it.
 
 **A newer version.** <a id="a-newer-version"></a>Off until the admin turns it on. Then the server asks
-`https://api.github.com/repos/feoren/hangar-backup/releases/latest` at most once in 24 hours, also when that fails or it is turned off and on. The request says nothing of this
-server, not even its version, but GitHub sees its address. Only the number of the version is read, no text from there is shown. `server_update` is told once for each
+`https://api.github.com/repos/feoren/hangar-backup/releases/latest` at most once in 24 hours, also when that fails or it is turned off and on. A question that was
+broken off before its answer, because the server stopped, is asked again after 15 minutes at the earliest. `checked_at` is of the last look that ended, with an answer
+or an error (`failed`): `looks` without it means that the first answer is still to come. The request says nothing of this
+server, not even its version, but GitHub sees its address. Only numbers are read, no text from there is shown:
+`newer` is the N.N.N of the tag, for the address and the command, and `build` the build number, only when the title of the release is `N.N.N-BUILD` of the same N.N.N, with or
+without the name of the product before it. A version is shown as `N.N.N-BUILD`, or as `N.N.N` without `build`. `server_update` is told once for each
 newer version and has no end. The server never updates itself (ADR 0009).
 
 **Overdue.** `backup_overdue` is told once the last good backup is older than `overdue_days`, or than the longest time between

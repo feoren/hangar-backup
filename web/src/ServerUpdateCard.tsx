@@ -68,7 +68,9 @@ export function ServerUpdateCard() {
               </p>
             )}
           </div>
-          {value.newer !== null && <HowToUpdate version={value.newer} />}
+          {value.newer !== null && (
+            <HowToUpdate version={value.newer} shown={value.shown ?? value.newer} />
+          )}
         </>
       )}
       <div role="alert">
@@ -78,12 +80,12 @@ export function ServerUpdateCard() {
   );
 }
 
-function HowToUpdate({ version }: { version: string }) {
+function HowToUpdate({ version, shown }: { version: string; shown: string }) {
   const line = versionLine(version);
   return (
     <div className="update-steps">
       <p>
-        <strong>{text("server_update.newer", { version })}</strong>{" "}
+        <strong>{text("server_update.newer", { version: shown })}</strong>{" "}
         <a href={newsAddress(version)} target="_blank" rel="noopener noreferrer">
           {text("server_update.news")}
         </a>
@@ -116,8 +118,8 @@ export function ServerUpdateHint({ folded }: { folded: boolean }) {
 
 function Hint({ folded }: { folded: boolean }) {
   const { value } = useLoaded(fetchServerNews, HINT_REFRESH_MS);
-  if (!value?.newer) return null;
-  const said = text("server_update.hint", { version: value.newer });
+  if (!value?.shown) return null;
+  const said = text("server_update.hint", { version: value.shown });
   return (
     <Link
       to={cardAddress("server-update")}

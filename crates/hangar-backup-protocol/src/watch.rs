@@ -293,6 +293,8 @@ pub struct Alarm {
 pub struct Concern {
     pub id: i64,
     pub job_id: i64,
+    /// The start of the backup that showed it; of `nothing_new` that of the first one without anything
+    /// new.
     pub at: i64,
     pub what: ConcernKind,
     /// For [`ConcernKind::FolderEmpty`], the path of the job.

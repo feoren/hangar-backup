@@ -152,7 +152,7 @@ const CODES = [
  * `disks` whether a whole disk is backed up, `fresh` a server that was just set up: no computer until
  * the first invite, `live` whether a long backup is on its way, `runSeconds` how long one takes.
  * `host` the name passkeys belong to (`null` for a server without one), `concerns` whether a folder
- * is suddenly empty, `newer` the version of a newer server, `drill` what of the emergency drill is
+ * is suddenly empty, `newer` the version of a newer server ("0.5.0-1200", or without its build), `drill` what of the emergency drill is
  * different from the calm start.
  * `answer` returns `undefined` for a request this server does not know; `file` stands for bytes.
  */
@@ -254,11 +254,16 @@ export function createBackend({
     }
     return ok(drillStatus());
   }
+  const [newerVersion = null, newerBuild] = newer?.split("-") ?? [];
+  const newerParts = (looks) => ({
+    newer: looks ? newerVersion : null,
+    build: looks && newerBuild ? Number(newerBuild) : null,
+  });
   const news = {
     looks: newer !== null,
     checked_at: newer === null ? null : clock() - 5 * 3_600,
     failed: false,
-    newer,
+    ...newerParts(true),
   };
 
   function note(deed, about = null, count = null, member = user?.name ?? null) {
@@ -1262,7 +1267,7 @@ export function createBackend({
         Object.assign(news, {
           looks: body.looks,
           checked_at: body.looks ? clock() : null,
-          newer: body.looks ? newer : null,
+          ...newerParts(body.looks),
         });
         return ok(news);
       case "POST /alarms/#/dismiss":

@@ -16,7 +16,7 @@ export function installServer(version: string) {
     version,
     alarms: true,
     concerns: true,
-    newer: "0.4.1",
+    newer: "0.4.1-1200",
     members: true,
     lockDays: 3,
     disks: true,

@@ -199,10 +199,11 @@ describe("a newer server", () => {
   });
 
   it("comes with the lines to copy and a warning", async () => {
-    serveInvented({ newer: "0.5.0" });
+    serveInvented({ newer: "0.5.0-1200" });
     await show(<ServerUpdateCard />);
     const lines = [...document.querySelectorAll(".command")].map((one) => one.textContent);
     expect(lines).toEqual(["HANGAR_BACKUP_VERSION=0.5.0", UPDATE_COMMANDS]);
+    expect(shown()).toContain(text("server_update.newer", { version: "0.5.0-1200" }));
     expect(shown()).toContain(text("server_update.before"));
     expect(document.querySelector("a")?.href).toBe(
       "https://github.com/feoren/hangar-backup/releases/tag/v0.5.0",
@@ -210,12 +211,26 @@ describe("a newer server", () => {
   });
 
   it("is in the menu for the admin alone", async () => {
-    serveInvented({ newer: "0.5.0" });
+    serveInvented({ newer: "0.5.0-1200" });
     await show(hint);
-    expect(shown()).toContain(text("server_update.hint", { version: "0.5.0" }));
+    expect(shown()).toContain(text("server_update.hint", { version: "0.5.0-1200" }));
     clear();
     await show(<RightsContext value={rightsOf("member")}>{hint}</RightsContext>);
     expect(shown()).toBe("");
+  });
+
+  it("is shown without a build that nobody knows", async () => {
+    serveInvented({ newer: "0.5.0" });
+    await show(<ServerUpdateCard />);
+    expect(shown()).toContain(text("server_update.newer", { version: "0.5.0" }));
+  });
+
+  it("is not denied while the first answer is still to come", async () => {
+    const news = { looks: true, checked_at: null, failed: false, newer: null, build: null };
+    serve(() => Response.json(news));
+    await show(<ServerUpdateCard />);
+    expect(shown()).toContain(text("server_update.looking"));
+    expect(shown()).not.toContain(text("server_update.none"));
   });
 
   it("never puts into a line what is no version", async () => {
