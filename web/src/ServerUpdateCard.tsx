@@ -1,6 +1,8 @@
 // Whether there is a newer server, and how it gets here. The server does not replace itself: for that
 // it would need the whole machine it runs on.
 
+import { useEffect } from "react";
+
 import { serverNow } from "./calendar";
 import { ago } from "./format";
 import { Icon } from "./Icon";
@@ -19,12 +21,22 @@ import { CopyButton, ErrorText, Toggle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
 const REFRESH_MS = 60_000;
+const LOOKING_MS = 2_000;
 /** The server itself looks once a day. */
 const HINT_REFRESH_MS = 60 * 60_000;
 
 export function ServerUpdateCard() {
   const { value, error, reload } = useLoaded(fetchServerNews, REFRESH_MS);
   const { sending, error: failed, send } = useSending();
+  // The server says yes before it has looked: until then nothing is known, not even "no news".
+  const looking = value?.looks === true && value.checkedAt === null && !value.failed;
+  useEffect(() => {
+    if (!looking) return;
+    const timer = setInterval(() => void reload(), LOOKING_MS);
+    return () => {
+      clearInterval(timer);
+    };
+  }, [looking, reload]);
   // A server that does not know it yet: nothing to offer.
   if (error === "not_found") return null;
   return (
@@ -44,8 +56,8 @@ export function ServerUpdateCard() {
             change={(looks) => void send(() => saveServerNews(looks)).then(reload)}
           />
           <div role="status">
-            {sending && <p className="muted">{text("server_update.looking")}</p>}
-            {!sending && value.looks && value.newer === null && (
+            {(sending || looking) && <p className="muted">{text("server_update.looking")}</p>}
+            {!sending && !looking && value.looks && value.newer === null && (
               <p className={value.failed ? "notice" : "ok-line"}>
                 {text(value.failed ? "server_update.failed" : "server_update.none")}
               </p>

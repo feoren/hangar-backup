@@ -1217,8 +1217,6 @@ export const ja: Messages = {
   "notices.event.server_update": "サーバーの新しいバージョンがある",
   "notices.event.drill_due": "緊急時の訓練の時期になった",
   "deed.drill_done": "緊急時の訓練を完了",
-  "error.drill": "サーバーはまだこの手順の完了を確認できません。",
-  "error.wrong_key": "このサーバーの復元キーではありません。",
   "error.look": "グループ名は表示できる文字で 1〜40 文字にしてください。",
   "notices.event.quota_near": "コンピューターの容量が上限に近い",
   "update.title": "コンピューターを更新",

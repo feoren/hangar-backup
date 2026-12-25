@@ -1208,8 +1208,6 @@ export const es: Messages = {
   "notices.event.server_update": "Hay una versión más reciente del servidor",
   "notices.event.drill_due": "Toca hacer el simulacro de emergencia",
   "deed.drill_done": "Simulacro de emergencia terminado",
-  "error.drill": "El servidor aún no ve que este paso esté hecho.",
-  "error.wrong_key": "Esa no es la clave de recuperación de este servidor.",
   "error.look": "El nombre del grupo necesita de 1 a 40 caracteres visibles.",
   "notices.event.quota_near": "Un equipo está cerca de su límite de espacio",
   "update.title": "Actualizar equipos",

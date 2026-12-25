@@ -1243,8 +1243,6 @@ export const fr: Messages = {
   "notices.event.server_update": "Une version plus récente du serveur est disponible",
   "notices.event.drill_due": "L'exercice d'urgence est à faire",
   "deed.drill_done": "Exercice d'urgence terminé",
-  "error.drill": "Le serveur ne voit pas encore que cette étape est faite.",
-  "error.wrong_key": "Ce n'est pas la clé de récupération de ce serveur.",
   "error.look": "Le nom du groupe doit avoir 1 à 40 caractères visibles.",
   "notices.event.quota_near": "La limite d'espace d'un ordinateur est presque atteinte",
   "update.title": "Mettre à jour les ordinateurs",

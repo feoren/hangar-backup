@@ -1194,8 +1194,6 @@ export const en = {
   "notices.event.server_update": "There is a newer version of the server",
   "notices.event.drill_due": "The emergency drill is due",
   "deed.drill_done": "Emergency drill finished",
-  "error.drill": "The server cannot see yet that this step is done.",
-  "error.wrong_key": "That is not the recovery key of this server.",
   "error.look": "The group name needs 1 to 40 visible characters.",
   "notices.event.quota_near": "The storage limit of a computer is nearly reached",
   "update.title": "Update computers",

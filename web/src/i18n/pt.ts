@@ -1210,8 +1210,6 @@ export const pt: Messages = {
   "notices.event.server_update": "Há uma versão mais recente do servidor",
   "notices.event.drill_due": "Está na altura do exercício de emergência",
   "deed.drill_done": "Exercício de emergência concluído",
-  "error.drill": "O servidor ainda não vê que este passo está feito.",
-  "error.wrong_key": "Essa não é a chave de recuperação deste servidor.",
   "error.look": "O nome do grupo precisa de 1 a 40 caracteres visíveis.",
   "notices.event.quota_near": "O limite de espaço de um computador está quase atingido",
   "update.title": "Atualizar computadores",

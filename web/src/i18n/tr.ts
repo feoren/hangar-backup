@@ -1189,8 +1189,6 @@ export const tr: Messages = {
   "notices.event.server_update": "Sunucunun daha yeni bir sürümü var",
   "notices.event.drill_due": "Acil durum tatbikatının zamanı geldi",
   "deed.drill_done": "Acil durum tatbikatı tamamlandı",
-  "error.drill": "Sunucu bu adımın yapıldığını henüz görmüyor.",
-  "error.wrong_key": "Bu, bu sunucunun kurtarma anahtarı değil.",
   "error.look": "Grup adı 1 ile 40 arasında görünür karakter içermeli.",
   "notices.event.quota_near": "Bir bilgisayarın depolama sınırına az kaldı",
   "update.title": "Bilgisayarları güncelle",

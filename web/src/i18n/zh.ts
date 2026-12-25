@@ -1111,8 +1111,6 @@ export const zh: Messages = {
   "notices.event.server_update": "服务器有新版本",
   "notices.event.drill_due": "该进行应急演练了",
   "deed.drill_done": "应急演练已完成",
-  "error.drill": "服务器尚未看到此步骤已完成。",
-  "error.wrong_key": "这不是此服务器的恢复密钥。",
   "error.look": "组名需要 1 到 40 个可见字符。",
   "notices.event.quota_near": "某台电脑即将达到存储上限",
   "update.title": "更新电脑",

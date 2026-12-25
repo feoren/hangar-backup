@@ -1214,8 +1214,6 @@ export const it: Messages = {
   "notices.event.server_update": "C'è una versione più recente del server",
   "notices.event.drill_due": "È ora dell'esercitazione di emergenza",
   "deed.drill_done": "Esercitazione di emergenza completata",
-  "error.drill": "Il server non vede ancora che questo passo è fatto.",
-  "error.wrong_key": "Questa non è la chiave di ripristino di questo server.",
   "error.look": "Il nome del gruppo deve avere da 1 a 40 caratteri visibili.",
   "notices.event.quota_near": "Il limite di spazio di un computer è quasi raggiunto",
   "update.title": "Aggiorna i computer",

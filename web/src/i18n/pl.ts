@@ -1209,8 +1209,6 @@ export const pl: Messages = {
   "notices.event.server_update": "Jest nowsza wersja serwera",
   "notices.event.drill_due": "Czas na ćwiczenie awaryjne",
   "deed.drill_done": "Ćwiczenie awaryjne zakończone",
-  "error.drill": "Serwer jeszcze nie widzi, że ten krok jest zrobiony.",
-  "error.wrong_key": "To nie jest klucz odzyskiwania tego serwera.",
   "error.look": "Nazwa grupy musi mieć od 1 do 40 widocznych znaków.",
   "notices.event.quota_near": "Limit miejsca komputera jest prawie osiągnięty",
   "update.title": "Zaktualizuj komputery",

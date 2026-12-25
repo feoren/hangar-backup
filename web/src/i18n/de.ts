@@ -1229,8 +1229,6 @@ export const de: Messages = {
   "notices.event.server_update": "Es gibt eine neuere Version des Servers",
   "notices.event.drill_due": "Die Notfallübung ist fällig",
   "deed.drill_done": "Notfallübung abgeschlossen",
-  "error.drill": "Der Server sieht noch nicht, dass dieser Schritt erledigt ist.",
-  "error.wrong_key": "Das ist nicht der Wiederherstellungsschlüssel dieses Servers.",
   "error.look": "Der Name der Gruppe braucht 1 bis 40 sichtbare Zeichen.",
   "notices.event.quota_near": "Die Speichergrenze eines Computers ist bald erreicht",
   "update.title": "Computer aktualisieren",
