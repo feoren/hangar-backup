@@ -193,6 +193,17 @@ Thin slices, in this order:
     service of the agent in modules, `web/src/wire.ts` made from the protocol, the image for ARM
     built on its own runner, a check of the macOS code with every push, and telling of a standstill
     ([[0006-watching-over-backups]]). Not checked: real devices, and both workflows on GitHub.
+13. **0.3.0 (owner, 2026-12-25):** thirteen ideas that make the everyday work easier, built together.
+    Finding and getting back: a search through all computers, a calendar of the backups, photos as
+    tiles, one file shared by link. Overview: a check of what the protection lacks, filters of the
+    history, what to do about gaps, quick search. Setting up: settings in tabs with a search, an
+    emergency sheet, a job transferred to other computers, a preview of the retention.
+    **A link to a file** is the first thing the server gives to somebody without an account: one file
+    of one backup, for at most 30 days, counted in one statement, with places and memory of its own.
+    It needs no password again, as the same session can download the file anyway; a new password of
+    the admin, turning on the second factor and `reset-password` end all links.
+    Left for later: a notice when a link is made, and a limit of the pixels of a tile, as a small file
+    can unfold to a huge picture in the browser.
 
 ## Consequences
 Server, agent and web can be worked on in parallel once the wire types are fixed for a slice. A

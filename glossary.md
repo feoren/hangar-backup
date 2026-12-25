@@ -92,3 +92,6 @@ One English term per German domain term. Code, comments and documentation use th
 | Protokoll | activity | who did what, for the admin; never names a file |
 | Schutzfrist | lock period | for so many days nobody and nothing deletes a backup |
 | Computer trennen | detach | its access ends, its backups stay |
+| Notfallblatt | emergency sheet | one page to print: where the server is, what is backed up and what to do in which case |
+| Schutzprüfung | protection check | the points on the overview that say what the protection of the backups still lacks |
+| Auftrag übertragen | transfer a job | make the same job on other computers; the original stays |

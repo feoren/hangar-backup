@@ -224,3 +224,9 @@ release, rescue stick. Changed: `decisions/0003-version-scheme.md`.
 ## [2026-12-25] update | The build number in the version files
 The commit of a release holds `X.Y.Z+Build` in Cargo.toml, Cargo.lock and web/package.json, and the
 release build checks it. Changed: `decisions/0003-version-scheme.md`.
+
+## [2026-12-25] update | The image has a `latest` again
+The owner wants `latest` to follow each release without a suffix; the compose file keeps an exact version.
+
+## [2026-12-25] update | 0.3.0: finding, overview and setting up
+Thirteen ideas for the web interface and the server, among them links to single files. Changed: `decisions/0002-roadmap.md`, `glossary.md`.
