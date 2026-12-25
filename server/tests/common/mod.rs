@@ -176,8 +176,16 @@ impl Server {
     pub async fn stop(self) {
         let _ = self.stop.send(());
         self.running.await.unwrap();
-        let app = Arc::try_unwrap(self.app).map_err(|_| "still shared");
-        app.unwrap().store.close().await;
+        // A thread that reads for an answer nobody waits for any more ends at its next piece.
+        let mut app = self.app;
+        for _ in 0..1000 {
+            app = match Arc::try_unwrap(app) {
+                Ok(app) => return app.store.close().await,
+                Err(shared) => shared,
+            };
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("still shared");
     }
 
     /// Sends exactly these headers.
