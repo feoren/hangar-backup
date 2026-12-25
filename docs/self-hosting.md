@@ -583,7 +583,8 @@ Now try it: stop the server until the warning arrives, then start it again.
 
 ## Updating
 
-The compose file names one exact version, and there is no `latest`. So first name the new one, from the
+The compose file names one exact version, so that an update happens only when you want it. `latest` is the
+newest release; with it, every pull may update the database for good. To update, first name the new version, from the
 [releases](https://github.com/feoren/hangar-backup/releases): as `HANGAR_BACKUP_VERSION` in `.env`, or by
 taking the new `docker-compose.yml`. Then:
 

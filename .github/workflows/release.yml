@@ -14,8 +14,8 @@
 #   git tag v0.1.0 && git push github v0.1.0
 #
 # The image builds the Linux agent of its own architecture itself, each half on a runner of that
-# architecture; both are pushed without a name and get their common tag at the end. There is deliberately no "latest" tag; installations
-# name an exact version.
+# architecture; both are pushed without a name and get their common tag at the end. `latest` moves to
+# each version without a suffix; the compose file still names an exact one.
 name: Release
 
 on:
@@ -887,6 +887,13 @@ jobs:
           subject-name: ${{ needs.version.outputs.image }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
+
+      - name: Latest
+        if: ${{ !contains(needs.version.outputs.version, '-') }}
+        env:
+          IMAGE: ${{ needs.version.outputs.image }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: docker buildx imagetools create -t "$IMAGE:latest" "$IMAGE@$DIGEST"
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
