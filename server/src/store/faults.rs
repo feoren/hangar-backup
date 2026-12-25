@@ -59,6 +59,8 @@ pub(super) fn lacks_files(folder: &Path) -> bool {
 pub enum Point {
     /// A run ends: its manifest is written, the database does not know yet.
     Written,
+    /// A run was told by the database which chunks its device has sent, and holds none of them yet.
+    Asked,
     /// A sweep has taken in what only manifests knew.
     Adopted,
     /// The second copy looks for what nobody needs any more.

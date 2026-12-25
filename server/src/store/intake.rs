@@ -112,24 +112,13 @@ impl Store {
         let turn = self.turn(of.device).await?;
         let names: Vec<_> = ids.iter().map(|id| self.chunks.name_of(id)).collect();
         let shorts: Vec<_> = names.iter().map(ObjectName::short).collect();
-        let mut known = self.db.known_chunks(of.device, &shorts).await?;
+        // Before looking: what this says is there must still be there when the run lists it.
+        let mut known = self.known_and_held(of, &shorts).await?;
         // What the check found damaged the device sends again, and so heals it.
         let damaged = self.damaged_among(ObjectKind::Chunk, &names).await?;
         for (name, known) in names.iter().zip(&mut known) {
             if damaged.contains(name) {
                 *known = None;
-            }
-        }
-        // Before looking: what this says is there must still be there when the run lists it.
-        let there = names
-            .iter()
-            .zip(&known)
-            .filter(|(_, known)| known.is_some());
-        if self.held.hold(of, there.map(|(name, _)| name.short())) {
-            // The sweep may have forgotten one between the two lines above.
-            let still = self.db.known_after_sweep(of.device, &shorts).await?;
-            for (known, still) in known.iter_mut().zip(still) {
-                *known = known.and(still);
             }
         }
         let (chunks, reserve) = (self.chunks.clone(), self.backup_reserve());
@@ -155,6 +144,32 @@ impl Store {
         .await
     }
 
+    /// The masked lengths of those chunks the device has sent, which the run holds from now on: no
+    /// sweep takes or forgets one of them.
+    async fn known_and_held(
+        &self,
+        of: RunOf,
+        shorts: &[u128],
+    ) -> Result<Vec<Option<u32>>, StoreError> {
+        let swept = self.held.swept();
+        let mut known = self.db.known_chunks(of.device, shorts).await?;
+        #[cfg(feature = "faults")]
+        self.reach(super::faults::Point::Asked).await?;
+        let sent = shorts.iter().zip(&known);
+        let sent = sent.filter(|(_, known)| known.is_some());
+        if self
+            .held
+            .hold_since(swept, of, sent.map(|(short, _)| *short))
+        {
+            // A sweep may have forgotten one since the database was asked.
+            let still = self.db.known_after_sweep(of.device, shorts).await?;
+            for (known, still) in known.iter_mut().zip(still) {
+                *known = known.and(still);
+            }
+        }
+        Ok(known)
+    }
+
     /// Stores a chunk for good, if it is what the device says it is.
     pub async fn put_chunk(
         &self,
@@ -169,7 +184,7 @@ impl Store {
         self.db.running(of).await?;
         // Only what the device has sent itself may it find there.
         let short = self.chunks.name_of(&id).short();
-        let sent = match self.db.known_chunks(of.device, &[short]).await?[..] {
+        let sent = match self.known_and_held(of, &[short]).await?[..] {
             [Some(_)] => Sent::Before,
             _ => Sent::First,
         };
@@ -216,22 +231,45 @@ impl Store {
         self.held.ended(over);
     }
 
-    /// The names of chunks, and whether the device has sent each one, with this length.
+    /// The names of chunks that the device has all sent, with these lengths. The run holds them from
+    /// now on.
+    async fn hold_sent(&self, of: RunOf, refs: &[ChunkRef]) -> Result<Vec<ObjectName>, StoreError> {
+        let (names, shorts) = self.names_of(refs);
+        let known = self.known_and_held(of, &shorts).await?;
+        match self.have_lengths(refs, &names, &known).contains(&false) {
+            true => Err(StoreError::ChunksMissing),
+            false => Ok(names),
+        }
+    }
+
+    /// The names of chunks, and whether the device has sent each one, with this length. Holds none:
+    /// an earlier backup may name more than fit in memory.
     pub(super) async fn sent(
         &self,
         device: i64,
         refs: &[ChunkRef],
     ) -> Result<(Vec<ObjectName>, Vec<bool>), StoreError> {
-        let names: Vec<_> = refs
-            .iter()
-            .map(|chunk| self.chunks.name_of(&chunk.id))
-            .collect();
-        let shorts: Vec<_> = names.iter().map(ObjectName::short).collect();
+        let (names, shorts) = self.names_of(refs);
         let known = self.db.known_chunks(device, &shorts).await?;
-        let asked = refs.iter().zip(&names).zip(known);
-        let sent = asked.map(|((chunk, name), len)| len == Some(self.chunks.mask(name, chunk.len)));
-        let sent = sent.collect();
+        let sent = self.have_lengths(refs, &names, &known);
         Ok((names, sent))
+    }
+
+    fn names_of(&self, refs: &[ChunkRef]) -> (Vec<ObjectName>, Vec<u128>) {
+        let names = refs.iter().map(|chunk| self.chunks.name_of(&chunk.id));
+        names.map(|name| (name, name.short())).unzip()
+    }
+
+    fn have_lengths(
+        &self,
+        refs: &[ChunkRef],
+        names: &[ObjectName],
+        known: &[Option<u32>],
+    ) -> Vec<bool> {
+        let asked = refs.iter().zip(names).zip(known);
+        let sent =
+            asked.map(|((chunk, name), len)| *len == Some(self.chunks.mask(name, chunk.len)));
+        sent.collect()
     }
 
     /// Stores one page of a run's file list, one after the other. Every chunk it names must be
@@ -277,21 +315,17 @@ impl Store {
             return Err(StoreError::PageLimits);
         }
         let turn = self.turn(of.device).await?;
-        let (names, sent) = self.sent(of.device, &refs).await?;
-        if sent.contains(&false) {
-            return Err(StoreError::ChunksMissing);
-        }
+        let names = self.hold_sent(of, &refs).await?;
         let (chunks, pages, reserve) = (
             self.chunks.clone(),
             self.pages.clone(),
             self.backup_reserve(),
         );
-        // Before looking, as in `missing_chunks`; the page itself likewise.
+        // The chunks are held already; the page is before it is written.
         let held = self.held.clone();
         let listed: Vec<u128> = names.iter().map(ObjectName::short).collect();
         let (name, bytes) = blocking(move || {
             let _turn = turn;
-            held.hold(of, names.iter().map(ObjectName::short));
             for name in &names {
                 if !chunks.contains(name).map_err(ObjectError::Io)? {
                     return Err(StoreError::ChunksMissing);
@@ -336,10 +370,7 @@ impl Store {
         }
         let refs = page.chunk_refs();
         let turn = self.turn(of.device).await?;
-        let (names, sent) = self.sent(of.device, &refs).await?;
-        if sent.contains(&false) {
-            return Err(StoreError::ChunksMissing);
-        }
+        let names = self.hold_sent(of, &refs).await?;
         let (chunks, pages, reserve) = (
             self.chunks.clone(),
             self.pages.clone(),
@@ -355,7 +386,6 @@ impl Store {
         let listed: Vec<u128> = names.iter().map(ObjectName::short).collect();
         let (name, bytes) = blocking(move || {
             let _turn = turn;
-            held.hold(of, names.iter().map(ObjectName::short));
             for name in &names {
                 if !chunks.contains(name).map_err(ObjectError::Io)? {
                     return Err(StoreError::ChunksMissing);

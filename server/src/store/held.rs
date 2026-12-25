@@ -19,6 +19,8 @@ struct State {
     /// The sweep has read what the pages name, or is about to: nothing leaves this list until it
     /// is over.
     sweeping: bool,
+    /// Sweeps that are over.
+    swept: u64,
     runs: HashMap<RunOf, HashSet<u128>>,
 }
 
@@ -27,12 +29,27 @@ impl Held {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Before looking whether they are there. Says whether a sweep is going on, which may have
-    /// decided about them a moment before.
-    pub(super) fn hold(&self, of: RunOf, names: impl IntoIterator<Item = u128>) -> bool {
+    /// Before looking whether they are there.
+    pub(super) fn hold(&self, of: RunOf, names: impl IntoIterator<Item = u128>) {
+        self.state().hold(of, names);
+    }
+
+    /// Sweeps that are over, for [`Self::hold_since`].
+    pub(super) fn swept(&self) -> u64 {
+        self.state().swept
+    }
+
+    /// As [`Self::hold`]. Says whether a sweep may have decided about them since `swept` was asked:
+    /// one that goes on, or one that ended in the meantime.
+    pub(super) fn hold_since(
+        &self,
+        swept: u64,
+        of: RunOf,
+        names: impl IntoIterator<Item = u128>,
+    ) -> bool {
         let mut state = self.state();
-        state.runs.entry(of).or_default().extend(names);
-        state.sweeping
+        state.hold(of, names);
+        state.sweeping || state.swept != swept
     }
 
     /// They are on a page of the run that is in the database now, where the next sweep finds them.
@@ -93,6 +110,10 @@ impl Held {
 }
 
 impl State {
+    fn hold(&mut self, of: RunOf, names: impl IntoIterator<Item = u128>) {
+        self.runs.entry(of).or_default().extend(names);
+    }
+
     fn holds(&self, name: u128) -> bool {
         self.runs.values().any(|held| held.contains(&name))
     }
@@ -102,7 +123,9 @@ pub(super) struct Sweeping(Arc<Held>);
 
 impl Drop for Sweeping {
     fn drop(&mut self) {
-        self.0.state().sweeping = false;
+        let mut state = self.0.state();
+        state.sweeping = false;
+        state.swept += 1;
     }
 }
 
