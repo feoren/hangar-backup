@@ -1856,8 +1856,6 @@ export const pt: Messages = {
   "cover.unsure.next": "É melhor não eliminares já a pasta: não foi possível verificar tudo.",
   "cover.partial":
     "A pasta é tão grande que o tempo não chegou para a ver toda. Verifica as subpastas uma a uma.",
-  "cover.unreadable": "Ficheiros e pastas que o computador não conseguiu ler: {count}",
-  "cover.damaged": "As cópias danificadas não contam. Afetadas: {jobs}",
   "cover.list": "Isto falta",
   "cover.list.sofar": "Isto falta até agora",
   "cover.more": "E mais: {count}",
@@ -1872,7 +1870,10 @@ export const pt: Messages = {
   "cover.kept": "Estas cópias ficam até as libertares. Já podes eliminar a pasta.",
   "cover.label": "Antes de eliminar {folder}",
   "at.none": "Nenhuma cópia desta pasta",
-  "at.none.text": "Nenhuma das últimas cópias de {device} contém esta pasta.",
+  "at.none.text": "Todas as cópias de {device} foram analisadas e nenhuma contém esta pasta.",
+  "at.unsure": "Pasta não encontrada",
+  "at.unsure.text":
+    "Cópias de {device} analisadas: {count}. Nenhuma delas contém esta pasta, mas outras podem contê-la.",
   "at.device": "Ir para o computador",
   "notices.event.passkey_added": "Foi adicionada uma chave de acesso",
 };

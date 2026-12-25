@@ -1868,8 +1868,6 @@ export const it: Messages = {
     "Meglio non eliminare ancora la cartella: non è stato possibile controllare tutto.",
   "cover.partial":
     "La cartella è così grande che il tempo non è bastato per esaminarla tutta. Controlla le sue sottocartelle una per una.",
-  "cover.unreadable": "File e cartelle che il computer non ha potuto leggere: {count}",
-  "cover.damaged": "I backup danneggiati non contano. Interessati: {jobs}",
   "cover.list": "Questo manca",
   "cover.list.sofar": "Questo manca finora",
   "cover.more": "E altri: {count}",
@@ -1884,7 +1882,11 @@ export const it: Messages = {
   "cover.kept": "Questi backup restano finché non li liberi. Ora puoi eliminare la cartella.",
   "cover.label": "Prima di eliminare {folder}",
   "at.none": "Nessun backup di questa cartella",
-  "at.none.text": "Nessuno degli ultimi backup di {device} contiene questa cartella.",
+  "at.none.text":
+    "Tutti i backup di {device} sono stati esaminati e nessuno contiene questa cartella.",
+  "at.unsure": "Cartella non trovata",
+  "at.unsure.text":
+    "Backup di {device} esaminati: {count}. Nessuno di questi contiene questa cartella, ma altri potrebbero contenerla.",
   "at.device": "Vai al computer",
   "notices.event.passkey_added": "È stata aggiunta una passkey",
 };

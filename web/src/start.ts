@@ -27,11 +27,12 @@ export type Place =
   | { step: "job"; device: Device }
   | { step: "backup"; device: Device; job: Job };
 
-/** `keyDone` also when somebody puts the key off for now. */
+/** `keyDone` also when somebody puts the key off for now. Whoever has a computer already went on
+ * without it, which holds after a reload too. */
 export function placeOf(known: Known, keyDone: boolean): Place {
   if (hasBackup(known)) return { step: "done" };
-  if (!keyDone) return { step: "key" };
   const there = known.devices.filter(({ detached }) => !detached);
+  if (!keyDone && there.length === 0) return { step: "key" };
   const jobs = known.jobs.filter(({ deviceId }) => there.some(({ id }) => id === deviceId));
   // What is running, else what was made last.
   const runs = (job: Job) => known.overview.running.some(({ jobId }) => jobId === job.id);

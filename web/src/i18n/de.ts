@@ -1892,8 +1892,6 @@ export const de: Messages = {
   "cover.unsure.next": "Lösche den Ordner lieber noch nicht: Es ließ sich nicht alles prüfen.",
   "cover.partial":
     "Der Ordner ist so groß, dass die Zeit nicht für alles gereicht hat. Prüfe seine Unterordner einzeln.",
-  "cover.unreadable": "Dateien und Ordner, die der Computer nicht lesen konnte: {count}",
-  "cover.damaged": "Beschädigte Backups zählen nicht. Betroffen: {jobs}",
   "cover.list": "Das fehlt",
   "cover.list.sofar": "Das fehlt bisher",
   "cover.more": "Und weitere: {count}",
@@ -1909,7 +1907,10 @@ export const de: Messages = {
     "Diese Backups bleiben, bis du sie wieder freigibst. Du kannst den Ordner jetzt löschen.",
   "cover.label": "Vor dem Löschen von {folder}",
   "at.none": "Kein Backup von diesem Ordner",
-  "at.none.text": "Keines der neuesten Backups von {device} enthält diesen Ordner.",
+  "at.none.text": "Alle Backups von {device} sind durchgesehen, keines enthält diesen Ordner.",
+  "at.unsure": "Ordner nicht gefunden",
+  "at.unsure.text":
+    "Durchgesehene Backups von {device}: {count}. Keines davon enthält diesen Ordner, andere können ihn noch enthalten.",
   "at.device": "Zum Computer",
   "notices.event.passkey_added": "Ein Passkey wurde hinzugefügt",
 };

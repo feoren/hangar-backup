@@ -74,6 +74,12 @@ describe("where somebody is", () => {
     expect(placeOf(image, true).step).toBe("done");
   });
 
+  it("is past the key once there is a computer, which holds after a reload", () => {
+    expect(placeOf(known([device(1)], []), false).step).toBe("job");
+    expect(placeOf(known([device(1)], [job(3, 1)]), false).step).toBe("backup");
+    expect(placeOf(known([device(1, { detached: true })], []), false).step).toBe("key");
+  });
+
   it("takes what runs, what is there now and nothing of a computer that went", () => {
     const jobs = [job(3, 1), job(4, 1)];
     const running = known([device(1)], jobs, { running: [run(3)] });
@@ -129,8 +135,13 @@ describe("the first steps", () => {
     });
     clear();
     seconds += 1;
+    await show(<StartPage keySaved={false} refresh={refresh} />);
+    expect(current()).toContain(text("start.backup"));
+    expect(shown()).toContain(text("key.unsaved"));
+    clear();
     await show(<StartPage keySaved refresh={refresh} />);
     expect(current()).toContain(text("start.backup"));
+    expect(shown()).not.toContain(text("key.unsaved"));
     clear();
     seconds += 60;
     await show(<StartPage keySaved refresh={refresh} />);

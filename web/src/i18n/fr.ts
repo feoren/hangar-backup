@@ -1909,8 +1909,6 @@ export const fr: Messages = {
     "Mieux vaut ne pas encore supprimer le dossier : tout n'a pas pu être vérifié.",
   "cover.partial":
     "Le dossier est si grand que le temps n'a pas suffi pour tout examiner. Vérifie ses sous-dossiers un par un.",
-  "cover.unreadable": "Fichiers et dossiers que l'ordinateur n'a pas pu lire : {count}",
-  "cover.damaged": "Les sauvegardes endommagées ne comptent pas. Concernées : {jobs}",
   "cover.list": "Voici ce qui manque",
   "cover.list.sofar": "Ce qui manque jusqu'ici",
   "cover.more": "Et d'autres : {count}",
@@ -1926,7 +1924,11 @@ export const fr: Messages = {
     "Ces sauvegardes restent jusqu'à ce que tu les libères. Tu peux maintenant supprimer le dossier.",
   "cover.label": "Avant la suppression de {folder}",
   "at.none": "Aucune sauvegarde de ce dossier",
-  "at.none.text": "Aucune des dernières sauvegardes de {device} ne contient ce dossier.",
+  "at.none.text":
+    "Toutes les sauvegardes de {device} ont été parcourues, aucune ne contient ce dossier.",
+  "at.unsure": "Dossier introuvable",
+  "at.unsure.text":
+    "Sauvegardes de {device} parcourues : {count}. Aucune d'elles ne contient ce dossier, mais d'autres peuvent le contenir.",
   "at.device": "Vers l'ordinateur",
   "notices.event.passkey_added": "Une clé d'accès a été ajoutée",
 };

@@ -1858,8 +1858,6 @@ export const es: Messages = {
   "cover.unsure.next": "Mejor no borres todavía la carpeta: no se pudo comprobar todo.",
   "cover.partial":
     "La carpeta es tan grande que no hubo tiempo de revisarla entera. Comprueba sus subcarpetas una por una.",
-  "cover.unreadable": "Archivos y carpetas que el equipo no pudo leer: {count}",
-  "cover.damaged": "Las copias dañadas no cuentan. Afectadas: {jobs}",
   "cover.list": "Esto falta",
   "cover.list.sofar": "Esto falta por ahora",
   "cover.more": "Y más: {count}",
@@ -1874,7 +1872,10 @@ export const es: Messages = {
   "cover.kept": "Estas copias se quedan hasta que las liberes. Ya puedes borrar la carpeta.",
   "cover.label": "Antes de borrar {folder}",
   "at.none": "No hay copia de esta carpeta",
-  "at.none.text": "Ninguna de las últimas copias de {device} contiene esta carpeta.",
+  "at.none.text": "Se han revisado todas las copias de {device} y ninguna contiene esta carpeta.",
+  "at.unsure": "Carpeta no encontrada",
+  "at.unsure.text":
+    "Copias de {device} revisadas: {count}. Ninguna de ellas contiene esta carpeta, pero otras pueden contenerla.",
   "at.device": "Ir al equipo",
   "notices.event.passkey_added": "Se ha añadido una llave de acceso",
 };

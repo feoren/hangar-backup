@@ -1836,8 +1836,6 @@ export const en = {
   "cover.unsure.next": "Better not delete the folder yet: not everything could be checked.",
   "cover.partial":
     "The folder is so large that the time was not enough to look at all of it. Check its subfolders one by one.",
-  "cover.unreadable": "Files and folders the computer could not read: {count}",
-  "cover.damaged": "Damaged backups do not count. Affected: {jobs}",
   "cover.list": "This is missing",
   "cover.list.sofar": "Missing so far",
   "cover.more": "And more: {count}",
@@ -1852,7 +1850,10 @@ export const en = {
   "cover.kept": "These backups stay until you release them. You can delete the folder now.",
   "cover.label": "Before deleting {folder}",
   "at.none": "No backup of this folder",
-  "at.none.text": "None of the latest backups of {device} contains this folder.",
+  "at.none.text": "All backups of {device} were looked through, and none contains this folder.",
+  "at.unsure": "Folder not found",
+  "at.unsure.text":
+    "Backups of {device} looked through: {count}. None of them contains this folder, but others may.",
   "at.device": "To the computer",
   "notices.event.passkey_added": "A passkey was added",
 };

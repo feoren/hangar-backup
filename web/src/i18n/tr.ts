@@ -1817,8 +1817,6 @@ export const tr: Messages = {
   "cover.unsure.next": "Klasörü henüz silmesen iyi olur: her şey denetlenemedi.",
   "cover.partial":
     "Klasör o kadar büyük ki tamamına bakmaya süre yetmedi. Alt klasörlerini tek tek denetle.",
-  "cover.unreadable": "Bilgisayarın okuyamadığı dosya ve klasörler: {count}",
-  "cover.damaged": "Hasarlı yedekler sayılmaz. Etkilenen: {jobs}",
   "cover.list": "Eksik olanlar",
   "cover.list.sofar": "Şimdiye kadar eksik olanlar",
   "cover.more": "Ve daha fazlası: {count}",
@@ -1833,7 +1831,10 @@ export const tr: Messages = {
   "cover.kept": "Bu yedekler sen bırakana kadar kalır. Klasörü şimdi silebilirsin.",
   "cover.label": "{folder} silinmeden önce",
   "at.none": "Bu klasörün yedeği yok",
-  "at.none.text": "{device} bilgisayarının son yedeklerinin hiçbirinde bu klasör yok.",
+  "at.none.text": "{device} bilgisayarının tüm yedekleri incelendi, hiçbirinde bu klasör yok.",
+  "at.unsure": "Klasör bulunamadı",
+  "at.unsure.text":
+    "{device} bilgisayarının incelenen yedekleri: {count}. Hiçbirinde bu klasör yok, ama başka yedeklerde olabilir.",
   "at.device": "Bilgisayara git",
   "notices.event.passkey_added": "Bir geçiş anahtarı eklendi",
 };

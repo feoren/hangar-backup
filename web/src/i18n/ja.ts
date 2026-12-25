@@ -1866,8 +1866,6 @@ export const ja: Messages = {
   "cover.unsure.next": "まだフォルダーを削除しないほうが安全です。すべては確認できませんでした。",
   "cover.partial":
     "フォルダーが大きく、時間内にすべてを確認できませんでした。サブフォルダーを 1 つずつ確認してください。",
-  "cover.unreadable": "コンピューターが読み取れなかったファイルとフォルダー: {count}",
-  "cover.damaged": "破損したバックアップは数えません。対象: {jobs}",
   "cover.list": "足りないもの",
   "cover.list.sofar": "これまでに足りないもの",
   "cover.more": "ほか: {count}",
@@ -1882,7 +1880,11 @@ export const ja: Messages = {
   "cover.kept": "これらのバックアップは、保護を解除するまで残ります。フォルダーを削除できます。",
   "cover.label": "{folder} の削除前",
   "at.none": "このフォルダーのバックアップはありません",
-  "at.none.text": "{device} の最近のバックアップに、このフォルダーを含むものはありません。",
+  "at.none.text":
+    "{device} のすべてのバックアップを調べましたが、このフォルダーを含むものはありません。",
+  "at.unsure": "フォルダーが見つかりません",
+  "at.unsure.text":
+    "{device} の調べたバックアップ: {count}。この中にこのフォルダーを含むものはありませんが、ほかのバックアップにはあるかもしれません。",
   "at.device": "コンピューターへ",
   "notices.event.passkey_added": "パスキーが追加された",
 };
