@@ -1461,7 +1461,8 @@ dialog .segments button[aria-pressed="true"] {
 }
 
 /* A job has the room of its card and not of the window. */
-.jobs {
+/* The card measures, so that the list itself can lay out its rows. */
+:has(> .jobs) {
   container-type: inline-size;
 }
 
@@ -1927,9 +1928,20 @@ dialog[open] {
 
 /* A flat line: what, how it stands, its last days and what to do. */
 @container (min-width: 600px) {
-  .job:not(.alone) {
+  .jobs {
+    display: grid;
     grid-template-columns: minmax(110px, 1fr) 118px auto auto;
     column-gap: 12px;
+  }
+
+  .jobs > * {
+    grid-column: 1 / -1;
+  }
+
+  /* The columns of the list: one row with fewer buttons does not shift the rest. */
+  .job:not(.alone) {
+    grid-template-columns: subgrid;
+    column-gap: inherit;
   }
 }
 
@@ -1957,7 +1969,7 @@ dialog[open] {
 }
 
 @container (min-width: 860px) {
-  .job:not(.alone) {
+  .jobs {
     grid-template-columns: minmax(140px, 1fr) 150px 178px auto;
     column-gap: 16px;
   }
