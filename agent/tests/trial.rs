@@ -87,6 +87,8 @@ async fn tried(
     {
         let mut state = mock.state();
         state.restore_pages = pages;
+        // What was shown counts for its own order only.
+        state.shown.clear();
         state.commands = vec![Command {
             id: 9,
             action: Action::TryRestore {
