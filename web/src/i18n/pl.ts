@@ -1851,8 +1851,6 @@ export const pl: Messages = {
   "cover.unsure.next": "Lepiej nie usuwaj jeszcze folderu: nie wszystko udało się sprawdzić.",
   "cover.partial":
     "Folder jest tak duży, że zabrakło czasu na sprawdzenie całości. Sprawdź jego podfoldery po kolei.",
-  "cover.unreadable": "Pliki i foldery, których komputer nie mógł odczytać: {count}",
-  "cover.damaged": "Uszkodzone kopie się nie liczą. Dotyczy: {jobs}",
   "cover.list": "Tego brakuje",
   "cover.list.sofar": "Tego na razie brakuje",
   "cover.more": "I więcej: {count}",
@@ -1867,7 +1865,10 @@ export const pl: Messages = {
   "cover.kept": "Te kopie zostają, aż je zwolnisz. Możesz teraz usunąć folder.",
   "cover.label": "Przed usunięciem {folder}",
   "at.none": "Brak kopii tego folderu",
-  "at.none.text": "Żadna z najnowszych kopii komputera {device} nie zawiera tego folderu.",
+  "at.none.text": "Przejrzano wszystkie kopie komputera {device} i żadna nie zawiera tego folderu.",
+  "at.unsure": "Nie znaleziono folderu",
+  "at.unsure.text":
+    "Przejrzane kopie komputera {device}: {count}. Żadna z nich nie zawiera tego folderu, ale inne mogą go zawierać.",
   "at.device": "Do komputera",
   "notices.event.passkey_added": "Dodano klucz dostępu",
 };

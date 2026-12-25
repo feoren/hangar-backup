@@ -78,7 +78,6 @@ export function cover(path, runs, jobs) {
       job_name: job.name,
       backed_up_at: newest.started_at,
       kept: newest.kept !== undefined,
-      damaged: false,
     },
   ];
   if (!job.paths.includes(path)) return { ...answer, covered: files, snapshots };

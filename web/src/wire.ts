@@ -738,7 +738,6 @@ export interface CoveringSnapshot {
   job_name: string;
   backed_up_at: number;
   kept: boolean;
-  damaged: boolean;
 }
 
 // passkey.rs

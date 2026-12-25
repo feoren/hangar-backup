@@ -13,7 +13,8 @@ export interface Moments {
   since: number;
 }
 
-const NONE: Moments = { runs: [], before: null, since: Infinity };
+/** Where looking back begins. */
+export const NO_MOMENTS: Moments = { runs: [], before: null, since: Infinity };
 
 /** Newest first, each once. */
 const inOrder = (runs: Run[]) =>
@@ -41,7 +42,7 @@ const MOST_PAGES = 20;
 
 /** Back to the open backup at least, so the ones right before and after it are among them. What
  * cannot be loaded is left out: this one can still be browsed. */
-export async function momentsAround(run: Run, start = NONE): Promise<Moments> {
+export async function momentsAround(run: Run, start = NO_MOMENTS): Promise<Moments> {
   let known = start;
   for (let page = 0; page < MOST_PAGES; page += 1) {
     const answer = await olderMoments(run.jobId, known);
@@ -63,19 +64,19 @@ const MOST_ON_LINE = 40;
  * does not ask for all of them again and again. */
 export class MomentBook {
   #job: number | null = null;
-  #known = NONE;
+  #known = NO_MOMENTS;
 
   async around(run: Run): Promise<Moments> {
     if (this.#job !== run.jobId) {
       this.#job = run.jobId;
-      this.#known = NONE;
+      this.#known = NO_MOMENTS;
     }
     const { runs, before } = this.#known;
     const at = runs.findIndex(({ id }) => id === run.id);
     if (at >= 0 && (at < runs.length - 1 || before === null)) return this.#known;
     const [newest] = runs;
     const isNewer = newest !== undefined && run.startedAt > newest.startedAt;
-    const found = await momentsAround(run, isNewer ? NONE : this.#known);
+    const found = await momentsAround(run, isNewer ? NO_MOMENTS : this.#known);
     return this.#keep(run.jobId, found);
   }
 
@@ -101,7 +102,7 @@ export class MomentBook {
       ? found
       : {
           runs: inOrder([...known.runs, ...found.runs]),
-          before: known === NONE ? found.before : further(known.before, found.before),
+          before: known === NO_MOMENTS ? found.before : further(known.before, found.before),
           since: Math.min(known.since, found.since),
         };
     return this.#known;

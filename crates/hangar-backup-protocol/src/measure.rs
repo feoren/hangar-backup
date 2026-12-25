@@ -76,7 +76,7 @@ pub struct CoverAnswer {
     pub partial: bool,
     /// The first [`MAX_UNCOVERED`] that are not.
     pub uncovered: Vec<Uncovered>,
-    /// The backups that have the covered ones, newest first. Each should be kept
+    /// The backups that have the covered ones, newest first; a damaged one is not looked into. Each should be kept
     /// ([`crate::watch::KeepRequest`]) before the files are deleted, or its rule deletes them later.
     pub snapshots: Vec<CoveringSnapshot>,
 }
@@ -107,6 +107,4 @@ pub struct CoveringSnapshot {
     pub backed_up_at: i64,
     /// It has a label already and is not deleted by a rule.
     pub kept: bool,
-    /// The check found damage in it: it proves nothing, and its files count as missing.
-    pub damaged: bool,
 }

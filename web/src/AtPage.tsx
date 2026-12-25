@@ -7,7 +7,8 @@ import { text } from "./text";
 import { PageTitle, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
-/** Opens the newest backup that has this folder, right there; otherwise it says there is none. */
+/** Opens the newest backup that has this folder, right there; otherwise it says there is none, or how
+ * many it looked into. */
 export function AtPage({ id, path }: { id: number; path: string }) {
   const load = useCallback(() => findAt(id, path), [id, path]);
   const { value, error, reload } = useLoaded(load, null);
@@ -18,15 +19,19 @@ export function AtPage({ id, path }: { id: number; path: string }) {
     if (found !== null) navigate(snapshotAddress(found, there), "replace");
   }, [found, there]);
   if (!value || found !== null) return <Waiting error={error} retry={reload} />;
-  const { device } = value;
+  const { device, looked, all } = value;
   return (
     <>
-      <PageTitle title={text("at.none")} />
+      <PageTitle title={text(all ? "at.none" : "at.unsure")} />
       <section className="card step">
         <p className="cover-folder">
           <code>{shownPath(there, device.platform)}</code>
         </p>
-        <p>{text("at.none.text", { device: device.name })}</p>
+        <p>
+          {all
+            ? text("at.none.text", { device: device.name })
+            : text("at.unsure.text", { device: device.name, count: looked })}
+        </p>
         <Link to={`/devices/${String(id)}`} className="button quiet">
           {text("at.device")}
         </Link>

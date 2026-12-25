@@ -8,10 +8,10 @@ import { Icon } from "./Icon";
 import {
   fetchCover,
   keepAll,
+  notNamed,
   toKeep,
   verdictOf,
   type Cover,
-  type CoveringBackup,
   type Verdict,
 } from "./measure";
 import { lastName, shownPath } from "./paths";
@@ -187,9 +187,8 @@ interface ResultProps extends LookProps {
 function Result({ device, path, answer, kept, again }: ResultProps) {
   const { platform } = device;
   const verdict = verdictOf(answer);
-  const { files, covered, uncovered, unreadable, partial, backups } = answer;
-  const more = Math.max(0, files - covered - uncovered.length);
-  const damaged = backups.filter((backup) => backup.damaged);
+  const { files, covered, uncovered, unreadable, partial } = answer;
+  const more = notNamed(answer);
   return (
     <section className="card step cover" data-verdict={verdict} aria-labelledby="cover-result">
       <h2 id="cover-result" role="status">
@@ -208,11 +207,8 @@ function Result({ device, path, answer, kept, again }: ResultProps) {
       {verdict === "missing" && <p>{text("cover.missing.next")}</p>}
       {verdict === "unsure" && <p>{text("cover.unsure.next")}</p>}
       {partial && <p className="muted">{text("cover.partial")}</p>}
-      {unreadable > 0 && <p className="muted">{text("cover.unreadable", { count: unreadable })}</p>}
-      {damaged.length > 0 && (
-        <p className="notice">
-          {text("cover.damaged", { jobs: [...new Set(damaged.map(nameOf))].join(", ") })}
-        </p>
+      {unreadable > 0 && (
+        <p className="muted">{text("measure.unreadable", { count: unreadable })}</p>
       )}
       {uncovered.length > 0 && (
         <div className="cover-list">
@@ -247,8 +243,6 @@ function Result({ device, path, answer, kept, again }: ResultProps) {
   );
 }
 
-const nameOf = ({ jobName }: CoveringBackup) => jobName;
-
 interface KeepProps extends Omit<LookProps, "again"> {
   answer: Cover;
   kept: (backup: number) => void;
@@ -260,7 +254,6 @@ function Keep({ device, path, answer, kept }: KeepProps) {
   const { sending, error, until, send } = useSending();
   const [pressed, setPressed] = useState(false);
   const open = toKeep(answer);
-  const good = answer.backups.filter(({ damaged }) => !damaged);
   const label = Array.from(
     text("cover.label", { folder: shownPath(lastName(path), device.platform) }),
   )
@@ -270,7 +263,7 @@ function Keep({ device, path, answer, kept }: KeepProps) {
     <div className="cover-keep">
       <h3>{text("cover.in")}</h3>
       <ul className="cover-backups">
-        {good.map((backup) => (
+        {answer.backups.map((backup) => (
           <li key={backup.id}>
             <Link to={`/runs/${String(backup.id)}`}>{backup.jobName}</Link>{" "}
             <small title={dateTime(backup.backedUpAt * 1000)}>

@@ -73,8 +73,6 @@ export interface CoveringBackup {
   backedUpAt: number;
   /** It has a name already, and no rule deletes it. */
   kept: boolean;
-  /** It proves nothing. */
-  damaged: boolean;
 }
 
 export interface Cover {
@@ -113,7 +111,6 @@ const cover = object<wire.CoverAnswer, Cover>((value) => ({
         jobName: one("job_name", text),
         backedUpAt: one("backed_up_at", number),
         kept: one("kept", flag),
-        damaged: one("damaged", flag),
       })),
     ),
   ),
@@ -141,12 +138,19 @@ export function verdictOf({
   if (unreadable > 0 || uncovered.length > 0) return "unsure";
   if (covered < files) return "missing";
   if (files === 0) return "empty";
-  return backups.some(({ damaged }) => !damaged) ? "all" : "unsure";
+  return backups.length > 0 ? "all" : "unsure";
 }
 
 /** The backups a rule could still delete, though they are all there is of the files. */
-export const toKeep = ({ backups }: Cover) =>
-  backups.filter(({ kept, damaged }) => !kept && !damaged);
+export const toKeep = ({ backups }: Cover) => backups.filter(({ kept }) => !kept);
+
+/** How many are not backed up or not readable beyond those the answer names. `files` counts only
+ * what could be read, and the names hold both. */
+export function notNamed({ files, covered, unreadable, uncovered }: Cover) {
+  const closed = uncovered.filter(({ why }) => why === "unreadable").length;
+  const open = uncovered.length - closed;
+  return Math.max(0, files - covered - open) + Math.max(0, unreadable - closed);
+}
 
 /** Gives each a name, one after the other. `kept` hears of each: what went before an error stays. */
 export async function keepAll(

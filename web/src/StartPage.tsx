@@ -42,6 +42,7 @@ export function StartPage({ keySaved, refresh }: StartPageProps) {
       </PageTitle>
       {error && <Waiting error={error} />}
       {place.step !== "done" && <Steps at={place.step} keySaved={keySaved} />}
+      {place.step !== "key" && place.step !== "done" && !keySaved && <KeyUnsaved />}
       {place.step === "key" && (
         <Part title={text("start.key.title")}>
           <RecoveryKey saved={keySaved} refresh={refresh} />
@@ -188,6 +189,15 @@ function FirstBackup({ device, job, all, reload }: FirstBackupProps) {
   );
 }
 
+/** The key was put off, which is said until it is saved. */
+function KeyUnsaved() {
+  return (
+    <p className="notice">
+      {text("key.unsaved")} <Link to={settingsAddress("safe", "key")}>{text("key.show")}</Link>
+    </p>
+  );
+}
+
 function Ready({ all, keySaved }: { all: Everything; keySaved: boolean }) {
   const { latest } = all.overview;
   const backup = newestRestorable(latest.filter(({ image }) => image !== true));
@@ -195,11 +205,7 @@ function Ready({ all, keySaved }: { all: Everything; keySaved: boolean }) {
     <Part title={text("start.done")} card>
       <p className="ok-line">{text("start.done.text")}</p>
       <p>{text("start.done.next")}</p>
-      {!keySaved && (
-        <p className="notice">
-          {text("key.unsaved")} <Link to={settingsAddress("safe", "key")}>{text("key.show")}</Link>
-        </p>
-      )}
+      {!keySaved && <KeyUnsaved />}
       <div className="actions">
         {backup !== null && (
           <Link to={snapshotAddress(backup, null)} className="button quiet">

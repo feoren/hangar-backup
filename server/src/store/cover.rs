@@ -155,7 +155,6 @@ impl Store {
                 job_name: newest.job_name.clone(),
                 backed_up_at: newest.started_ms / 1000,
                 kept: newest.kept,
-                damaged: false,
             },
             changed,
             truncated,
