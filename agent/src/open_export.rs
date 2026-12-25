@@ -25,11 +25,18 @@ pub enum OpenExportError {
     #[error("{0} cannot be written: {1}")]
     Write(PathBuf, io::Error),
     #[error("{0}; nothing was written")]
-    Open(#[from] OpenError),
+    Open(OpenError),
     #[error("stopped; what was not finished is deleted")]
     Stopped,
     #[error("the system does not let this program start: {0}")]
     Start(io::Error),
+}
+
+// Not the source of the error: its own words have it already, and the end of the program says both.
+impl From<OpenError> for OpenExportError {
+    fn from(error: OpenError) -> Self {
+        Self::Open(error)
+    }
 }
 
 /// [`open_export`] at a terminal: asks for the password there, and Ctrl+C leaves neither a file that
@@ -235,6 +242,16 @@ mod tests {
         assert!(matches!(refused, Err(OpenExportError::There(_))));
         assert_eq!(std::fs::read(&zip).unwrap(), b"something else");
         assert_eq!(names(folder), ["Documents.hbexport", "Documents.zip"]);
+    }
+
+    #[test]
+    fn what_is_wrong_is_said_once() {
+        let error = OpenExportError::from(OpenError::Password);
+        let said = format!("{:#}", anyhow::Error::from(error));
+        assert_eq!(
+            said,
+            format!("{}; nothing was written", OpenError::Password)
+        );
     }
 
     #[test]

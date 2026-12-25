@@ -202,6 +202,28 @@ async fn a_full_server_disk_ends_the_run_as_failed() {
 }
 
 #[tokio::test]
+async fn emptied_folders_are_no_backup_and_named_as_such() {
+    let empty = |data: &TempDir| vec![data.protocol("data/empty")];
+    let gone = |data: &TempDir| vec![data.protocol("data/empty"), data.protocol("data/none")];
+    for (name, paths, said) in [
+        (
+            "emptied",
+            empty as fn(&TempDir) -> Vec<String>,
+            "Every folder of the job is empty",
+        ),
+        ("emptied-gone", gone, "None of the paths of the job"),
+    ] {
+        let (_data, _config, mock, agent) = setup(name, paths, &[]).await;
+        until(&mock, "finish", |s| s.finish.is_some()).await;
+        agent.stop().await.unwrap();
+        let state = mock.state();
+        let finish = state.finish.as_ref().unwrap();
+        assert_eq!(finish.state, RunState::Failed);
+        assert!(finish.message.as_deref().unwrap().starts_with(said));
+    }
+}
+
+#[tokio::test]
 async fn the_admin_can_cancel_a_run() {
     let (_data, _config, mock, agent) = setup("cancel", root, &["cache", "*.tmp"]).await;
     {

@@ -22,6 +22,8 @@ export const pl: Sentences = {
     "Coś poszło nie tak w agencie na komputerze. Spróbuj ponownie; jeśli to się powtórzy, uruchom komputer od nowa.",
   pattern_unusable:
     "Jednego z wzorców tego, co jest pomijane, nie da się użyć. Popraw go w zadaniu.",
+  all_empty:
+    "Wybrane foldery są puste, dlatego nie ma nowej kopii. Najpierw sprawdź, czy dysk jest podłączony. Jeśli brakuje plików, odzyskaj je z wcześniejszej kopii.",
   nothing_readable:
     "Żadnego z wybranych folderów nie udało się odczytać w całości. Sprawdź, czy nadal istnieją i czy dają się otworzyć.",
   image_unreadable: "Nie udało się odczytać źródła obrazu. Sprawdź, czy nadal istnieje.",

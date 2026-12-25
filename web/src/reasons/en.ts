@@ -23,6 +23,8 @@ export const en = {
     "Something went wrong in the agent on the computer. Try again; if it happens once more, restart the computer.",
   pattern_unusable:
     "One of the patterns for what is left out cannot be used. Correct it in the job.",
+  all_empty:
+    "There is nothing in the chosen folders, so there is no new backup. First check whether the drive is connected. If files are missing, get them back from an earlier backup.",
   nothing_readable:
     "None of the chosen folders could be read completely. Check whether they are still there and may be opened.",
   image_unreadable: "What the image is made of could not be read. Check whether it is still there.",

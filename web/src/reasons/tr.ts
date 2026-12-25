@@ -22,6 +22,8 @@ export const tr: Sentences = {
     "Bilgisayardaki aracıda bir şeyler ters gitti. Yeniden dene; tekrar olursa bilgisayarı yeniden başlat.",
   pattern_unusable:
     "Hariç tutulanlar için yazılan desenlerden biri kullanılamıyor. Görevde düzelt.",
+  all_empty:
+    "Seçilen klasörler boş, bu yüzden yeni bir yedek yok. Önce sürücünün bağlı olup olmadığını kontrol et. Dosyalar eksikse onları önceki bir yedekten geri al.",
   nothing_readable:
     "Seçilen klasörlerin hiçbiri tamamen okunamadı. Hâlâ yerinde olup olmadıklarını ve açılıp açılmadıklarını kontrol et.",
   image_unreadable: "Kalıbın kaynağı okunamadı. Hâlâ yerinde olup olmadığını kontrol et.",

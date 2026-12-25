@@ -21,6 +21,8 @@ export const it: Sentences = {
     "Qualcosa è andato storto nell'agente del computer. Riprova; se succede ancora, riavvia il computer.",
   pattern_unusable:
     "Uno dei modelli di ciò che viene escluso non è utilizzabile. Correggilo nell'attività.",
+  all_empty:
+    "Le cartelle scelte sono vuote, quindi non c'è un nuovo backup. Controlla prima se l'unità è collegata. Se mancano dei file, recuperali da un backup precedente.",
   nothing_readable:
     "Nessuna delle cartelle scelte si è potuta leggere per intero. Controlla se ci sono ancora e se si aprono.",
   image_unreadable:

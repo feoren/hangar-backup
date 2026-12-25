@@ -20,6 +20,8 @@ export const pt: Sentences = {
   agent_failed:
     "Algo correu mal no agente do computador. Tenta de novo; se voltar a acontecer, reinicia o computador.",
   pattern_unusable: "Um dos padrões do que fica de fora não pode ser usado. Corrige-o na tarefa.",
+  all_empty:
+    "As pastas escolhidas estão vazias, por isso não há uma nova cópia. Verifica primeiro se a unidade está ligada. Se faltarem ficheiros, recupera-os de uma cópia anterior.",
   nothing_readable:
     "Nenhuma das pastas escolhidas pôde ser lida por completo. Verifica se ainda existem e se abrem.",
   image_unreadable: "Não foi possível ler a origem da imagem. Verifica se ainda existe.",

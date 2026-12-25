@@ -14,6 +14,8 @@ export const zh: Sentences = {
   run_rejected: "服务器没有接受已完成的备份。请重新开始备份。",
   agent_failed: "电脑上的代理出了问题。请重试；如果再次发生，请重启电脑。",
   pattern_unusable: "排除内容中有一个模式无法使用。请在任务中更正。",
+  all_empty:
+    "所选文件夹是空的，因此没有新的备份。请先检查驱动器是否已连接。如果缺少文件，请从较早的备份中取回。",
   nothing_readable: "所选文件夹都无法完整读取。请检查它们是否还在、能否打开。",
   image_unreadable: "无法读取映像的来源。请检查它是否还在。",
   hook_before_failed: "备份前的脚本没有运行完，因此没有备份。请在电脑上检查它。",

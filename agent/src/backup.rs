@@ -717,7 +717,16 @@ fn read_disk(
 
 /// An empty backup of a drive that was unplugged must never count as a success.
 fn judge(summary: Summary, shared: &Shared) -> (RunState, Option<Said>) {
-    if summary.roots > 0 && summary.readable == 0 {
+    if summary.roots > 0 && summary.empty == summary.roots {
+        // Where a drive is mounted there is an empty folder without it, so this is no backup either.
+        (
+            RunState::Failed,
+            Some(Said::new(
+                reason::ALL_EMPTY,
+                "Every folder of the job is empty; nothing was backed up.",
+            )),
+        )
+    } else if summary.roots > 0 && summary.readable == 0 {
         (
             RunState::Failed,
             Some(Said::new(

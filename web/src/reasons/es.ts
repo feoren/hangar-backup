@@ -21,6 +21,8 @@ export const es: Sentences = {
   agent_failed:
     "Algo ha fallado en el agente del equipo. Inténtalo otra vez; si se repite, reinicia el equipo.",
   pattern_unusable: "Uno de los patrones de lo que se excluye no sirve. Corrígelo en la tarea.",
+  all_empty:
+    "Las carpetas elegidas están vacías, por eso no hay una copia nueva. Comprueba primero si la unidad está conectada. Si faltan archivos, recupéralos de una copia anterior.",
   nothing_readable:
     "Ninguna de las carpetas elegidas se ha podido leer entera. Comprueba si siguen ahí y si se pueden abrir.",
   image_unreadable: "No se ha podido leer el origen de la imagen. Comprueba si sigue ahí.",

@@ -26,6 +26,8 @@ pub const AGENT_FAILED: &str = "agent_failed";
 pub const PATTERN_UNUSABLE: &str = "pattern_unusable";
 /// None of the paths of the job could be read completely.
 pub const NOTHING_READABLE: &str = "nothing_readable";
+/// Every path of the job is a folder with nothing in it: emptied, or a drive that is not there.
+pub const ALL_EMPTY: &str = "all_empty";
 /// The source of the image could not be read; `detail` is why.
 pub const IMAGE_UNREADABLE: &str = "image_unreadable";
 /// The program before the backup could not be run or did not end in time; `detail` is why.
@@ -192,6 +194,7 @@ pub const REASONS: &[&str] = &[
     AGENT_FAILED,
     PATTERN_UNUSABLE,
     NOTHING_READABLE,
+    ALL_EMPTY,
     IMAGE_UNREADABLE,
     HOOK_BEFORE_FAILED,
     HOOK_AFTER_FAILED,

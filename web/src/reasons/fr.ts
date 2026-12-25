@@ -22,6 +22,8 @@ export const fr: Sentences = {
     "Quelque chose n'a pas marché dans l'agent de l'ordinateur. Réessaie ; si cela se reproduit, redémarre l'ordinateur.",
   pattern_unusable:
     "L'un des motifs de ce qui est exclu n'est pas utilisable. Corrige-le dans la tâche.",
+  all_empty:
+    "Les dossiers choisis sont vides, il n'y a donc pas de nouvelle sauvegarde. Vérifie d'abord si le lecteur est connecté. S'il manque des fichiers, récupère-les dans une sauvegarde précédente.",
   nothing_readable:
     "Aucun des dossiers choisis n'a pu être lu en entier. Vérifie s'ils sont toujours là et s'ils s'ouvrent.",
   image_unreadable: "La source de l'image n'a pas pu être lue. Vérifie si elle est toujours là.",

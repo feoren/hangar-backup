@@ -23,6 +23,8 @@ export const de: Sentences = {
     "Im Agenten auf dem Computer ist etwas schiefgegangen. Versuche es noch einmal; passiert es wieder, starte den Computer neu.",
   pattern_unusable:
     "Eines der Muster für das, was ausgelassen wird, ist nicht brauchbar. Korrigiere es im Auftrag.",
+  all_empty:
+    "In den gewählten Ordnern liegt nichts, deshalb gibt es kein neues Backup. Prüfe zuerst, ob das Laufwerk verbunden ist. Fehlen Dateien, hol sie aus einem früheren Backup zurück.",
   nothing_readable:
     "Keiner der gewählten Ordner ließ sich vollständig lesen. Prüfe, ob es sie noch gibt und ob sie sich öffnen lassen.",
   image_unreadable:

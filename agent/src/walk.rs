@@ -52,6 +52,8 @@ pub struct Summary {
     /// Paths of the job that were read completely enough to count: not a link, not empty, not
     /// excluded, not lost on the way.
     pub readable: usize,
+    /// Folders that hold nothing at all.
+    pub empty: usize,
 }
 
 /// Virtual file systems that hold no data of the device; skipped unless the job names them.
@@ -137,6 +139,8 @@ pub struct Walker<'a, S: Sink> {
     within: Option<Within>,
     /// Something of the current path of the job went missing in a way no deletion explains.
     lost: bool,
+    /// See [`Summary::empty`].
+    empty: usize,
     /// Where files that other programs hold open are read from.
     shadow: Shadow,
     /// What is left out without a word.
@@ -168,6 +172,7 @@ impl<'a, S: Sink> Walker<'a, S> {
             stack: Vec::new(),
             within: None,
             lost: false,
+            empty: 0,
             shadow: Shadow::new(&[]),
             private: None,
             look_only: false,
@@ -235,6 +240,7 @@ impl<'a, S: Sink> Walker<'a, S> {
         Ok(Summary {
             roots: roots.len(),
             readable,
+            empty: self.empty,
         })
     }
 
@@ -330,10 +336,13 @@ impl<'a, S: Sink> Walker<'a, S> {
                 reason::PATH_EMPTY,
                 "Is neither a file nor a folder; nothing is backed up.",
             ),
-            Seen::Empty => Said::new(
-                reason::PATH_EMPTY,
-                "The folder is empty; nothing is backed up.",
-            ),
+            Seen::Empty => {
+                self.empty += 1;
+                Said::new(
+                    reason::PATH_EMPTY,
+                    "The folder is empty; nothing is backed up.",
+                )
+            }
         };
         self.warn(path, reason);
         Ok(false)
@@ -1093,7 +1102,8 @@ mod tests {
             walked.summary,
             Summary {
                 roots: 1,
-                readable: 1
+                readable: 1,
+                empty: 0
             }
         );
         let stats = walked.shared.stats();
@@ -1251,7 +1261,8 @@ mod tests {
             walked.summary,
             Summary {
                 roots: 2,
-                readable: 1
+                readable: 1,
+                empty: 0
             }
         );
         let warnings = walked.shared.warnings();
@@ -1280,7 +1291,8 @@ mod tests {
             walked.summary,
             Summary {
                 roots: 2,
-                readable: 1
+                readable: 1,
+                empty: 1
             }
         );
         let warnings = walked.shared.warnings();
@@ -1406,7 +1418,8 @@ mod tests {
             summary,
             Summary {
                 roots: 1,
-                readable: 0
+                readable: 0,
+                empty: 0
             }
         );
         assert!(!shared.warnings().is_empty());
