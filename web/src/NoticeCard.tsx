@@ -6,7 +6,17 @@ import { Icon, type IconName } from "./Icon";
 import { useConfirming } from "./Identify";
 import { LONG_DAYS } from "./Schedule";
 import { language, text } from "./text";
-import { Confirm, Dialog, Done, ErrorText, Field, Toggle, useSending, Waiting } from "./ui";
+import {
+  Confirm,
+  Dialog,
+  Done,
+  ErrorText,
+  Field,
+  Segments,
+  Toggle,
+  useSending,
+  Waiting,
+} from "./ui";
 import { useLoaded } from "./useLoaded";
 import {
   fetchNotices,
@@ -538,21 +548,16 @@ function Channel({ start, close, save }: ChannelProps) {
     <Dialog title={text(start === null ? "notices.add" : `notices.${type}`)} close={close} wide>
       <form onSubmit={submit}>
         {start === null && (
-          <div className="segments fill" role="group" aria-label={text("kind")}>
-            {TYPES.map((one) => (
-              <button
-                key={one}
-                type="button"
-                aria-pressed={one === type}
-                onClick={() => {
-                  setType(one);
-                  setSecret("");
-                }}
-              >
-                {text(`notices.${one}`)}
-              </button>
-            ))}
-          </div>
+          <Segments
+            label={text("kind")}
+            options={TYPES.map((one) => [one, text(`notices.${one}`)] as const)}
+            value={type}
+            choose={(one) => {
+              setType(one);
+              setSecret("");
+            }}
+            look="fill"
+          />
         )}
         <p className="muted">{text(`notices.${type}.hint`)}</p>
         {type === "mail" && (

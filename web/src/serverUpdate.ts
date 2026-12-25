@@ -1,4 +1,4 @@
-// News of the server's own version (docs/http-api.md, "News of the server"). Only the server asks, and
+// News of the server's own version (docs/http-api.md, "A newer version"). Only the server asks, and
 // only once the admin turned it on.
 
 import { get, send } from "./api";

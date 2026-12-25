@@ -9,6 +9,7 @@ import { loadOnce } from "./download";
 import { FileIcon } from "./FileIcon";
 import {
   exportAddress,
+  MAX_EXPORT_PASSWORD_BYTES,
   MIN_EXPORT_PASSWORD_CHARS,
   openLine,
   orderExport,
@@ -16,7 +17,7 @@ import {
 } from "./exports";
 import { lastName, plain } from "./paths";
 import { text } from "./text";
-import { CopyButton, Dialog, Done, ErrorText, Field, useSending } from "./ui";
+import { CopyButton, Dialog, Done, ErrorText, Field, Segments, useSending } from "./ui";
 
 interface ExportDialogProps {
   snapshot: number;
@@ -54,7 +55,13 @@ export function ExportButton({ snapshot, path }: Omit<ExportDialogProps, "close"
   );
 }
 
-type Wrong = "short" | "differs" | null;
+type Wrong = "short" | "long" | "differs" | null;
+
+function problemOf(password: string, repeated: string): Wrong {
+  if (Array.from(password).length < MIN_EXPORT_PASSWORD_CHARS) return "short";
+  if (new TextEncoder().encode(password).length > MAX_EXPORT_PASSWORD_BYTES) return "long";
+  return password === repeated ? null : "differs";
+}
 
 export function ExportDialog({ snapshot, path, close }: ExportDialogProps) {
   const [password, setPassword] = useState("");
@@ -69,11 +76,10 @@ export function ExportDialog({ snapshot, path, close }: ExportDialogProps) {
 
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
-    const short = Array.from(password).length < MIN_EXPORT_PASSWORD_CHARS;
-    const found = short ? "short" : password === repeated ? null : "differs";
+    const found = problemOf(password, repeated);
     setWrong(found);
     if (found) {
-      (short ? first : second).current?.focus();
+      (found === "differs" ? second : first).current?.focus();
       return;
     }
     const answer = await send(() => orderExport(snapshot, path, password));
@@ -94,8 +100,14 @@ export function ExportDialog({ snapshot, path, close }: ExportDialogProps) {
         <Field
           ref={first}
           label={text("password.label")}
-          hint={text("password.rule")}
-          problem={wrong === "short" ? text("password.short") : undefined}
+          hint={text("password.rule", { count: MIN_EXPORT_PASSWORD_CHARS })}
+          problem={
+            wrong === "short"
+              ? text("password.short")
+              : wrong === "long"
+                ? text("error.password_length")
+                : undefined
+          }
           type="password"
           autoComplete="off"
           value={password}
@@ -144,20 +156,13 @@ function HowToOpen({ name, close }: { name: string; close: () => void }) {
   return (
     <Dialog key="open" title={text("export.open")} close={close}>
       <Done>{text("export.started", { name: plain(name) })}</Done>
-      <div className="segments systems" role="group" aria-label={text("device.system")}>
-        {SYSTEMS.map(([one, label]) => (
-          <button
-            key={one}
-            type="button"
-            aria-pressed={one === system}
-            onClick={() => {
-              setSystem(one);
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <Segments
+        label={text("device.system")}
+        options={SYSTEMS}
+        value={system}
+        choose={setSystem}
+        look="systems"
+      />
       <p>
         {system === "windows"
           ? text("export.open.windows", { program: "PowerShell" })

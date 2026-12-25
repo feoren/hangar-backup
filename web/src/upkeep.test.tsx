@@ -3,17 +3,22 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { fetchOverview, RUNS_PER_PAGE } from "./api";
 import { App } from "./App";
+import { Concerns } from "./Concerns";
 import { DrillCard } from "./DrillCard";
 import { DrillPage } from "./DrillPage";
 import { count } from "./format";
+import type { Everything } from "./Overview";
 import { RightsContext, rightsOf } from "./rights";
 import { ServerUpdateCard, ServerUpdateHint } from "./ServerUpdateCard";
 import { UPDATE_COMMANDS } from "./serverUpdate";
 import {
   clear,
   click,
+  EMPTY_OVERVIEW,
   problem,
+  RUN,
   sent,
   serve,
   serveInvented,
@@ -23,6 +28,7 @@ import {
   type,
 } from "./testing";
 import { text } from "./text";
+import { NO_DAMAGE } from "./watch";
 
 const KEY = "7qxm 4ktb 9hrc 2wnp 6vjd 8flg 3yas 5euz";
 const DAY = 86_400;
@@ -176,6 +182,67 @@ describe("a quiet gap", () => {
     await click(text("concern.dismiss"));
     expect(sent.at(-1)?.path).toBe("/concerns/1/dismiss");
     expect(shown()).not.toContain(text("concern.folder_empty"));
+  });
+
+  describe("of a folder whose last files are older than what the overview knows", () => {
+    const at = now() - 5 * DAY;
+    const run = (id: number, startedAt: number, restorable = true) => ({
+      ...RUN,
+      id,
+      started_at: startedAt,
+      restorable,
+    });
+    /** Its newest backups are empty; `older` is what the history says from before. */
+    const showGap = async (older: (before: number) => Response) => {
+      serve(({ path }) => {
+        const { pathname, searchParams } = new URL(path, "http://localhost");
+        if (pathname === "/runs") {
+          expect(searchParams.get("job_id")).toBe("3");
+          return older(Number(searchParams.get("before")));
+        }
+        return pathname === "/overview"
+          ? Response.json({
+              ...EMPTY_OVERVIEW,
+              latest: [run(901, now() - DAY)],
+              history: [
+                { ...run(900, at), files_skipped: 0 },
+                { ...run(901, now() - DAY), files_skipped: 0 },
+              ],
+              concerns: [{ id: 1, job_id: 3, at, what: "folder_empty", path: "C:/Scans" }],
+            })
+          : undefined;
+      });
+      const overview = await fetchOverview();
+      if (!overview.ok) throw new Error(overview.error);
+      const all: Everything = {
+        devices: [],
+        jobs: [],
+        overview: overview.value,
+        damage: NO_DAMAGE,
+        untrusted: new Set(),
+        nowMs: Date.now(),
+      };
+      await show(<Concerns all={all} reload={() => Promise.resolve()} />);
+      await settle();
+      expect(shown()).toContain(text("concern.folder_empty"));
+      return document.querySelector(".alarm a.button")?.getAttribute("href");
+    };
+
+    it("looks for it in the history, page by page", async () => {
+      const found = await showGap((before) => {
+        const gone = Array.from({ length: RUNS_PER_PAGE }, (_, index) =>
+          run(899 - index, at - (index + 1) * DAY, false),
+        );
+        return Response.json(before === 900 ? gone : [run(42, at - 90 * DAY)]);
+      });
+      expect(found).toBe("/backups/42?path=C%3A%2FScans");
+    });
+
+    it("offers none when there is none any more, or nobody knows", async () => {
+      expect(await showGap(() => Response.json([run(42, at - 90 * DAY, false)]))).toBeUndefined();
+      clear();
+      expect(await showGap(() => problem(500, "internal"))).toBeUndefined();
+    });
   });
 
   it("is not the member's to settle", async () => {

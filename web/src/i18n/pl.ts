@@ -31,7 +31,7 @@ export const pl: Messages = {
   "password.label": "Hasło",
   "password.old": "Obecne hasło",
   "password.new": "Nowe hasło",
-  "password.rule": "Co najmniej 10 znaków",
+  "password.rule": "Co najmniej {count} znaków",
   "password.short": "Hasło jest za krótkie.",
   "password.repeat": "Powtórz hasło",
   "password.differs": "Hasła nie są takie same.",
@@ -1010,7 +1010,6 @@ export const pl: Messages = {
   "share.password": "Zabezpiecz hasłem",
   "share.password.hint": "Sam link niczego wtedy nie otworzy.",
   "share.password.suggest": "Zaproponuj inne",
-  "share.password.rule": "Co najmniej {count} znaków",
   "share.password.send":
     "Wyślij hasło inną drogą niż link, na przykład telefonicznie. Hasło też widzisz tylko teraz.",
   "share.password.copy": "Kopiuj hasło",

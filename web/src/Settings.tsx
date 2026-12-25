@@ -440,7 +440,7 @@ function Password() {
             <Field label={text("password.old")} {...old.input} autoFocus />
             <Field
               label={text("password.new")}
-              hint={text("password.rule")}
+              hint={text("password.rule", { count: MIN_PASSWORD_CHARS })}
               type="password"
               autoComplete="new-password"
               value={password}

@@ -1,6 +1,6 @@
 // Taking a backup along: the password goes to the server alone, and the lines open the file.
 
-import { act } from "react";
+import { act, useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { ExportDialog } from "./ExportDialog";
@@ -78,6 +78,12 @@ describe("the dialog", () => {
     expect(shown()).toContain(text("export.lost"));
     await fill("short", "short");
     expect(shown()).toContain(text("password.short"));
+    // The server counts bytes: 250 of these are one too many.
+    const long = `${"\u{1f600}".repeat(250)}a`;
+    await fill(long, long);
+    expect(document.querySelector("dialog .field")?.textContent).toContain(
+      text("error.password_length"),
+    );
     await fill(PASSWORD, `${PASSWORD}!`);
     expect(shown()).toContain(text("password.differs"));
     expect(sent).toEqual([]);
@@ -136,6 +142,41 @@ describe("the button in an open folder", () => {
     expect(document.querySelector("dialog h2")?.textContent).toBe(
       text("export.of", { name: "me" }),
     );
+  });
+
+  it("closes its dialog when another backup is opened", async () => {
+    serve(({ path }) => {
+      const id = /^\/(?:runs|snapshots)\/(\d+)/.exec(path)?.[1];
+      if (path === "/devices") return Response.json([DEVICE]);
+      if (path.startsWith("/runs?")) return Response.json([{ ...RUN, id: 8 }, RUN]);
+      if (path.includes("/entries")) return Response.json({ entries: [FILE], next: null });
+      return id ? Response.json({ ...RUN, id: Number(id) }) : undefined;
+    });
+    // As the app does it: the same page with another backup, in the same folder.
+    let go: (id: number) => void = () => undefined;
+    function Page() {
+      const [id, setId] = useState(7);
+      go = setId;
+      return <SnapshotPage id={id} path="C:/Users/me" />;
+    }
+    const start = `[title="${text("export.of", { name: "me" })}"]`;
+    await show(<Page />);
+    act(() => {
+      document.querySelector<HTMLElement>(start)?.click();
+    });
+    const field = document.querySelector<HTMLInputElement>("dialog input");
+    if (!field) throw new Error("no dialog");
+    type(field, "a long password");
+    act(() => {
+      go(8);
+    });
+    await settle();
+    await settle();
+    expect(document.querySelector("dialog")).toBeNull();
+    act(() => {
+      document.querySelector<HTMLElement>(start)?.click();
+    });
+    expect(document.querySelector<HTMLInputElement>("dialog input")?.value).toBe("");
   });
 
   it("is the admin's", async () => {

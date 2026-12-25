@@ -67,7 +67,6 @@ One English term per German domain term. Code, comments and documentation use th
 | Ticket | ticket | lets the browser load one address by itself, once and within a minute; also what the agent reads a file of a trial with |
 | Stille Lücke | concern | the backups succeed and yet lack something: a folder is suddenly empty, or nothing new comes for weeks; holds nothing back |
 | Notfallübung | emergency drill | five steps, now and then, that show whether everything is at hand for a restore |
-| Aussehen (eines Computers) | look | group, icon, colour and place of a computer in the web interface, the same for everybody |
 | Alarm | alarm | unusually many files changed at once; holds back the retention of the job |
 | Festgehaltenes Backup | kept backup | has a label and is never deleted by a rule |
 | Zweiter Faktor | second factor | code of an app beside the password |
@@ -91,7 +90,7 @@ One English term per German domain term. Code, comments and documentation use th
 | Mitglied | member | signs in with a name; sees, restores and downloads only from the devices given to them |
 | Freigabe (eines Computers) | given device | the admin gave it to a member |
 | Geteilter Link | share | a link that gives one file or folder of a backup to somebody without an account, for a time and a number of downloads, with a password if wanted |
-| Export | export | a folder or a whole backup as one file, encrypted with a password of its own, to take along; the agent opens it with `open-export` |
+| Export zum Mitnehmen | export | a folder or a whole backup as one file, encrypted with a password of its own, to take along; the agent opens it with `open-export` |
 | Gast | guest | whoever has such a link; not a member |
 | Einladung (eines Mitglieds) | member invite | link with a code that works once, to set the own password; not the invite of a device |
 | Protokoll | activity | who did what, for the admin; never names a file |
@@ -109,8 +108,6 @@ One English term per German domain term. Code, comments and documentation use th
 | Vorschau (eines Backups) | size preview | how many files and how much data the chosen folders hold, and how long the first backup takes; counted by the agent |
 | Ausschluss-Gruppe | exclude group | patterns that are left out together with one tick, for example "Temporary files" |
 | Einrichten | first steps | the way from the password to the first backup, at `/start` |
-| Passkey | passkey | signs in with the finger, the face or the PIN of a device instead of the password |
-| Export zum Mitnehmen | export | a backup or a folder of it as one encrypted file that opens without the server |
 | Messen | measure | counts what folders of a device would take in a backup, without reading a file |
 | Prüfen vor dem Löschen | cover | whether everything in a folder is in the newest backups just as it is there now; `covered` / `uncovered` |
 | Vorausgezählt | expected | how many files and bytes a running backup will go through |

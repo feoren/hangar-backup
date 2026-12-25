@@ -47,7 +47,7 @@ import { text } from "./text";
 import { MomentBar } from "./Timeline";
 import { FileTile } from "./FileTile";
 import { isPicture, isSmallEnough, Thumbs } from "./thumbs";
-import { ErrorText, PageTitle, useLostFocus, Waiting } from "./ui";
+import { ErrorText, PageTitle, Segments, useLostFocus, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 import { MAX_SEARCH_CHARS } from "./wire";
 
@@ -709,7 +709,21 @@ function Folder(props: FolderProps) {
           />
           {text("browse.all")}
         </label>
-        {pictures && <ViewSwitch tiles={tiles} show={setAsTiles} />}
+        {pictures && (
+          <Segments
+            label={text("files.view")}
+            options={[
+              [false, text("files.list")],
+              [true, text("files.tiles")],
+            ]}
+            value={tiles}
+            choose={(chosen) => {
+              // The browser remembers it for every folder.
+              remember("files", chosen ? "tiles" : "list");
+              setAsTiles(chosen);
+            }}
+          />
+        )}
         <DownloadLink
           href={zipAddress(from, path)}
           download={`${path === null ? rootName : lastName(path)}.zip`}
@@ -717,7 +731,10 @@ function Folder(props: FolderProps) {
           <FileIcon name="zip" />
           {text(path === null ? "zip.all" : "zip.this")}
         </DownloadLink>
-        {share && path !== null && <ExportButton snapshot={snapshot} path={path} />}
+        {share && path !== null && (
+          // Its dialog belongs to the backup it was opened in.
+          <ExportButton key={from} snapshot={from} path={path} />
+        )}
       </div>
       <ul className={tiles ? "file-tiles" : "entries"}>
         {entries.map((entry) => (
@@ -748,27 +765,6 @@ function Folder(props: FolderProps) {
           {text("more")}
         </button>
       )}
-    </div>
-  );
-}
-
-/** Names with their facts, or pictures: the browser remembers what was chosen. */
-function ViewSwitch({ tiles, show }: { tiles: boolean; show: (tiles: boolean) => void }) {
-  return (
-    <div className="segments" role="group" aria-label={text("files.view")}>
-      {[false, true].map((one) => (
-        <button
-          key={String(one)}
-          type="button"
-          aria-pressed={one === tiles}
-          onClick={() => {
-            remember("files", one ? "tiles" : "list");
-            show(one);
-          }}
-        >
-          {text(one ? "files.tiles" : "files.list")}
-        </button>
-      ))}
     </div>
   );
 }

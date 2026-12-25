@@ -1,6 +1,6 @@
-// A file or folder of a backup, shared by a link (docs/http-api.md, "Links to a file"). Whoever has the link needs no
-// account. Its token stands behind the `#`, which is sent to no server; it is taken out of the
-// address bar at once and lives only here.
+// A file or folder of a backup, shared by a link (docs/http-api.md, "Links to a file or folder").
+// Whoever has the link needs no account. Its token stands behind the `#`, which is sent to no server;
+// it is taken out of the address bar at once and lives only here.
 
 import { useSyncExternalStore } from "react";
 

@@ -99,9 +99,9 @@ export const isFresh = ({ askedMs }: PasskeyChallenge) => Date.now() - askedMs <
 export const canPasskeys = () =>
   window.isSecureContext && typeof globalThis.PublicKeyCredential === "function";
 
-/** A browser takes a passkey of `host` only on a page of that name or below it. */
-export const isPageOf = (host: string) =>
-  location.hostname === host || location.hostname.endsWith(`.${host}`);
+/** The server takes a passkey only from a page of exactly its own name. A browser would make one
+ * below it as well, which then opens nothing. */
+export const isPageOf = (host: string) => location.hostname === host;
 
 /** What the browser says no to. `cancelled` is the person, and no error. */
 export type Refusal = "cancelled" | "certificate" | "known" | "failed";

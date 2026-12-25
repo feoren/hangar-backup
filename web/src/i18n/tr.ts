@@ -31,7 +31,7 @@ export const tr: Messages = {
   "password.label": "Parola",
   "password.old": "Geçerli parola",
   "password.new": "Yeni parola",
-  "password.rule": "En az 10 karakter",
+  "password.rule": "En az {count} karakter",
   "password.short": "Parola çok kısa.",
   "password.repeat": "Parolayı tekrarla",
   "password.differs": "Parolalar aynı değil.",
@@ -991,7 +991,6 @@ export const tr: Messages = {
   "share.password": "Parolayla koru",
   "share.password.hint": "O zaman bağlantı tek başına hiçbir şey açmaz.",
   "share.password.suggest": "Yenisini öner",
-  "share.password.rule": "En az {count} karakter",
   "share.password.send":
     "Parolayı bağlantıdan başka bir yolla gönder, örneğin telefonla. Parolayı da yalnızca şimdi görürsün.",
   "share.password.copy": "Parolayı kopyala",
