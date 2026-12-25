@@ -1,6 +1,8 @@
 //! Polls the server, takes in its commands and hands back their results.
 
 use super::lookups::{browse, list_disks, list_folders};
+use super::parts;
+use super::reach::Reach;
 use super::restores::forget_disk_order;
 use super::state::{Restoring, Shared};
 use super::timetable::conditions;
@@ -11,7 +13,7 @@ use crate::{hooks, log, power};
 use hangar_backup_protocol::agent::{Action, Command, CommandResult};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime};
 use tokio::sync::{mpsc, watch};
 
 impl Shared {
@@ -28,6 +30,7 @@ impl Shared {
 pub(super) async fn poll_loop(
     api: &Api,
     shared: &Arc<Shared>,
+    mut reach: Reach,
     shutdown: &watch::Receiver<bool>,
     fatal: &mut mpsc::UnboundedReceiver<ApiError>,
     fatal_sender: &mpsc::UnboundedSender<ApiError>,
@@ -37,6 +40,7 @@ pub(super) async fn poll_loop(
     let mut error_wait = timing.poll_error_first;
     let mut stopped = shutdown.clone();
     loop {
+        parts::step(&shared.dir, parts::POLLING);
         let started = Instant::now();
         let working = shared.state().working.clone();
         if shared.refetch.swap(false, Ordering::Relaxed) {
@@ -77,6 +81,8 @@ pub(super) async fn poll_loop(
                     answer(api, shared, shutdown, fatal_sender, command).await;
                 }
                 shared.answered.send_replace(());
+                let link = reach.answered().await;
+                shared.state().board.set_link(link);
                 // Also when commands come that were all taken before: no busy loop.
                 timing.poll_min_gap.checked_sub(started.elapsed())
             }
@@ -86,10 +92,15 @@ pub(super) async fn poll_loop(
                     "the server and this agent speak different protocols; one needs an update"
                         .into(),
                 );
+                // It answers; what is late for it is the schedule's to tell.
+                let link = reach.answered().await;
+                shared.state().board.set_link(link);
                 Some(timing.protocol_wait)
             }
             Err(error) => {
                 log(format!("poll failed: {error}"));
+                let link = reach.failed(SystemTime::now());
+                shared.state().board.set_link(link);
                 let wait = error_wait;
                 error_wait = (error_wait * 2).min(timing.poll_error_max);
                 Some(wait)

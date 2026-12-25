@@ -2,6 +2,8 @@
 
 use hangar_backup_agent::{Held, Status};
 
+use crate::reminder::Outage;
+
 pub struct Texts {
     idle: &'static str,
     saved: &'static str,
@@ -25,6 +27,10 @@ pub struct Texts {
     pub pause_open: &'static str,
     pub resume: &'static str,
     pub pause_failed: &'static str,
+    unreachable: &'static str,
+    stopped: &'static str,
+    remind_unreachable: &'static str,
+    remind_stopped: &'static str,
 }
 
 impl Texts {
@@ -38,13 +44,34 @@ impl Texts {
         }
     }
 
-    /// The line of the icon and the window. A pause takes the place of the state unless the agent
+    /// The notice about a server or an agent that is gone, with what to do.
+    pub fn remind_outage(&self, outage: Outage) -> &'static str {
+        match outage {
+            Outage::Agent => self.remind_stopped,
+            Outage::Server => self.remind_unreachable,
+        }
+    }
+
+    /// The line of the icon and the window. A stopped agent is said before anything else, a lost
+    /// server before what follows from it; a pause says nothing of either. A pause takes the place of the state unless the agent
     /// does not run or something failed. Why a due backup waits takes the place of the state
     /// only where one could run and nothing is wrong: an agent that does not run waits for nothing,
     /// and a failure stays in sight.
-    pub fn line(&self, status: Status, held: Option<Held>, paused: bool) -> &'static str {
+    pub fn line(
+        &self,
+        status: Status,
+        held: Option<Held>,
+        paused: bool,
+        outage: Option<Outage>,
+    ) -> &'static str {
+        if outage == Some(Outage::Agent) {
+            return self.stopped;
+        }
         if paused && shows_pause(status) {
             return self.paused;
+        }
+        if outage == Some(Outage::Server) && status != Status::Running {
+            return self.unreachable;
         }
         match held {
             Some(reason) if matches!(status, Status::Saved | Status::Missing) => self.held(reason),
@@ -95,6 +122,10 @@ const ENGLISH: Texts = Texts {
     pause_open: "Until I resume",
     resume: "Resume",
     pause_failed: "The agent does not answer. The pause was not changed.",
+    unreachable: "The backup server is not reachable",
+    stopped: "The backup agent is not running",
+    remind_unreachable: "Your backup server has not answered for hours, so nothing is backed up. Check that the server and its container are running and that this computer can reach it.",
+    remind_stopped: "The backup agent is not running, so nothing is backed up. Restart the computer. If that does not help, start the Hangar Backup service as administrator or install the agent again.",
 };
 
 const LANGUAGES: &[(&str, Texts)] = &[
@@ -121,6 +152,10 @@ const LANGUAGES: &[(&str, Texts)] = &[
             resume: "Fortsetzen",
             pause_failed:
                 "Der Agent antwortet nicht. An der Backup-Pause hat sich nichts geändert.",
+            unreachable: "Der Backup-Server ist nicht erreichbar",
+            stopped: "Der Backup-Agent läuft nicht",
+            remind_unreachable: "Dein Backup-Server antwortet seit Stunden nicht, es wird nichts gesichert. Prüfe, ob der Server und sein Container laufen und ob dieser Computer ihn erreicht.",
+            remind_stopped: "Der Backup-Agent läuft nicht, es wird nichts gesichert. Starte den Computer neu. Hilft das nicht, starte als Administrator den Hangar-Backup-Dienst oder installiere den Agenten neu.",
         },
     ),
     (
@@ -145,6 +180,10 @@ const LANGUAGES: &[(&str, Texts)] = &[
             pause_open: "Μέχρι να συνεχίσω",
             resume: "Συνέχιση",
             pause_failed: "Ο agent δεν απαντά. Η παύση του backup δεν άλλαξε.",
+            unreachable: "Ο διακομιστής backup δεν είναι προσβάσιμος",
+            stopped: "Ο agent backup δεν εκτελείται",
+            remind_unreachable: "Ο διακομιστής backup δεν απαντά εδώ και ώρες, δεν γίνεται κανένα backup. Ελέγξτε ότι ο διακομιστής και το container του εκτελούνται και ότι ο υπολογιστής τον φτάνει.",
+            remind_stopped: "Ο agent backup δεν εκτελείται, δεν γίνεται κανένα backup. Επανεκκινήστε τον υπολογιστή. Αν δεν βοηθήσει, ξεκινήστε ως διαχειριστής την υπηρεσία Hangar Backup ή εγκαταστήστε ξανά τον agent.",
         },
     ),
     (
@@ -169,6 +208,10 @@ const LANGUAGES: &[(&str, Texts)] = &[
             pause_open: "Hasta que yo reanude",
             resume: "Reanudar",
             pause_failed: "El agente no responde. La pausa de la copia no ha cambiado.",
+            unreachable: "El servidor de copia de seguridad no está accesible",
+            stopped: "El agente de copia de seguridad no está en marcha",
+            remind_unreachable: "Tu servidor de copia de seguridad no responde desde hace horas y no se guarda nada. Comprueba que el servidor y su contenedor estén en marcha y que este equipo llegue a él.",
+            remind_stopped: "El agente de copia de seguridad no está en marcha y no se guarda nada. Reinicia el equipo. Si no basta, inicia como administrador el servicio Hangar Backup o vuelve a instalar el agente.",
         },
     ),
     (
@@ -193,6 +236,10 @@ const LANGUAGES: &[(&str, Texts)] = &[
             pause_open: "Jusqu'à ce que je reprenne",
             resume: "Reprendre",
             pause_failed: "L'agent ne répond pas. La pause de la sauvegarde n'a pas changé.",
+            unreachable: "Le serveur de sauvegarde est injoignable",
+            stopped: "L'agent de sauvegarde ne fonctionne pas",
+            remind_unreachable: "Ton serveur de sauvegarde ne répond plus depuis des heures, rien n'est sauvegardé. Vérifie que le serveur et son conteneur fonctionnent et que cet ordinateur peut le joindre.",
+            remind_stopped: "L'agent de sauvegarde ne fonctionne pas, rien n'est sauvegardé. Redémarre l'ordinateur. Si cela ne suffit pas, lance le service Hangar Backup en administrateur ou réinstalle l'agent.",
         },
     ),
     (
@@ -217,6 +264,10 @@ const LANGUAGES: &[(&str, Texts)] = &[
             pause_open: "Finché non riprendo",
             resume: "Riprendi",
             pause_failed: "L'agente non risponde. La pausa del backup non è cambiata.",
+            unreachable: "Il server di backup non è raggiungibile",
+            stopped: "L'agente di backup non è in esecuzione",
+            remind_unreachable: "Il tuo server di backup non risponde da ore, non viene salvato nulla. Controlla che il server e il suo container siano in esecuzione e che questo computer lo raggiunga.",
+            remind_stopped: "L'agente di backup non è in esecuzione, non viene salvato nulla. Riavvia il computer. Se non basta, avvia come amministratore il servizio Hangar Backup o reinstalla l'agente.",
         },
     ),
     (
@@ -241,6 +292,10 @@ const LANGUAGES: &[(&str, Texts)] = &[
             pause_open: "再開するまで",
             resume: "再開",
             pause_failed: "エージェントが応答しません。一時停止は変更されていません。",
+            unreachable: "バックアップサーバーに接続できません",
+            stopped: "バックアップエージェントが動作していません",
+            remind_unreachable: "バックアップサーバーが何時間も応答せず、何もバックアップされていません。サーバーとそのコンテナーが動作していること、このコンピューターから接続できることを確認してください。",
+            remind_stopped: "バックアップエージェントが動作しておらず、何もバックアップされていません。コンピューターを再起動してください。直らない場合は、管理者として Hangar Backup サービスを開始するか、エージェントを再インストールしてください。",
         },
     ),
     (
@@ -265,6 +320,10 @@ const LANGUAGES: &[(&str, Texts)] = &[
             pause_open: "Dopóki nie wznowię",
             resume: "Wznów",
             pause_failed: "Agent nie odpowiada. Wstrzymanie backupu się nie zmieniło.",
+            unreachable: "Serwer backupu jest nieosiągalny",
+            stopped: "Agent backupu nie działa",
+            remind_unreachable: "Twój serwer backupu od kilku godzin nie odpowiada, nic nie jest zapisywane. Sprawdź, czy serwer i jego kontener działają i czy ten komputer może się z nim połączyć.",
+            remind_stopped: "Agent backupu nie działa, nic nie jest zapisywane. Uruchom komputer ponownie. Jeśli to nie pomoże, uruchom jako administrator usługę Hangar Backup lub zainstaluj agenta ponownie.",
         },
     ),
     (
@@ -289,6 +348,10 @@ const LANGUAGES: &[(&str, Texts)] = &[
             pause_open: "Até eu retomar",
             resume: "Retomar",
             pause_failed: "O agente não responde. A pausa da cópia de segurança não mudou.",
+            unreachable: "O servidor de cópia de segurança não está acessível",
+            stopped: "O agente de cópia de segurança não está em execução",
+            remind_unreachable: "O teu servidor de cópia de segurança não responde há horas, nada está a ser guardado. Verifica se o servidor e o contentor estão em execução e se este computador o alcança.",
+            remind_stopped: "O agente de cópia de segurança não está em execução, nada está a ser guardado. Reinicia o computador. Se não bastar, inicia como administrador o serviço Hangar Backup ou reinstala o agente.",
         },
     ),
     (
@@ -313,6 +376,10 @@ const LANGUAGES: &[(&str, Texts)] = &[
             pause_open: "Пока я не возобновлю",
             resume: "Возобновить",
             pause_failed: "Агент не отвечает. Приостановка бэкапа не изменилась.",
+            unreachable: "Сервер бэкапа недоступен",
+            stopped: "Агент бэкапа не запущен",
+            remind_unreachable: "Сервер бэкапа не отвечает уже несколько часов, ничего не сохраняется. Проверьте, что сервер и его контейнер запущены и что этот компьютер может до него достучаться.",
+            remind_stopped: "Агент бэкапа не запущен, ничего не сохраняется. Перезагрузите компьютер. Если не поможет, запустите от имени администратора службу Hangar Backup или установите агент заново.",
         },
     ),
     (
@@ -337,6 +404,10 @@ const LANGUAGES: &[(&str, Texts)] = &[
             pause_open: "Ben devam ettirene kadar",
             resume: "Devam et",
             pause_failed: "Ajan yanıt vermiyor. Backup duraklatması değişmedi.",
+            unreachable: "Backup sunucusuna ulaşılamıyor",
+            stopped: "Backup ajanı çalışmıyor",
+            remind_unreachable: "Backup sunucun saatlerdir yanıt vermiyor, hiçbir şey yedeklenmiyor. Sunucunun ve konteynerinin çalıştığını ve bu bilgisayarın ona ulaşabildiğini kontrol et.",
+            remind_stopped: "Backup ajanı çalışmıyor, hiçbir şey yedeklenmiyor. Bilgisayarı yeniden başlat. İşe yaramazsa Hangar Backup hizmetini yönetici olarak başlat ya da ajanı yeniden kur.",
         },
     ),
     (
@@ -361,6 +432,10 @@ const LANGUAGES: &[(&str, Texts)] = &[
             pause_open: "直到我继续",
             resume: "继续",
             pause_failed: "代理没有响应。备份暂停状态未改变。",
+            unreachable: "无法连接备份服务器",
+            stopped: "备份代理未运行",
+            remind_unreachable: "备份服务器已数小时没有响应，没有任何内容被备份。请检查服务器及其容器是否在运行，以及本机能否连接到它。",
+            remind_stopped: "备份代理未运行，没有任何内容被备份。请重新启动计算机。如果无效，请以管理员身份启动 Hangar Backup 服务，或重新安装代理。",
         },
     ),
 ];
@@ -382,9 +457,9 @@ mod tests {
             (Status::Failed, texts.failed),
             (Status::Running, texts.running),
         ] {
-            assert_eq!(texts.line(status, held, false), told, "{status:?}");
+            assert_eq!(texts.line(status, held, false, None), told, "{status:?}");
             assert_eq!(
-                texts.line(status, None, false),
+                texts.line(status, None, false, None),
                 texts.of(status),
                 "{status:?}"
             );
@@ -396,7 +471,33 @@ mod tests {
             (Status::Running, texts.paused),
             (Status::Failed, texts.failed),
         ] {
-            assert_eq!(texts.line(status, held, true), told, "{status:?}");
+            assert_eq!(texts.line(status, held, true, None), told, "{status:?}");
+        }
+    }
+
+    #[test]
+    fn a_lost_server_and_a_stopped_agent_are_named() {
+        let texts = &ENGLISH;
+        let server = Some(Outage::Server);
+        for status in [Status::Saved, Status::Missing, Status::Failed] {
+            assert_eq!(texts.line(status, None, false, server), texts.unreachable);
+        }
+        let running = texts.line(Status::Running, None, false, server);
+        assert_eq!(running, texts.running);
+        let paused = texts.line(Status::Saved, None, true, server);
+        assert_eq!(paused, texts.paused);
+        let stopped = texts.line(Status::Idle, None, false, Some(Outage::Agent));
+        assert_eq!(stopped, texts.stopped);
+        // What a balloon of Windows holds, and its tooltip.
+        let languages = LANGUAGES.iter().map(|(language, _)| *language);
+        for tag in languages.chain(["en"]) {
+            let texts = Texts::for_language(tag);
+            for outage in [Outage::Agent, Outage::Server] {
+                let notice = texts.remind_outage(outage);
+                assert!(notice.encode_utf16().count() <= 255, "{tag}: {notice}");
+                let line = texts.line(Status::Idle, None, false, Some(outage));
+                assert!(line.encode_utf16().count() <= 100, "{tag}: {line}");
+            }
         }
     }
 
@@ -421,6 +522,10 @@ mod tests {
                 texts.paused,
                 texts.pause,
                 texts.pause_failed,
+                texts.unreachable,
+                texts.stopped,
+                texts.remind_unreachable,
+                texts.remind_stopped,
             ] {
                 assert!(text.to_lowercase().contains(word), "{language}: {text}");
             }

@@ -3,12 +3,15 @@
 
 mod lookups;
 mod notes;
+mod parts;
 mod pausing;
 mod poll;
 mod queue;
+mod reach;
 mod restores;
 mod runner;
 mod state;
+mod system;
 #[cfg(test)]
 mod tests;
 mod timetable;
@@ -31,16 +34,20 @@ use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, watch, Notify};
 
 use self::notes::programs_ran;
+use self::parts::Parts;
 use self::pausing::tell_pause;
 use self::poll::poll_loop;
 use self::queue::listen;
+use self::reach::Reach;
 use self::runner::runner;
 use self::state::{Shared, State, HOOK_GAP};
 use self::timetable::keep_schedule;
+
+pub use self::system::run_for_system;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ServiceError {
@@ -55,7 +62,15 @@ pub enum ServiceError {
     /// Ends the program with a failure, so the system starts the one now in its place.
     #[error("the agent was replaced and starts again")]
     Restart,
+    #[error("the agent ended without being told to")]
+    Unasked,
+    /// A task the agent cannot do without has ended or panicked.
+    #[error("the agent's part \"{0}\" ended unexpectedly")]
+    Broke(&'static str),
 }
+
+/// How long the other parts get to end once one has broken: nobody else is waiting to end them.
+const DRAIN_LIMIT: Duration = Duration::from_secs(2 * 60);
 
 /// Told, not refused: installations that run must go on.
 pub(crate) fn other_files(dir: &std::path::Path) -> String {
@@ -193,57 +208,91 @@ pub async fn run(
         refetch: AtomicBool::new(false),
     });
     shared.show_pause(&mut shared.state());
-    let telling = tokio::spawn(tell_pause(shared.clone(), api.clone(), shutdown.clone()));
+    let mut parts = Parts::default();
+    let telling = tell_pause(shared.clone(), api.clone(), shutdown.clone());
+    parts.start(parts::PAUSES, async {
+        telling.await;
+        Ok(())
+    });
     if let Err(error) = write_server(&settings.status_dir, public, &server) {
         log(format!("the icon cannot open the web interface: {error}"));
     }
     // Linux has no icon, so its service opens nothing to other users that nobody needs.
-    let asking = (!(cfg!(target_os = "linux") && public)).then(|| {
+    if !(cfg!(target_os = "linux") && public) {
         let dir = settings.status_dir.clone();
-        tokio::spawn(listen(shared.clone(), dir, public, shutdown.clone()))
-    });
+        let listening = listen(shared.clone(), dir, public, shutdown.clone());
+        parts.start(parts::ICON, async {
+            listening.await;
+            Ok(())
+        });
+    }
     let (fatal_sender, mut fatal) = mpsc::unbounded_channel();
-    let runner = tokio::spawn(runner(
+    let running = runner(
         api.clone(),
         shared.clone(),
         shutdown.clone(),
         fatal_sender.clone(),
-    ));
-    let schedule = tokio::spawn(keep_schedule(
-        shared.clone(),
-        timing.schedule_interval,
-        shutdown.clone(),
-    ));
-    let trial = update::on_trial(&settings.dir, VERSION).then(|| {
+    );
+    parts.start(parts::BACKUPS, async {
+        running.await;
+        Ok(())
+    });
+    let scheduling = keep_schedule(shared.clone(), timing.schedule_interval, shutdown.clone());
+    parts.start(parts::SCHEDULE, async {
+        scheduling.await;
+        Ok(())
+    });
+    if update::on_trial(&settings.dir, VERSION) {
         let (shared, mut stopped) = (shared.clone(), shutdown.clone());
-        tokio::spawn(async move {
+        parts.start(parts::UPDATE_TRIAL, async move {
             tokio::select! {
                 () = shared.upkeep.give_up_the_new_one(&shared.dir) => {}
                 _ = stopped.wait_for(|stop| *stop) => {}
             }
-        })
-    });
+            Ok(())
+        });
+    }
     log(format!(
         "connected as device {} to {}",
         access.device_id, access.address
     ));
 
-    let result = poll_loop(&api, &shared, &shutdown, &mut fatal, &fatal_sender).await;
-    // Whatever ended the polling, the runner ends too; a run in progress is told to stop.
-    stop_sender.send_replace(true);
-    let _ = runner.await;
-    let _ = schedule.await;
-    let _ = telling.await;
-    if let Some(asking) = asking {
-        let _ = asking.await;
+    let reach = Reach::load(
+        &settings.dir,
+        &origin,
+        &access.address,
+        timing.unreachable_after,
+    );
+    let (polled, asked_to_stop) = (shared.clone(), shutdown.clone());
+    parts.start(parts::POLLING, async move {
+        poll_loop(
+            &api,
+            &polled,
+            reach,
+            &asked_to_stop,
+            &mut fatal,
+            &fatal_sender,
+        )
+        .await
+    });
+    let ending = || *shutdown.borrow() || shared.upkeep.restarting();
+    let result = parts.watch(ending).await;
+    // Whatever ended, the rest ends too; a run in progress is told to stop.
+    if let Err(part) = &result {
+        log(ServiceError::Broke(part).to_string());
     }
-    if let Some(trial) = trial {
-        let _ = trial.await;
+    stop_sender.send_replace(true);
+    match &result {
+        Ok(_) => parts.finish().await,
+        Err(_) => {
+            let _ = tokio::time::timeout(DRAIN_LIMIT, parts.finish()).await;
+        }
     }
     shared.state().board.leave();
     watcher.abort();
-    match shared.upkeep.restarting() {
-        true => Err(ServiceError::Restart),
-        false => result.map_err(ServiceError::from),
+    match (result, shared.upkeep.restarting()) {
+        (Err(part), _) => Err(ServiceError::Broke(part)),
+        (Ok(_), true) => Err(ServiceError::Restart),
+        (Ok(polled), false) => polled.map_err(ServiceError::from),
     }
 }

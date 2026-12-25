@@ -1,5 +1,6 @@
 //! The pause of the backups: made here, told to the server, and what waits until it is over.
 
+use super::parts;
 use super::state::{has_programs, Shared, State, HOOK_GAP};
 use crate::api::{Api, ApiError};
 use crate::ask::{Asked, PauseFor};
@@ -104,6 +105,7 @@ pub(super) async fn tell_pause(shared: Arc<Shared>, api: Api, shutdown: watch::R
     let mut stopped = shutdown.clone();
     let mut answered = shared.answered.subscribe();
     loop {
+        parts::step(&shared.dir, parts::PAUSES);
         if let Some((at, change)) = shared.pause.unsent() {
             let control = Control::new(shutdown.clone());
             match api.pause(&change, &control).await {

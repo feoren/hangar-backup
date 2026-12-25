@@ -514,3 +514,21 @@ async fn the_status_follows_the_backups() {
     agent.stop().await.unwrap();
     server.stop().await;
 }
+
+/// What an installation asks before it calls itself a success.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_installation_learns_that_its_device_was_removed() {
+    let dir = TempDir::new("real-removed");
+    let server = Server::start(dir.path(), "127.0.0.1:0").await;
+    server.connect(dir.path()).await;
+    let settings = settings(&dir.path().join("agent"));
+    assert!(!hangar_backup_agent::system::removed_on_server(&settings).await);
+    let devices = server.app.devices.list(0).await.unwrap();
+    server.app.devices.remove(devices[0].id).await.unwrap();
+    assert!(hangar_backup_agent::system::removed_on_server(&settings).await);
+    // Without an answer nothing is claimed.
+    server.stop().await;
+    let mut settings = settings;
+    settings.timing.request_limit = Duration::from_secs(1);
+    assert!(!hangar_backup_agent::system::removed_on_server(&settings).await);
+}

@@ -54,6 +54,9 @@ pub fn existing(answer: &str) -> Existing {
     }
 }
 
+/// The installer holds an invite of its own, so it can connect the computer as a new device.
+const CONNECT_AGAIN: &str = "Double-click the installer again and answer R to connect it anew.";
+
 /// What the user can do about a failure of the installer.
 pub fn next_step(error: &SystemError) -> Option<&'static str> {
     match error {
@@ -61,6 +64,7 @@ pub fn next_step(error: &SystemError) -> Option<&'static str> {
             Some(NEW_INSTALLER)
         }
         SystemError::NotAdmin | SystemError::ElevationDeclined => Some(DOUBLE_CLICK_AGAIN),
+        SystemError::Removed => Some(CONNECT_AGAIN),
         _ => None,
     }
 }

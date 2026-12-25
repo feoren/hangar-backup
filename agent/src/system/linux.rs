@@ -4,8 +4,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::unix::{call, make_folder, must, remove, write_public};
-use crate::{AccessError, ApiError, ServiceError};
-
 use super::{Layout, SystemError};
 
 pub use super::unix::own;
@@ -134,19 +132,8 @@ pub fn unregister() -> Result<bool, SystemError> {
 
 /// The journal keeps what goes to stderr.
 pub fn serve(layout: &Layout) -> Result<(), SystemError> {
-    match crate::run_in_foreground(&layout.settings()) {
-        // Nothing gets better by starting again.
-        Err(ServiceError::Api(ApiError::Removed)) => {
-            crate::log(ApiError::Removed.to_string());
-            Ok(())
-        }
-        // Installed by a package and not yet connected: `install <invite>` starts it.
-        Err(ServiceError::Access(AccessError::Missing)) => {
-            crate::log(AccessError::Missing.to_string());
-            Ok(())
-        }
-        ended => ended.map_err(|error| SystemError::System(error.to_string())),
-    }
+    crate::run_as_service(&layout.settings())
+        .map_err(|error| SystemError::System(error.to_string()))
 }
 
 #[cfg(test)]

@@ -45,6 +45,30 @@ counts as done and the next one comes by the schedule. One gap: when the agent i
 instant in which the server has made the run and the agent has not yet noted it, it cannot tell that
 the admin cancelled that very run afterwards, and backs up once more.
 
+## When the agent ends
+
+The service ends only when an administrator stops it, when the computer shuts down, for an update of
+itself or when it is removed. Every other end is an error for the system, which starts the agent
+again: Windows through the recovery actions of the service (after a minute, also when the agent did
+not crash), Linux through systemd (`Restart=on-failure`, 60 seconds), macOS through launchd
+(`KeepAlive` after an unsuccessful exit, at most every 60 seconds). Every installation and package
+sets this up, also over an installed agent.
+
+- The agent does several things at once: it asks the server, makes the backups, keeps the schedule,
+  tells the server of pauses and listens to the icon. When one of these ends unexpectedly, the whole
+  agent ends with an error, so that it never looks alive without backing up. The log names the part.
+- An installation on a computer the server no longer knows does not call itself a success: the
+  service is set up, and `install` ends with an error that says to connect the computer again
+  (`install <invite> --replace`). The packages stay installed and print the same; the `.msi` has no
+  place to show it, there the log has it.
+- A computer that is not yet connected (installed by a package) ends the service at once and it stays
+  stopped until `install <invite>`.
+- When the server no longer knows the device (removed in the web interface, or a server brought back
+  from an older copy), the service notes it in the log, waits an hour and ends with an error, so the
+  system starts it and it asks again. Remove the agent with `uninstall` when it is no longer wanted.
+- A stop sent by hand, such as `sc stop HangarBackupAgent`, `systemctl stop` or `kill` on Linux and
+  macOS, counts as meant: the agent stays stopped until the computer starts again.
+
 ## Folders worth a backup, and drives
 
 For its suggestions the web interface asks the device which documents, pictures, desktop, music,
@@ -87,6 +111,9 @@ On Windows and macOS `hangar-backup-tray` shows the logo with a dot:
 | blue | a backup is running |
 | gray | the agent is not running or has no job |
 
+The line in the tooltip, the menu and the window says more where the dot cannot: **The backup server
+is not reachable** (the dot is then not green) and **The backup agent is not running**.
+
 The installation shows it at once on Windows, which may first hide it behind the arrow beside the
 clock. A click opens a window with the state, the jobs, a chart of the last backups with the share
 that succeeded, and the history; the right button opens its menu.
@@ -96,7 +123,22 @@ schedule had no good backup for too long: 5 days, or, when its times lie further
 time between two of them and one day more (a weekly job: 8 days). A job without a schedule is never
 called too old, and one that is switched off is not reminded of at all. A backup with warnings counts
 as good. Each trouble is told once and at most once a day. The first 10 minutes after it starts it stays
-quiet, so the agent can catch up. While a due backup waits for the limits below, the icon says why.
+quiet about jobs, so the agent can catch up. While a due backup waits for the limits below, the icon
+says why.
+
+Two troubles that stop every backup are told within hours. They have their own limit of one notice a
+day, each is told once until the agent reaches its server again, and neither is told while the
+backups are paused or the computer has no job that is switched on.
+
+- **The server has not answered for 4 hours.** Only time while the computer is awake counts, so
+  after a start or after sleep the count begins anew. It also counts only in the network where the
+  server last answered (the same first part of the computer's own address towards it, /24 or /64):
+  a notebook that is elsewhere, or offline, is left alone. After a change of the home network the
+  notice comes again once the server has answered there. The reminder about old backups still
+  comes, wherever the computer is.
+- **The agent's service has not run for 15 minutes** while the computer was awake. That is longer
+  than its delayed start, an installation or an [update](#updating-itself) take. An agent started by
+  hand with `run` is not watched.
 
 On Windows the icon only asks an agent whose pipe belongs to the system or the administrators, or,
 for an agent run by hand, to you with a folder of yours; otherwise it shows that none runs.

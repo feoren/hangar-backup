@@ -4,6 +4,11 @@ use std::time::Duration;
 
 use hangar_backup_protocol::agent::MAX_HOLD_SECONDS;
 
+/// How long the server may give no answer before the icon says so: longer than an update of the
+/// server, a restart of it or of the router and most maintenance take, and short enough to be heard
+/// of the same day.
+pub const UNREACHABLE_AFTER: Duration = Duration::from_secs(4 * 60 * 60);
+
 #[derive(Debug, Clone, Copy)]
 pub struct Timing {
     /// How long one request, retries included, may take before the run gives up.
@@ -43,6 +48,11 @@ pub struct Timing {
     pub owed_limit: Duration,
     /// How long a running backup waits for the end of a pause, all its waiting together.
     pub hold_limit: Duration,
+    /// Failed polls of a computer that is awake after which the server counts as lost.
+    pub unreachable_after: Duration,
+    /// How long the service of a device the server no longer knows waits before it ends and the
+    /// system starts it again.
+    pub removed_wait: Duration,
 }
 
 impl Default for Timing {
@@ -66,6 +76,8 @@ impl Default for Timing {
             listing_limit: Duration::from_secs(30),
             owed_limit: Duration::from_secs(5 * 60),
             hold_limit: Duration::from_secs(MAX_HOLD_SECONDS),
+            unreachable_after: UNREACHABLE_AFTER,
+            removed_wait: Duration::from_secs(60 * 60),
         }
     }
 }

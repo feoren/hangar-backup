@@ -35,6 +35,21 @@ static SLOW: AtomicU64 = AtomicU64::new(0);
 static DRIVES_ASKED: AtomicU64 = AtomicU64::new(0);
 static HIDDEN: AtomicBool = AtomicBool::new(false);
 static ON_BATTERY: AtomicBool = AtomicBool::new(false);
+/// Not reset with the hooks: each agent has a folder of its own.
+static BROKEN: Mutex<Vec<(std::path::PathBuf, String)>> = Mutex::new(Vec::new());
+
+/// The part `name` of the agent with the folder `dir` panics, as after a bug in it.
+pub fn break_part(dir: &Path, name: &str) {
+    let mut broken = BROKEN.lock().unwrap_or_else(PoisonError::into_inner);
+    broken.push((dir.to_owned(), name.to_owned()));
+}
+
+pub(crate) fn part_runs(dir: &Path, name: &str) {
+    let broken = BROKEN.lock().unwrap_or_else(PoisonError::into_inner);
+    let fails = broken.iter().any(|(at, part)| at == dir && part == name);
+    drop(broken);
+    assert!(!fails, "broken for a test");
+}
 
 /// The mount point and volume of the drive `path` lies on, for a test of a job that waits for it.
 pub fn drive_of(path: &str) -> Option<(String, String)> {
