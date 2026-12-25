@@ -13,8 +13,8 @@
 #
 #   git tag v0.1.0 && git push github v0.1.0
 #
-# The image builds the Linux agent of its own architecture itself. The arm64 half is compiled under
-# QEMU: slow, but without a cross toolchain. There is deliberately no "latest" tag; installations
+# The image builds the Linux agent of its own architecture itself, each half on a runner of that
+# architecture; both are pushed without a name and get their common tag at the end. There is deliberately no "latest" tag; installations
 # name an exact version.
 name: Release
 
@@ -705,21 +705,26 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  image:
+  # One half of the image for each architecture, built and tested on its own kind of machine. What is
+  # pushed here has no tag yet: nobody gets it before the job `image` names it.
+  image-half:
     needs: [version, agents, linux-agents, windows-packages, macos-packages, sign, package-test, rescue-stick]
     if: ${{ !failure() && !cancelled() && needs.package-test.result == 'success' && needs.rescue-stick.result == 'success' }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { runner: ubuntu-latest, platform: amd64, arch: x86_64 }
+          - { runner: ubuntu-24.04-arm, platform: arm64, arch: aarch64 }
     environment: release-publish
-    runs-on: ubuntu-latest
-    timeout-minutes: 150
-    # No contents: write here: QEMU and Buildx run in this job; only the small release job below
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    # No contents: write here: Buildx runs in this job; only the small release job below
     # may create the release. No shared build cache either: what another run wrote there would end
     # up in the published image.
     permissions:
       contents: read
       packages: write
-      # Signed build provenance (Sigstore) for the image and the programs.
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -748,10 +753,6 @@ jobs:
           if [ -n "$UPDATE_KEY" ]; then expected=20; fi
           [ "$(ls release-agents | wc -l)" = "$expected" ]
 
-      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
-        with:
-          image: tonistiigi/binfmt@sha256:400a4873b838d1b89194d982c45e5fb3cda4593fbfd7e08a02e76b03b21166f0
-
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         with:
           driver-opts: image=moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
@@ -768,7 +769,7 @@ jobs:
         with:
           context: .
           file: server/Dockerfile
-          platforms: linux/amd64
+          platforms: linux/${{ matrix.platform }}
           build-contexts: release-agents=release-agents
           build-args: |
             HANGAR_BACKUP_BUILD=${{ needs.version.outputs.build }}
@@ -778,34 +779,96 @@ jobs:
 
       # The image offers every system: Linux of its own architecture and the programs above.
       - name: Start test
+        env:
+          ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
           docker run -d --name backup -p 127.0.0.1:8080:8080 --read-only --cap-drop ALL hangar-backup-server:release
           for _ in $(seq 1 30); do curl -fsSk https://127.0.0.1:8080/api/v1/health && break; sleep 1; done
-          for file in $(ls release-agents) hangar-backup-agent-linux-x86_64; do
+          for file in $(ls release-agents) "hangar-backup-agent-linux-$ARCH"; do
             curl -fsSk -o /dev/null "https://127.0.0.1:8080/downloads/$file"
           done
           docker stop backup
 
-      # Both architectures; the amd64 half comes from this builder's own cache of the test build.
-      - name: Image
+      # From this builder's own cache of the test build.
+      - name: Push without a tag
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           file: server/Dockerfile
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/${{ matrix.platform }}
           build-contexts: release-agents=release-agents
           build-args: |
             HANGAR_BACKUP_BUILD=${{ needs.version.outputs.build }}
             HANGAR_BACKUP_UPDATE_KEY=${{ needs.version.outputs.update_key }}
-          push: true
-          tags: ${{ needs.version.outputs.image }}:${{ needs.version.outputs.version }}
+          outputs: type=image,name=${{ needs.version.outputs.image }},push-by-digest=true,name-canonical=true,push=true
           labels: |
             org.opencontainers.image.version=${{ needs.version.outputs.version }}
             org.opencontainers.image.revision=${{ github.sha }}
           # The list of the base image's packages, beside the image. Rust crates are not in it.
           sbom: generator=docker/buildkit-syft-scanner@sha256:a190379321cf51fba8c284a1834555b55e7bf58d577d574db23370461defc430
+
+      - name: Digest
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          set -euo pipefail
+          [[ "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+          mkdir digest
+          echo "$DIGEST" > "digest/${{ matrix.platform }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-digest-${{ matrix.platform }}
+          path: digest/
+          if-no-files-found: error
+          retention-days: 1
+
+  # Gives both halves their common tag. From here on the version is published.
+  image:
+    needs: [version, image-half, sign]
+    if: ${{ !failure() && !cancelled() && needs.image-half.result == 'success' }}
+    environment: release-publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      # Signed build provenance (Sigstore) for the image and the programs.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-digest-*
+          path: digests
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: image=moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Image
+        id: push
+        env:
+          IMAGE: ${{ needs.version.outputs.image }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          amd64=$(cat digests/amd64)
+          arm64=$(cat digests/arm64)
+          docker buildx imagetools create -t "$IMAGE:$VERSION" "$IMAGE@$amd64" "$IMAGE@$arm64"
+          docker buildx imagetools inspect --raw "$IMAGE:$VERSION" > index.json
+          platforms=$(jq -r '[.manifests[].platform | select(.os == "linux") | .architecture] | sort | join(" ")' index.json)
+          [ "$platforms" = "amd64 arm64" ] || { echo "the image is for: $platforms"; exit 1; }
+          # The digest of an index is the hash of its bytes.
+          echo "digest=sha256:$(sha256sum index.json | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
 
       # Verify with: gh attestation verify oci://ghcr.io/<owner>/hangar-backup-server:<version> -R <owner>/hangar-backup
       - name: Image provenance

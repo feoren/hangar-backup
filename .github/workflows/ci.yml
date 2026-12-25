@@ -6,8 +6,9 @@ on:
     branches: [main]
     paths-ignore: ["**/*.md", "docs/**", "LICENSE"]
   pull_request:
-  # Weekly, so a new platform fault shows up without a push; macOS runs here and by hand only,
-  # because GitHub's macOS runners are often not acquired.
+  # Weekly, so a new platform fault shows up without a push; the tests run on macOS here and by hand
+  # only, because GitHub's macOS runners are often not acquired. The job `macos-code` checks the
+  # code for macOS on every push.
   schedule:
     - cron: "41 5 * * 1"
   workflow_dispatch:
@@ -95,6 +96,28 @@ jobs:
           fi
           cargo clippy --workspace --all-targets --locked -- -D warnings
           cargo test --workspace --locked --no-fail-fast
+
+  # What only macOS compiles, checked on Linux (tools/macos-check).
+  macos-code:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.13"
+      - name: Agent and icon
+        run: |
+          set -euo pipefail
+          # The tests of the agent build the server along, which embeds web/dist.
+          mkdir -p web/dist
+          echo '<div id="root"></div>' > web/dist/index.html
+          python3 -m pip install --quiet --require-hashes -r tools/macos-check/requirements.txt
+          bash tools/macos-check/run.sh
 
   # Known holes and licenses of what is built in (deny.toml). Also weekly and before a release, so a
   # new advisory shows without a change.

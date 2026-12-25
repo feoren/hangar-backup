@@ -1,0 +1,16 @@
+#!/bin/bash
+# The C compiler for macOS on Linux: zig brings the headers of macOS along. The cc crate names the
+# target the way Apple's clang wants it, which zig does not know, and asks for an SDK that is not
+# needed to check code.
+set -euo pipefail
+arguments=()
+skip=false
+for argument in "$@"; do
+  if $skip; then skip=false; continue; fi
+  case "$argument" in
+    --target=* | -mmacosx-version-min=* | -mmacos-version-min=*) ;;
+    -target | -arch | -isysroot) skip=true ;;
+    *) arguments+=("$argument") ;;
+  esac
+done
+exec python3 -m ziglang cc -target aarch64-macos "${arguments[@]}"
