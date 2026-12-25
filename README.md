@@ -33,7 +33,7 @@ hardware and is open source under the MIT license.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-light.png">
-  <img alt="The overview of Hangar Backup in the browser. At the top it says One job needs a look: Family files on Family laptop, The last backup is missing files. Then the Protection check, 5 of 6 done, where only Signing in with two steps is open. Below it the computers: Office PC, online, with the jobs Documents and Photos, and Family laptop, offline and last seen 2 hours ago. Each job shows its folder, how the last backup ended and when, a bar for each of the last 30 days, tall for a full backup, and the buttons Get files back and Back up now" src="docs/images/hangar-backup-dark.png">
+  <img alt="The overview of Hangar Backup in the browser. At the top it says One job needs a look: Family files on Family laptop, The last backup is missing files. Then the Protection check, 6 of 7 done, where only Signing in with two steps is open. Below it the computers: Office PC, online, with the jobs Documents and Photos, and Family laptop, offline and last seen 2 hours ago. Each job shows its folder, how the last backup ended and when, a bar for each of the last 30 days, tall for a full backup, and the buttons Get files back and Back up now" src="docs/images/hangar-backup-dark.png">
 </picture>
 
 <a id="status"></a>
@@ -194,59 +194,52 @@ is in the [order of work](docs/wiki/pages/decisions/0002-roadmap.md).
   <tr>
     <td width="50%" valign="top">
       <picture>
-        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-add-computer-light.png">
-        <img alt="The dialog Add computer with the tabs Windows, Linux and macOS. Linux is chosen and shows one line for the terminal that downloads the agent from backup.example.org and installs it with the invite, a Copy button, the note that the invite works once until December 17, 3:05 PM, and Waiting for the computer" src="docs/images/hangar-backup-add-computer-dark.png">
-      </picture>
-      <br><sub>Add a computer: an installer for Windows, one line for the terminal on Linux and macOS.</sub>
-    </td>
-    <td width="50%" valign="top">
-      <picture>
         <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-job-light.png">
-        <img alt="The page New backup job for Office PC. Step 1, What do you want to back up: Files and folders is chosen instead of Whole disk or Image. Found on the computer and ticked are Documents, Pictures and Desktop; Browser and Saved games are not. Below them are the folders D:\Music and D:\Videos, chosen by hand, and the button Choose other folders" src="docs/images/hangar-backup-job-dark.png">
+        <img alt="The page New backup job for Office PC. Step 1, What do you want to back up: Files and folders is chosen instead of Whole disk or Image. Found on the computer and ticked are Documents, Pictures and Desktop; Browser and Saved games are not. Below them are the folders D:\Music and D:\Videos, chosen by hand, and the button Choose other folders. At the bottom: about 26,000 files, 436 GB, and the first backup takes about 11 hours" src="docs/images/hangar-backup-job-dark.png">
       </picture>
-      <br><sub>A new job proposes what is on the computer. Often two clicks are enough.</sub>
+      <br><sub>A new job proposes what is on the computer and says how long the first backup takes.</sub>
+    </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-live-light.png">
+        <img alt="The overview while a backup runs. The job Documents on Office PC says Running and shows a progress bar with 34%, 6.8 MB/s, about 80 minutes left, 10,891 of 31,480 files, 17 GB of 49 GB, the file it is at and the button Cancel. The other jobs show how their last backup ended" src="docs/images/hangar-backup-live-dark.png">
+      </picture>
+      <br><sub>A running backup says how far it is, how fast and how long it still takes.</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <picture>
-        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-history-light.png">
-        <img alt="The history, with a choice of computer, job and result on top: a completed restore of Projects on MacBook Air at the top, then the backups of today and yesterday with their time, job, computer, kind and size. All are complete except Family files on Family laptop, which is marked With gaps. Each has the button Get files back" src="docs/images/hangar-backup-history-dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-cover-light.png">
+        <img alt="The page Check before deleting for Office PC. For the folder D:\Office\Contracts it says Everything is backed up, 7,209 of 7,209 files, 12 GB, and names the backup of Documents that holds them. Below it are the buttons Keep these backups and Check again, and the note that files are compared by size and time, not by their contents" src="docs/images/hangar-backup-cover-dark.png">
       </picture>
-      <br><sub>Every backup and restore with its result. Gaps are named, not hidden.</sub>
+      <br><sub>Before you delete a folder: is everything in it backed up?</sub>
     </td>
     <td width="50%" valign="top">
       <picture>
-        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-photos-light.png">
-        <img alt="A folder of a backup, Lake weekend, with its photos as tiles instead of a list. Each tile shows the picture, its name, size and date, and has buttons for earlier versions, for sharing and for downloading. Harbor.jpg is ticked, and the bar at the bottom says 1 selected and has the buttons Clear selection and Restore" src="docs/images/hangar-backup-photos-dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-compare-light.png">
+        <img alt="The dialog Compare versions of Weekly.md. The version of December 14 is on the left, the one of today on the right, with 5 lines removed and 6 lines added. Changed lines are colored and the changed words in them underlined; 14 unchanged lines are folded. Below are the buttons Close and Restore older version" src="docs/images/hangar-backup-compare-dark.png">
       </picture>
-      <br><sub>Look through any backup, photos as tiles, and restore what you tick.</sub>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <picture>
-        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-statistics-light.png">
-        <img alt="The statistics of the last 30 days: 97% of the backups successful, 347 backups kept, and 98% of the space saved because equal data is stored only once. Below them the storage used over time, now 352 GB, with 508 GB free and the note that the storage is full in 13 months if this goes on, then the new data and the backups per day" src="docs/images/hangar-backup-statistics-dark.png">
-      </picture>
-      <br><sub>How much is stored, how much space is saved and how the backups went.</sub>
-    </td>
-    <td width="50%" valign="top">
-      <picture>
-        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-tray-light.png">
-        <img alt="The window of the icon beside the clock: Everything is backed up, last backup 2 hours ago, and the button Back up now. Below it the jobs Documents and Photos, each complete and with a start button of its own, then the history with 30 of 30 succeeded, 12.1 GB new, a chart of the new data and the last four backups" src="docs/images/hangar-backup-tray-dark.png">
-      </picture>
-      <br><sub>The icon beside the clock opens this window on Windows and macOS.</sub>
+      <br><sub>Two versions of a text side by side, down to the changed word.</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-find-light.png">
-        <img alt="The page Find a file. A search for re went through 4 of 4 computers and found 5: one on Office PC, three on Family laptop and one on MacBook Air. Each find names its folder and the backup it is from, and whether it is still in the newest one; Rental contract.pdf no longer is. Beside each is the button Restore" src="docs/images/hangar-backup-find-dark.png">
+        <img alt="The page Find a file. A search for re went through 4 of 4 computers and found 6: one on Office PC, four on Family laptop and one on MacBook Air. Each find names its folder and the backup it is from, and whether it is still in the newest one; Tax return 2025.pdf and Rental contract.pdf no longer are. Beside each is the button Restore" src="docs/images/hangar-backup-find-dark.png">
       </picture>
       <br><sub>One search through the backups of all computers, also for what was deleted.</sub>
     </td>
+    <td width="50%" valign="top">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-map-light.png">
+        <img alt="The page What takes the most space for the job Documents, 49 GB in total, with Map chosen instead of List. Each folder is an area as large as its share: Recordings with 34 GB, Invoices 2026 with 7.9 GB and Contracts with 5.7 GB" src="docs/images/hangar-backup-map-dark.png">
+      </picture>
+      <br><sub>What takes the space, as a map or as a list.</sub>
+    </td>
+  </tr>
+  <tr>
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-share-light.png">
@@ -254,21 +247,21 @@ is in the [order of work](docs/wiki/pages/decisions/0002-roadmap.md).
       </picture>
       <br><sub>Share one file by link, for some days or for a single download.</sub>
     </td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-      <picture>
-        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-emergency-light.png">
-        <img alt="The page Emergency sheet with the button Print. It names the address of the server, its version, the second copy and the fingerprint of the certificate, leaves a line for where the recovery key is kept, lists four computers with their jobs, and says step by step what to do when a file is missing, a computer does not start or the server is broken" src="docs/images/hangar-backup-emergency-dark.png">
-      </picture>
-      <br><sub>An emergency sheet to print, for the day the server cannot be reached.</sub>
-    </td>
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-rescue-light.png">
         <img alt="The page Rescue stick for Office PC with four steps: download the file, write it to a USB stick, start the computer from the stick, type the address and the code. The last step shows the address backup.example.org and an invented code of eight groups that works once until December 17, 3:05 PM, with the buttons Create a new code and End access" src="docs/images/hangar-backup-rescue-dark.png">
       </picture>
       <br><sub>When a computer no longer starts: four steps from a USB stick to its disk.</sub>
+    </td>
+  </tr>
+  <tr>
+    <td colspan="2" align="center">
+      <picture>
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-tray-light.png">
+        <img width="380" alt="The window of the icon beside the clock: Everything is backed up, last backup 2 hours ago, and the button Back up now. Below it the jobs Documents and Photos, each complete and with a start button of its own, then the history with 30 of 30 succeeded, 12.1 GB new, a chart of the new data and the last four backups" src="docs/images/hangar-backup-tray-dark.png">
+      </picture>
+      <br><sub>The icon beside the clock opens this window on Windows and macOS.</sub>
     </td>
   </tr>
 </table>

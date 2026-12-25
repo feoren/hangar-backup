@@ -92,6 +92,9 @@ const FIRST_JOB = [
   },
 ];
 
+/** Those of the first steps that are in the README. */
+const SHOWN_STEPS = ["cover", "live"];
+
 /** From a new server to the first backup, and what helps on the way; each also on a phone. */
 const FIRST_STEPS = [
   { name: "welcome", address: "/", state: { fresh: true }, ready: button("Start setting up") },
@@ -203,7 +206,7 @@ const FIRST_STEPS = [
   const file = `hangar-backup-${scene.name}`;
   const phone = { name: `${scene.name}-phone`, file: `${file}-phone`, width: 360, height: 1200 };
   return [
-    { ...scene, file, extra: true },
+    { ...scene, file, extra: !SHOWN_STEPS.includes(scene.name) },
     { ...scene, ...phone, extra: true },
   ];
 });
@@ -246,7 +249,7 @@ const SCENES = [
     // A new job: what was found on the computer, and two folders chosen there.
     name: "job",
     file: "hangar-backup-job",
-    height: 846,
+    height: 900,
     address: "/devices/1/new-job",
     ready: shows(".job-form button", "Choose"),
     steps: [
@@ -272,6 +275,7 @@ const SCENES = [
   {
     // An invite made: one line for the terminal on Linux, with the installer for Windows beside it.
     name: "add-computer",
+    extra: true,
     file: "hangar-backup-add-computer",
     address: "/",
     ready: shows(".page-title button", "Add computer"),
@@ -289,6 +293,7 @@ const SCENES = [
   {
     // Every backup by day, with its result, and a restore above them.
     name: "history",
+    extra: true,
     file: "hangar-backup-history",
     address: "/runs",
     ready: `${shows(".restores li")} && ${shows(".day h3", "Yesterday")}`,
@@ -297,6 +302,7 @@ const SCENES = [
   {
     // The page of the figures and charts of the last 30 days.
     name: "statistics",
+    extra: true,
     file: "hangar-backup-statistics",
     address: "/statistics",
     ready: `document.querySelectorAll(".charts .chart").length === 5`,
@@ -361,6 +367,7 @@ const SCENES = [
   {
     // A folder of photos as tiles, one of them chosen.
     name: "photos",
+    extra: true,
     file: "hangar-backup-photos",
     address: PHOTOS,
     top: ".folder-tools",
@@ -395,6 +402,7 @@ const SCENES = [
   {
     // What to print and put into a drawer.
     name: "emergency",
+    extra: true,
     file: "hangar-backup-emergency",
     address: "/emergency",
     state: { disks: true },
@@ -482,7 +490,6 @@ const SCENES = [
   {
     // What takes the most space, as a map.
     name: "map",
-    extra: true,
     file: "hangar-backup-map",
     address: `/jobs/1/large?${new URLSearchParams({ path: "D:/Office" })}`,
     ready: shows(".folder-tools .segments button", "Map"),
@@ -491,7 +498,6 @@ const SCENES = [
   {
     // Two versions of a text beside each other.
     name: "compare",
-    extra: true,
     file: "hangar-backup-compare",
     address: `/devices/1/versions?${new URLSearchParams({ path: `${NOTES}/Weekly.md` })}`,
     ready: `${shows(".versions li")} && ${shows(".preview-text pre")}`,
