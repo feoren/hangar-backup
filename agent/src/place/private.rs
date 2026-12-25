@@ -14,7 +14,7 @@ use crate::{folders, hooks};
 
 /// Every file the agent writes into its folders. A test goes through the sources for names that
 /// are missing here.
-const FILES: [&str; 17] = [
+const FILES: [&str; 18] = [
     "access.json",
     "after.json",
     "agent.lock",
@@ -27,6 +27,7 @@ const FILES: [&str; 17] = [
     "later.json",
     "pause.json",
     "programs.json",
+    "route.json",
     "running.json",
     "schedule.json",
     "server.json",

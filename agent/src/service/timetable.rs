@@ -1,6 +1,7 @@
 //! The look at the schedule: what is due, which drive is there, what the device's limits hold
 //! back and when the computer is woken.
 
+use super::parts;
 use super::state::{noted, Shared};
 use crate::backup::Order;
 use crate::power::{self, Conditions};
@@ -200,6 +201,7 @@ pub(super) async fn keep_schedule(
         .await
         .is_err()
     {
+        parts::step(&shared.dir, parts::SCHEDULE);
         let limits = shared.state().limits;
         let now = conditions(limits).await;
         shared.hold(power::holds(limits, now));

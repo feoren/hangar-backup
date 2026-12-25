@@ -1,5 +1,6 @@
 //! Works through the queue, one task after the other.
 
+use super::parts;
 use super::poll::deliver;
 use super::restores::run_restore;
 use super::state::{noted, Shared, Task, MAX_RUNS};
@@ -78,6 +79,7 @@ pub(super) async fn runner(
         let _ = tokio::time::timeout(limit, shared.wait_for_server(&shutdown)).await;
     }
     loop {
+        parts::step(&shared.dir, parts::BACKUPS);
         if *shutdown.borrow() {
             return;
         }

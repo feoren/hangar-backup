@@ -6,8 +6,8 @@ use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Context as _;
 use hangar_backup_agent::{
-    ask_for_backup, ask_for_pause, default_dir, platform, read_journal, read_status, system, Asked,
-    Journal, PauseFor, Status, DIR_VARIABLE,
+    agent_alive, ask_for_backup, ask_for_pause, default_dir, platform, read_journal, read_status,
+    system, Asked, Journal, Link, PauseFor, Status, DIR_VARIABLE,
 };
 use tao::event::{Event, StartCause, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
@@ -16,7 +16,7 @@ use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, 
 use wry::WebContext;
 
 use crate::desktop;
-use crate::reminder::{self, Memory};
+use crate::reminder::{self, Memory, Outage, Watch};
 use crate::texts::{shows_pause, Texts};
 use crate::window::Window;
 
@@ -195,6 +195,8 @@ pub fn show() -> anyhow::Result<()> {
         return Ok(());
     };
     let service = system::Layout::system().map(|layout| layout.status).ok();
+    let service_dir = service.clone();
+    let mut watch = Watch::default();
     let notes = own.clone();
     let mut memory = Memory::load(&notes);
     let started = Instant::now();
@@ -344,25 +346,37 @@ pub fn show() -> anyhow::Result<()> {
             }
         }
         if look {
-            let (status, journal, _) = state();
+            let (status, journal, agent) = state();
             wishes.look(journal.as_ref(), Instant::now());
+            let now = SystemTime::now();
+            let alive = agent_alive(&agent, now);
+            let installed = service_dir.as_ref() == Some(&agent);
+            let outage = watch.look(alive, installed, journal.as_ref(), now);
             let held = journal.as_ref().and_then(|journal| journal.held);
             let paused = journal
                 .as_ref()
                 .is_some_and(|journal| journal.pause.is_some());
-            let text = texts.line(status, held, paused);
+            let text = texts.line(status, held, paused, outage);
+            // A green dot would say the opposite of the line.
+            let lamp = match (outage, status) {
+                (Some(_), Status::Saved) => Status::Missing,
+                _ => status,
+            };
             let offered = offer(status, journal.as_ref());
-            let bars = paused && shows_pause(status);
+            let bars = paused && shows_pause(lamp);
             let drawn = match &mut shown {
-                Some(shown) => shown.change(status, bars, offered, text, texts, size),
-                None => Shown::new(status, text, texts, size, windowed).and_then(|mut new| {
-                    let changed = new.change(status, bars, offered, text, texts, size);
+                Some(shown) => shown.change(lamp, bars, offered, text, texts, size),
+                None => Shown::new(lamp, text, texts, size, windowed).and_then(|mut new| {
+                    let changed = new.change(lamp, bars, offered, text, texts, size);
                     shown = Some(new);
                     changed
                 }),
             };
             if let (Some(shown), Some(journal)) = (&shown, &journal) {
-                if reminder::may_speak(status) && started.elapsed() >= CATCH_UP {
+                let over = alive && journal.link == Link::Answers;
+                // One notice at a time: a second one would take the place of the first.
+                let told = remind_outage(shown, outage, over, texts, &mut memory, &notes);
+                if !told && reminder::may_speak(status) && started.elapsed() >= CATCH_UP {
                     remind(shown, journal, texts, &mut memory, &notes);
                 }
             }
@@ -373,7 +387,7 @@ pub fn show() -> anyhow::Result<()> {
             if let Some(window) = &window {
                 let told = window.show(
                     &language,
-                    status,
+                    lamp,
                     text,
                     journal.as_ref(),
                     &wishes.jobs(),
@@ -387,11 +401,42 @@ pub fn show() -> anyhow::Result<()> {
     })
 }
 
+/// Tells of a server or an agent that is gone, if that is due. Whether a notice was shown.
+fn remind_outage(
+    shown: &Shown,
+    outage: Option<Outage>,
+    over: bool,
+    texts: &Texts,
+    memory: &mut Memory,
+    dir: &Path,
+) -> bool {
+    let now = reminder::seconds(SystemTime::now());
+    let done = reminder::remind_outage(outage, over, now, memory, |outage| {
+        desktop::notify(&shown.tray, APP, texts.remind_outage(outage))
+    });
+    match done {
+        Ok(told) => {
+            if told.changed {
+                keep(memory, dir);
+            }
+            told.shown
+        }
+        Err(error) => {
+            eprintln!("hangar-backup-tray: {error}");
+            false
+        }
+    }
+}
+
+fn keep(memory: &Memory, dir: &Path) {
+    if let Err(error) = memory.save(dir) {
+        eprintln!("hangar-backup-tray: the reminder cannot be noted: {error}");
+    }
+}
+
 /// Shows the reminder that is due, if any, and notes that it was, once it could be shown.
 fn remind(shown: &Shown, journal: &Journal, texts: &Texts, memory: &mut Memory, dir: &Path) {
-    let now = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .map_or(0, |now| i64::try_from(now.as_secs()).unwrap_or(i64::MAX));
+    let now = reminder::seconds(SystemTime::now());
     let changed = reminder::remind(journal, now, memory, |due| {
         let lines = [
             (&due.failed, texts.remind_failed),
@@ -405,11 +450,7 @@ fn remind(shown: &Shown, journal: &Journal, texts: &Texts, memory: &mut Memory, 
         desktop::notify(&shown.tray, APP, &text.join("\n"))
     });
     match changed {
-        Ok(true) => {
-            if let Err(error) = memory.save(dir) {
-                eprintln!("hangar-backup-tray: the reminder cannot be noted: {error}");
-            }
-        }
+        Ok(true) => keep(memory, dir),
         Ok(false) => {}
         Err(error) => eprintln!("hangar-backup-tray: {error}"),
     }

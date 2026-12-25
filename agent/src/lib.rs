@@ -43,6 +43,7 @@ pub mod setup;
 mod shadow;
 mod shared;
 mod status;
+mod streak;
 pub mod system;
 mod templates;
 #[cfg(feature = "test-hooks")]
@@ -75,11 +76,12 @@ pub use backup::RunError;
 pub use connect::{connect, ConnectError, Connected};
 pub use device::platform;
 pub use rescue::rescue;
-pub use service::{run, ServiceError};
+pub use service::{run, run_for_system, ServiceError};
 pub use status::{
-    read as read_status, read_journal, read_server, Entry, Held, JobLine, Journal, Paused, Server,
-    Status,
+    alive as agent_alive, read as read_status, read_journal, read_server, Entry, Held, JobLine,
+    Journal, Link, Paused, Server, Status,
 };
+pub use streak::Streak;
 pub use templates::{write as write_template, Template, TemplateError, Written};
 pub use timing::Timing;
 pub use update::PROBE_ARGUMENT as UPDATE_PROBE_ARGUMENT;
@@ -141,6 +143,17 @@ pub fn run_in_foreground(settings: &Settings) -> Result<(), ServiceError> {
         .build()?;
     let result = runtime.block_on(run(settings, shutdown_signal()));
     // A thread stuck in a read of a dead drive must not keep the agent from ending.
+    runtime.shutdown_timeout(RUNTIME_GRACE);
+    result
+}
+
+/// As [`run_in_foreground`], for the service of systemd and launchd, see [`run_for_system`].
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn run_as_service(settings: &Settings) -> Result<(), ServiceError> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    let result = runtime.block_on(run_for_system(settings, shutdown_signal()));
     runtime.shutdown_timeout(RUNTIME_GRACE);
     result
 }

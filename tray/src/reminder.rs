@@ -1,13 +1,15 @@
 //! When the icon reminds on the desktop (ADR 0006): a job had no good backup for longer than its
-//! schedule allows (the agent says how long), or its last one failed. Each trouble is told once,
-//! and at most once a day anything at all.
+//! schedule allows (the agent says how long), its last one failed, the server has given no answer
+//! for hours (the agent says so) or the agent's service does not run. Each trouble is told once;
+//! about jobs at most once a day, and about server and agent at most once a day.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::Path;
+use std::time::{Duration, SystemTime};
 
-use hangar_backup_agent::{Journal, Status};
+use hangar_backup_agent::{Journal, Link, Status, Streak};
 use hangar_backup_protocol::RunState;
 use serde::{Deserialize, Serialize};
 
@@ -15,14 +17,76 @@ const FILE_NAME: &str = "reminder.json";
 const DAY: i64 = 24 * 60 * 60;
 /// After a notice that could not be shown, before the next try.
 const RETRY: i64 = 10 * 60;
+/// How long the service has to be silent while the computer is awake: longer than the delayed start
+/// after the computer's, an installation and an update with its way back take.
+const STOPPED_AFTER: Duration = Duration::from_secs(15 * 60);
+/// The icon looks every two seconds; after a longer gap the computer has slept.
+const LOOK_GAP: Duration = Duration::from_secs(60);
+
+/// What keeps every backup from being made.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outage {
+    /// The service of the agent does not run.
+    Agent,
+    /// The agent runs, and its server has given no answer for hours.
+    Server,
+}
+
+/// How long the icon has seen the service silent.
+#[derive(Debug, Default)]
+pub struct Watch {
+    silent: Streak,
+}
+
+impl Watch {
+    /// `alive`: the agent whose journal this is has written lately. `service`: it is the installed
+    /// one, which is expected to run; one started by hand ends when its user likes.
+    pub fn look(
+        &mut self,
+        alive: bool,
+        service: bool,
+        journal: Option<&Journal>,
+        now: SystemTime,
+    ) -> Option<Outage> {
+        // Without a job there is nothing to miss, and a pause is meant.
+        let waited = journal.filter(|journal| {
+            journal.jobs.iter().any(|job| job.active) && !paused(journal, seconds(now))
+        });
+        if waited.is_none() || alive || !service {
+            self.silent.end();
+            let lost = waited.is_some_and(|journal| journal.link == Link::Lost);
+            return (alive && lost).then_some(Outage::Server);
+        }
+        (self.silent.note(now, LOOK_GAP) >= STOPPED_AFTER).then_some(Outage::Agent)
+    }
+}
+
+fn paused(journal: &Journal, now: i64) -> bool {
+    let pause = journal.pause;
+    pause.is_some_and(|pause| pause.until.is_none_or(|until| until > now))
+}
+
+/// Seconds since 1970.
+pub fn seconds(now: SystemTime) -> i64 {
+    let since = now.duration_since(SystemTime::UNIX_EPOCH);
+    since.map_or(0, |since| {
+        i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+    })
+}
 
 /// What was told, kept in the user's folder so a new start does not tell it again.
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Memory {
     /// When the last reminder was shown, in seconds since 1970.
     shown: i64,
     /// The jobs whose present trouble was told.
     told: BTreeSet<i64>,
+    /// When the last notice about server or agent was shown.
+    outage_shown: i64,
+    /// Which of those troubles were told and are not over.
+    outages: BTreeSet<Outage>,
     /// When showing a notice last failed; not kept, a new start tries at once.
     #[serde(skip)]
     failed_at: Option<i64>,
@@ -75,14 +139,67 @@ pub fn look(journal: &Journal, now: i64, memory: &mut Memory) -> Option<Reminder
             }
         }
     }
-    // A clock that was set back must not silence it for longer.
-    let today = memory.shown <= now && now - memory.shown < DAY;
-    if news.is_empty() || today {
+    if news.is_empty() || within_a_day(memory.shown, now) {
         return None;
     }
     memory.shown = now;
     memory.told.extend(news);
     Some(reminder)
+}
+
+/// A clock that was set back must not silence a notice for longer.
+fn within_a_day(shown: i64, now: i64) -> bool {
+    shown <= now && now - shown < DAY
+}
+
+fn just_failed(memory: &Memory, now: i64) -> bool {
+    let pause = |failed: i64| failed <= now && now - failed < RETRY;
+    memory.failed_at.is_some_and(pause)
+}
+
+/// What [`remind_outage`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Told {
+    /// A notice was shown now.
+    pub shown: bool,
+    /// `memory` holds something new to keep.
+    pub changed: bool,
+}
+
+/// Tells of `outage` through `show`, once for as long as it lasts. `over`: the agent runs and its
+/// server answers, so whatever was told is past.
+pub fn remind_outage(
+    outage: Option<Outage>,
+    over: bool,
+    now: i64,
+    memory: &mut Memory,
+    show: impl FnOnce(Outage) -> io::Result<()>,
+) -> io::Result<Told> {
+    let before = memory.outages.len();
+    if over {
+        memory.outages.clear();
+    }
+    let mut told = Told {
+        shown: false,
+        changed: before != memory.outages.len(),
+    };
+    let due = outage.filter(|outage| {
+        !memory.outages.contains(outage) && !within_a_day(memory.outage_shown, now)
+    });
+    if let Some(outage) = due.filter(|_| !just_failed(memory, now)) {
+        if let Err(error) = show(outage) {
+            memory.failed_at = Some(now);
+            return Err(error);
+        }
+        memory.failed_at = None;
+        memory.outage_shown = now;
+        memory.outages.insert(outage);
+        told = Told {
+            shown: true,
+            changed: true,
+        };
+    }
+    Ok(told)
 }
 
 /// Shows what is due through `show`. Only what was shown counts as told. `true` when `memory` holds
@@ -93,8 +210,7 @@ pub fn remind(
     memory: &mut Memory,
     show: impl FnOnce(&Reminder) -> io::Result<()>,
 ) -> io::Result<bool> {
-    let pause = |failed: i64| failed <= now && now - failed < RETRY;
-    if memory.failed_at.is_some_and(pause) {
+    if just_failed(memory, now) {
         return Ok(false);
     }
     let before = memory.clone();
@@ -116,7 +232,7 @@ pub fn may_speak(status: Status) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use hangar_backup_agent::JobLine;
+    use hangar_backup_agent::{JobLine, Paused};
 
     use super::*;
 
@@ -240,11 +356,119 @@ mod tests {
         let memory = Memory {
             shown: NOW,
             told: [4].into(),
+            outage_shown: NOW,
+            outages: [Outage::Server].into(),
             failed_at: None,
         };
         memory.save(&dir).unwrap();
         memory.save(&dir).unwrap();
         assert_eq!(Memory::load(&dir), memory);
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// What an earlier version noted stays noted.
+    #[test]
+    fn a_note_of_an_earlier_version_is_read() {
+        let memory: Memory = serde_json::from_str(r#"{"shown":5,"told":[4]}"#).unwrap();
+        assert_eq!((memory.shown, memory.told.len()), (5, 1));
+    }
+
+    fn at(seconds: u64) -> SystemTime {
+        SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+    }
+
+    /// Looks every half minute from `from` for `seconds`; what the last look says.
+    fn watch(
+        watch: &mut Watch,
+        journal: &Journal,
+        service: bool,
+        from: u64,
+        seconds: u64,
+    ) -> Option<Outage> {
+        let looks = (0..=seconds).step_by(30);
+        let looks =
+            looks.map(|second| watch.look(false, service, Some(journal), at(from + second)));
+        looks.last().flatten()
+    }
+
+    #[test]
+    fn a_silent_service_is_an_outage_after_a_quarter_hour_awake() {
+        let jobs = journal(vec![job(1, Some(RunState::Succeeded), Some(NOW))]);
+        let mut own = Watch::default();
+        assert_eq!(watch(&mut own, &jobs, true, 0, 14 * 60), None);
+        assert_eq!(
+            watch(&mut own, &jobs, true, 14 * 60 + 30, 30),
+            Some(Outage::Agent)
+        );
+        // Asleep since: it gets the whole time again.
+        assert_eq!(watch(&mut own, &jobs, true, 50_000, 14 * 60), None);
+        // It writes again, as after an update, and the count is gone.
+        assert_eq!(own.look(true, true, Some(&jobs), at(50_870)), None);
+        assert_eq!(watch(&mut own, &jobs, true, 50_900, 14 * 60), None);
+        // One that somebody runs by hand is not expected to.
+        assert_eq!(watch(&mut Watch::default(), &jobs, false, 0, 3600), None);
+    }
+
+    #[test]
+    fn a_lost_server_is_an_outage_of_a_living_agent() {
+        let mut lost = journal(vec![job(1, Some(RunState::Succeeded), Some(NOW))]);
+        lost.link = Link::Lost;
+        let mut own = Watch::default();
+        assert_eq!(
+            own.look(true, true, Some(&lost), at(1000)),
+            Some(Outage::Server)
+        );
+        // What a dead agent has left says nothing about the server.
+        assert_eq!(own.look(false, true, Some(&lost), at(1002)), None);
+    }
+
+    #[test]
+    fn a_pause_and_a_computer_without_a_job_are_no_outage() {
+        let mut paused = journal(vec![job(1, None, None)]);
+        paused.link = Link::Lost;
+        for until in [None, Some(10_000)] {
+            paused.pause = Some(Paused { until });
+            let mut own = Watch::default();
+            assert_eq!(own.look(true, true, Some(&paused), at(1000)), None);
+            assert_eq!(watch(&mut own, &paused, true, 1000, 3600), None);
+        }
+        // Over by now, although the agent that stopped could not take it out of the journal.
+        paused.pause = Some(Paused { until: Some(500) });
+        assert_eq!(
+            watch(&mut Watch::default(), &paused, true, 1000, 3600),
+            Some(Outage::Agent)
+        );
+        let mut off = job(1, None, None);
+        off.active = false;
+        let mut own = Watch::default();
+        assert_eq!(watch(&mut own, &journal(vec![off]), true, 0, 3600), None);
+        assert_eq!(own.look(false, true, None, at(4000)), None);
+    }
+
+    #[test]
+    fn an_outage_is_told_once_and_at_most_once_a_day() {
+        let mut memory = Memory::default();
+        let tell = |memory: &mut Memory, outage, over, now| {
+            let told = remind_outage(outage, over, now, memory, |_| Ok(()));
+            told.unwrap().shown
+        };
+        let (server, agent) = (Some(Outage::Server), Some(Outage::Agent));
+        // A reminder about a job does not hold this back.
+        memory.shown = NOW;
+        assert!(tell(&mut memory, server, false, NOW));
+        assert!(!tell(&mut memory, server, false, NOW + 3 * DAY));
+        // Over and there again within the day: not yet.
+        assert!(!tell(&mut memory, None, true, NOW + 60));
+        assert!(!tell(&mut memory, server, false, NOW + DAY - 1));
+        assert!(tell(&mut memory, server, false, NOW + DAY));
+        // The other trouble waits for its day too.
+        assert!(!tell(&mut memory, agent, false, NOW + DAY + 1));
+        assert!(tell(&mut memory, agent, false, NOW + 2 * DAY));
+        // Not shown, not told.
+        let mut memory = Memory::default();
+        let cannot = |_| Err(io::Error::other("no taskbar"));
+        assert!(remind_outage(agent, false, NOW, &mut memory, cannot).is_err());
+        assert!(!tell(&mut memory, agent, false, NOW + RETRY - 1));
+        assert!(tell(&mut memory, agent, false, NOW + RETRY));
     }
 }

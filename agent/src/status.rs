@@ -44,6 +44,18 @@ pub enum Held {
     Metered,
 }
 
+/// Whether the server answers the agent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Link {
+    /// Not known: the agent has just started or woken, or is in another network than the server.
+    #[default]
+    Unknown,
+    Answers,
+    /// No answer for hours, see [`crate::timing::UNREACHABLE_AFTER`].
+    Lost,
+}
+
 /// What the icon needs to open the web interface, and nothing else of the access.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Server {
@@ -134,6 +146,9 @@ pub struct Journal {
     /// The computer is paused.
     #[serde(default)]
     pub pause: Option<Paused>,
+    /// Whether the server answers; an agent of an earlier version does not say.
+    #[serde(default)]
+    pub link: Link,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -203,6 +218,7 @@ pub struct Board {
     held: Option<Held>,
     can_pause: bool,
     pause: Option<Paused>,
+    link: Link,
 }
 
 impl Board {
@@ -230,6 +246,7 @@ impl Board {
             held: None,
             can_pause: false,
             pause: None,
+            link: Link::Unknown,
         })
     }
 
@@ -256,6 +273,13 @@ impl Board {
     pub fn set_pause(&mut self, can_pause: bool, pause: Option<Paused>) {
         if (self.can_pause, self.pause) != (can_pause, pause) {
             (self.can_pause, self.pause) = (can_pause, pause);
+            self.tell();
+        }
+    }
+
+    pub fn set_link(&mut self, link: Link) {
+        if self.link != link {
+            self.link = link;
             self.tell();
         }
     }
@@ -345,6 +369,7 @@ impl Board {
     pub fn leave(&self) {
         let journal = Journal {
             held: None,
+            link: Link::Unknown,
             ..self.journal(false)
         };
         self.sign.show(Status::Idle, journal);
@@ -376,6 +401,7 @@ impl Board {
             held: self.held,
             can_pause: self.can_start && self.can_pause,
             pause: self.pause,
+            link: self.link,
             jobs: jobs.collect(),
             runs: self.stored.recent.iter().cloned().collect(),
         }
@@ -586,13 +612,24 @@ pub fn read_server(dir: &Path) -> Option<Server> {
 
 /// The icon's side: what the agent of this folder says, `Idle` when it is not running.
 pub fn read(dir: &Path, now: SystemTime) -> Status {
-    let path = dir.join(FILE_NAME);
-    let touched = fs::metadata(&path).and_then(|file| file.modified());
-    // A time in the future is one of a clock that was put right.
-    let alive = touched.is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age < ALIVE));
-    match load::<Shown>(&path) {
-        Some(shown) if alive => shown.status,
+    match load::<Shown>(&dir.join(FILE_NAME)) {
+        Some(shown) if alive(dir, now) => shown.status,
         _ => Status::Idle,
+    }
+}
+
+/// The icon's side: whether the agent of this folder has written its state lately. `Idle` alone
+/// does not tell, an agent without a job says it too.
+pub fn alive(dir: &Path, now: SystemTime) -> bool {
+    let touched = fs::metadata(dir.join(FILE_NAME)).and_then(|file| file.modified());
+    // A time in the future is one of a clock that was put right.
+    touched.is_ok_and(|at| now.duration_since(at).is_ok_and(|age| age < ALIVE))
+}
+
+/// After the agent is uninstalled, for an icon that still runs: no agent is expected any more.
+pub(crate) fn forget(dir: &Path) {
+    for name in [FILE_NAME, JOURNAL, SERVER] {
+        let _ = fs::remove_file(dir.join(name));
     }
 }
 

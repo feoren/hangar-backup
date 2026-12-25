@@ -139,6 +139,13 @@ fn installed(layout: &system::Layout) -> String {
 
 fn packaged(done: &system::Packaged) -> String {
     let program = done.layout.agent.display();
+    if done.removed {
+        return format!(
+            "Installed as {program}, but the server no longer knows this computer: it was removed \
+             there, and nothing is backed up. Connect it again with a new invite from the web \
+             interface (administrator):\n  \"{program}\" install <invite> --replace"
+        );
+    }
     let mut text = match done.connected {
         true => format!("Installed as {program}. The connection stays and the agent runs."),
         false => format!(
@@ -369,6 +376,23 @@ fn runtime() -> Result<tokio::runtime::Runtime> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_package_on_a_removed_device_does_not_call_it_a_success() {
+        let done = |removed| system::Packaged {
+            layout: system::Layout::system().unwrap(),
+            connected: true,
+            kept_newer: false,
+            removed,
+        };
+        assert!(packaged(&done(false)).contains("the agent runs"));
+        let text = packaged(&done(true));
+        assert!(!text.contains("the agent runs"), "{text}");
+        assert!(
+            text.contains("removed") && text.contains("--replace"),
+            "{text}"
+        );
+    }
 
     #[test]
     fn an_option_nobody_knows_is_no_invite() {

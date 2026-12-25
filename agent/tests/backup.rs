@@ -688,3 +688,114 @@ async fn one_hanging_question_for_folders_does_not_end_the_next() {
     agent.stop().await.unwrap();
     assert_eq!(failed, [true, false, true, true]);
 }
+
+/// Saves the access of a device the server does not know.
+fn unknown_device(config: &TempDir, mock: &Mock) {
+    Access {
+        address: mock.address.clone(),
+        fingerprint: None,
+        device_id: 7,
+        token: DeviceToken("another-token".into()),
+    }
+    .save(config.path())
+    .unwrap();
+}
+
+/// What the system is told decides whether it starts the service again: only a stop that was asked
+/// for, and a computer that is not yet connected, end well.
+#[tokio::test]
+async fn the_service_of_a_removed_device_waits_and_ends_with_an_error() {
+    let config = TempDir::new("service-removed");
+    let mock = Mock::start().await;
+    unknown_device(&config, &mock);
+    let mut settings = settings(config.path());
+    settings.timing.removed_wait = Duration::from_millis(500);
+    let begun = std::time::Instant::now();
+    let ended = hangar_backup_agent::run_for_system(&settings, std::future::pending::<()>()).await;
+    assert!(
+        matches!(
+            ended,
+            Err(ServiceError::Api(hangar_backup_agent::ApiError::Removed))
+        ),
+        "{ended:?}"
+    );
+    assert!(begun.elapsed() >= Duration::from_millis(500));
+}
+
+#[tokio::test]
+async fn a_service_that_is_stopped_or_not_yet_connected_ends_well() {
+    let config = TempDir::new("service-ends-well");
+    let unconnected =
+        hangar_backup_agent::run_for_system(&settings(config.path()), std::future::pending::<()>())
+            .await;
+    assert!(unconnected.is_ok(), "{unconnected:?}");
+    // Stopped while it waits to ask again for a removed device.
+    let mock = Mock::start().await;
+    unknown_device(&config, &mock);
+    let mut settings = settings(config.path());
+    settings.timing.removed_wait = Duration::from_secs(600);
+    let stop = tokio::time::sleep(Duration::from_millis(500));
+    let stopped = tokio::time::timeout(
+        Duration::from_secs(30),
+        hangar_backup_agent::run_for_system(&settings, stop),
+    )
+    .await
+    .unwrap();
+    assert!(stopped.is_ok(), "{stopped:?}");
+}
+
+#[tokio::test]
+async fn a_server_that_is_gone_is_told_to_the_icon_as_lost() {
+    let config = TempDir::new("service-lost");
+    Access {
+        address: "http://127.0.0.1:1".into(),
+        fingerprint: None,
+        device_id: 7,
+        token: DeviceToken(TOKEN.into()),
+    }
+    .save(config.path())
+    .unwrap();
+    let mut settings = settings(config.path());
+    settings.timing.unreachable_after = Duration::from_millis(300);
+    let agent = Agent::start(settings);
+    let link = || hangar_backup_agent::read_journal(config.path()).map(|journal| journal.link);
+    for _ in 0..600 {
+        if link() == Some(hangar_backup_agent::Link::Lost) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(link(), Some(hangar_backup_agent::Link::Lost));
+    agent.stop().await.unwrap();
+    assert_eq!(link(), Some(hangar_backup_agent::Link::Unknown));
+}
+
+/// An agent that has lost a part would look alive and back up nothing: it ends with an error, so
+/// the system starts it again.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_part_that_panics_ends_the_agent_with_an_error() {
+    for part in ["polling", "backups", "schedule", "pauses", "icon channel"] {
+        let config = TempDir::new("broken-part");
+        let mock = Mock::start().await;
+        Access {
+            address: mock.address.clone(),
+            fingerprint: None,
+            device_id: 7,
+            token: DeviceToken(TOKEN.into()),
+        }
+        .save(config.path())
+        .unwrap();
+        let settings = settings(config.path());
+        hangar_backup_agent::testing::break_part(&settings.dir, part);
+        let ended = tokio::time::timeout(
+            Duration::from_secs(20),
+            hangar_backup_agent::run_for_system(&settings, std::future::pending::<()>()),
+        )
+        .await
+        .unwrap_or_else(|_| panic!("the agent goes on without {part}"));
+        assert!(
+            matches!(ended, Err(ServiceError::Broke(found)) if found == part),
+            "{part}: {ended:?}"
+        );
+    }
+}

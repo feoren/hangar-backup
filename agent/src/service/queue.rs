@@ -1,5 +1,6 @@
 //! How backups and restores get into the queue and leave it again, whoever orders them.
 
+use super::parts;
 use super::state::{noted, Restoring, Shared, State, Task};
 use crate::ask::{Asked, Channel, Wish};
 use crate::backup::Order;
@@ -243,6 +244,7 @@ pub(super) async fn listen(
     let mut stopped = shutdown.clone();
     let mut told = false;
     loop {
+        parts::step(&dir, parts::ICON);
         match Channel::open(&dir, public) {
             Ok(channel) => {
                 shared.state().board.set_can_start();

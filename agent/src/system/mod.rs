@@ -9,11 +9,13 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use hangar_backup_protocol::agent::Platform;
 use hangar_backup_protocol::{Target, VERSION};
 
-use crate::api::Api;
+use crate::api::{Api, ApiError};
+use crate::control::Control;
 use crate::place::Places;
 use crate::setup::tag_of;
 use crate::{connect, log, update, Access, ConnectError, Settings};
@@ -52,6 +54,11 @@ pub enum SystemError {
     System(String),
     #[error("Windows did not grant the administrator rights")]
     ElevationDeclined,
+    #[error(
+        "installed, but the server no longer knows this computer, so nothing is backed up: \
+         connect it again with a new invite from the web interface (install <invite> --replace)"
+    )]
+    Removed,
 }
 
 /// Where `install` takes the icon from when it brings one.
@@ -65,6 +72,9 @@ pub enum IconSource {
 
 /// With `install`: what a package of the system runs.
 pub const PACKAGE_ARGUMENT: &str = "--from-package";
+
+/// How long the installation waits to hear whether the server still knows the device.
+const ASK_KNOWN_WITHIN: Duration = Duration::from_secs(20);
 
 /// The icon is a few MB; more is not it.
 const MAX_DOWNLOAD_BYTES: usize = 64 * 1024 * 1024;
@@ -181,6 +191,28 @@ pub(crate) fn own_places(dir: &Path, status_dir: &Path) -> Places {
     places
 }
 
+/// Whether the server says that it no longer knows the device of the access in `settings`.
+/// `false` also without an answer: an installation needs no server.
+pub async fn removed_on_server(settings: &Settings) -> bool {
+    let Ok(access) = Access::load(&settings.dir) else {
+        return false;
+    };
+    let api = Api::new(
+        &access.address,
+        access.fingerprint,
+        Some(access.token),
+        settings.timing,
+    );
+    let Ok(api) = api else {
+        return false;
+    };
+    // A restore that does not exist: the sign-in comes first, and nothing is changed by asking.
+    let control = Control::idle();
+    let asked = api.restore_entries(0, 0, &control);
+    let answer = tokio::time::timeout(ASK_KNOWN_WITHIN, asked).await;
+    matches!(answer, Ok(Err(ApiError::Removed)))
+}
+
 /// Installs this program as a service and starts it. An installed one is replaced by this version
 /// and keeps its connection, unless there is a new invite and `replace`. One that runs goes on
 /// until the new one is ready, and again when anything after that fails.
@@ -213,6 +245,10 @@ pub async fn install(
     if let Err(error) = os::show_icon(&layout) {
         log(format!("the icon beside the clock: {error}"));
     }
+    // A new invite has just made the device; a kept connection may be to one that is gone.
+    if invite.is_none() && removed_on_server(&layout.settings()).await {
+        return Err(SystemError::Removed);
+    }
     Ok(layout)
 }
 
@@ -224,6 +260,9 @@ pub struct Packaged {
     pub connected: bool,
     /// The installed program is newer than the one of the package and stays.
     pub kept_newer: bool,
+    /// The server no longer knows the device. The package is installed all the same: failing it
+    /// would leave the old program, or a package the system calls broken.
+    pub removed: bool,
 }
 
 /// The installation a package of the system makes: the same places and service as [`install`], but
@@ -264,10 +303,12 @@ pub async fn install_package() -> Result<Packaged, SystemError> {
         }
         done?;
     }
+    let removed = connected && removed_on_server(&layout.settings()).await;
     Ok(Packaged {
         layout,
         connected,
         kept_newer,
+        removed,
     })
 }
 
@@ -356,6 +397,8 @@ fn remove(layout: &Layout, with_data: bool, registered: bool) -> Result<Vec<Path
             left.push(path);
         }
     }
+    // Also when the data stays: an icon that still runs must not miss an agent that was removed.
+    crate::status::forget(&layout.status);
     let mut data = Ok(());
     // The secrets first.
     for folder in [&layout.data, &layout.status] {
@@ -952,8 +995,10 @@ mod tests {
         for file in ["service/agent", "service/agent.old3", "tray", "data/token"] {
             fs::write(layout.base.join(file), "").unwrap();
         }
+        fs::write(layout.status.join("journal.json"), "{}").unwrap();
         assert!(remove(&layout, false, true).unwrap().is_empty());
         assert!(layout.data.join("token").exists());
+        assert!(!layout.status.join("journal.json").exists());
         assert!(!layout.agent.parent().unwrap().exists());
         let again = remove(&layout, false, false);
         assert!(matches!(again, Err(SystemError::NotInstalled)));

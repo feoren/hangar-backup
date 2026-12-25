@@ -845,6 +845,8 @@ pub fn fast() -> Timing {
         listing_limit: Duration::from_millis(500),
         owed_limit: Duration::from_secs(30),
         hold_limit: Duration::from_secs(60),
+        unreachable_after: Duration::from_secs(3600),
+        removed_wait: Duration::from_millis(200),
     }
 }
 

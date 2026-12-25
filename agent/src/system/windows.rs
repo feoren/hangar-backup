@@ -22,7 +22,8 @@ use windows_service::service_manager::{ServiceManager, ServiceManagerAccess};
 use windows_service::{define_windows_service, service_dispatcher};
 use windows_sys::core::GUID;
 use windows_sys::Win32::Foundation::{
-    ERROR_ACCESS_DENIED, ERROR_CANCELLED, ERROR_SERVICE_DOES_NOT_EXIST,
+    ERROR_ACCESS_DENIED, ERROR_CANCELLED, ERROR_SERVICE_ALREADY_RUNNING,
+    ERROR_SERVICE_DOES_NOT_EXIST,
 };
 use windows_sys::Win32::Security::{
     GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY,
@@ -44,7 +45,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::{failed, menu, Layout, SystemError};
-use crate::{log::log, real, AccessError, ApiError, ServiceError};
+use crate::{log::log, real, ServiceError};
 
 const NAME: &str = "HangarBackupAgent";
 const TITLE: &str = "Hangar Backup Agent";
@@ -381,7 +382,12 @@ fn plain_desktop() -> io::Result<bool> {
 pub fn start(layout: &Layout) -> Result<(), SystemError> {
     let access = ServiceAccess::START | ServiceAccess::QUERY_STATUS;
     let service = installed(access)?.ok_or(SystemError::NotInstalled)?;
-    service.start::<&str>(&[]).map_err(refused)?;
+    match service.start::<&str>(&[]) {
+        // A recovery action of the service before was faster; the program there is the new one.
+        Err(windows_service::Error::Winapi(error)) if is(&error, ERROR_SERVICE_ALREADY_RUNNING) => {
+        }
+        started => started.map_err(refused)?,
+    }
     let started = reaches(&service, ServiceState::Running, Duration::from_secs(30))?;
     // A service that ends at once has started all the same.
     std::thread::sleep(Duration::from_secs(2));
@@ -468,18 +474,16 @@ fn run_service(layout: &Layout) -> Result<(), SystemError> {
         .build()
         .map_err(ServiceError::from)
         .and_then(|runtime| {
-            let result = runtime.block_on(crate::run(&layout.settings(), async {
+            let result = runtime.block_on(crate::run_for_system(&layout.settings(), async {
                 let _ = stopped.await;
             }));
             // A thread stuck in a read of a dead drive must not keep the service from ending.
             runtime.shutdown_timeout(crate::RUNTIME_GRACE);
             result
         });
+    // With an error the recovery actions of `register` start the service again.
     let exit_code = match &ended {
-        // Nothing gets better by starting again; without a connection `install <invite>` starts it.
-        Ok(())
-        | Err(ServiceError::Api(ApiError::Removed))
-        | Err(ServiceError::Access(AccessError::Missing)) => ServiceExitCode::NO_ERROR,
+        Ok(()) => ServiceExitCode::NO_ERROR,
         Err(_) => ServiceExitCode::ServiceSpecific(1),
     };
     match &ended {
