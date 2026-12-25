@@ -87,8 +87,9 @@ names and nobody made is created empty and **without any protection**, so make t
 
 1. **Settings → Environments → New environment**, for each of these: `release-publish`,
    `release-signing` (updates), and, for what you switch on, `release-signing-gpg`,
-   `release-signing-apple`, `release-signing-signpath`. In each: tick **Required reviewers** and name
-   yourself (leave **Prevent self-review** off), under **Deployment branches and tags** choose
+   `release-signing-apple`, `release-signing-signpath`. In each that signs: tick **Required
+   reviewers** and name yourself (leave **Prevent self-review** off); `release-publish` needs none.
+   In each: under **Deployment branches and tags** choose
    **Selected branches and tags** and add the **tag** rule `v*`, and untick **Allow administrators to
    bypass configured protection rules**.
 2. In `release-signing` add the **environment secret** `HANGAR_BACKUP_SIGNING_KEY`, the private half
@@ -101,7 +102,7 @@ names and nobody made is created empty and **without any protection**, so make t
 6. **Settings → General → Releases:** enable release immutability.
 7. **Settings → Actions → General:** require actions to be pinned to a full-length commit SHA.
 
-A release asks for an approval for each signing job, one for the image and one for the release.
+A release asks for an approval for each signing job. The image and the release follow without one.
 
 ## Signing the programs and packages
 
