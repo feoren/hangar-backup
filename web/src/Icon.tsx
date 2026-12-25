@@ -3,6 +3,7 @@
 const PATHS = {
   overview: "M4 13h6V4H4ZM14 20h6v-9h-6ZM4 20h6v-3H4ZM14 7h6V4h-6Z",
   runs: "M4 5v5h5M4.6 10A8 8 0 1 1 4 13.5M12 8v4.5l3 1.8",
+  search: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM15.3 15.3 20 20",
   settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5",
   logout: "M14 4H6v16h8M10 12h10M16.5 8.5 20 12l-3.5 3.5",
   statistics: "M4 20h16M7.5 16v-4.5M12 16V5M16.5 16V9",

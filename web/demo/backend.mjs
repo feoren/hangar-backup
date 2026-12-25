@@ -183,6 +183,9 @@ export function createBackend({
   /** Which command belongs to which member. */
   const ordered = new Map(restores.map(({ id }) => [id, null]));
 
+  /** The files that have a link, with its token: the server itself keeps only what proves it. */
+  let shares = [];
+
   function note(deed, about = null, count = null, member = user?.name ?? null) {
     const role = member === null ? "admin" : "member";
     deeds = [{ id: (nextId += 1), at: clock(), role, member, deed, about, count }, ...deeds];
@@ -683,6 +686,40 @@ export function createBackend({
     return ok({ code: member.code, expires_at: member.invited_until });
   }
 
+  /** Whether there is an ordinary file at `path`, and how large it is. */
+  function sizeIn(run, path) {
+    if (!run?.restorable || run.image || !data.isFileOf(run, path)) return null;
+    const folder = data.snapshotFolder(run, path.slice(0, path.lastIndexOf("/")));
+    return folder?.entries.find((entry) => entry.path === path)?.size ?? 0;
+  }
+  const isOpen = (share) =>
+    share.expires_ms > clock() * 1000 &&
+    share.downloads < (share.max_downloads ?? Infinity) &&
+    runOf(share.snapshot_id)?.restorable;
+  const shareOf = (token) => shares.find((share) => share.token === token && isOpen(share));
+  function shareFile(run, { path, valid_hours: hours, max_downloads: most }) {
+    const size = sizeIn(run, path);
+    if (size === null) return NOT_FOUND;
+    if (shares.filter(isOpen).length >= 100) return refused(409, "too_many_shares");
+    const made = {
+      id: (nextId += 1),
+      token: `demo-share-${String(nextId)}`,
+      expires_ms: (clock() + hours * 3600) * 1000,
+    };
+    shares.unshift({
+      ...made,
+      snapshot_id: run.id,
+      device_name: run.device_name,
+      job_name: run.job_name,
+      path,
+      size,
+      created_ms: clock() * 1000,
+      downloads: 0,
+      max_downloads: most,
+    });
+    return ok(made);
+  }
+
   function answer(method, address, body) {
     if (method !== "HEAD") return reply(method, address, body);
     if (!DOWNLOADS.test(address.pathname)) return undefined;
@@ -698,6 +735,22 @@ export function createBackend({
     const id = Number(/\/(\d+)/.exec(path)?.[1]);
     const route = `${method} ${path.replace(/\/\d+/g, "/#")}`;
     const [days, offset] = [Number(query.get("days")), Number(query.get("offset_minutes"))];
+    // Whoever has a link needs no account.
+    if (path === "/share" || path === "/share/download") {
+      const shared = shareOf(body?.token);
+      if (!shared) return refused(404, "share_gone");
+      if (path === "/share/download") {
+        shared.downloads += 1;
+        return { ...ok(), file: DEMO_FILE };
+      }
+      return ok({
+        name: shared.path.slice(shared.path.lastIndexOf("/") + 1),
+        size: shared.size,
+        expires_ms: shared.expires_ms,
+        downloads_left:
+          shared.max_downloads === null ? null : shared.max_downloads - shared.downloads,
+      });
+    }
     if (user) {
       const refusal = closed(route, id, query, body);
       if (refusal) return refusal;
@@ -1066,6 +1119,14 @@ export function createBackend({
         const file = data.previewOf(query.get("path"));
         return file ? { status: 200, body: null, file } : refused(415, "no_preview");
       }
+      case "POST /snapshots/#/shares":
+        return shareFile(runOf(id), body);
+      case "GET /shares":
+        return ok(shares.filter(isOpen).map((one) => ({ ...one, token: undefined })));
+      case "DELETE /shares/#":
+        if (!shares.some((one) => one.id === id && isOpen(one))) return NOT_FOUND;
+        shares = shares.filter((one) => one.id !== id);
+        return ok();
       case "POST /snapshots/delete":
         return remove(body.ids);
       case "PUT /snapshots/#/keep":

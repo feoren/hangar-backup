@@ -4,6 +4,10 @@ import { useSyncExternalStore, type ReactNode } from "react";
 
 export type Route =
   | { page: "overview" | "runs" | "statistics" | "settings" | "activity" | "missing" }
+  /** A shared file, for whoever has its link; nobody is signed in there. */
+  | { page: "share" }
+  /** A search through all backups of every device. */
+  | { page: "find"; query: string }
   | { page: "device" | "job" | "edit_job" | "run" | "restore" | "rescue"; id: number }
   /** With folders the job starts with. */
   | { page: "new_job"; id: number; paths: string[] }
@@ -49,6 +53,10 @@ export function parseRoute(address: string): Route {
   if (pathname === "/statistics") return { page: "statistics" };
   if (pathname === "/settings") return { page: "settings" };
   if (pathname === "/activity") return { page: "activity" };
+  if (pathname === "/share") return { page: "share" };
+  if (pathname === "/search") {
+    return { page: "find", query: new URLSearchParams(search).get("q")?.trim() ?? "" };
+  }
   for (const [page, pattern] of PATTERNS) {
     const found = pattern.exec(pathname)?.[1];
     if (found === undefined) continue;
@@ -108,6 +116,10 @@ export const searchAddress = (device: number, query: string) =>
     query === "" ? "" : `?${new URLSearchParams({ q: query }).toString()}`
   }`;
 
+/** The same on every device. */
+export const findAddress = (query: string) =>
+  `/search${query === "" ? "" : `?${new URLSearchParams({ q: query }).toString()}`}`;
+
 export const movedAddress = (device: number, jobs: number[], restores: number[]) =>
   `/devices/${String(device)}/moved?jobs=${jobs.join()}&restores=${restores.join()}`;
 
@@ -127,6 +139,9 @@ let way: Way = {
 export function setWay(other: Way) {
   way = other;
 }
+
+/** A page as a whole address, for somebody who is not here. */
+export const wholeAddress = (address: string) => new URL(way.show(address), location.href).href;
 
 function subscribe(changed: () => void) {
   window.addEventListener("popstate", changed);

@@ -31,10 +31,12 @@ interface PreviewProps {
   start: number;
   source: Device;
   restore: (file: PreviewFile) => void;
+  /** Makes a link to it, for the admin. */
+  share?: ((file: PreviewFile) => void) | undefined;
   close: () => void;
 }
 
-export function PreviewDialog({ files, start, source, restore, close }: PreviewProps) {
+export function PreviewDialog({ files, start, source, restore, share, close }: PreviewProps) {
   const [at, setAt] = useState(start);
   const last = files.length - 1;
   const view = useRef<HTMLDivElement>(null);
@@ -117,6 +119,18 @@ export function PreviewDialog({ files, start, source, restore, close }: PreviewP
             <Icon name="versions" />
             {text("versions")}
           </Link>
+          {share && (
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => {
+                share(file);
+              }}
+            >
+              <FileIcon name="share" />
+              {text("share")}
+            </button>
+          )}
           <a
             className="button quiet"
             href={href}

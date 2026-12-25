@@ -14,6 +14,7 @@ const TYPES = {
   ".png": "image/png",
   ".svg": "image/svg+xml",
   ".txt": "text/plain; charset=utf-8",
+  ".webp": "image/webp",
   ".webmanifest": "application/manifest+json",
 };
 
@@ -29,10 +30,22 @@ function filesBelow(folder, prefix) {
 
 const NOT_FOUND = { status: 404, body: { code: "not_found" } };
 
-async function readJson(request) {
+/** What a request sends: JSON, or the fields of a form. */
+async function readBody(request) {
   const parts = [];
   for await (const part of request) parts.push(part);
-  return parts.length === 0 ? null : JSON.parse(Buffer.concat(parts).toString("utf8"));
+  if (parts.length === 0) return null;
+  const sent = Buffer.concat(parts).toString("utf8");
+  return request.headers["content-type"]?.startsWith("application/x-www-form-urlencoded")
+    ? Object.fromEntries(new URLSearchParams(sent))
+    : JSON.parse(sent);
+}
+
+/** A file of an invented backup: the words it has, or one of the two pictures for all. */
+function contentOf({ type, text = "" }, address, samples) {
+  if (type !== "image/webp") return text;
+  const name = address.searchParams.get("path") ?? "";
+  return readFileSync(path.join(samples, name.length % 2 === 0 ? "day.webp" : "evening.webp"));
 }
 
 /**
@@ -58,9 +71,14 @@ export async function startServer(repo, version, state = {}) {
     response.setHeader("cache-control", "no-store");
     const address = new URL(request.url, "http://127.0.0.1");
     if (address.pathname.startsWith("/api/")) {
-      const known = backend.answer(request.method, address, await readJson(request));
+      const known = backend.answer(request.method, address, await readBody(request));
       if (!known) unknown.push(`${request.method} ${address.pathname}`);
-      const { status, body, headers } = known ?? NOT_FOUND;
+      const { status, body, headers, file } = known ?? NOT_FOUND;
+      if (file) {
+        response.writeHead(status, { "content-type": file.type });
+        response.end(contentOf(file, address, path.join(repo, "web/demo/samples")));
+        return;
+      }
       response.writeHead(status, { "content-type": "application/json", ...headers });
       response.end(headers ? undefined : JSON.stringify(body));
       return;

@@ -4,8 +4,9 @@ import type { SnapshotEntry } from "./api";
 import { FileIcon } from "./FileIcon";
 import { Link } from "./router";
 import { text } from "./text";
+import type { PictureOf } from "./thumbs";
 
-interface FileRowProps {
+export interface FileRowProps {
   type: SnapshotEntry["type"];
   name: string;
   /** The page a folder opens. */
@@ -20,6 +21,8 @@ interface FileRowProps {
   pick?: ReactNode;
   chosen?: boolean;
   actions?: ReactNode;
+  /** For a tile only: a line shows the sign of its type. */
+  picture?: PictureOf | undefined;
 }
 
 /** A file or a folder of a backup, wherever a list shows some: its name opens it. */

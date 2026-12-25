@@ -3055,7 +3055,7 @@ button.entry:not(:disabled):hover {
   gap: 6px;
 }
 
-.moment > label {
+.moment-label {
   color: var(--muted);
   font-size: 13px;
 }
@@ -3066,12 +3066,16 @@ button.entry:not(:disabled):hover {
   max-width: 460px;
 }
 
-.moment-pick select {
+.moment-pick .moment-open {
   flex: 1;
+  justify-content: flex-start;
   min-width: 0;
+  font-weight: 400;
+  text-align: start;
+  white-space: normal;
 }
 
-.moment-pick button {
+.moment-pick button:not(.moment-open) {
   flex: none;
   width: 40px;
   padding: 0;
@@ -5031,4 +5035,398 @@ ol.disk-notes {
     grid-template-columns: repeat(2, max-content);
     font-size: 24px;
   }
+}
+
+/* Looking on all computers: what was found, a card for each. */
+.found-there {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+
+.found-there h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 17px;
+}
+
+.found-there h2:focus {
+  outline: none;
+}
+
+.found-there h2 a {
+  color: var(--text);
+  text-decoration: none;
+}
+
+.found-there h2 a:hover {
+  text-decoration: underline;
+}
+
+.found-there .icon {
+  flex: none;
+  color: var(--muted);
+}
+
+.found-there small {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The backups of a job on a calendar. A day is told apart by its sign as well as by its color. */
+.calendar {
+  display: grid;
+  gap: 12px;
+}
+
+.calendar-month {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.calendar-month h3 {
+  font-size: 16px;
+}
+
+.calendar-month button {
+  width: 44px;
+  min-height: 44px;
+  padding: 0;
+}
+
+.calendar table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 2px;
+}
+
+.calendar :is(th, td) {
+  padding: 0;
+  text-align: center;
+  border: 0;
+}
+
+.calendar th {
+  padding-bottom: 4px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.calendar td button {
+  --day: transparent;
+  position: relative;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 1px;
+  width: 100%;
+  min-width: 0;
+  min-height: 46px;
+  padding: 0;
+  color: var(--muted);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  background: var(--day);
+  border: 0;
+  border-radius: var(--radius-control);
+}
+
+.calendar td button[data-day] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.calendar td button[data-day="complete"] {
+  --day: color-mix(in srgb, var(--ok) 16%, transparent);
+}
+
+.calendar td button[data-day="gaps"] {
+  --day: color-mix(in srgb, var(--warn) 20%, transparent);
+}
+
+.calendar td button[aria-disabled="true"] {
+  cursor: default;
+}
+
+.calendar td button:disabled {
+  opacity: 0.4;
+}
+
+.calendar td[aria-selected="true"] button {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+/* The sign keeps its place on a day without one, so all numbers stand on one line. */
+.calendar td button:not([data-day])::after {
+  height: 12px;
+  content: "";
+}
+
+.calendar td button[aria-current="date"] > span {
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+}
+
+.calendar :is(td, .calendar-legend) svg {
+  fill: none;
+  stroke: var(--muted);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 2;
+}
+
+.calendar [data-day="complete"] svg {
+  stroke: var(--ok);
+}
+
+.calendar [data-day="gaps"] svg {
+  stroke: var(--warn);
+}
+
+/* How many there are on that day. */
+.calendar td i {
+  position: absolute;
+  top: 3px;
+  right: 5px;
+  font-size: 10px;
+  font-style: normal;
+  font-weight: 400;
+}
+
+.calendar-times {
+  display: grid;
+  gap: 8px;
+}
+
+.calendar-times ul {
+  display: grid;
+  gap: 6px;
+}
+
+.calendar-times li button {
+  justify-content: space-between;
+  width: 100%;
+  min-height: 44px;
+  font-variant-numeric: tabular-nums;
+}
+
+.calendar-times li button[aria-current] {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+
+.calendar-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.calendar-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* The words are from the middle of a sentence. */
+.calendar-word {
+  display: inline-block;
+}
+
+.calendar-word::first-letter {
+  text-transform: uppercase;
+}
+
+.calendar-none {
+  width: 12px;
+  height: 12px;
+  border: 1px solid var(--field);
+  border-radius: 4px;
+}
+
+/* A folder of photos: the picture first, its name and what can be done with it below. */
+.file-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(168px, 100%), 1fr));
+  gap: 12px;
+}
+
+.entry.file-tile {
+  grid-template-rows: auto 1fr auto;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 8px;
+  padding: 8px;
+  margin-inline: 0;
+  background: var(--raised);
+  border: 1px solid transparent;
+}
+
+.entry.file-tile[data-chosen] {
+  background: color-mix(in srgb, var(--accent) 12%, var(--panel));
+  border-color: var(--accent);
+}
+
+.tile-picture {
+  position: relative;
+  display: grid;
+  place-items: center;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  color: var(--muted);
+  background: var(--track);
+  border-radius: 8px;
+}
+
+.tile-picture[data-type="directory"] {
+  color: var(--accent);
+}
+
+.tile-picture > canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+}
+
+.tile-picture > canvas[data-there] {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .tile-picture > canvas {
+    transition: opacity 0.2s ease;
+  }
+}
+
+/* On the picture, with a ground that lets the box be seen on any of them. */
+.file-tile .pick {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  background: var(--panel);
+  border-radius: 8px;
+}
+
+.file-tile .entry-actions {
+  justify-content: flex-end;
+}
+
+@media (max-width: 760px) {
+  /* One line for all of the folder, and the views below it. */
+  .folder-tools:has(> .pick-all) > .segments {
+    order: 1;
+  }
+
+  /* The name needs the room; the file itself, looked at, has the same button. */
+  .entry:not(.file-tile) .share-file {
+    display: none;
+  }
+
+  .file-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .entry.file-tile {
+    padding: 6px;
+  }
+}
+
+@media (pointer: coarse) {
+  .file-tile .pick {
+    top: 6px;
+    left: 6px;
+    width: 44px;
+    height: 44px;
+  }
+}
+
+/* The links to single files. */
+.shares {
+  display: grid;
+}
+
+.shares li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding-block: 12px;
+}
+
+.shares li + li {
+  border-top: 1px dashed var(--border);
+}
+
+.shares li > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.shares li > button {
+  flex: none;
+}
+
+/* What somebody sees who was sent such a link. */
+.shared form {
+  display: grid;
+  gap: 16px;
+}
+
+.shared-file {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.shared-file > div {
+  display: grid;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 760px) {
+  /* Two by two, so the picture keeps its room; what most came for takes a line of its own. */
+  .preview-end .actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .preview-end .actions > * {
+    padding-inline: 8px;
+    white-space: normal;
+  }
+
+  .preview-end .actions > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+/* Five entries on a phone: a long word takes room from a short one. */
+@media (max-width: 760px) {
+  aside nav a {
+    flex: 1 1 auto;
+  }
+}
+
+/* On the color of the main button the sign has the color of its word. */
+.preview-end .actions button:not(.quiet) .icon {
+  color: inherit;
 }

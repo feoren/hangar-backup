@@ -1,10 +1,9 @@
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   fetchDevices,
   fetchFolder,
   fetchRun,
-  fetchRuns,
   fileAddress,
   searchSnapshot,
   type Answer,
@@ -16,7 +15,6 @@ import {
 } from "./api";
 import { BackupMenu, KeptMark, LockedMark } from "./BackupActions";
 import { serverNow } from "./calendar";
-import { moment } from "./days";
 import { zipAddress } from "./ease";
 import { DownloadLink, useDownload } from "./download";
 import { FileIcon } from "./FileIcon";
@@ -26,6 +24,8 @@ import { Icon } from "./Icon";
 import type { ImagePlace } from "./disks";
 import { ImageFiles } from "./ImageFiles";
 import { ImageWays } from "./ImageWays";
+import { MomentPick } from "./MomentCalendar";
+import { momentsAround, type Moments } from "./moments";
 import { isBelow, lastName, parentOf, placeOf, shownPath, wayTo } from "./paths";
 import { PreviewDialog, type PreviewFile } from "./Preview";
 import { RestoreDialog } from "./RestoreDialog";
@@ -41,7 +41,11 @@ import {
 } from "./router";
 import { DamagedBackup, shownState, StateMark } from "./RunParts";
 import { chooseAll, dropAll, isChosen, isCovered, summary, toggle, type Picked } from "./selection";
+import { ShareDialog, type SharedPlace } from "./Shares";
+import { remember, remembered } from "./stored";
 import { text } from "./text";
+import { FileTile } from "./FileTile";
+import { isPicture, isSmallEnough, Thumbs } from "./thumbs";
 import { ErrorText, PageTitle, useLostFocus, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 import { MAX_SEARCH_CHARS } from "./wire";
@@ -52,8 +56,8 @@ interface Backup {
   source: Device;
   /** What the backup starts with. Nothing above is in it. */
   tops: string[];
-  /** The backups of the same job that can be opened, newest first, this one among them. */
-  moments: Run[];
+  /** The backups of the same job, this one among them. */
+  moments: Moments;
   nowMs: number;
 }
 
@@ -70,11 +74,7 @@ async function fetchBackup(id: number): Promise<Answer<Backup>> {
   const source = devices.value.find((known) => known.id === run.value.deviceId);
   if (!source) return { ok: false, error: "not_found" };
   const tops = top.ok ? top.value.entries.map((entry) => entry.path) : [];
-  // Without the others this one can still be browsed.
-  const others = await fetchRuns({ job: run.value.jobId, before: null });
-  const known = others.ok ? others.value.filter((other) => other.restorable) : [];
-  const moments = known.some((other) => other.id === id) ? known : [...known, run.value];
-  moments.sort((one, other) => other.startedAt - one.startedAt);
+  const moments = await momentsAround(run.value);
   return {
     ok: true,
     value: {
@@ -100,6 +100,13 @@ export function SnapshotPage({ id, path, partition = null }: SnapshotPageProps) 
   const { value, error, reload } = useLoaded(load, null);
   const [chosen, setChosen] = useState<Picked[]>([]);
   const [restoring, setRestoring] = useState<Picked[] | null>(null);
+  const [sharing, setSharing] = useState<SharedPlace | null>(null);
+  const { manage } = useRights();
+  const share = manage
+    ? (path: string) => {
+        setSharing({ snapshot: id, path });
+      }
+    : undefined;
   const [shownFiles, setShownFiles] = useState<{ files: PreviewFile[]; start: number } | null>(
     null,
   );
@@ -139,10 +146,12 @@ export function SnapshotPage({ id, path, partition = null }: SnapshotPageProps) 
         <OpenedMenu run={run} nowMs={nowMs} reload={reload} />
       </PageTitle>
       <About run={run} source={source} nowMs={nowMs} />
-      <Moments
+      <MomentPick
         run={run}
         moments={moments}
-        address={(other) => snapshotAddress(other, path)}
+        go={(other) => {
+          navigate(snapshotAddress(other, path));
+        }}
         nowMs={nowMs}
       />
       {run.state !== "succeeded" && (
@@ -152,7 +161,7 @@ export function SnapshotPage({ id, path, partition = null }: SnapshotPageProps) 
         </p>
       )}
       {run.damaged && <DamagedBackup />}
-      {moments.length > 1 && (
+      {moments.runs.length > 1 && (
         <p>
           <Link to={changesAddress(id, null)} className="with-sign">
             <FileIcon name="compare" size={18} />
@@ -187,6 +196,7 @@ export function SnapshotPage({ id, path, partition = null }: SnapshotPageProps) 
           chosen={chosen}
           choose={setChosen}
           preview={preview}
+          share={share}
         />
       </section>
       <Chosen
@@ -206,8 +216,24 @@ export function SnapshotPage({ id, path, partition = null }: SnapshotPageProps) 
             setShownFiles(null);
             setRestoring([{ path, type: "file", size }]);
           }}
+          share={
+            share &&
+            (({ path }) => {
+              setShownFiles(null);
+              share(path);
+            })
+          }
           close={() => {
             setShownFiles(null);
+          }}
+        />
+      )}
+      {sharing && (
+        <ShareDialog
+          file={sharing}
+          platform={source.platform}
+          close={() => {
+            setSharing(null);
           }}
         />
       )}
@@ -275,14 +301,16 @@ function ImageBackup({ backup, place, reload }: ImageBackupProps) {
         <OpenedMenu run={run} nowMs={nowMs} reload={reload} />
       </PageTitle>
       <About run={run} source={source} nowMs={nowMs} />
-      <Moments
+      <MomentPick
         run={run}
         moments={moments}
-        address={(id) =>
-          place && manage
-            ? imageAddress(id, place.partition, place.path)
-            : snapshotAddress(id, null)
-        }
+        go={(id) => {
+          navigate(
+            place && manage
+              ? imageAddress(id, place.partition, place.path)
+              : snapshotAddress(id, null),
+          );
+        }}
         nowMs={nowMs}
       />
       {run.state !== "succeeded" && (
@@ -302,76 +330,6 @@ function ImageBackup({ backup, place, reload }: ImageBackupProps) {
         <ImageWays run={run} source={source} devices={devices} />
       )}
     </>
-  );
-}
-
-/** The other backups of the job, to look for an older or a newer version in the same folder. */
-interface MomentsProps {
-  run: Run;
-  moments: Run[];
-  /** The same folder in another backup. */
-  address: (id: number) => string;
-  nowMs: number;
-}
-
-function Moments({ run, moments, address, nowMs: now }: MomentsProps) {
-  const id = useId();
-  const at = moments.findIndex((other) => other.id === run.id);
-  const [newer, older] = [moments[at - 1], moments[at + 1]];
-  const go = (other: Run | undefined) => {
-    if (other) navigate(address(other.id));
-  };
-  if (moments.length < 2) {
-    return (
-      <p className="moment">
-        {text("browse.moment")} {moment(run.startedAt * 1000, now)}
-      </p>
-    );
-  }
-  return (
-    <div className="moment">
-      <label htmlFor={id}>{text("browse.moment")}</label>
-      <div className="moment-pick">
-        <button
-          type="button"
-          className="quiet"
-          aria-label={text("browse.older")}
-          title={text("browse.older")}
-          disabled={!older}
-          onClick={() => {
-            go(older);
-          }}
-        >
-          <FileIcon name="older" />
-        </button>
-        <select
-          id={id}
-          value={run.id}
-          onChange={(event) => {
-            go(moments.find((other) => String(other.id) === event.target.value));
-          }}
-        >
-          {moments.map((other) => (
-            <option key={other.id} value={other.id}>
-              {moment(other.startedAt * 1000, now)}
-              {other.state === "succeeded" ? "" : ` (${text(`state.${other.state}`)})`}
-            </option>
-          ))}
-        </select>
-        <button
-          type="button"
-          className="quiet"
-          aria-label={text("browse.newer")}
-          title={text("browse.newer")}
-          disabled={!newer}
-          onClick={() => {
-            go(newer);
-          }}
-        >
-          <FileIcon name="newer" />
-        </button>
-      </div>
-    </div>
   );
 }
 
@@ -428,11 +386,13 @@ interface BrowseProps {
   choose: (chosen: Picked[]) => void;
   /** Shows a file, with the ones around it. */
   preview: (entries: SnapshotEntry[], entry: SnapshotEntry) => void;
+  /** Makes a link to a file, for the admin. */
+  share: ((path: string) => void) | undefined;
 }
 
 /** A folder, or what a search through the whole backup finds; a new folder starts without one. */
 function Browse(props: BrowseProps) {
-  const { snapshot, path, source, rootName, tops, chosen, choose, preview } = props;
+  const { snapshot, path, source, rootName, tops, chosen, choose, preview, share } = props;
   const [typed, setTyped] = useState("");
   const [query, setQuery] = useState("");
   const [here, setHere] = useState(false);
@@ -483,6 +443,7 @@ function Browse(props: BrowseProps) {
           chosen={chosen}
           choose={choose}
           preview={preview}
+          share={share}
         />
       ) : (
         <Found
@@ -495,6 +456,7 @@ function Browse(props: BrowseProps) {
           chosen={chosen}
           choose={choose}
           preview={preview}
+          share={share}
         />
       )}
     </>
@@ -512,11 +474,13 @@ interface FoundProps {
   choose: (chosen: Picked[]) => void;
   /** Shows a file, with the ones around it. */
   preview: (entries: SnapshotEntry[], entry: SnapshotEntry) => void;
+  /** Makes a link to a file, for the admin. */
+  share: ((path: string) => void) | undefined;
 }
 
 /** What a search finds, in pieces: a part of a big backup can hold nothing and still go on. */
 function Found(props: FoundProps) {
-  const { snapshot, query, within, source, tops, chosen, choose, preview } = props;
+  const { snapshot, query, within, source, tops, chosen, choose, preview, share } = props;
   const load = useCallback(
     () => searchSnapshot(snapshot, query, { path: within }),
     [snapshot, query, within],
@@ -586,6 +550,7 @@ function Found(props: FoundProps) {
               open={() => {
                 preview(entries, entry);
               }}
+              share={share}
             />
           ))}
         </ul>
@@ -619,10 +584,12 @@ interface FolderProps {
   choose: (chosen: Picked[]) => void;
   /** Shows a file, with the ones around it. */
   preview: (entries: SnapshotEntry[], entry: SnapshotEntry) => void;
+  /** Makes a link to a file, for the admin. */
+  share: ((path: string) => void) | undefined;
 }
 
 function Folder(props: FolderProps) {
-  const { snapshot, path, source, rootName, chosen, choose, preview } = props;
+  const { snapshot, path, source, rootName, chosen, choose, preview, share } = props;
   const load = useCallback(() => fetchFolder(snapshot, path, null), [snapshot, path]);
   const { value, error, reload } = useLoaded(load, null);
   const part = useLostFocus<HTMLDivElement>(value !== undefined);
@@ -644,6 +611,10 @@ function Folder(props: FolderProps) {
       next: answer.value.next,
     }));
   };
+  const [asTiles, setAsTiles] = useState(() => remembered("files") === "tiles");
+  const [thumbs] = useState(() => new Thumbs());
+  const pictures = entries.some(isPicture);
+  const tiles = pictures && asTiles;
   const open = entries.filter((entry) => !isCovered(chosen, entry.path));
   const every = open.length > 0 && open.every((entry) => isChosen(chosen, entry.path));
   const some = open.some((entry) => isChosen(chosen, entry.path));
@@ -685,6 +656,7 @@ function Folder(props: FolderProps) {
           />
           {text("browse.all")}
         </label>
+        {pictures && <ViewSwitch tiles={tiles} show={setAsTiles} />}
         <DownloadLink
           href={zipAddress(snapshot, path)}
           download={`${path === null ? rootName : lastName(path)}.zip`}
@@ -693,7 +665,7 @@ function Folder(props: FolderProps) {
           {text(path === null ? "zip.all" : "zip.this")}
         </DownloadLink>
       </div>
-      <ul className="entries">
+      <ul className={tiles ? "file-tiles" : "entries"}>
         {entries.map((entry) => (
           <Entry
             key={entry.path}
@@ -706,6 +678,8 @@ function Folder(props: FolderProps) {
             open={() => {
               preview(entries, entry);
             }}
+            share={share}
+            thumbs={tiles ? thumbs : undefined}
           />
         ))}
       </ul>
@@ -724,6 +698,27 @@ function Folder(props: FolderProps) {
   );
 }
 
+/** Names with their facts, or pictures: the browser remembers what was chosen. */
+function ViewSwitch({ tiles, show }: { tiles: boolean; show: (tiles: boolean) => void }) {
+  return (
+    <div className="segments" role="group" aria-label={text("files.view")}>
+      {[false, true].map((one) => (
+        <button
+          key={String(one)}
+          type="button"
+          aria-pressed={one === tiles}
+          onClick={() => {
+            remember("files", one ? "tiles" : "list");
+            show(one);
+          }}
+        >
+          {text(one ? "files.tiles" : "files.list")}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 interface EntryProps {
   entry: SnapshotEntry;
   snapshot: number;
@@ -736,9 +731,13 @@ interface EntryProps {
   chosen: Picked[];
   choose: (chosen: Picked[]) => void;
   open: () => void;
+  share: ((path: string) => void) | undefined;
+  /** Shown as a tile, with its picture from here. */
+  thumbs?: Thumbs | undefined;
 }
 
-function Entry({ entry, snapshot, source, place, chosen, choose, open }: EntryProps) {
+function Entry(props: EntryProps) {
+  const { entry, snapshot, source, place, chosen, choose, open, share, thumbs } = props;
   const { path, type } = entry;
   const href = type === "directory" ? zipAddress(snapshot, path) : fileAddress(snapshot, path);
   const download = useDownload(href);
@@ -749,8 +748,14 @@ function Entry({ entry, snapshot, source, place, chosen, choose, open }: EntryPr
   const facts = [entry.size !== null && bytes(entry.size), dateTime(entry.modifiedMs)].filter(
     (fact) => fact !== false,
   );
+  const Row = thumbs ? FileTile : FileRow;
   return (
-    <FileRow
+    <Row
+      picture={
+        thumbs && isPicture(entry) && isSmallEnough(entry.size)
+          ? { thumbs, snapshot, path }
+          : undefined
+      }
       type={type}
       name={name}
       to={type === "directory" ? snapshotAddress(snapshot, path) : undefined}
@@ -778,6 +783,19 @@ function Entry({ entry, snapshot, source, place, chosen, choose, open }: EntryPr
             >
               <Icon name="versions" />
             </Link>
+            {share && (
+              <button
+                type="button"
+                className="quiet download share-file"
+                aria-label={text("share.of", { name })}
+                title={text("share.of", { name })}
+                onClick={() => {
+                  share(path);
+                }}
+              >
+                <FileIcon name="share" />
+              </button>
+            )}
             <SaveLink
               href={href}
               download={entry.name}
@@ -813,6 +831,6 @@ function Entry({ entry, snapshot, source, place, chosen, choose, open }: EntryPr
       )}
       {type === "symlink" && `${text("file.link")}, `}
       {facts.join(", ")}
-    </FileRow>
+    </Row>
   );
 }

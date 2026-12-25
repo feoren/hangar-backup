@@ -6,6 +6,7 @@ import { ChangesPage } from "./ChangesPage";
 import { DevicePage } from "./DevicePage";
 import { DeviceSearchPage } from "./DeviceSearchPage";
 import { draftsBelongTo, forgetDrafts, keepDrafts, releaseDrafts } from "./draft";
+import { FindPage } from "./FindPage";
 import { EditJob, NewJob } from "./JobForm";
 import type { MessageKey } from "./i18n";
 import { Icon, type IconName } from "./Icon";
@@ -19,6 +20,7 @@ import { rightsOf, RightsContext, useRights } from "./rights";
 import { Link, navigate, parseRoute, useAddress, type Route } from "./router";
 import { History, JobPage, RunPage } from "./Runs";
 import { Settings } from "./Settings";
+import { SharedPage } from "./SharedPage";
 import { JoinForm, LoginForm, SetupForm } from "./SignIn";
 import { SnapshotPage } from "./SnapshotPage";
 import { StatisticsPage } from "./StatisticsPage";
@@ -30,6 +32,11 @@ import { VersionsPage } from "./VersionsPage";
 import { WhatsNewButton } from "./WhatsNew";
 
 export function App() {
+  // Whoever opens the link of a shared file is asked for nothing.
+  return parseRoute(useAddress()).page === "share" ? <SharedPage /> : <Main />;
+}
+
+function Main() {
   const joinCode = useJoinCode();
   // `undefined` while the answer is on its way, `null` when there is none.
   const [session, setSession] = useState<SessionInfo | null>();
@@ -147,6 +154,7 @@ const NAVIGATION: { to: string; icon: IconName; name: MessageKey; pages: Route["
       "rescue",
     ],
   },
+  { to: "/search", icon: "search", name: "nav.search", pages: ["find"] },
   {
     to: "/runs",
     icon: "runs",
@@ -255,6 +263,8 @@ function Page({ route, session, refresh }: SignedInProps & { route: Route }) {
       return <Overview />;
     case "runs":
       return <History />;
+    case "find":
+      return <FindPage query={route.query} />;
     case "statistics":
       return <StatisticsPage />;
     case "settings":
@@ -312,6 +322,7 @@ function Page({ route, session, refresh }: SignedInProps & { route: Route }) {
           restores={route.restores}
         />
       );
+    case "share":
     case "missing":
       return <Waiting error="not_found" />;
   }

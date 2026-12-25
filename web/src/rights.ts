@@ -33,6 +33,7 @@ const MEMBER_PAGES: readonly Route["page"][] = [
   "versions",
   "changes",
   "search",
+  "find",
   "settings",
 ];
 

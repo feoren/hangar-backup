@@ -1,6 +1,6 @@
 // What this browser remembers. Nothing about the backups: only how the page looks here.
 
-type Key = "theme" | "menu" | "seen-version";
+type Key = "theme" | "menu" | "seen-version" | "files";
 
 const name = (key: Key) => `hangar-backup-${key}`;
 

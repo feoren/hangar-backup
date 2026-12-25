@@ -1,29 +1,14 @@
-import { useCallback, useEffect, useState, type SubmitEvent } from "react";
+import { useCallback, useState, type SubmitEvent } from "react";
 
-import {
-  fetchDevices,
-  fetchJobs,
-  fetchRun,
-  fileAddress,
-  type Answer,
-  type Device,
-  type ErrorCode,
-  type Job,
-  type Run,
-} from "./api";
-import { searchDevice, zipAddress, type DeviceSearch, type FoundFile } from "./ease";
-import { useDownload } from "./download";
+import { fetchDevices, fetchJobs, type Answer, type Device, type Job } from "./api";
 import { FileIcon } from "./FileIcon";
-import { FileRow, SaveLink } from "./FileRow";
-import { bytes, count, dateTime } from "./format";
+import { count } from "./format";
+import { FoundList } from "./Found";
 import { Icon } from "./Icon";
-import { lastName, parentOf, shownPath } from "./paths";
-import { PreviewDialog, type PreviewFile } from "./Preview";
-import { RestoreDialog } from "./RestoreDialog";
-import { Link, navigate, searchAddress, snapshotAddress, versionsAddress } from "./router";
-import type { Picked } from "./selection";
+import { findAddress, Link, navigate, searchAddress } from "./router";
+import { useSearches } from "./searching";
 import { text } from "./text";
-import { ErrorText, PageTitle, useSending, Waiting } from "./ui";
+import { ErrorText, PageTitle, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 import { MAX_SEARCH_CHARS } from "./wire";
 
@@ -55,23 +40,42 @@ export function DeviceSearchPage({ id, query }: { id: number; query: string }) {
         <Icon name="computer" />
         <Link to={`/devices/${String(id)}`}>{value.device.name}</Link>
       </p>
-      <SearchForm key={query} device={id} query={query} />
-      {query !== "" && <Search key={`found ${query}`} query={query} {...value} />}
+      <SearchForm device={id} query={query} />
+      {value.devices.length > 1 && (
+        <p>
+          <Link to={findAddress(query)}>{text("find.instead")}</Link>
+        </p>
+      )}
+      {query !== "" && <Search key={query} query={query} {...value} />}
     </>
   );
 }
 
-/** The field, here and on the page of a computer. */
-export function SearchForm({ device, query }: { device: number; query: string }) {
+interface SearchFormProps {
+  /** Without one it searches all of them. */
+  device?: number;
+  query: string;
+}
+
+/** The field, here, on the page of a computer and on the one for all of them. */
+export function SearchForm({ device, query }: SearchFormProps) {
   const [typed, setTyped] = useState(query);
+  // Another address, as after going back: the field says what is searched.
+  const [asked, setAsked] = useState(query);
+  if (asked !== query) {
+    setAsked(query);
+    setTyped(query);
+  }
   const submit = (event: SubmitEvent) => {
     event.preventDefault();
     const wanted = typed.trim();
-    if (wanted !== "") navigate(searchAddress(device, wanted), query === "" ? "push" : "replace");
+    if (wanted === "") return;
+    const to = device === undefined ? findAddress(wanted) : searchAddress(device, wanted);
+    navigate(to, query === "" ? "push" : "replace");
   };
   return (
     <form className="search-form" role="search" onSubmit={submit}>
-      <p className="muted">{text("search.text")}</p>
+      <p className="muted">{text(device === undefined ? "find.text" : "search.text")}</p>
       <div className="search-line">
         <div className="search">
           <FileIcon name="search" size={18} />
@@ -97,91 +101,11 @@ export function SearchForm({ device, query }: { device: number; query: string })
 /** After so many the search waits: whoever typed one letter gets no endless list. */
 const PAUSE_AFTER = 200;
 
-interface Progress extends DeviceSearch {
-  state: "running" | "stopped" | "over";
-}
-
-const START: Progress = {
-  found: [],
-  next: null,
-  searched: 0,
-  total: 0,
-  incomplete: false,
-  state: "running",
-};
-
-/** Asks for one part after the other until it is through, somebody stops it or it has a lot. */
-function useSearch(device: number, query: string) {
-  const [progress, setProgress] = useState(START);
-  const [error, setError] = useState<ErrorCode | null>(null);
-  const [pause, setPause] = useState(PAUSE_AFTER);
-  const { state, next } = progress;
-  const running = state === "running" && error === null;
-  useEffect(() => {
-    if (!running) return;
-    let current = true;
-    void searchDevice(device, query, next).then((answer) => {
-      if (!current) return;
-      if (!answer.ok) {
-        setError(answer.error);
-        return;
-      }
-      const part = answer.value;
-      setProgress((before) => {
-        const known = new Set(before.found.map(({ path }) => path));
-        const found = [...before.found, ...part.found.filter(({ path }) => !known.has(path))];
-        const over = part.next === null;
-        return {
-          ...part,
-          found,
-          incomplete: before.incomplete || part.incomplete,
-          state: over ? "over" : found.length >= pause ? "stopped" : "running",
-        };
-      });
-    });
-    return () => {
-      current = false;
-    };
-  }, [running, device, query, next, pause]);
-  return {
-    ...progress,
-    running,
-    error,
-    stop: () => {
-      setProgress((before) => ({ ...before, state: "stopped" }));
-    },
-    goOn: () => {
-      setError(null);
-      setPause(progress.found.length + PAUSE_AFTER);
-      setProgress((before) => ({ ...before, state: "running" }));
-    },
-  };
-}
-
 function Search({ query, device, devices, jobs }: Known & { query: string }) {
-  const { found, searched, total, incomplete, state, running, error, stop, goOn } = useSearch(
-    device.id,
-    query,
-  );
-  const [preview, setPreview] = useState<{ files: PreviewFile[]; start: number } | null>(null);
-  const [restoring, setRestoring] = useState<{ run: Run; chosen: Picked[] } | null>(null);
-  const { sending, error: failed, send } = useSending();
-  const take = async (snapshot: number, picked: Picked) => {
-    const answer = await send(() => fetchRun(snapshot));
-    if (answer?.ok) setRestoring({ run: answer.value, chosen: [picked] });
-  };
-  const open = (one: FoundFile) => {
-    const files = found.filter(({ type }) => type === "file");
-    setPreview({
-      files: files.map(({ snapshotId, path, size, backedUpAt }) => ({
-        snapshot: snapshotId,
-        path,
-        size,
-        backedUpAt,
-      })),
-      start: files.indexOf(one),
-    });
-  };
+  const { parts, running, stop, goOn } = useSearches([device.id], query, PAUSE_AFTER);
+  const [part] = parts;
+  if (!part) return null;
+  const { found, searched, total, incomplete, state, error } = part;
   const far = { done: count(searched), total: count(total) };
   const result =
     found.length > 0
@@ -189,6 +113,7 @@ function Search({ query, device, devices, jobs }: Known & { query: string }) {
       : state === "over"
         ? text("browse.search.none", { query })
         : "";
+  const stopped = !running && state !== "over" && error === null;
   return (
     <section className="card browse" aria-label={text("search.results")}>
       <div className="search-state">
@@ -197,13 +122,18 @@ function Search({ query, device, devices, jobs }: Known & { query: string }) {
           <p role="status" aria-busy={running}>
             <strong>{running && result === "" ? text("search.running") : result}</strong>
           </p>
-          <small>
-            {total > 0 && text(state === "stopped" ? "search.stopped" : "search.progress", far)}
-          </small>
+          <small>{total > 0 && text(stopped ? "search.stopped" : "search.progress", far)}</small>
         </div>
         {/* One button for both, so that the focus stays on it. */}
         {state !== "over" && (
-          <button type="button" className="quiet" onClick={running ? stop : goOn}>
+          <button
+            type="button"
+            className="quiet"
+            onClick={() => {
+              if (running) stop();
+              else goOn();
+            }}
+          >
             {text(running ? "cancel" : "browse.search.more")}
           </button>
         )}
@@ -221,130 +151,11 @@ function Search({ query, device, devices, jobs }: Known & { query: string }) {
         </p>
       )}
       <div role="alert">
-        <ErrorText error={error ?? failed} />
+        <ErrorText error={error} />
       </div>
       {found.length > 0 && (
-        <ul className="entries">
-          {found.map((one) => (
-            <FoundRow
-              key={one.path}
-              one={one}
-              device={device}
-              job={jobs.length > 1 ? jobs.find((job) => job.id === one.jobId)?.name : undefined}
-              busy={sending}
-              open={() => {
-                open(one);
-              }}
-              take={() => void take(one.snapshotId, one)}
-            />
-          ))}
-        </ul>
-      )}
-      {preview && (
-        <PreviewDialog
-          {...preview}
-          source={device}
-          restore={({ snapshot, path, size }) => {
-            setPreview(null);
-            void take(snapshot, { path, type: "file", size });
-          }}
-          close={() => {
-            setPreview(null);
-          }}
-        />
-      )}
-      {restoring && (
-        <RestoreDialog
-          {...restoring}
-          source={device}
-          devices={devices}
-          close={() => {
-            setRestoring(null);
-          }}
-        />
+        <FoundList found={found} device={device} devices={devices} jobs={jobs} />
       )}
     </section>
-  );
-}
-
-interface FoundRowProps {
-  one: FoundFile;
-  device: Device;
-  /** Named only where there is more than one. */
-  job: string | undefined;
-  busy: boolean;
-  open: () => void;
-  take: () => void;
-}
-
-function FoundRow({ one, device, job, busy, open, take }: FoundRowProps) {
-  const { path, type, size, snapshotId, inNewest } = one;
-  const href = type === "file" ? fileAddress(snapshotId, path) : zipAddress(snapshotId, path);
-  const download = useDownload(href);
-  const name = shownPath(lastName(path), device.platform);
-  const folder = parentOf(path);
-  const facts = [
-    size !== null && bytes(size),
-    text("versions.from", { when: dateTime(one.backedUpAt * 1000) }),
-    job,
-  ].filter((fact) => fact !== false && fact !== undefined);
-  return (
-    <FileRow
-      type={type}
-      name={name}
-      to={type === "directory" ? snapshotAddress(snapshotId, path) : undefined}
-      open={type === "file" ? open : undefined}
-      mark={
-        <>
-          <span className="change-kind" data-what={inNewest ? "there" : "removed"}>
-            {text(inNewest ? "search.there" : "search.gone")}
-          </span>
-          {download.said}
-        </>
-      }
-      actions={
-        <>
-          {type === "file" && (
-            <Link
-              to={versionsAddress(device.id, path)}
-              className="button quiet download"
-              label={text("versions.of", { name })}
-              title={text("versions.of", { name })}
-            >
-              <Icon name="versions" />
-            </Link>
-          )}
-          {type !== "symlink" && (
-            <SaveLink
-              href={href}
-              download={type === "file" ? lastName(path) : `${lastName(path)}.zip`}
-              label={text(type === "file" ? "browse.download" : "zip.of", { name })}
-              zip={type === "directory"}
-              start={download.start}
-            />
-          )}
-          <button
-            type="button"
-            className="quiet take"
-            disabled={busy}
-            aria-label={`${text("restore")}: ${name}`}
-            onClick={take}
-          >
-            <FileIcon name="restore" />
-            <span>{text("restore")}</span>
-          </button>
-        </>
-      }
-    >
-      {folder !== null && (
-        <>
-          <Link to={snapshotAddress(snapshotId, folder)} className="entry-place">
-            {shownPath(folder, device.platform)}
-          </Link>
-          {", "}
-        </>
-      )}
-      {facts.join(", ")}
-    </FileRow>
   );
 }

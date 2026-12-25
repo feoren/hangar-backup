@@ -362,7 +362,12 @@ describe("a member", () => {
     serveInvented({ members: true, as: "Mara" });
     await show(<App />);
     const names = [...document.querySelectorAll("nav a")].map((one) => one.textContent);
-    expect(names).toEqual([text("nav.overview"), text("nav.runs"), text("nav.settings")]);
+    expect(names).toEqual([
+      text("nav.overview"),
+      text("nav.search"),
+      text("nav.runs"),
+      text("nav.settings"),
+    ]);
     expect(shown()).not.toContain(text("device.add"));
     await go("/devices/1");
     for (const label of ["job.new", "rename", "detach", "device.remove.short"] as const) {

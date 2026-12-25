@@ -250,6 +250,10 @@ const FOLDERS = {
     ],
     "D:/Photos/Lake weekend": [
       file("Boat.jpg", 5_720_000, 4, "15:02"),
+      file("Harbor.jpg", 6_120_000, 4, "11:20"),
+      file("Morning.jpg", 4_980_000, 4, "09:10"),
+      file("Mountains.jpg", 7_240_000, 4, "12:05"),
+      file("Route.pdf", 412_000, 5, "20:31"),
       file("Sunset.jpg", 4_410_000, 4, "18:22"),
     ],
   },

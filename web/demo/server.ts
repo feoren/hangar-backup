@@ -47,6 +47,21 @@ export function installServer(version: string) {
     });
   };
 
+  // The form on the page of a shared file: the same few invented words, and one download less.
+  document.addEventListener(
+    "submit",
+    (event) => {
+      const form = event.target;
+      if (!(form instanceof HTMLFormElement)) return;
+      if (event.defaultPrevented || !form.getAttribute("action")?.startsWith(API)) return;
+      event.preventDefault();
+      const address = new URL(form.action);
+      backend.answer("POST", address, Object.fromEntries(new FormData(form)));
+      saveWords("Demo");
+    },
+    false,
+  );
+
   // A file of a backup is a plain link to the server; here it saves a few invented words.
   document.addEventListener(
     "click",
@@ -54,15 +69,19 @@ export function installServer(version: string) {
       const link = event.target instanceof Element ? event.target.closest("a") : null;
       if (!link?.getAttribute("href")?.startsWith(API)) return;
       event.preventDefault();
-      const address = URL.createObjectURL(new Blob(["Hangar Backup, Demo\n"]));
-      const save = document.createElement("a");
-      save.href = address;
-      save.download = `${link.download || "Demo"}.txt`;
-      save.click();
-      setTimeout(() => {
-        URL.revokeObjectURL(address);
-      }, 1000);
+      saveWords(link.download || "Demo");
     },
     true,
   );
+}
+
+function saveWords(name: string) {
+  const address = URL.createObjectURL(new Blob(["Hangar Backup, Demo\n"]));
+  const save = document.createElement("a");
+  save.href = address;
+  save.download = `${name}.txt`;
+  save.click();
+  setTimeout(() => {
+    URL.revokeObjectURL(address);
+  }, 1000);
 }
