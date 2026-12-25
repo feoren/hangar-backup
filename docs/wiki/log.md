@@ -216,3 +216,7 @@ Full backup and restore of many small files are two to three times as fast, the 
 dropping any sync. Added: `raw/2026-12-25-measurements-small-files.md`,
 `sources/source-measurements-small-files.md`. Changed: `sources/source-measurements-0.1.0.md`
 (reference only), `index.md`.
+
+## [2026-12-25] update | The build number in everything published
+The owner wants X.Y.Z-Build for all Hangar products: release title, package names, `.deb` and `.rpm`
+release, rescue stick. Changed: `decisions/0003-version-scheme.md`.

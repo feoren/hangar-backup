@@ -15,6 +15,16 @@ class Packages(unittest.TestCase):
         self.assertEqual(build.names("deb", "0.3.0", "aarch64", True), "hangar-backup-agent_0.3.0_arm64.deb")
         self.assertEqual(build.names("rpm", "0.3.0", "aarch64", True), "hangar-backup-agent-0.3.0-1.aarch64.rpm")
 
+    def test_the_build_number_follows_the_version(self):
+        for kind, name in (
+            ("deb", "hangar-backup-agent_0.3.0-372_amd64.deb"),
+            ("rpm", "hangar-backup-agent-0.3.0-372.x86_64.rpm"),
+            ("msi", "hangar-backup-agent-0.3.0-372-windows-x86_64.msi"),
+            ("pkg", "hangar-backup-agent-0.3.0-372-macos-x86_64.pkg"),
+        ):
+            self.assertEqual(build.names(kind, "0.3.0", "x86_64", True, 372), name)
+        self.assertEqual(build.nfpm_config(Path("agent"), "x86_64", "0.3.0", None, 372)["release"], "372")
+
     def test_the_installed_program_is_no_file_of_the_package(self):
         config = build.nfpm_config(Path("agent"), "x86_64", "0.3.0", None)
         targets = [entry["dst"] for entry in config["contents"]]

@@ -439,7 +439,7 @@ name is not signed; the release text says what a release is signed with.
 | System | Install | Then connect (invite from **Add computer**) | Remove, connection stays | Remove with the connection |
 | --- | --- | --- | --- | --- |
 | Debian, Ubuntu | `sudo apt install ./hangar-backup-agent_<version>_amd64.deb` | `sudo /usr/local/bin/hangar-backup-agent install "<invite>"` | `sudo apt remove hangar-backup-agent` | `sudo apt purge hangar-backup-agent` |
-| Fedora and other RPM | `sudo dnf install ./hangar-backup-agent-<version>-1.x86_64.rpm` | the same | `sudo dnf remove hangar-backup-agent` | first `sudo hangar-backup-agent uninstall --delete-data`, then remove |
+| Fedora and other RPM | `sudo dnf install ./hangar-backup-agent-<version>.x86_64.rpm` | the same | `sudo dnf remove hangar-backup-agent` | first `sudo hangar-backup-agent uninstall --delete-data`, then remove |
 | Windows | double click the `.msi`, or `msiexec /i <msi> /qn` | double click the installer from **Add computer**, or as administrator `"C:\Program Files\Hangar Backup\service\hangar-backup-agent.exe" install "<invite>"` | **Installed apps**, or `msiexec /x <msi>` | `msiexec /x <msi> DELETEDATA=1` |
 | macOS | `sudo installer -pkg <pkg> -target /` | `sudo "/Library/Application Support/Hangar Backup/hangar-backup-agent" install "<invite>"` | `sudo ".../hangar-backup-agent" uninstall`, then `sudo pkgutil --forget com.feoren.hangar-backup.agent` and delete the `package` folder | `uninstall --delete-data` |
 

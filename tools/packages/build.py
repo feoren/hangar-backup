@@ -10,6 +10,9 @@ agent itself. The tools are fetched by version and SHA-256, never "latest".
     python tools/packages/build.py msi --programs <folder> --out <folder> --arch x86_64 [--signed]
     python tools/packages/build.py pkg --programs <folder> --out <folder> --arch aarch64 [--signed]
 
+With --build the version is X.Y.Z-Build (ADR 0003): in the file names, and as the release of the
+.deb and .rpm. MSI and macOS packages carry only X.Y.Z inside.
+
 A package that is not signed says so in its name.
 """
 
@@ -69,13 +72,15 @@ def mark(signed: bool) -> str:
     return "" if signed else "-unsigned"
 
 
-def names(kind: str, version: str, arch: str, signed: bool) -> str:
+def names(kind: str, version: str, arch: str, signed: bool, build: int | None = None) -> str:
     """The file name of a package; `arch` as ADR 0004 names it."""
+    if kind == "rpm":
+        return f"{NAME}-{version}-{build or 1}.{arch}{mark(signed)}.rpm"
+    if build:
+        version = f"{version}-{build}"
     if kind == "deb":
         debian = {"x86_64": "amd64", "aarch64": "arm64"}[arch]
         return f"{NAME}_{version}_{debian}{mark(signed)}.deb"
-    if kind == "rpm":
-        return f"{NAME}-{version}-1.{arch}{mark(signed)}.rpm"
     system = {"msi": "windows", "pkg": "macos"}[kind]
     return f"{NAME}-{version}-{system}-{arch}{mark(signed)}.{kind}"
 
@@ -134,14 +139,14 @@ def nfpm_program(tools: Path) -> Path:
     return target
 
 
-def nfpm_config(agent: Path, arch: str, version: str, gpg_key, root: Path = ROOT) -> dict:
+def nfpm_config(agent: Path, arch: str, version: str, gpg_key, build: int | None = None, root: Path = ROOT) -> dict:
     scripts = HERE / "linux"
     config = {
         "name": NAME,
         "arch": {"x86_64": "amd64", "aarch64": "arm64"}[arch],
         "platform": "linux",
         "version": version,
-        "release": "1",
+        "release": str(build or 1),
         "section": "admin",
         "priority": "optional",
         "maintainer": "Hangar Backup project <feoren@users.noreply.github.com>",
@@ -187,13 +192,13 @@ def build_linux(args) -> None:
     signed = args.gpg_key is not None
     for arch in args.arch or ARCHES:
         agent = program(args.programs, "agent", "linux", arch)
-        config = nfpm_config(agent, arch, args.version, args.gpg_key)
+        config = nfpm_config(agent, arch, args.version, args.gpg_key, args.build)
         with tempfile.TemporaryDirectory() as work:
             # JSON is YAML, which nfpm reads.
             path = Path(work) / "nfpm.yaml"
             path.write_text(json.dumps(config), encoding="utf-8")
             for kind in ("deb", "rpm"):
-                target = args.out / names(kind, args.version, arch, signed)
+                target = args.out / names(kind, args.version, arch, signed, args.build)
                 run([nfpm, "package", "--config", path, "--packager", kind, "--target", target])
 
 
@@ -213,7 +218,7 @@ def build_msi(args) -> None:
     if not util.is_dir():
         with zipfile.ZipFile(extension) as packed:
             packed.extractall(util)
-    target = args.out / names("msi", args.version, arch, args.signed)
+    target = args.out / names("msi", args.version, arch, args.signed, args.build)
     run(
         [
             "dotnet", wix / "tools" / "net6.0" / "any" / "wix.dll", "build",
@@ -238,7 +243,7 @@ def build_pkg(args) -> None:
         raise SystemExit("name one --arch")
     arch = args.arch[0]
     version = args.version.split("-", 1)[0]
-    target = args.out / names("pkg", args.version, arch, args.signed)
+    target = args.out / names("pkg", args.version, arch, args.signed, args.build)
     with tempfile.TemporaryDirectory() as work:
         root = Path(work) / "root"
         folder = root / "Library" / "Application Support" / "Hangar Backup" / "package"
@@ -274,6 +279,7 @@ def main(argv=None) -> None:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--tools", type=Path, default=ROOT / "target" / "package-tools")
     parser.add_argument("--version", default=None, help="default: the version of Cargo.toml")
+    parser.add_argument("--build", type=int, help="the number of commits of the source; without it the names have none")
     parser.add_argument("--arch", action="append", choices=ARCHES)
     parser.add_argument("--gpg-key", help="linux: an armored private key; its passphrase in NFPM_PASSPHRASE")
     parser.add_argument("--signed", action="store_true", help="msi, pkg: the package is going to be signed")

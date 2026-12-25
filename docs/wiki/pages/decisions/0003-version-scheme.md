@@ -6,7 +6,7 @@ superseded_by:
 tags: [release, version, web]
 sources: []
 created: 2026-12-17
-updated: 2026-12-17
+updated: 2026-12-25
 ---
 
 # ADR 0003: Version scheme X.Y.Z-Build
@@ -23,6 +23,11 @@ The owner wants versions like those of Hangar, and a list of what is new in the 
   `VERSION` of that crate. Where the repository is missing, as in Docker, the environment variable
   `HANGAR_BACKUP_BUILD` gives the number. Without either, and in a shallow copy, there is only `X.Y.Z`:
   no number is better than a wrong one.
+- **Everything published names the build (owner, 2026-12-25, the same for all Hangar products):** the
+  title of the release, the file names of the packages, the release of the `.deb` and `.rpm`, and the
+  version on the rescue stick. It counts from 0.2.0 on. Without it stay the Git tag `vX.Y.Z`, the tag
+  of the image and the version inside MSI and macOS packages, which other programs read, and the
+  programs and the stick, whose fixed file names carry no version at all.
 - **X** changes with something incompatible, **Y** with features, **Z** with fixes. Every release raises
   one of them.
 - **The code carries the upcoming version.** `Cargo.toml`, `web/package.json` and the first entry of

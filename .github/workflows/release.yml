@@ -277,11 +277,12 @@ jobs:
       - name: Packages
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          BUILD: ${{ needs.version.outputs.build }}
         run: |
           set -euo pipefail
           flag=""; if [ "$SIGN" = true ]; then flag=--signed; fi
           for arch in x86_64 aarch64; do
-            python tools/packages/build.py msi --programs programs --out packages --version "$VERSION" --arch "$arch" $flag
+            python tools/packages/build.py msi --programs programs --out packages --version "$VERSION" --build "$BUILD" --arch "$arch" $flag
           done
       - name: Check the packages
         shell: pwsh
@@ -392,12 +393,13 @@ jobs:
       - name: Packages
         env:
           VERSION: ${{ needs.version.outputs.version }}
+          BUILD: ${{ needs.version.outputs.build }}
         run: |
           set -euo pipefail
           flag=""; if [ "$SIGN" = true ]; then flag=--signed; fi
           for arch in x86_64 aarch64; do
             python3 tools/packages/build.py pkg --programs programs --out packages \
-              --version "$VERSION" --arch "$arch" $flag
+              --version "$VERSION" --build "$BUILD" --arch "$arch" $flag
           done
       - name: Sign and notarize the packages
         if: env.SIGN == 'true'
@@ -529,6 +531,7 @@ jobs:
           GPG_KEY: ${{ secrets.HANGAR_BACKUP_GPG_KEY }}
           NFPM_PASSPHRASE: ${{ secrets.HANGAR_BACKUP_GPG_PASSPHRASE }}
           VERSION: ${{ needs.version.outputs.version }}
+          BUILD: ${{ needs.version.outputs.build }}
         run: |
           set -euo pipefail
           flag=()
@@ -539,7 +542,7 @@ jobs:
             flag=(--gpg-key "$key")
           fi
           python3 tools/packages/build.py linux --programs dist --out dist \
-            --version "$VERSION" "${flag[@]}"
+            --version "$VERSION" --build "$BUILD" "${flag[@]}"
           rm -f "$RUNNER_TEMP/release.asc"
 
       - name: Public key and check of the signatures
@@ -658,7 +661,8 @@ jobs:
       id-token: write
       attestations: write
     env:
-      VERSION: ${{ needs.version.outputs.version }}
+      # As the programs show it (ADR 0003).
+      VERSION: ${{ needs.version.outputs.version }}-${{ needs.version.outputs.build }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -928,6 +932,7 @@ jobs:
           LINUX: ${{ vars.HANGAR_BACKUP_GPG_SIGN == 'true' }}
           IMAGE: ${{ needs.version.outputs.image }}
           VERSION: ${{ needs.version.outputs.version }}
+          BUILD: ${{ needs.version.outputs.build }}
           UPDATE_KEY: ${{ needs.version.outputs.update_key }}
         run: |
           set -euo pipefail
@@ -946,5 +951,5 @@ jobs:
 
           Every file has a provenance: gh attestation verify <file> -R $GH_REPO
           So does the server image: gh attestation verify oci://$IMAGE:$VERSION -R $GH_REPO"
-          gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes --verify-tag \
+          gh release create "$GITHUB_REF_NAME" dist/* --title "Hangar Backup $VERSION-$BUILD" --generate-notes --verify-tag \
             --notes "$notes"
