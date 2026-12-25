@@ -189,18 +189,34 @@ async fn numbers_that_change_with_every_look_neither_lose_nor_repeat_a_file() {
     setup.end().await;
 }
 
-/// A file system is asked about once per device and path of the job, not once per file.
+/// A file system is asked about once per device and path of the job, not once per file. The count
+/// ahead of a first backup is a walk of its own and asks for itself.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_file_system_is_asked_once_and_not_for_every_file() {
     let hooks = Hooks::take();
     let setup = Setup::new("numbers-asked", make_tree).await;
-    let run = setup.run(BackupKind::Full).await;
-    assert_eq!(setup.warnings(&run).await, Vec::new());
-    assert!(run.stats.files > 300);
     // Without `O_PATH` the look at an entry asks once for itself.
     let times = if cfg!(target_os = "linux") { 1 } else { 2 };
-    assert_eq!(hooks.statfs_calls(), times);
+    let first = setup.run(BackupKind::Full).await;
+    assert_eq!(setup.warnings(&first).await, Vec::new());
+    assert!(first.stats.files > 300);
+    // The count ends with the backup, which may be before it asked.
+    let asked = hooks.statfs_calls();
+    assert!((times..=2 * times).contains(&asked), "asked {asked} times");
+
+    // With an earlier backup nothing is counted ahead: what is asked now is the backup's own.
+    for n in 0..300 {
+        let path = setup.source().join(format!("many/{n}.txt"));
+        write(&path, format!("file {n}, longer than before").as_bytes());
+    }
+    tokio::time::sleep(SETTLE).await;
+    let before = hooks.statfs_calls();
+    let second = setup.run(BackupKind::Incremental).await;
+    assert_eq!(second.kind, BackupKind::Incremental);
+    assert_eq!(setup.warnings(&second).await, Vec::new());
+    assert_eq!(second.stats.files_read, 300);
+    assert_eq!(hooks.statfs_calls() - before, times);
     setup.end().await;
 }
 
