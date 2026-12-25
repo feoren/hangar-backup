@@ -291,7 +291,7 @@ export const en = {
   "error.copy_place":
     "The place of the second copy cannot be reached or refuses access. Check that it is connected and the access data is right.",
   "error.name": "Give a name of 1 to 100 characters.",
-  "error.password_length": "The password is too short.",
+  "error.password_length": "The password is too short or too long.",
   "error.disk_full": "The server's disk is full. Make room, then try again.",
   "error.timeout": "The server took too long to answer. Please try again.",
   "error.internal": "Something went wrong on the server. Its log says why.",
@@ -842,6 +842,7 @@ export const en = {
   "passkeys.create": "Create passkey",
   "passkeys.waits": "Your device asks …",
   "passkeys.again": "The passkey was not saved. Close this and start again.",
+  "passkeys.factor": "Your passkeys stop working then. Add them again afterwards.",
   "passkey.login": "Sign in with a passkey",
   "passkey.refused": "Signing in did not work with it. Use another passkey or your password.",
   "passkey.certificate":

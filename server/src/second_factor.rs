@@ -19,6 +19,7 @@ use zeroize::Zeroizing;
 use crate::activity::note;
 use crate::commands::StickRows;
 use crate::jobs::JobsError;
+use crate::passkeys;
 use crate::person::Person;
 use crate::secret::{self, NoRandomness};
 use crate::store::{Seal, SealError, Store};
@@ -250,6 +251,8 @@ impl SecondFactors {
                 .execute(&mut *tx)
                 .await?;
         }
+        // Whoever knew the password alone could have made one, and would still get in with it.
+        passkeys::forget(&mut tx, who).await?;
         self.end_others(&mut tx, who, keep, now_ms).await?;
         note(&mut tx, who, Deed::SecondFactorOn, None, None, now_ms).await?;
         tx.commit().await?;

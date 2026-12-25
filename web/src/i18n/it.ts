@@ -293,7 +293,7 @@ export const it: Messages = {
   "error.copy_place":
     "Il posto della seconda copia non è raggiungibile o rifiuta l'accesso. Controlla che sia collegato e che i dati di accesso siano giusti.",
   "error.name": "Inserisci un nome da 1 a 100 caratteri.",
-  "error.password_length": "La password è troppo corta.",
+  "error.password_length": "La password è troppo corta o troppo lunga.",
   "error.disk_full": "Il disco del server è pieno. Libera spazio e poi riprova.",
   "error.timeout": "Il server ha impiegato troppo tempo. Riprova.",
   "error.internal": "Qualcosa è andato storto sul server. Il suo registro indica il motivo.",
@@ -856,6 +856,7 @@ export const it: Messages = {
   "passkeys.create": "Crea passkey",
   "passkeys.waits": "Il tuo dispositivo chiede …",
   "passkeys.again": "La passkey non è stata salvata. Chiudi e ricomincia.",
+  "passkeys.factor": "Le tue passkey poi non varranno più. Aggiungile di nuovo in seguito.",
   "passkey.login": "Accedi con una passkey",
   "passkey.refused": "L'accesso non è riuscito. Usa un'altra passkey o la tua password.",
   "passkey.certificate":

@@ -19,6 +19,7 @@ import {
   type as typeIn,
   keptHere,
 } from "./testing";
+import { SecondFactorCard } from "./SecondFactor";
 import { text } from "./text";
 
 const bytes = (...some: number[]) => Uint8Array.from(some).buffer;
@@ -278,5 +279,29 @@ describe("signing in", () => {
     expect(shown()).toContain(text("passkey.refused"));
     await click(text("passkey.login"));
     expect(sent.filter(({ path }) => path === "/passkeys/challenge")).toHaveLength(2);
+  });
+});
+
+describe("turning the second factor on", () => {
+  const open = async () => {
+    await show(<SecondFactorCard />);
+    await click(text("factor.enable"));
+  };
+
+  it("says first that the passkeys have to be made again", async () => {
+    serveInvented();
+    await open();
+    expect(shown()).toContain(text("passkeys.factor"));
+  });
+
+  it("says nothing of them where there are none", async () => {
+    serveInvented({}, ({ method, path }) =>
+      method === "GET" && path === "/passkeys"
+        ? new Response(JSON.stringify({ host: HOST, keys: [] }))
+        : undefined,
+    );
+    await open();
+    expect(shown()).toContain(text("factor.begin"));
+    expect(shown()).not.toContain(text("passkeys.factor"));
   });
 });

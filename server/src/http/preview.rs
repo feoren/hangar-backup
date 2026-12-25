@@ -13,7 +13,7 @@ use super::download::{self, has_room, piece, room};
 use super::error::{ApiError, ApiResult};
 use super::reading::Reading;
 use crate::app::App;
-use crate::pixels::{pixels, Pixels, MAX_PIXELS};
+use crate::pixels::{Measure, Pixels, MAX_PIXELS};
 use crate::preview::{media_type, text, HEAD_BYTES, PDF};
 use crate::room::{bytes_with, Place};
 use crate::store::StoreError;
@@ -23,6 +23,10 @@ const CUT: HeaderName = HeaderName::from_static("hangar-backup-cut");
 
 /// A file may be cut into crumbs, and each is read and decrypted on its own.
 const MAX_PIECES: usize = 1000;
+
+/// So much of a picture is looked through for its size. Even megabytes of what a camera or an editor
+/// writes in front of it are less.
+const MAX_BEFORE_SIZE: usize = 8 * 1024 * 1024;
 
 /// Beside a chunk: the beginning of the file, and the same once more as the text that goes out.
 const BESIDE: usize = 2 * MAX_PREVIEW_TEXT as usize;
@@ -61,28 +65,36 @@ pub async fn answer(
     let enough = |begin: &Vec<u8>, bytes: usize| begin.len() >= bytes;
     while !enough(&begin, HEAD_BYTES) {
         let Some(chunk) = chunks.next() else { break };
-        add(&mut begin, piece(&app, *chunk).await?);
+        begin.append(&mut piece(&app, *chunk).await?);
     }
     let (mut response, media, cut) = match media_type(&begin[..begin.len().min(HEAD_BYTES)]) {
         Some(_) if size > MAX_PREVIEW_BYTES => {
             return Err(too_large());
         }
         Some(media) => {
-            // A photo may have a lot to say about itself before its size.
-            let mut count = pixels(media, &begin);
-            while count == Pixels::Unread && !enough(&begin, most) {
-                let Some(chunk) = chunks.next() else { break };
-                add(&mut begin, piece(&app, *chunk).await?);
-                count = pixels(media, &begin);
-            }
-            if matches!(count, Pixels::Of(count) if count > MAX_PIXELS) {
-                return Err(too_large());
-            }
+            let mut measure = Measure::of(media);
+            let mut read = begin.len();
+            let mut count = measure.feed(&begin);
             drop(begin);
+            while count == Pixels::Unread && read < MAX_BEFORE_SIZE {
+                let Some(chunk) = chunks.next() else { break };
+                let piece = piece(&app, *chunk).await?;
+                read += piece.len();
+                count = measure.feed(&piece);
+            }
+            match count {
+                Pixels::NoPicture => {}
+                Pixels::Of(count) if count <= MAX_PIXELS => {}
+                // One that does not tell its size could have any.
+                Pixels::Of(_) | Pixels::Unread | Pixels::Unknown => return Err(too_large()),
+            }
+            drop(measure);
             let response = download::stream(app, reading, size, all, place).await?;
             (response, media, false)
         }
         None => {
+            begin.truncate(most);
+            begin.shrink_to_fit();
             let mut checked = 0;
             while !enough(&begin, most) {
                 // Most of what is no text shows it early. Each look reads all of it again.

@@ -270,7 +270,7 @@ export const zh: Messages = {
   "error.copy_place":
     "无法访问第二份副本的位置，或访问被拒绝。请检查它是否已连接，以及访问信息是否正确。",
   "error.name": "请输入 1 到 100 个字符的名称。",
-  "error.password_length": "密码太短。",
+  "error.password_length": "密码太短或太长。",
   "error.disk_full": "服务器磁盘已满。请腾出空间后重试。",
   "error.timeout": "服务器响应时间过长，请重试。",
   "error.internal": "服务器出现问题。原因见服务器日志。",
@@ -782,6 +782,7 @@ export const zh: Messages = {
   "passkeys.create": "创建通行密钥",
   "passkeys.waits": "设备正在询问…",
   "passkeys.again": "通行密钥没有保存。请关闭后重新开始。",
+  "passkeys.factor": "开启后，你现有的通行密钥将失效。请在之后重新添加。",
   "passkey.login": "用通行密钥登录",
   "passkey.refused": "无法用它登录。请使用其他通行密钥或密码。",
   "passkey.certificate": "浏览器不信任服务器的证书，因此不允许在此使用通行密钥。",

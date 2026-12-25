@@ -41,7 +41,7 @@ impl Setup {
     }
 }
 
-const PNG: &[u8] = b"\x89PNG\r\n\x1a\nand the rest";
+const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\x02\0\0\0\x01and the rest";
 const HTML: &[u8] = b"<!DOCTYPE html><script>alert(1)</script>";
 const SVG: &[u8] = b"<svg xmlns='http://www.w3.org/2000/svg' onload='alert(1)'/>";
 
@@ -181,14 +181,46 @@ async fn a_picture_with_too_many_pixels_is_not_shown() {
     // The size of a photo stands after what the camera says, here in another chunk.
     let words = [b"\xff\xd8\xff\xe1\xff\xff", &[7; 0xFFFD][..]].concat();
     let frame = b"\xff\xc0\0\x11\x08\xff\xff\xff\xff\x03";
+    let small = b"\xff\xc0\0\x11\x08\x0b\xb8\x0f\xa0\x03";
+    // The profile for printing, 3 MiB in 48 parts.
+    let many = [b"\xff\xe2\xff\xff", &[7; 0xFFFD][..]].concat().repeat(48);
     let files = vec![
         file("/home/me/a", &[&most]),
         file("/home/me/b", &[&more]),
         file("/home/me/c", &[&words, frame]),
+        // Without a size, or one that comes too late.
         file("/home/me/d", &[&words]),
+        file("/home/me/e", &[b"\x89PNG\r\n\x1a\nand the rest"]),
+        file("/home/me/f", &[&words, &many, &many, &many, small]),
+        // As photos are: the size after 40 KiB and after 3 MiB.
+        file(
+            "/home/me/g",
+            &[b"\xff\xd8\xff\xe1\xa0\0", &[7; 0x9FFE], small],
+        ),
+        file("/home/me/h", &[&words, &many, small]),
     ];
-    let setup = Setup::new("preview-pixels", files, &[&most, &more, &words, frame]).await;
-    for (name, status) in [("a", 200), ("b", 413), ("c", 413), ("d", 200)] {
+    let contents: [&[u8]; 9] = [
+        &most,
+        &more,
+        &words,
+        frame,
+        b"\x89PNG\r\n\x1a\nand the rest",
+        &many,
+        small,
+        b"\xff\xd8\xff\xe1\xa0\0",
+        &[7; 0x9FFE],
+    ];
+    let setup = Setup::new("preview-pixels", files, &contents).await;
+    for (name, status) in [
+        ("a", 200),
+        ("b", 413),
+        ("c", 413),
+        ("d", 413),
+        ("e", 413),
+        ("f", 413),
+        ("g", 200),
+        ("h", 200),
+    ] {
         let shown = setup.show(name).await;
         assert_eq!(shown.status, status, "{name}");
         if status == 413 {

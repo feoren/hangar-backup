@@ -1481,6 +1481,7 @@ export function createBackend({
       case "POST /second-factor/confirm":
         if (!/^\d{6}$/.test(body.code)) return refused(401, "code");
         note("second_factor_on");
+        passkeys = passkeys.filter(({ owner }) => owner !== (user?.id ?? null));
         Object.assign(factor(), { enabled: true, recovery_codes_left: CODES.length });
         return ok({ codes: CODES });
       case "POST /second-factor/disable":

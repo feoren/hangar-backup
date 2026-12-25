@@ -291,7 +291,7 @@ export const pl: Messages = {
   "error.copy_place":
     "Miejsce drugiej kopii jest nieosiągalne albo odmawia dostępu. Sprawdź, czy jest podłączone i czy dane dostępu są poprawne.",
   "error.name": "Podaj nazwę o długości od 1 do 100 znaków.",
-  "error.password_length": "Hasło jest za krótkie.",
+  "error.password_length": "Hasło jest za krótkie lub za długie.",
   "error.disk_full": "Dysk serwera jest pełny. Zwolnij miejsce i spróbuj ponownie.",
   "error.timeout": "Serwer odpowiadał zbyt długo. Spróbuj ponownie.",
   "error.internal": "Na serwerze coś poszło nie tak. Przyczynę podaje jego dziennik.",
@@ -852,6 +852,7 @@ export const pl: Messages = {
   "passkeys.create": "Utwórz klucz dostępu",
   "passkeys.waits": "Urządzenie pyta …",
   "passkeys.again": "Klucz dostępu nie został zapisany. Zamknij to i zacznij od nowa.",
+  "passkeys.factor": "Twoje klucze dostępu przestaną potem działać. Dodaj je później na nowo.",
   "passkey.login": "Zaloguj się kluczem dostępu",
   "passkey.refused": "Nie udało się nim zalogować. Użyj innego klucza dostępu lub hasła.",
   "passkey.certificate":

@@ -431,7 +431,9 @@ hangar-backup-agent open-export backup-12.hbexport .
 
 It asks for the password of the file without showing it, or takes the first line of its input in a
 script. The ZIP gets its name in the folder only once the whole file has proven genuine, so nothing is
-left of a damaged one or after a wrong password, and it never replaces a file that is there. How the
+left of a damaged one, after a wrong password or after Ctrl+C, and it never replaces a file that is there.
+Only a run that was ended by force, by a power cut or the task manager, can leave a file called
+`<name>.zip.<number>.part`: it holds decrypted content, so delete it. How the
 file is made: [export-format.md](export-format.md).
 
 ## Waking the computer

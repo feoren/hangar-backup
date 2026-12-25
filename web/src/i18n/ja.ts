@@ -295,7 +295,7 @@ export const ja: Messages = {
   "error.copy_place":
     "2 つ目のコピーの場所に接続できないか、アクセスが拒否されました。接続とアクセス情報を確認してください。",
   "error.name": "1 から 100 文字の名前を入力してください。",
-  "error.password_length": "パスワードが短すぎます。",
+  "error.password_length": "パスワードが短すぎるか、長すぎます。",
   "error.disk_full": "サーバーのディスクがいっぱいです。空きを作ってからもう一度お試しください。",
   "error.timeout": "サーバーの応答に時間がかかりすぎました。もう一度お試しください。",
   "error.internal": "サーバーで問題が起きました。理由はサーバーのログにあります。",
@@ -859,6 +859,8 @@ export const ja: Messages = {
   "passkeys.create": "パスキーを作成",
   "passkeys.waits": "端末が確認しています…",
   "passkeys.again": "パスキーは保存されていません。閉じて、もう一度始めてください。",
+  "passkeys.factor":
+    "オンにすると、今のパスキーは使えなくなります。そのあとでもう一度追加してください。",
   "passkey.login": "パスキーでログイン",
   "passkey.refused": "ログインできませんでした。別のパスキーかパスワードを使ってください。",
   "passkey.certificate":

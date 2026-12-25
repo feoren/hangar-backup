@@ -202,7 +202,8 @@ async fn nothing_but_the_right_answer_signs_in() {
     server.add_passkey(&admin, PASSWORD, &key).await;
 
     type Change = fn(&mut Said);
-    let changes: [(&str, Change); 7] = [
+    let changes: [(&str, Change); 8] = [
+        ("another kind of key", |said| said.flags |= 0x08),
         ("for making one", |said| said.kind = "webauthn.create"),
         ("another page", |said| said.origin = "https://evil.test"),
         ("another port", |said| {
@@ -489,4 +490,45 @@ async fn without_an_address_with_a_name_there_are_no_passkeys() {
         assert_eq!((refused.status, refused.code()), (409, "address"));
         server.stop().await;
     }
+}
+
+/// Whoever knew the password alone could have made one, which would get around the code.
+#[tokio::test]
+async fn turning_the_second_factor_on_ends_the_passkeys_of_that_person() {
+    let (server, admin) = start("passkeys-factor").await;
+    let (_, anna) = server.member(&admin, "Anna", &[]).await;
+    let intruder = server.log_in(PASSWORD).await.cookie();
+    let (theirs, hers) = (Authenticator::new(b"intruder"), Authenticator::new(b"hers"));
+    server.add_passkey(&intruder, PASSWORD, &theirs).await;
+    server.add_passkey(&anna, MEMBER_PASSWORD, &hers).await;
+    let signed_in = server.passkey_login(&theirs, &Said::using(1)).await;
+    assert_eq!(signed_in.status, 200);
+    // One that is only begun does not get through either.
+    let begun = server.begin_passkey(&admin, PASSWORD).await.body;
+
+    let (secret, _) = server.turn_on(&admin, PASSWORD).await;
+    let left = server.get("/passkeys", &admin).await.body;
+    assert_eq!(left["keys"], json!([]));
+    let challenge = server.passkey_challenge().await;
+    let body = theirs.answer(&challenge, &Said::using(2));
+    let refused = server.post("/passkeys/login", "", body).await;
+    assert_eq!((refused.status, refused.code()), (403, "passkey"));
+    let gone = server.get("/passkeys", &signed_in.cookie()).await;
+    assert_eq!(gone.status, 401);
+    let late = Authenticator::new(b"late");
+    let made = late.make(&begun["challenge"], "Key", &Said::making());
+    assert_ne!(server.post("/passkeys", &admin, made).await.status, 200);
+    // Those of others stay.
+    let hers = server.passkey_login(&hers, &Said::using(1)).await;
+    assert_eq!(hers.status, 200, "{}", hers.text);
+
+    // A new one, made with the code, gets in.
+    let body = json!({ "password": PASSWORD, "code": app_code(&secret, now_ms()) });
+    let begun = server.post("/passkeys/begin", &admin, body).await;
+    let own = Authenticator::new(b"own");
+    let made = own.make(&begun.body["challenge"], "Key", &Said::making());
+    assert_eq!(server.post("/passkeys", &admin, made).await.status, 200);
+    let signed_in = server.passkey_login(&own, &Said::using(1)).await;
+    assert_eq!(signed_in.status, 200, "{}", signed_in.text);
+    server.stop().await;
 }

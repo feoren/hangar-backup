@@ -6,9 +6,9 @@ use anyhow::{bail, Context as _, Result};
 #[cfg(windows)]
 use hangar_backup_agent::setup::texts::{self, fill};
 use hangar_backup_agent::{
-    ask_hidden, connect, default_dir, only_system_libraries, open_export, platform,
-    run_in_foreground, setup, system, update_probe, write_template, ServiceError, Settings,
-    Template, DIR_VARIABLE, UPDATE_PROBE_ARGUMENT,
+    connect, default_dir, only_system_libraries, open_export_by_hand, platform, run_in_foreground,
+    setup, system, update_probe, write_template, ServiceError, Settings, Template, DIR_VARIABLE,
+    UPDATE_PROBE_ARGUMENT,
 };
 #[cfg(windows)]
 use hangar_backup_agent::{Access, AccessError};
@@ -118,8 +118,8 @@ fn start() -> Result<()> {
             let (Some(file), Some(folder), None) = (args.next(), args.next(), args.next()) else {
                 bail!("{USAGE}");
             };
-            let ask = || ask_hidden("Password of the export: ");
-            let zip = open_export(file.as_ref(), folder.as_ref(), ask)?;
+            let question = "Password of the export: ";
+            let zip = open_export_by_hand(file.as_ref(), folder.as_ref(), question)?;
             println!("Written: {}", zip.display());
             Ok(())
         }

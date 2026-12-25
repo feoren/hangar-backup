@@ -1064,7 +1064,8 @@ async fn guesses_at_the_same_moment_are_no_more_than_twenty() {
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(guesses, checked);
+    // One more once the last of them was wrong.
+    assert_eq!(guesses.min(20), checked);
     Arc::try_unwrap(server).ok().unwrap().stop().await;
 }
 
@@ -1092,5 +1093,94 @@ async fn a_link_from_before_goes_on() {
     assert_eq!(look(server, &token).await.body["folder"], false);
     assert_eq!(load(server, &token).await.bytes, CONTENT);
     assert_eq!(setup.list().await[0]["has_password"], false);
+    setup.server.stop().await;
+}
+
+async fn guesses(pool: &sqlx::SqlitePool) -> i64 {
+    let guesses = sqlx::query_scalar("SELECT guesses FROM shares");
+    guesses.fetch_one(pool).await.unwrap()
+}
+
+/// Whoever closes the page while the password is checked has not guessed wrong.
+#[tokio::test]
+async fn a_right_password_nobody_waits_for_is_given_back() {
+    let setup = Setup::new("share-guess-dropped").await;
+    let made = setup.protect(FILE, "sesame", Value::Null).await;
+    let token = made.body["token"].as_str().unwrap().to_owned();
+    let app = setup.server.app.clone();
+    let pool = app.store.pool();
+    let mut dropped = 0;
+    for (password, left) in [("sesame", 0), ("wrong1", 1)] {
+        let (app, token) = (app.clone(), token.clone());
+        let asked = tokio::spawn(async move {
+            let password = Some(password.to_owned().into());
+            let now = common::people::now_ms();
+            app.shares.open(&token, password, now).await.is_ok()
+        });
+        while guesses(&pool).await == 0 && !asked.is_finished() {
+            tokio::task::yield_now().await;
+        }
+        asked.abort();
+        dropped += usize::from(asked.await.is_err());
+        // The next one waits for the place, so the one before is through then.
+        let through = look_with(
+            &setup.server,
+            made.body["token"].as_str().unwrap(),
+            json!("sesame"),
+        );
+        assert_eq!(through.await.status, 200);
+        assert_eq!(guesses(&pool).await, left, "{password}");
+    }
+    assert_eq!(dropped, 2, "both were dropped in the middle");
+    drop(app);
+    setup.server.stop().await;
+}
+
+/// The last guess may be right, so nobody hears that the link is over before it was wrong.
+#[tokio::test]
+async fn the_last_guess_ends_a_link_only_once_it_was_wrong() {
+    let setup = Setup::new("share-guess-last").await;
+    let made = setup.protect(FILE, "sesame", Value::Null).await;
+    let token = made.body["token"].as_str().unwrap().to_owned();
+    let pool = setup.server.app.store.pool();
+    setup.sql("UPDATE shares SET guesses = 19").await;
+    let app = setup.server.app.clone();
+    let asked = tokio::spawn({
+        let token = token.clone();
+        async move {
+            let password = Some("sesame".to_owned().into());
+            app.shares
+                .open(&token, password, common::people::now_ms())
+                .await
+                .is_ok()
+        }
+    });
+    let mut in_the_middle = 0;
+    while !asked.is_finished() {
+        in_the_middle += usize::from(guesses(&pool).await == 20);
+        assert_eq!(setup.list().await.len(), 1);
+        let others = setup
+            .server
+            .app
+            .shares
+            .open(&token, None, common::people::now_ms());
+        let refused = others.await.err().unwrap();
+        assert!(matches!(
+            refused,
+            hangar_backup_server::shares::ShareError::Password
+        ));
+    }
+    assert!(in_the_middle > 0);
+    assert!(asked.await.unwrap());
+    assert_eq!(guesses(&pool).await, 19);
+    let wrong = look_with(&setup.server, &token, json!("wrong1")).await;
+    assert_eq!(wrong.code(), "share_password");
+    assert_gone(&setup.server, 1, &token).await;
+
+    // As a server leaves it that was stopped in the middle of the last one.
+    setup.sql("UPDATE shares SET guesses = 20").await;
+    let right = look_with(&setup.server, &token, json!("sesame")).await;
+    assert_eq!(right.code(), "share_gone");
+    assert_gone(&setup.server, 1, &token).await;
     setup.server.stop().await;
 }

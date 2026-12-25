@@ -89,7 +89,8 @@ async fn one_member_cannot_fill_the_memory_with_downloads() {
         getrandom::fill(content).unwrap();
     }
     // Looks like a picture.
-    contents[0][..8].copy_from_slice(b"\x89PNG\r\n\x1a\n");
+    let head = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\x0f\xa0\0\0\x0b\xb8";
+    contents[0][..head.len()].copy_from_slice(head);
     for content in &contents {
         put(store, run, content).await.unwrap();
     }

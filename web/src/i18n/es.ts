@@ -297,7 +297,7 @@ export const es: Messages = {
   "error.copy_place":
     "No se puede acceder al lugar de la segunda copia o rechaza el acceso. Comprueba que esté conectado y que los datos de acceso sean correctos.",
   "error.name": "Escribe un nombre de 1 a 100 caracteres.",
-  "error.password_length": "La contraseña es demasiado corta.",
+  "error.password_length": "La contraseña es demasiado corta o demasiado larga.",
   "error.disk_full": "El disco del servidor está lleno. Libera espacio e inténtalo de nuevo.",
   "error.timeout": "El servidor ha tardado demasiado. Inténtalo de nuevo.",
   "error.internal": "Algo ha fallado en el servidor. Su registro indica el motivo.",
@@ -852,6 +852,7 @@ export const es: Messages = {
   "passkeys.create": "Crear llave de acceso",
   "passkeys.waits": "Tu dispositivo pregunta …",
   "passkeys.again": "La llave de acceso no se ha guardado. Cierra esto y empieza de nuevo.",
+  "passkeys.factor": "Tus llaves de acceso dejarán de valer. Añádelas de nuevo después.",
   "passkey.login": "Entrar con llave de acceso",
   "passkey.refused": "No se ha podido entrar con ella. Usa otra llave de acceso o tu contraseña.",
   "passkey.certificate":
