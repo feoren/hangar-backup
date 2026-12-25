@@ -131,18 +131,15 @@ async fn what_is_taken_along_opens_with_its_password_and_with_nothing_else() {
     assert_eq!(setup.exported().await, 1);
     let (file, whole) = joined(&loaded);
     assert!(whole);
-    for secret in [
-        "Secret plan",
-        "large.bin",
-        "what is planned",
-        "PK\u{3}\u{4}",
-    ] {
-        let has = file
-            .windows(secret.len())
-            .any(|part| part == secret.as_bytes());
-        assert!(!has, "{secret}");
+    let holds = |part: &[u8]| file.windows(part.len()).any(|at| at == part);
+    for secret in ["Secret plan", "large.bin", "what is planned"] {
+        assert!(!holds(secret.as_bytes()), "{secret}");
     }
     let told = open(test, &file, &name).unwrap();
+    // Not the four bytes of the signature alone: in 40 MiB of cipher text they come up by chance.
+    let zip = std::fs::read(folder_of(test).join("opened/me.zip")).unwrap();
+    assert!(zip.starts_with(b"PK\x03\x04"));
+    assert!(!holds(&zip[..16]), "the archive lies there in the clear");
     let expected = ["me/", "me/Secret plan.txt", "me/more/", "me/more/large.bin"];
     assert_eq!(names(&told), expected);
     assert_eq!(told[3]["size"], CHUNK * CHUNKS);
