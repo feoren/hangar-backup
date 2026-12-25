@@ -248,6 +248,46 @@ export function Toggle({ label, hint, checked, change, disabled }: ToggleProps) 
   );
 }
 
+interface SegmentsProps<T> {
+  /** The name for a screen reader, or the id of the heading that says it. */
+  label?: string;
+  labelledBy?: string;
+  /** Each choice with its name. */
+  options: readonly (readonly [value: T, name: ReactNode])[];
+  value: T;
+  choose: (value: T) => void;
+  /** `systems`: all as wide as each other. `fill`: as wide as the form. */
+  look?: "systems" | "fill";
+  icon?: ReactNode;
+}
+
+/** A few ways to see or do the same, beside each other; one of them is on. */
+export function Segments<T extends string | number | boolean>(props: SegmentsProps<T>) {
+  const { label, labelledBy, options, value, choose, look, icon } = props;
+  return (
+    <div
+      className={look ? `segments ${look}` : "segments"}
+      role="group"
+      aria-label={label}
+      aria-labelledby={labelledBy}
+    >
+      {icon}
+      {options.map(([one, name]) => (
+        <button
+          key={String(one)}
+          type="button"
+          aria-pressed={one === value}
+          onClick={() => {
+            choose(one);
+          }}
+        >
+          {name}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 interface DialogProps {
   title: string;
   /** Without it only what the dialog holds closes it: for something that is shown just once. */

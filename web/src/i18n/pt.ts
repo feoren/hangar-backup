@@ -31,7 +31,7 @@ export const pt: Messages = {
   "password.label": "Palavra-passe",
   "password.old": "Palavra-passe atual",
   "password.new": "Nova palavra-passe",
-  "password.rule": "Pelo menos 10 caracteres",
+  "password.rule": "Pelo menos {count} caracteres",
   "password.short": "A palavra-passe é demasiado curta.",
   "password.repeat": "Repete a palavra-passe",
   "password.differs": "As palavras-passe não são iguais.",
@@ -1016,7 +1016,6 @@ export const pt: Messages = {
   "share.password": "Proteger com uma palavra-passe",
   "share.password.hint": "Só a ligação não abre então nada.",
   "share.password.suggest": "Sugerir outra",
-  "share.password.rule": "Pelo menos {count} caracteres",
   "share.password.send":
     "Envia a palavra-passe por outro meio que não o da ligação, por exemplo por telefone. A palavra-passe também só se vê agora.",
   "share.password.copy": "Copiar palavra-passe",

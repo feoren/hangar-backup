@@ -31,7 +31,7 @@ export const el: Messages = {
   "password.label": "Κωδικός πρόσβασης",
   "password.old": "Τρέχων κωδικός πρόσβασης",
   "password.new": "Νέος κωδικός πρόσβασης",
-  "password.rule": "Τουλάχιστον 10 χαρακτήρες",
+  "password.rule": "Τουλάχιστον {count} χαρακτήρες",
   "password.short": "Ο κωδικός πρόσβασης είναι πολύ σύντομος.",
   "password.repeat": "Επανάληψη κωδικού πρόσβασης",
   "password.differs": "Οι κωδικοί πρόσβασης δεν ταιριάζουν.",
@@ -1031,7 +1031,6 @@ export const el: Messages = {
   "share.password": "Προστασία με κωδικό πρόσβασης",
   "share.password.hint": "Μόνος του ο σύνδεσμος τότε δεν ανοίγει τίποτα.",
   "share.password.suggest": "Πρόταση άλλου",
-  "share.password.rule": "Τουλάχιστον {count} χαρακτήρες",
   "share.password.send":
     "Στείλε τον κωδικό με άλλον τρόπο από τον σύνδεσμο, για παράδειγμα τηλεφωνικά. Και τον κωδικό τον βλέπεις μόνο τώρα.",
   "share.password.copy": "Αντιγραφή κωδικού",

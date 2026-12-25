@@ -31,7 +31,7 @@ export const en = {
   "password.label": "Password",
   "password.old": "Current password",
   "password.new": "New password",
-  "password.rule": "At least 10 characters",
+  "password.rule": "At least {count} characters",
   "password.short": "The password is too short.",
   "password.repeat": "Repeat the password",
   "password.differs": "The passwords are not the same.",
@@ -997,7 +997,6 @@ export const en = {
   "share.password": "Protect it with a password",
   "share.password.hint": "The link alone then opens nothing.",
   "share.password.suggest": "Suggest a new one",
-  "share.password.rule": "At least {count} characters",
   "share.password.send":
     "Send the password another way than the link, for example by phone. You see the password only now, too.",
   "share.password.copy": "Copy password",

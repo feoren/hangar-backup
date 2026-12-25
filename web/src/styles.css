@@ -1916,6 +1916,7 @@ dialog[open] {
 
 .job:not(.alone) .strip {
   justify-self: start;
+  max-width: 100%;
 }
 
 @container (max-width: 439.98px) {
@@ -2140,12 +2141,14 @@ dialog[open] {
   }
 }
 
-/* The narrowest phones: the logo says enough. */
-@media (max-width: 360px) {
+/* A phone that would cut off the name: the logo says enough. */
+@media (max-width: 400px) {
   .brand .label {
     display: none;
   }
+}
 
+@media (max-width: 360px) {
   .tiles {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -6581,4 +6584,11 @@ aside .update-hint:not(:disabled):hover {
 /* What is done with the folder stands together at the end of the line. */
 .folder-tools > .pick-all {
   margin-inline-end: auto;
+}
+
+/* With one more sign in the bar of a phone, half a name would be left: the logo says enough. */
+@media (max-width: 480px) {
+  aside:has(.update-hint) .brand .label {
+    display: none;
+  }
 }

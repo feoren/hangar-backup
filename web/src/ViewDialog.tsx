@@ -6,7 +6,7 @@ import { swapped } from "./look";
 import { Moving } from "./Moving";
 import { canHide, isPlain, PLAIN_VIEW, type Card, type View } from "./overviewView";
 import { text } from "./text";
-import { Dialog } from "./ui";
+import { Dialog, Segments } from "./ui";
 
 const CARD_NAMES: Record<Card, MessageKey> = {
   protection: "protect",
@@ -32,20 +32,17 @@ export function ViewDialog({ view, change, cards, arrange, close }: ViewDialogPr
     <Dialog title={text("files.view")} close={close}>
       <div className="view-choice">
         <h3 id="view-size">{text("devices")}</h3>
-        <div className="segments" role="group" aria-labelledby="view-size">
-          {[false, true].map((compact) => (
-            <button
-              key={String(compact)}
-              type="button"
-              aria-pressed={view.compact === compact}
-              onClick={() => {
-                change({ ...view, compact });
-              }}
-            >
-              {text(compact ? "view.compact" : "view.large")}
-            </button>
-          ))}
-        </div>
+        <Segments
+          labelledBy="view-size"
+          options={[
+            [false, text("view.large")],
+            [true, text("view.compact")],
+          ]}
+          value={view.compact}
+          choose={(compact) => {
+            change({ ...view, compact });
+          }}
+        />
       </div>
       {shown.length > 1 && (
         <div className="view-cards">

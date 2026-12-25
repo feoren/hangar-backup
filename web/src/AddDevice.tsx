@@ -14,7 +14,7 @@ import { isLocalHost } from "./address";
 import { dateTime } from "./format";
 import { navigate } from "./router";
 import { language, text } from "./text";
-import { CopyButton, Dialog, ErrorText, Waiting, useSending } from "./ui";
+import { CopyButton, Dialog, ErrorText, Segments, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
 /** Names the computer itself, so no other one finds the server there. */
@@ -204,20 +204,13 @@ function Setup({ invite, downloads, command }: SetupProps) {
     <div className="setup">
       <p>{text("install.intro")}</p>
       {/* Named also when it is the only one, so nobody takes it for the system they have. */}
-      <div className="segments systems" role="group" aria-label={text("device.system")}>
-        {systems.map((one) => (
-          <button
-            key={one}
-            type="button"
-            aria-pressed={one === system}
-            onClick={() => {
-              choose(one);
-            }}
-          >
-            {text(`system.${one}`)}
-          </button>
-        ))}
-      </div>
+      <Segments
+        label={text("device.system")}
+        options={systems.map((one) => [one, text(`system.${one}`)] as const)}
+        value={system}
+        choose={choose}
+        look="systems"
+      />
       {system === "windows" ? (
         <WindowsSetup invite={invite} targets={arches} />
       ) : (

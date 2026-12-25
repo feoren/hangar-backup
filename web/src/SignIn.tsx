@@ -59,7 +59,7 @@ export function LoginForm({ done, hasMembers }: LoginFormProps) {
             id="code"
             wrong={wrong}
             label="factor.code"
-            hint="factor.code.hint"
+            hint={text("factor.code.hint")}
             value={code}
             change={setCode}
             autoComplete="one-time-code"
@@ -93,7 +93,7 @@ export function LoginForm({ done, hasMembers }: LoginFormProps) {
                 id="name"
                 wrong={wrong}
                 label="name"
-                hint="login.name.hint"
+                hint={text("login.name.hint")}
                 value={name}
                 change={setName}
                 autoComplete="username"
@@ -177,7 +177,7 @@ export function JoinForm({ code, signedIn, leave, done }: JoinFormProps) {
             id="password"
             wrong={wrong}
             label="password.new"
-            hint="password.rule"
+            hint={text("password.rule", { count: MIN_PASSWORD_CHARS })}
             value={password}
             change={setPassword}
             autoComplete="new-password"
@@ -215,7 +215,7 @@ export function SetupForm({ done }: FormProps) {
             id="code"
             wrong={wrong}
             label="setup.code"
-            hint="setup.hint"
+            hint={text("setup.hint")}
             value={code}
             change={setCode}
             autoComplete="off"
@@ -227,7 +227,7 @@ export function SetupForm({ done }: FormProps) {
             id="password"
             wrong={wrong}
             label="password.new"
-            hint="password.rule"
+            hint={text("password.rule", { count: MIN_PASSWORD_CHARS })}
             value={password}
             change={setPassword}
             autoComplete="new-password"
@@ -251,7 +251,7 @@ interface FieldProps {
   /** The field the last attempt failed at. */
   wrong: FieldId | undefined;
   label: MessageKey;
-  hint?: MessageKey;
+  hint?: string;
   value: string;
   change: (value: string) => void;
   type?: "text" | "password";
@@ -280,7 +280,7 @@ function Field({ id, wrong, label, hint, change, ...input }: FieldProps) {
         required
         {...input}
       />
-      {hint && <small id={`${id}-hint`}>{text(hint)}</small>}
+      {hint && <small id={`${id}-hint`}>{hint}</small>}
     </div>
   );
 }

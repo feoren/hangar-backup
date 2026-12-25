@@ -1,5 +1,5 @@
-// A backup, or a folder of it, as one encrypted file to take along (docs/http-api.md, "Taking a
-// backup along"), and the line that opens it again without a server.
+// A backup, or a folder of it, as one encrypted file to take along (docs/http-api.md, "A backup to
+// take along"), and the line that opens it again without a server.
 
 import { send, type Platform } from "./api";
 import { object, text } from "./check";
@@ -7,6 +7,8 @@ import type * as wire from "./wire";
 
 /** As in the protocol (`MIN_EXPORT_PASSWORD_CHARS`). */
 export const MIN_EXPORT_PASSWORD_CHARS = 10;
+/** As in the server (`MAX_PASSWORD_BYTES`), in UTF-8. */
+export const MAX_EXPORT_PASSWORD_BYTES = 1000;
 
 export interface ExportTicket {
   /** Good once, within a minute. */

@@ -155,9 +155,7 @@ function LinkPassword({ value, change }: LinkPasswordProps) {
           {text("share.password.suggest")}
         </button>
       </div>
-      <small id={`${id}-hint`}>
-        {text("share.password.rule", { count: MIN_SHARE_PASSWORD_CHARS })}
-      </small>
+      <small id={`${id}-hint`}>{text("password.rule", { count: MIN_SHARE_PASSWORD_CHARS })}</small>
     </div>
   );
 }

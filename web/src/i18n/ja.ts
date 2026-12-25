@@ -31,7 +31,7 @@ export const ja: Messages = {
   "password.label": "パスワード",
   "password.old": "現在のパスワード",
   "password.new": "新しいパスワード",
-  "password.rule": "10 文字以上",
+  "password.rule": "{count} 文字以上",
   "password.short": "パスワードが短すぎます。",
   "password.repeat": "パスワードをもう一度入力",
   "password.differs": "パスワードが一致しません。",
@@ -1019,7 +1019,6 @@ export const ja: Messages = {
   "share.password": "パスワードで保護する",
   "share.password.hint": "リンクだけでは何も開けなくなります。",
   "share.password.suggest": "別の候補を出す",
-  "share.password.rule": "{count} 文字以上",
   "share.password.send":
     "パスワードは、電話などリンクとは別の方法で伝えてください。パスワードも表示されるのは今だけです。",
   "share.password.copy": "パスワードをコピー",

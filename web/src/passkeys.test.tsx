@@ -69,6 +69,7 @@ beforeEach(() => {
 afterEach(() => {
   clear();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 const field = (at = 0) => {
@@ -107,6 +108,15 @@ describe("the card", () => {
     expect(button(text("passkeys.add"))).toBeUndefined();
     // What is there can still be taken away.
     expect(shown()).toContain("iPhone");
+  });
+
+  it("takes a page below the name of the server for another one, as the server does", async () => {
+    withPasskeys();
+    vi.spyOn(location, "hostname", "get").mockReturnValue("backup.example.org");
+    serveInvented({ host: "example.org" });
+    await show(<PasskeyCard />);
+    expect(shown()).toContain(text("passkeys.other_host", { host: "example.org" }));
+    expect(button(text("passkeys.add"))).toBeUndefined();
   });
 
   it("says so in a browser that knows none", async () => {
@@ -243,6 +253,11 @@ describe("signing in", () => {
       expect(button(text("passkey.login"))).toBeUndefined();
       clear();
     }
+    vi.spyOn(location, "hostname", "get").mockReturnValue(`backup.${HOST}`);
+    serveOut(HOST);
+    await show(<App />);
+    expect(document.querySelector("input[type=password]")).not.toBeNull();
+    expect(button(text("passkey.login"))).toBeUndefined();
   });
 
   it("stays quiet when somebody closes the window of the browser", async () => {

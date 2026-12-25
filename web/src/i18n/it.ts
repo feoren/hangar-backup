@@ -31,7 +31,7 @@ export const it: Messages = {
   "password.label": "Password",
   "password.old": "Password attuale",
   "password.new": "Nuova password",
-  "password.rule": "Almeno 10 caratteri",
+  "password.rule": "Almeno {count} caratteri",
   "password.short": "La password è troppo corta.",
   "password.repeat": "Ripeti la password",
   "password.differs": "Le password non coincidono.",
@@ -1012,7 +1012,6 @@ export const it: Messages = {
   "share.password": "Proteggi con una password",
   "share.password.hint": "Il link da solo allora non apre nulla.",
   "share.password.suggest": "Proponine un'altra",
-  "share.password.rule": "Almeno {count} caratteri",
   "share.password.send":
     "Invia la password in un modo diverso dal link, ad esempio per telefono. Anche la password si vede solo adesso.",
   "share.password.copy": "Copia password",

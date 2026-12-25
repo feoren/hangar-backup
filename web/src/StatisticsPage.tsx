@@ -20,7 +20,7 @@ import { bytes, change, count, inTime, share, shortDay } from "./format";
 import { Icon } from "./Icon";
 import { grouped, outlook, type Outlook } from "./outlook";
 import { text } from "./text";
-import { PageTitle, Waiting } from "./ui";
+import { PageTitle, Segments, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
 export const PERIODS = [7, 30, 90, 365] as const;
@@ -40,21 +40,19 @@ interface PeriodSwitchProps {
 /** The period of all figures and charts, once in the head of the page. */
 function PeriodSwitch({ days, choose }: PeriodSwitchProps) {
   return (
-    <div className="segments" role="group" aria-label={text("chart.range")}>
-      <Icon name="calendar" />
-      {PERIODS.map((period) => (
-        <button
-          key={period}
-          type="button"
-          aria-pressed={period === days}
-          onClick={() => {
-            choose(period);
-          }}
-        >
-          {period === 365 ? text("chart.year") : text("chart.days", { count: count(period) })}
-        </button>
-      ))}
-    </div>
+    <Segments
+      label={text("chart.range")}
+      icon={<Icon name="calendar" />}
+      options={PERIODS.map(
+        (period) =>
+          [
+            period,
+            period === 365 ? text("chart.year") : text("chart.days", { count: count(period) }),
+          ] as const,
+      )}
+      value={days}
+      choose={choose}
+    />
   );
 }
 

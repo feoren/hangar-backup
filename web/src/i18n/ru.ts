@@ -31,7 +31,7 @@ export const ru: Messages = {
   "password.label": "Пароль",
   "password.old": "Текущий пароль",
   "password.new": "Новый пароль",
-  "password.rule": "Не менее 10 символов",
+  "password.rule": "Не менее {count} символов",
   "password.short": "Пароль слишком короткий.",
   "password.repeat": "Повторите пароль",
   "password.differs": "Пароли не совпадают.",
@@ -1010,7 +1010,6 @@ export const ru: Messages = {
   "share.password": "Защитить паролем",
   "share.password.hint": "Одна ссылка тогда ничего не откроет.",
   "share.password.suggest": "Предложить другой",
-  "share.password.rule": "Не меньше {count} символов",
   "share.password.send":
     "Передайте пароль не тем же путём, что ссылку, например по телефону. Пароль тоже виден только сейчас.",
   "share.password.copy": "Скопировать пароль",

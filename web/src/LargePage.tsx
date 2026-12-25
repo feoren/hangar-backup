@@ -24,7 +24,7 @@ import {
   type LargeItem,
 } from "./suggestions";
 import { text } from "./text";
-import { Done, ErrorText, PageTitle, useLostFocus, useSending, Waiting } from "./ui";
+import { Done, ErrorText, PageTitle, Segments, useLostFocus, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
 interface Owner {
@@ -197,7 +197,17 @@ function Folder({ owner, at, start, reload }: FolderProps) {
       <Problem error={failed} />
       <div className="folder-tools">
         <p className="muted">{text("large.total", { size: bytes(value.totalBytes) })}</p>
-        {canMap && <MapSwitch map={asMap} show={show} />}
+        {canMap && (
+          <Segments
+            label={text("files.view")}
+            options={[
+              [false, text("files.list")],
+              [true, text("large.map")],
+            ]}
+            value={asMap}
+            choose={show}
+          />
+        )}
       </div>
       {value.items.length === 0 && <p className="muted">{text("folder.empty")}</p>}
       {canMap && asMap ? (
@@ -217,26 +227,6 @@ function Folder({ owner, at, start, reload }: FolderProps) {
       {!(canMap && asMap) && value.items.length >= MOST_LARGE && (
         <p className="muted">{text("large.some")}</p>
       )}
-    </div>
-  );
-}
-
-/** The same as lines or as areas: the browser remembers what was chosen. */
-function MapSwitch({ map, show }: { map: boolean; show: (map: boolean) => void }) {
-  return (
-    <div className="segments" role="group" aria-label={text("files.view")}>
-      {[false, true].map((one) => (
-        <button
-          key={String(one)}
-          type="button"
-          aria-pressed={one === map}
-          onClick={() => {
-            show(one);
-          }}
-        >
-          {text(one ? "large.map" : "files.list")}
-        </button>
-      ))}
     </div>
   );
 }

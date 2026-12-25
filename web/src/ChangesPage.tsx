@@ -26,7 +26,7 @@ import { RestoreDialog } from "./RestoreDialog";
 import { changesAddress, Link, navigate, snapshotAddress } from "./router";
 import { chooseAll, dropAll, isChosen, isCovered, toggle, type Picked } from "./selection";
 import { text } from "./text";
-import { ErrorText, PageTitle, Waiting } from "./ui";
+import { ErrorText, PageTitle, Segments, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
 interface Compared {
@@ -257,21 +257,21 @@ function Changes({ newer, older, source, devices, nowMs }: PairProps) {
       </p>
       <section className="card browse" aria-label={text("changes")}>
         <div className="folder-tools">
-          <div className="segments" role="group" aria-label={text("changes.show")}>
-            {(["all", ...CHANGE_KINDS] as const).map((which) => (
-              <button
-                key={which}
-                type="button"
-                aria-pressed={kind === which}
-                onClick={() => {
-                  setKind(which);
-                }}
-              >
-                {text(`changes.${which}`)}
-                {amount(which) !== false && <small>{amount(which)}</small>}
-              </button>
-            ))}
-          </div>
+          <Segments
+            label={text("changes.show")}
+            options={(["all", ...CHANGE_KINDS] as const).map(
+              (which) =>
+                [
+                  which,
+                  <>
+                    {text(`changes.${which}`)}
+                    {amount(which) !== false && <small>{amount(which)}</small>}
+                  </>,
+                ] as const,
+            )}
+            value={kind}
+            choose={setKind}
+          />
           {back.length > 0 && back.length <= MAX_RESTORE_PATHS && (
             <label className="pick-all">
               <input
