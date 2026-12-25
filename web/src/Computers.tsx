@@ -11,6 +11,7 @@ import { JobList, Presence, type Everything } from "./Overview";
 import { Paused, PauseMenu } from "./Pause";
 import { QuotaLine } from "./Quota";
 import { useRights } from "./rights";
+import { tabOf } from "./live";
 import { Link } from "./router";
 import { shownState, StateMark } from "./RunParts";
 import { remember, rememberedValue } from "./stored";
@@ -141,7 +142,9 @@ function CompactCard({ device, all, reload }: CardProps) {
                 {run ? (
                   <span className="brief-state">
                     <StateMark state={shownState(run)} />
-                    {!running && <small>{ago(run.finishedAt ?? run.startedAt, nowMs)}</small>}
+                    <small>
+                      {running ? tabOf([running]) : ago(run.finishedAt ?? run.startedAt, nowMs)}
+                    </small>
                   </span>
                 ) : (
                   <small>{text("job.never")}</small>
