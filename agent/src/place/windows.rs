@@ -14,6 +14,8 @@ use std::os::windows::ffi::OsStrExt as _;
 use std::os::windows::fs::{symlink_dir, symlink_file, MetadataExt as _, OpenOptionsExt as _};
 use std::os::windows::io::AsRawHandle as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use hangar_backup_protocol::Entry;
@@ -55,6 +57,43 @@ const PRIVATE: &str = "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;OW)";
 
 /// How the system writes a path on another computer.
 const SHARE_START: &str = r"\\?\UNC\";
+
+/// Gives a file that was written beside its place its name, see [`Dir::placer`].
+pub struct Placer {
+    from: PathBuf,
+    to: PathBuf,
+    /// As the folder has them, see [`Dir`].
+    patience: Duration,
+    budget: Duration,
+    spent: Arc<AtomicU64>,
+}
+
+impl Placer {
+    /// Fails when there is anything.
+    pub fn place(&self) -> io::Result<()> {
+        #[cfg(feature = "test-hooks")]
+        crate::testing::before_place(&self.to.file_name().unwrap_or_default().to_string_lossy())?;
+        let (from, to) = (wide(&self.from), wide(&self.to));
+        self.wait(|| {
+            // SAFETY: both are strings that end with a zero and outlive the call.
+            let moved = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) };
+            match moved {
+                0 => Err(io::Error::last_os_error()),
+                _ => Ok(()),
+            }
+        })
+    }
+
+    /// Removes what was written and gets no name.
+    pub fn discard(&self) {
+        let _ = self.wait(|| fs::remove_file(&self.from));
+    }
+
+    /// As [`Dir::wait`]: whoever may read the folder can hold the file with an oplock.
+    fn wait<T>(&self, work: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+        bounded_in(self.patience, self.budget, &self.spent, work)
+    }
+}
 
 pub struct Dir {
     path: PathBuf,
@@ -358,19 +397,22 @@ impl Dir {
     /// when that wait was in vain. Where a program merely has the file open the open fails at once,
     /// which says nothing of whether the file can be replaced.
     fn await_free(&self, name: &str) -> io::Result<()> {
-        // What was waited in vain is added to the account, and nothing else is.
-        let before = self.spent.spent.load(std::sync::atomic::Ordering::Relaxed);
-        let opened = self.wait(|| {
+        // What was waited in vain is added to the account, and nothing else is. On one of its own
+        // first: other threads add to the shared one meanwhile.
+        let shared = &self.spent.spent;
+        let before = shared.load(Ordering::Relaxed);
+        let own = AtomicU64::new(before);
+        let opened = bounded_in(self.patience, self.budget, &own, || {
             OpenOptions::new()
                 .read(true)
                 .share_mode(0)
                 .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
                 .open(self.path.join(name))
         });
+        let in_vain = own.into_inner().saturating_sub(before);
+        shared.fetch_add(in_vain, Ordering::Relaxed);
         match opened {
-            Err(error) if self.spent.spent.load(std::sync::atomic::Ordering::Relaxed) > before => {
-                Err(error)
-            }
+            Err(error) if in_vain > 0 => Err(error),
             _ => Ok(()),
         }
     }
@@ -442,15 +484,21 @@ impl Dir {
 
     /// Fails when there is anything.
     pub fn place(&self, from: &str, to: &str) -> io::Result<()> {
+        self.placer(from, to)?.place()
+    }
+
+    /// [`Dir::place`] for another thread to do later. The folder stays what it is as long as this
+    /// `Dir` lives, so that has to be longer.
+    pub fn placer(&self, from: &str, to: &str) -> io::Result<Placer> {
         self.spare(to)?;
         self.guard()?;
-        let (from, to) = (wide(&self.path.join(from)), wide(&self.path.join(to)));
-        // SAFETY: both are strings that end with a zero and outlive the call.
-        let moved = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) };
-        match moved {
-            0 => Err(io::Error::last_os_error()),
-            _ => Ok(()),
-        }
+        Ok(Placer {
+            from: self.path.join(from),
+            to: self.path.join(to),
+            patience: self.patience,
+            budget: self.budget,
+            spent: self.spent.spent.clone(),
+        })
     }
 
     /// Where the link under `name` leads, as Windows tells it; the form may differ from the one
@@ -542,17 +590,27 @@ impl Dir {
         entry: &Entry,
         _handover: Handover,
     ) -> io::Result<Lacking> {
-        set_time(file, entry)?;
-        Ok(Lacking::default())
+        finish_file(file, entry, _handover)
     }
 
     /// Only now: a read-only file could not be moved to its place on every file system.
     pub fn finish_placed(&self, file: &File, entry: &Entry) -> io::Result<()> {
-        if entry.readonly || entry.hidden || entry.system {
-            set_attributes(file, entry, FILE_ATTRIBUTE_ARCHIVE)?;
-        }
-        Ok(())
+        finish_placed(file, entry)
     }
+}
+
+/// [`Dir::finish_file`], which needs nothing of the folder.
+pub fn finish_file(file: &File, entry: &Entry, _handover: Handover) -> io::Result<Lacking> {
+    set_time(file, entry)?;
+    Ok(Lacking::default())
+}
+
+/// [`Dir::finish_placed`], likewise.
+pub fn finish_placed(file: &File, entry: &Entry) -> io::Result<()> {
+    if entry.readonly || entry.hidden || entry.system {
+        set_attributes(file, entry, FILE_ATTRIBUTE_ARCHIVE)?;
+    }
+    Ok(())
 }
 
 fn kind_of(meta: &fs::Metadata, no_links: bool) -> Kind {
@@ -808,6 +866,32 @@ mod tests {
         dir.replace("new", "name").unwrap();
         assert_eq!(fs::read_to_string(&name).unwrap(), "restored");
         drop(dir);
+    }
+
+    /// Whoever may read the folder can hold the file that is being written with an oplock, so giving
+    /// it its name and removing it must not wait for them for ever either.
+    #[test]
+    fn a_temporary_file_that_another_program_holds_is_given_up_after_a_while() {
+        use crate::testutil::{oplock::Holder, TempDir};
+        let temp = TempDir::new("place-oplock-placer");
+        let new = temp.path().join("new");
+        fs::write(&new, "restored").unwrap();
+        let mut dir = Dir::hold(temp.path().to_owned()).unwrap();
+        dir.patience = Duration::from_millis(500);
+        let placer = dir.placer("new", "name").unwrap();
+        let holder = Holder::of_a_reader(&new);
+        let begun = std::time::Instant::now();
+        let failed = placer.place().unwrap_err();
+        assert_eq!(failed.raw_os_error(), Some(32), "{failed:?}");
+        placer.discard();
+        assert!(holder.is_asked(0));
+        assert!(
+            begun.elapsed() < Duration::from_secs(8),
+            "{:?}",
+            begun.elapsed()
+        );
+        holder.release();
+        assert!(!temp.path().join("name").exists());
     }
 
     /// Somebody who holds a file at the target with an oplock and never answers must not hold up the

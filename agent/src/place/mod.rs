@@ -22,9 +22,9 @@ pub use own::id_of;
 pub use own::{id_at, Own, Places};
 pub use private::{holds_other_files, own_file, own_folder, Private};
 #[cfg(unix)]
-pub use unix::{Dir, Key};
+pub use unix::{finish_file, finish_placed, Dir, Key, Placer};
 #[cfg(windows)]
-pub use windows::{Dir, Key};
+pub use windows::{finish_file, finish_placed, Dir, Key, Placer};
 
 /// What lies under a name; links are not followed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

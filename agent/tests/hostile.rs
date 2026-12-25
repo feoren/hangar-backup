@@ -7,6 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use hangar_backup_agent::testing::Hooks;
 use hangar_backup_protocol::agent::{
     Action, Command, CommandResult, DeviceToken, Existing, Platform, RestoreOrder, RestoreTarget,
 };
@@ -750,4 +751,69 @@ mod unix {
         assert_eq!(warnings.len() as u64, given, "{warnings:?}");
         setup.agent.stop().await.unwrap();
     }
+}
+
+/// Small new files are written side by side. None of them may pass for another, and what a
+/// restore that was cut off left of them goes away.
+#[tokio::test(flavor = "multi_thread")]
+async fn many_small_files_are_told_apart_and_nothing_half_written_stays() {
+    // `F07` comes first in the list and is likely still on the way when `f07` is looked at.
+    let mut names = vec!["F07".to_owned()];
+    names.extend((0..40).map(|n| format!("f{n:02}")));
+    let mut list = vec![folder("/h")];
+    list.extend(names.iter().map(|name| file(&format!("/h/{name}"))));
+    let setup = setup("hostile-many", &[], vec![list.clone()]).await;
+    let (files, failed, warnings) = restored(setup.result().await);
+    let clashes = u64::from(cfg!(any(windows, target_os = "macos")));
+    assert_eq!(failed, clashes, "{warnings:?}");
+    assert_eq!(files, names.len() as u64 - clashes);
+    assert_eq!(fs::read(setup.target("h/F07")).unwrap(), b"/h/F07");
+    assert_eq!(time_of(&setup.target("h/f39")), SECONDS);
+    let here = || {
+        let entries = fs::read_dir(setup.target("h")).unwrap();
+        entries
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(here().len() as u64, files, "{:?}", here());
+
+    for number in [0, 15] {
+        let left = format!("h/.hangar-backup-restore.tmp.{number}");
+        fs::write(setup.target(&left), b"half").unwrap();
+    }
+    fs::remove_file(setup.target("h/f20")).unwrap();
+    let (files, _, _) = restored(setup.again(6, list).await);
+    assert_eq!(files, 1);
+    assert_eq!(fs::read(setup.target("h/f20")).unwrap(), b"/h/f20");
+    assert_eq!(
+        here().len() as u64,
+        names.len() as u64 - clashes,
+        "{:?}",
+        here()
+    );
+    setup.agent.stop().await.unwrap();
+}
+
+/// Names that only these two tests have, since the hook sees every restore of this process.
+#[tokio::test(flavor = "multi_thread")]
+async fn warnings_of_files_on_the_way_come_before_that_of_a_damaged_part() {
+    let hooks = Hooks::take();
+    hooks.before_place(|name| match name {
+        "told-first" => Err(std::io::ErrorKind::PermissionDenied.into()),
+        _ => Ok(()),
+    });
+    let pages = vec![
+        vec![folder("/h"), file("/h/told-first")],
+        vec![file("/h/u")],
+        vec![file("/h/v")],
+    ];
+    let setup = setup_with("hostile-order", &[], pages, |state| {
+        state.restore_page_error = Some((1, 410));
+    })
+    .await;
+    let (files, failed, warnings) = restored(setup.result().await);
+    assert_eq!((files, failed), (1, 2), "{warnings:?}");
+    assert!(warnings[0].starts_with("Not restored"), "{warnings:?}");
+    assert!(warnings[1].contains("damaged"), "{warnings:?}");
+    setup.agent.stop().await.unwrap();
 }

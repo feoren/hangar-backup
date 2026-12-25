@@ -381,6 +381,12 @@ async fn many_small_files() {
     report_server(root, "after three runs");
     the_list(&server, third.id).await;
 
+    // Reads and sends nothing new; the server reads every chunk again to check it.
+    let (fourth, took) = run_of(&server, job, BackupKind::Full, 4).await;
+    describe("full again", &fourth, took);
+    assert_eq!(fourth.state, RunState::Succeeded);
+    assert_eq!(fourth.stats.files, wanted);
+
     let took = restore(&server, &dir, third.id, "source", "restored").await;
     println!(
         "  restore speed: {:.0} files/s",

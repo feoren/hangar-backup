@@ -272,7 +272,8 @@ starts with; change it here when a better reason turns up.
   orders a full one wants every file read again, so it goes on only within the same order; there the
   server has read or written every chunk it takes over and does not read them once more. The admin's
   cancel ends it for good. An agent that was stopped itself waits for the next order.
-- **What an unfinished restore left behind** (`.hangar-backup-restore.tmp` and `.new`) is left out
+- **What an unfinished restore left behind** (`.hangar-backup-restore.tmp`, the numbered
+  `.hangar-backup-restore.tmp.<n>` of small files written side by side, and `.new`) is left out
   without a word. A folder of that name, which no restore makes, is named in a warning.
 
 ## Restoring

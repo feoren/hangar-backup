@@ -210,3 +210,9 @@ The session cookie alone opens nothing any more: every request also needs the se
 
 ## [2026-12-25] update | A standstill is told
 The icon tells of a lost server and of a stopped agent, the service ends with an error when nobody asked for its end, and the server sends heartbeats to a monitoring service. Not checked: an installed service, notices on a real desktop, sleep and networks of a real notebook. Changed: `decisions/0006-watching-over-backups.md`.
+
+## [2026-12-25] ingest | Measurements for many small files
+Full backup and restore of many small files are two to three times as fast, the restore without
+dropping any sync. Added: `raw/2026-12-25-measurements-small-files.md`,
+`sources/source-measurements-small-files.md`. Changed: `sources/source-measurements-0.1.0.md`
+(reference only), `index.md`.

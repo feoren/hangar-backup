@@ -8,7 +8,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use hangar_backup_protocol::agent::{EntryPage, MAX_CHUNK_QUERY};
 use hangar_backup_protocol::image::ImagePage;
-use hangar_backup_protocol::{ChunkId, Entry};
+use hangar_backup_protocol::{ChunkId, Entry, MIN_CHUNK_BYTES};
 use tokio::runtime::Handle;
 use tokio::sync::mpsc::error::TryRecvError;
 use tokio::sync::{mpsc, OwnedSemaphorePermit, Semaphore};
@@ -26,6 +26,9 @@ pub const QUEUE_ITEMS: usize = 256;
 /// Chunk data in flight at most, in KiB, so a run's memory does not depend on the file size.
 pub const BUDGET_KIB: usize = 32 * 1024;
 const MAX_UPLOADS: usize = 8;
+/// More at once for small chunks, which spend their time waiting for the server's disk and not on
+/// the line.
+const MAX_SMALL_UPLOADS: usize = 16;
 /// Chunks asked about in one request; fewer when the queue runs dry first.
 const BATCH: usize = 64;
 const _: () = assert!(BATCH <= MAX_CHUNK_QUERY);
@@ -203,7 +206,13 @@ impl Uploader {
                 continue;
             }
             self.gate.pass(&self.control).await?;
-            while self.uploads.len() >= MAX_UPLOADS {
+            let small = chunk.data.len() <= MIN_CHUNK_BYTES as usize;
+            let limit = if small {
+                MAX_SMALL_UPLOADS
+            } else {
+                MAX_UPLOADS
+            };
+            while self.uploads.len() >= limit {
                 if let Some(joined) = self.uploads.join_next().await {
                     check(joined)?;
                 }

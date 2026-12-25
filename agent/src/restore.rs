@@ -19,6 +19,8 @@ use std::io::{self, Read as _, Write as _};
 use std::ops::Range;
 use std::sync::{Arc, Mutex, PoisonError};
 
+use bytes::Bytes;
+
 use hangar_backup_protocol::agent::{
     select, CommandResult, Existing, Platform, RestoreCount, RestoreOrder, RestoreTarget, Selection,
 };
@@ -37,6 +39,10 @@ use crate::fetch::{FetchError, Fetcher};
 use crate::log::log;
 use crate::paths;
 use crate::place::{self, Dir, Found, Handover, Key, Kind, Lacking, PlaceError};
+
+mod finish;
+
+use finish::{Finishers, Job, Outcome, Pending};
 
 /// What is being written, until it gets its name. The same for every order, so the next one clears
 /// away what an earlier one left. An agent works on one restore at a time.
@@ -455,6 +461,8 @@ struct Slot {
     name: String,
     /// The name of a copy beside what is there, not the name from the backup.
     copy: bool,
+    /// Nothing was under the name when it was looked at.
+    fresh: bool,
 }
 
 /// Whether what lies there is the file or link that the backup has: the same size, for a file,
@@ -498,6 +506,9 @@ struct Restorer {
     control: Arc<Control>,
     fetcher: Fetcher,
     tally: Tally,
+    /// Small new files of the open folder that are not in their place yet. Before `stack`: dropping
+    /// them waits for the threads, which write into the folders that `stack` holds.
+    finishers: Finishers,
     stack: Vec<Frame>,
     /// Chosen paths the list has not named yet.
     missing: HashSet<String>,
@@ -542,6 +553,7 @@ impl Restorer {
             budget,
             met: HashSet::new(),
             lane: Lane::default(),
+            finishers: Finishers::default(),
         }
     }
 
@@ -550,6 +562,9 @@ impl Restorer {
             Listing::Asked => self.pages(source),
             Listing::Given(entries) => self.page(0, &entries),
         };
+        // What is on the way gets its name, or not, before anything is done with its folder.
+        let settled = self.settle();
+        let end = end.and(settled);
         // Also after an early end: the folders made so far get what belongs to them. But when the
         // order comes again, they stay marked and open for what is still missing in them.
         let comes_again = match &end {
@@ -602,6 +617,8 @@ impl Restorer {
             let answer = match source.handle.block_on(asked) {
                 Ok(answer) => answer,
                 Err(error) if error.status() == Some(410) => {
+                    // So the warnings keep the order of the list.
+                    self.settle()?;
                     self.gap = true;
                     let text = "A part of the file list is damaged; files are missing without being named.";
                     self.tally.fail("", Said::new(reason::BACKUP_DAMAGED, text));
@@ -634,11 +651,15 @@ impl Restorer {
         for (index, entry) in entries.iter().enumerate() {
             let selection = self.check(entry)?;
             if let Some(told) = self.blocked_by(&entry.path) {
+                self.settle()?;
                 match told {
                     Some(told) => self.tally.fail(&entry.path, told.clone()),
                     None => self.tally.failed += 1,
                 }
                 continue;
+            }
+            if (self.stack.last()).is_some_and(|frame| !is_below(&entry.path, &frame.path)) {
+                self.settle()?;
             }
             while let Some(frame) = self
                 .stack
@@ -708,6 +729,8 @@ impl Restorer {
         let Err(trouble) = self.write(entry, selection, chunks) else {
             return self.report();
         };
+        // So the warnings keep the order of the list.
+        self.settle()?;
         // Each entry below is told as well, not only the folder.
         let own = matches!(&trouble, Trouble::Place(error) if error.is_own());
         let said = match trouble {
@@ -729,6 +752,11 @@ impl Restorer {
         selection: Selection,
         chunks: Range<usize>,
     ) -> Result<(), Trouble> {
+        // Folders and links, and whatever leads to another folder, wait for the files on the way.
+        let here = (self.stack.last()).is_some_and(|top| parent(&entry.path) == Some(&top.path));
+        if !(here && matches!(entry.kind, EntryKind::File { .. })) {
+            self.settle().map_err(Trouble::End)?;
+        }
         if entry.kind == EntryKind::Directory && self.stack.len() >= place::deepest() {
             return Err(PlaceError::Deep.into());
         }
@@ -820,7 +848,7 @@ impl Restorer {
             self.tally
                 .warn(path, Said::new(reason::MADE_ABOVE, MADE_ABOVE));
         }
-        let _ = resolved.dir.remove(TEMPORARY);
+        clear_leftovers(&resolved.dir);
         self.stack.push(Frame {
             path: parent(path).unwrap_or_default().to_owned(),
             dir: resolved.dir,
@@ -953,7 +981,7 @@ impl Restorer {
             true
         } else {
             // Left by an agent that was cut off in the middle of a file.
-            let _ = dir.remove(TEMPORARY);
+            clear_leftovers(&dir);
             // Only the agent's own word counts, not that of somebody who may write here.
             let marker = dir.look(MARKER)?;
             // On Windows an owner says little, what counts is who may write in the folder: they
@@ -1020,12 +1048,13 @@ impl Restorer {
     /// The name the entry is written under: its own when it is free or may be taken, the name of
     /// a copy when both are to be kept. `None` when what is there stays and nothing is written.
     fn may_write(&mut self, entry: &Entry, name: &str) -> Result<Option<Slot>, Trouble> {
-        let own = || Slot {
+        let own = |fresh| Slot {
             name: name.to_owned(),
             copy: false,
+            fresh,
         };
         let Some(found) = self.top()?.look(name)? else {
-            return Ok(Some(own()));
+            return Ok(Some(own(true)));
         };
         match found.kind {
             Kind::Folder => Err(Trouble::Said(Said::new(
@@ -1037,7 +1066,7 @@ impl Restorer {
                 "Not restored: there is something else of this name.",
             ))),
             Kind::File | Kind::Link => match self.order.existing {
-                Existing::Overwrite => Ok(Some(own())),
+                Existing::Overwrite => Ok(Some(own(false))),
                 Existing::Keep => {
                     self.top()?.remember(name)?;
                     self.tally.kept += 1;
@@ -1073,6 +1102,7 @@ impl Restorer {
                     return Ok(Some(Slot {
                         name: candidate,
                         copy: true,
+                        fresh: true,
                     }))
                 }
                 // Taken, whatever it is: a copy of an earlier restore is no proof of anything now.
@@ -1116,10 +1146,22 @@ impl Restorer {
         own: usize,
         chunks: Range<usize>,
     ) -> Result<(), Trouble> {
+        let small = own <= 1 && finish::takes(entry, name);
+        // A name that one on the way may share is only looked at once that one is there.
+        let on_the_way = !self.finishers.is_idle()
+            && (!small
+                || self.finishers.holds(name)
+                || !matches!(place::find(&self.top()?.dir, name), Ok(None)));
+        if on_the_way {
+            self.settle().map_err(Trouble::End)?;
+        }
         self.claim(&entry.path)?;
         let Some(slot) = self.may_write(entry, name)? else {
             return Ok(());
         };
+        if small && slot.fresh && !slot.copy && self.finishers.ready() {
+            return self.hand_over(entry, slot, chunks.start..chunks.start + own, chunks.end);
+        }
         self.halted().map_err(Trouble::End)?;
         let mut file = self.top()?.dir.create(TEMPORARY)?;
         let filled = self.fill(&mut file, entry, &slot, own, chunks);
@@ -1140,14 +1182,7 @@ impl Restorer {
     ) -> Result<(), Trouble> {
         let mut size = 0;
         for index in chunks.start..chunks.start + own {
-            let bytes = match self.fetcher.get(index..chunks.end) {
-                Ok(bytes) => bytes,
-                Err(FetchError::Damaged) => {
-                    let text = "Not restored: its backup on the server is damaged.";
-                    return Err(Trouble::Said(Said::new(reason::BACKUP_DAMAGED, text)));
-                }
-                Err(FetchError::Api(error)) => return Err(Trouble::End(error.into())),
-            };
+            let bytes = self.chunk(index..chunks.end)?;
             file.write_all(&bytes)?;
             size += bytes.len() as u64;
             self.report().map_err(Trouble::End)?;
@@ -1155,17 +1190,164 @@ impl Restorer {
         let handover = self.handover();
         let lacking = self.top()?.dir.finish_file(file, entry, handover)?;
         file.sync_all()?;
-        self.put(slot)?;
+        self.put(TEMPORARY, slot)?;
+        // The content is in its place now; what is still missing is worth a warning only.
+        let attributes = self.top()?.dir.finish_placed(file, entry).is_ok();
+        self.placed_file(&entry.path, size, lacking, attributes);
+        Ok(())
+    }
+
+    /// The plain content of chunk `range.start`, see [`Fetcher::get`].
+    fn chunk(&mut self, range: Range<usize>) -> Result<Bytes, Trouble> {
+        match self.fetcher.get(range) {
+            Ok(bytes) => Ok(bytes),
+            Err(FetchError::Damaged) => {
+                let text = "Not restored: its backup on the server is damaged.";
+                Err(Trouble::Said(Said::new(reason::BACKUP_DAMAGED, text)))
+            }
+            Err(FetchError::Api(error)) => Err(Trouble::End(error.into())),
+        }
+    }
+
+    fn placed_file(&mut self, path: &str, size: u64, lacking: Lacking, attributes: bool) {
         self.tally.files += 1;
         self.tally.bytes += size;
-        self.tally.note(&entry.path, lacking);
-        // The content is in its place now; what is still missing is worth a warning only.
-        if self.top()?.dir.finish_placed(file, entry).is_err() {
+        self.tally.note(path, lacking);
+        if !attributes {
             let text = "Restored, but its attributes could not be set.";
             let said = Said::new(reason::ATTRIBUTES_NOT_SET, text);
-            self.tally.warn(&entry.path, said);
+            self.tally.warn(path, said);
+        }
+    }
+
+    /// Writes a small file that nothing is in the way of on one of the [`Finishers`]; what became
+    /// of it is told by [`Restorer::settle`], or here when there are too many on the way.
+    fn hand_over(
+        &mut self,
+        entry: &Entry,
+        slot: Slot,
+        own: Range<usize>,
+        end: usize,
+    ) -> Result<(), Trouble> {
+        while self.finishers.is_full() {
+            self.settle_one().map_err(Trouble::End)?;
+        }
+        let content = match own.is_empty() {
+            true => Bytes::new(),
+            false => self.chunk(own.start..end)?,
+        };
+        self.halted().map_err(Trouble::End)?;
+        let temporary = self.finishers.temporary();
+        let handover = self.handover();
+        let control = self.control.clone();
+        let overwrite = self.order.existing == Existing::Overwrite;
+        let top = self.top()?;
+        let file = top.dir.create(&temporary)?;
+        let placer = match top.dir.placer(&temporary, &slot.name) {
+            Ok(placer) => placer,
+            Err(error) => {
+                drop(file);
+                let _ = top.dir.remove(&temporary);
+                return Err(error.into());
+            }
+        };
+        let job = Job {
+            file,
+            content,
+            entry: entry.clone(),
+            handover,
+            placer,
+            control,
+            overwrite,
+        };
+        if let Err(error) = self.finishers.submit(job, temporary.clone(), slot.name) {
+            let _ = self.top()?.dir.remove(&temporary);
+            return Err(error.into());
         }
         Ok(())
+    }
+
+    /// Waits for every file on the way and counts it, in the order of the list. All of them, also
+    /// after one that ends the restore.
+    fn settle(&mut self) -> Result<(), End> {
+        let mut end = Ok(());
+        while !self.finishers.is_idle() {
+            end = end.and(self.settle_one());
+        }
+        end
+    }
+
+    fn settle_one(&mut self) -> Result<(), End> {
+        let Some(Pending {
+            path,
+            name,
+            temporary,
+            outcome,
+        }) = self.finishers.next()
+        else {
+            return Ok(());
+        };
+        let size = outcome.size;
+        let done = match outcome.what {
+            Outcome::Placed {
+                lacking,
+                attributes,
+            } => Ok((lacking, attributes)),
+            // As for any other file.
+            Outcome::Appeared {
+                file,
+                lacking,
+                entry,
+            } => {
+                let slot = Slot {
+                    name: name.clone(),
+                    copy: false,
+                    fresh: false,
+                };
+                // Replacing can wait for a program that holds the file, so this one is named.
+                let waits = |file: String| {
+                    let mut lane = self.lane.lock().unwrap_or_else(PoisonError::into_inner);
+                    std::mem::replace(&mut *lane, file)
+                };
+                let before = waits(self.target(&path));
+                let put = self.put(&temporary, &slot);
+                *self.lane.lock().unwrap_or_else(PoisonError::into_inner) = before;
+                let attributes = put.is_ok()
+                    && (self.top().ok())
+                        .is_some_and(|top| top.dir.finish_placed(&file, &entry).is_ok());
+                if put.is_err() {
+                    drop(file);
+                    if let Ok(top) = self.top() {
+                        let _ = top.dir.remove(&temporary);
+                    }
+                }
+                put.map(|()| (lacking, attributes))
+            }
+            Outcome::Failed(error) => Err(Trouble::Place(error.into())),
+            Outcome::Lost => {
+                if let Ok(top) = self.top() {
+                    let _ = top.dir.remove(&temporary);
+                }
+                let error = io::Error::other("the thread that wrote it has ended");
+                Err(Trouble::Place(error.into()))
+            }
+            Outcome::Halted(reason) => Err(Trouble::End(ApiError::Halted(reason).into())),
+        };
+        match done {
+            Ok((lacking, attributes)) => {
+                // Only for the next name; this one is in its place, so it must not count as
+                // failed.
+                if let Ok(top) = self.top() {
+                    let _ = top.remember(&name);
+                }
+                self.placed_file(&path, size, lacking, attributes);
+            }
+            Err(Trouble::End(end)) => return Err(end),
+            Err(Trouble::Place(error)) if error.is_full() => return Err(End::DiskFull),
+            Err(Trouble::Place(error)) => self.tally.fail(&path, placed(&error)),
+            Err(Trouble::Said(said)) => self.tally.fail(&path, said),
+        }
+        self.report()
     }
 
     fn link(
@@ -1188,7 +1370,7 @@ impl Restorer {
         let top = self.top()?;
         top.dir.link(TEMPORARY, target, folder)?;
         let finished = top.dir.finish_link(TEMPORARY, entry, handover);
-        if let Err(trouble) = self.put(&slot) {
+        if let Err(trouble) = self.put(TEMPORARY, &slot) {
             let _ = self.top()?.dir.remove(TEMPORARY);
             return Err(trouble);
         }
@@ -1204,8 +1386,8 @@ impl Restorer {
         Ok(())
     }
 
-    /// Moves what was written to its name.
-    fn put(&mut self, slot: &Slot) -> Result<(), Trouble> {
+    /// Moves what was written under `from` to its name.
+    fn put(&mut self, from: &str, slot: &Slot) -> Result<(), Trouble> {
         self.halted().map_err(Trouble::End)?;
         let existing = self.order.existing;
         #[cfg(windows)]
@@ -1219,15 +1401,15 @@ impl Restorer {
             #[cfg(windows)]
             Existing::Overwrite => {
                 top.dir
-                    .replace_once_free(TEMPORARY, &slot.name, || match control.halted() {
+                    .replace_once_free(from, &slot.name, || match control.halted() {
                         Some(reason) => Err(Trouble::End(ApiError::Halted(reason).into())),
                         None => Ok(()),
                     })?;
             }
             #[cfg(not(windows))]
-            Existing::Overwrite => top.dir.replace(TEMPORARY, &slot.name)?,
+            Existing::Overwrite => top.dir.replace(from, &slot.name)?,
             // Fails when something has come to the name since it was looked at.
-            Existing::Keep | Existing::KeepBoth => top.dir.place(TEMPORARY, &slot.name)?,
+            Existing::Keep | Existing::KeepBoth => top.dir.place(from, &slot.name)?,
         }
         // Only for the next name; this one is in its place, so it must not count as failed. A
         // copy is not what any entry of the list means, so no entry may take it for one.
@@ -1308,6 +1490,15 @@ pub fn is_own_name(name: &str) -> bool {
     [TEMPORARY, MARKER]
         .iter()
         .any(|own| own.eq_ignore_ascii_case(name))
+        || finish::is_temporary(name)
+}
+
+/// Removes what a restore that was cut off left half written in a folder.
+fn clear_leftovers(dir: &Dir) {
+    let _ = dir.remove(TEMPORARY);
+    for name in finish::temporaries() {
+        let _ = dir.remove(&name);
+    }
 }
 
 /// The folder a path lies in; none for the root, a drive or a share.

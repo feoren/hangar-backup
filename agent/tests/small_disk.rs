@@ -301,6 +301,75 @@ async fn a_restore_onto_a_full_disk_keeps_what_was_there() {
     let _ = fs::remove_dir_all(&disk);
 }
 
+/// Small files are written several at once, so several meet the full disk together.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+#[ignore = "needs a small file system: tools/hardening/run.sh"]
+async fn many_small_files_onto_a_full_disk_leave_nothing_half_written() {
+    const FILES: u64 = 60;
+    let disk = small("HB_SMALL_TARGET", "restore-many");
+    let dir = TempDir::new("full-many");
+    let source = dir.path().join("source");
+    for n in 0..FILES {
+        write(&source.join(format!("{n:02}.bin")), &noise(200_000, n + 1));
+    }
+    let server = Server::start(dir.path(), "127.0.0.1:0").await;
+    server.connect(dir.path()).await;
+    let agent = Agent::start(settings(&dir.path().join("agent")));
+    let path = dir.protocol("source");
+    let job = server.job(vec![path.clone()], Vec::new()).await;
+    let snapshot = server.back_up(job).await;
+
+    let folder = disk.join("target");
+    let restored = folder.join(path.trim_start_matches('/'));
+    fs::create_dir(&folder).unwrap();
+    let filler = fill(&disk, 3 * MB);
+    let request = || RestoreRequest {
+        device_id: None,
+        paths: vec![path.clone()],
+        target: RestoreTarget::Folder {
+            path: folder.to_str().unwrap().into(),
+        },
+        existing: Existing::Overwrite,
+        copy_label: None,
+        offset_minutes: 0,
+    };
+    let command = server.order_restore(snapshot, request()).await;
+    let CommandResult::Failed { reason: why, .. } = server.answer(command).await else {
+        panic!("a restore onto a full disk succeeded");
+    };
+    assert_eq!(why.unwrap().code, reason::DISK_FULL);
+    let names: Vec<_> = fs::read_dir(&restored)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert!(
+        !names.is_empty() && names.len() < FILES as usize,
+        "{names:?}"
+    );
+    // Under their real names only, and each one whole.
+    for name in names {
+        let was = fs::read(source.join(&name)).unwrap();
+        assert!(fs::read(restored.join(&name)).unwrap() == was, "{name:?}");
+    }
+
+    fs::remove_file(filler).unwrap();
+    let command = server.order_restore(snapshot, request()).await;
+    let answer = server.answer(command).await;
+    assert!(
+        matches!(answer, CommandResult::Restored { failed: 0, .. }),
+        "{answer:?}"
+    );
+    let things = |folder: &Path| {
+        let mut things = BTreeMap::new();
+        on_disk(folder, "", &mut things);
+        things
+    };
+    assert!(things(&restored) == things(&source));
+    agent.stop().await.unwrap();
+    server.stop().await;
+    let _ = fs::remove_dir_all(&disk);
+}
+
 /// The same for an image that is written back into a file.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 #[ignore = "needs a small file system: tools/hardening/run.sh"]
