@@ -127,7 +127,10 @@ describe("the filters of the history", () => {
     expect(historyAddress(all)).toBe("/runs");
     const some = { device: 1, job: 2, result: "trouble" } as const;
     expect(historyAddress(some)).toBe("/runs?device=1&job=2&result=trouble");
-    expect(parseRoute(historyAddress(some))).toEqual({ page: "runs", ...some });
+    const route = parseRoute(historyAddress(some));
+    expect(route).toEqual({ page: "runs", ...some });
+    // The page hands its whole route on as the filter.
+    expect(route.page === "runs" && historyAddress(route)).toBe(historyAddress(some));
     expect(parseRoute("/runs?device=x&job=-1&result=other")).toEqual({ page: "runs", ...all });
   });
 

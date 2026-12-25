@@ -123,9 +123,10 @@ export function parseRoute(address: string): Route {
   return { page: "missing" };
 }
 
-export function historyAddress(filter: RunFilter) {
+export function historyAddress({ device, job, result }: RunFilter) {
   const values = new URLSearchParams();
-  for (const [name, value] of Object.entries(filter)) {
+  // One by one: the filter may be a whole route, which names its page as well.
+  for (const [name, value] of Object.entries({ device, job, result })) {
     if (value !== null) values.set(name, String(value));
   }
   return values.size === 0 ? "/runs" : `/runs?${values.toString()}`;
