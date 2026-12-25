@@ -28,6 +28,9 @@ import { NO_DAMAGE } from "./watch";
 const ADDRESS = () => `${location.pathname}${location.search}`;
 
 beforeEach(() => {
+  // The invented backups run at their hour, so which one is the newest would hang on the time of day.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(2026, 4, 15, 12));
   localStorage.clear();
   history.replaceState(null, "", "/");
   serveInvented();
