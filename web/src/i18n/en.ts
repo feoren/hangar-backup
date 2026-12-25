@@ -1439,7 +1439,7 @@ export const en = {
   "emergency.cases": "What to do when",
   "emergency.file": "A file is missing",
   "emergency.file.open": "Open {address} in a browser and sign in.",
-  "emergency.file.search": "Open the computer the file was on, and search for its name there.",
+  "emergency.file.search": "Open “{button}” and search for the name of the file.",
   "emergency.file.back": "Choose the version you want, then restore it or download it.",
   "emergency.computer": "A computer does not start",
   "emergency.computer.open":

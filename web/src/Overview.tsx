@@ -24,6 +24,7 @@ import { QuotaLine } from "./Quota";
 import { ProtectionCheck } from "./ProtectionCheck";
 import { useRights } from "./rights";
 import { Link } from "./router";
+import { cardAddress } from "./settingsCards";
 import { text } from "./text";
 import { ErrorText, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
@@ -282,7 +283,8 @@ function CopyTrouble() {
   if (!copy || copy.settings.target === null || copy.error === null) return null;
   return (
     <p className="notice">
-      {text("notices.event.copy_failed")}. <Link to="/settings/safe">{text("nav.settings")}</Link>
+      {text("notices.event.copy_failed")}.{" "}
+      <Link to={cardAddress("copy")}>{text("nav.settings")}</Link>
     </p>
   );
 }

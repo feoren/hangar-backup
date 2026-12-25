@@ -1454,7 +1454,7 @@ export const es: Messages = {
   "emergency.cases": "Qué hacer en cada caso",
   "emergency.file": "Falta un archivo",
   "emergency.file.open": "Abre {address} en un navegador e inicia sesión.",
-  "emergency.file.search": "Abre el equipo en el que estaba el archivo y busca allí su nombre.",
+  "emergency.file.search": "Abre «{button}» y busca el nombre del archivo.",
   "emergency.file.back": "Elige la versión que quieres y restáurala o descárgala.",
   "emergency.computer": "Un equipo no arranca",
   "emergency.computer.open": "En otro equipo, abre {address} y allí el equipo que no arranca.",

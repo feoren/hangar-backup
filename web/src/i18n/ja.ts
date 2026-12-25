@@ -1465,7 +1465,7 @@ export const ja: Messages = {
   "emergency.cases": "こんなときは",
   "emergency.file": "ファイルがなくなった",
   "emergency.file.open": "ブラウザーで {address} を開き、サインインします。",
-  "emergency.file.search": "ファイルがあったコンピューターを開き、そこで名前を検索します。",
+  "emergency.file.search": "「{button}」を開き、ファイル名で検索します。",
   "emergency.file.back": "必要なバージョンを選び、復元するかダウンロードします。",
   "emergency.computer": "コンピューターが起動しない",
   "emergency.computer.open":

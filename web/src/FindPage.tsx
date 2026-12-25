@@ -1,31 +1,20 @@
 import { useRef, useState } from "react";
 
-import { fetchDevices, fetchJobs, type Answer, type Device, type Job } from "./api";
+import type { Device } from "./api";
 import { SearchForm } from "./DeviceSearchPage";
 import { count } from "./format";
 import { FoundList } from "./Found";
 import { Icon } from "./Icon";
+import { fetchKnown, type Known } from "./known";
 import { Link } from "./router";
 import { useSearches, type Searched } from "./searching";
 import { text } from "./text";
 import { ErrorText, PageTitle, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
-interface Known {
-  devices: Device[];
-  jobs: Job[];
-}
-
-async function loadKnown(): Promise<Answer<Known>> {
-  const [devices, jobs] = await Promise.all([fetchDevices(), fetchJobs()]);
-  if (!devices.ok) return devices;
-  if (!jobs.ok) return jobs;
-  return { ok: true, value: { devices: devices.value, jobs: jobs.value } };
-}
-
 /** For a file of which nobody knows any more on which computer it was. */
 export function FindPage({ query }: { query: string }) {
-  const { value, error, reload } = useLoaded(loadKnown, null);
+  const { value, error, reload } = useLoaded(fetchKnown, null);
   if (!value) return <Waiting error={error} retry={reload} />;
   // Without a job there is no backup to look into.
   const searchable = value.devices.filter(({ id }) =>

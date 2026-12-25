@@ -1499,7 +1499,7 @@ export const fr: Messages = {
   "emergency.cases": "Que faire dans quel cas",
   "emergency.file": "Un fichier manque",
   "emergency.file.open": "Ouvre {address} dans un navigateur et connecte-toi.",
-  "emergency.file.search": "Ouvre l'ordinateur où se trouvait le fichier et cherches-y son nom.",
+  "emergency.file.search": "Ouvre « {button} » et cherche le nom du fichier.",
   "emergency.file.back": "Choisis la version voulue, puis restaure-la ou télécharge-la.",
   "emergency.computer": "Un ordinateur ne démarre pas",
   "emergency.computer.open":

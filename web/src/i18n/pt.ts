@@ -1453,7 +1453,7 @@ export const pt: Messages = {
   "emergency.cases": "O que fazer em cada caso",
   "emergency.file": "Falta um ficheiro",
   "emergency.file.open": "Abre {address} num navegador e inicia sessão.",
-  "emergency.file.search": "Abre o computador onde estava o ficheiro e procura lá o nome dele.",
+  "emergency.file.search": "Abre «{button}» e procura o nome do ficheiro.",
   "emergency.file.back": "Escolhe a versão que queres e restaura-a ou transfere-a.",
   "emergency.computer": "Um computador não arranca",
   "emergency.computer.open": "Noutro computador, abre {address} e lá o computador que não arranca.",

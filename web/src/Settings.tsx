@@ -11,11 +11,19 @@ import { useRights } from "./rights";
 import { Link, navigate, settingsAddress, type SettingsTab } from "./router";
 import { SecondCopy } from "./SecondCopy";
 import { AgainError, SecondFactorCard, useCode, usePasswordAgain } from "./SecondFactor";
+import {
+  cardAddress,
+  cardsOn,
+  tabsFor,
+  type SettingsCard,
+  type SettingsCardId,
+  type SettingsTabInfo,
+} from "./settingsCards";
 import { SharesCard } from "./Shares";
 import { MIN_PASSWORD_CHARS } from "./SignIn";
 import { StoreCheck } from "./StoreCheck";
 import { TrialPlan } from "./Trials";
-import { language, text } from "./text";
+import { simple, text } from "./text";
 import { CopyButton, Done, Field, PageTitle, useSending, Waiting } from "./ui";
 
 interface SettingsProps {
@@ -27,107 +35,36 @@ interface SettingsProps {
   card?: string | null;
 }
 
-/** One card, where it is, and what finds it beside its title. */
-interface SettingsCard {
-  id: string;
-  title: MessageKey;
-  words: MessageKey[];
-  view: ReactNode;
-}
-
-interface SettingsPart {
-  tab: SettingsTab;
-  title: MessageKey;
-  hint: string;
+interface SettingsPart extends SettingsTabInfo {
   cards: SettingsCard[];
 }
 
-/** All settings there are for whoever is signed in. A new card needs one entry here and nothing else. */
-function partsOf({ session, refresh }: SettingsProps, manage: boolean): SettingsPart[] {
-  const access: SettingsPart = {
-    tab: "access",
-    title: "settings.access",
-    hint:
-      session.name === null
-        ? text("settings.access.hint")
-        : text("settings.access.as", { name: session.name }),
-    cards: [
-      {
-        id: "second-factor",
-        title: "factor",
-        words: ["factor.text", "factor.codes"],
-        view: <SecondFactorCard />,
-      },
-      {
-        id: "password",
-        title: "password.label",
-        words: ["password.change", "login.submit"],
-        view: <Password />,
-      },
-    ],
-  };
-  if (!manage) return [access];
-  return [
-    {
-      tab: "told",
-      title: "settings.told",
-      hint: text("settings.told.hint"),
-      cards: [
-        {
-          id: "notices",
-          title: "notices",
-          words: ["notices.text", "notices.mail", "notices.ntfy", "notices.webhook", "weekly"],
-          view: <NoticeCard />,
-        },
-      ],
-    },
-    {
-      tab: "safe",
-      title: "settings.safe",
-      hint: text("settings.safe.hint"),
-      cards: [
-        {
-          id: "key",
-          title: "key",
-          words: ["key.text", "emergency"],
-          view: <RecoveryKey saved={session.recoveryKeySaved} refresh={refresh} />,
-        },
-        { id: "check", title: "check", words: ["check.text"], view: <StoreCheck /> },
-        { id: "trials", title: "trials", words: ["trials.trouble"], view: <TrialPlan /> },
-        {
-          id: "copy",
-          title: "copy2",
-          words: ["copy2.text", "copy2.folder", "copy2.folder.hint", "copy2.bucket"],
-          view: <SecondCopy />,
-        },
-        { id: "lock-period", title: "lock", words: ["lock.text"], view: <LockPeriod /> },
-      ],
-    },
-    {
-      tab: "people",
-      title: "settings.people",
-      hint: text("settings.people.hint"),
-      cards: [
-        {
-          id: "members",
-          title: "members",
-          words: ["members.text", "members.invite", "activity"],
-          view: <Members />,
-        },
-        { id: "shares", title: "shares", words: ["shares.text"], view: <SharesCard /> },
-      ],
-    },
-    access,
-  ];
+function hintOf(tab: SettingsTab, name: string | null): string {
+  if (tab !== "access") return text(`settings.${tab}.hint`);
+  return name === null ? text("settings.access.hint") : text("settings.access.as", { name });
 }
+
+const viewsOf = ({ session, refresh }: SettingsProps): Record<SettingsCardId, ReactNode> => ({
+  notices: <NoticeCard />,
+  key: <RecoveryKey saved={session.recoveryKeySaved} refresh={refresh} />,
+  check: <StoreCheck />,
+  trials: <TrialPlan />,
+  copy: <SecondCopy />,
+  "lock-period": <LockPeriod />,
+  members: <Members />,
+  shares: <SharesCard />,
+  "second-factor": <SecondFactorCard />,
+  password: <Password />,
+});
 
 export function Settings(props: SettingsProps) {
   const { session, tab, card = null } = props;
-  const { manage } = useRights();
+  const rights = useRights();
   const [query, setQuery] = useState("");
   // Counts the ways to a card, as the same one may be looked for twice.
   const [turn, setTurn] = useState(0);
-  const parts = partsOf(props, manage);
+  const parts = tabsFor(rights).map((info) => ({ ...info, cards: cardsOn(info.tab) }));
+  const views = viewsOf(props);
   const part = parts.find((one) => one.tab === tab) ?? (tab === null ? parts[0] : undefined);
   // To a member it is as if the other parts were not there.
   if (!part) return <Waiting error="not_found" />;
@@ -160,17 +97,22 @@ export function Settings(props: SettingsProps) {
             open={(found) => {
               setQuery("");
               setTurn(turn + 1);
-              navigate(settingsAddress(found.tab, found.card.id));
+              navigate(cardAddress(found.card.id));
             }}
           />
         </div>
       )}
       {/* What was typed on a card stays there while somebody searches. */}
       <div hidden={query.trim() !== ""}>
-        <Group key={part.tab} id={part.tab} title={text(part.title)} hint={part.hint}>
+        <Group
+          key={part.tab}
+          id={part.tab}
+          title={text(part.title)}
+          hint={hintOf(part.tab, session.name)}
+        >
           {part.cards.map((one) => (
             <Place key={one.id} wanted={one.id === card} turn={turn} title={text(one.title)}>
-              {one.view}
+              {views[one.id]}
             </Place>
           ))}
         </Group>
@@ -187,13 +129,6 @@ interface Found {
   part: MessageKey;
   card: SettingsCard;
 }
-
-/** Without case and accents, so that "schlussel" finds "Schlüssel". */
-const simple = (said: string) =>
-  said
-    .normalize("NFD")
-    .replace(/\p{Mn}/gu, "")
-    .toLocaleLowerCase(language);
 
 /** The cards that have every word, those that have them in their title first. */
 function findCards(parts: SettingsPart[], query: string): Found[] {

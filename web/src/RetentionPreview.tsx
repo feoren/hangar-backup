@@ -27,10 +27,11 @@ export function RetentionPreview({ job, retention, schedules, connects }: Retent
   // Without the figures the sentence about the time is there all the same.
   const { value: growth } = useLoaded(load, null);
   const reach = reachOf(retention, schedules, connects);
+  const room = reach && growth ? roomText(reach, growth) : null;
   return (
     <div className="reach" role="status">
       {reach && <p>{reachText(reach)}</p>}
-      {reach && growth && <p className="muted">{roomText(reach, growth)}</p>}
+      {room !== null && <p className="muted">{room}</p>}
     </div>
   );
 }

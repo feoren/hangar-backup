@@ -244,7 +244,7 @@ function Cases({
       <h3>{text("emergency.file")}</h3>
       <ol>
         <li>{text("emergency.file.open", { address })}</li>
-        <li>{text("emergency.file.search")}</li>
+        <li>{text("emergency.file.search", { button: text("nav.files") })}</li>
         <li>{text("emergency.file.back")}</li>
       </ol>
       <h3>{text("emergency.computer")}</h3>

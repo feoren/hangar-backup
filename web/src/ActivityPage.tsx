@@ -6,6 +6,7 @@ import { byDay, clock, dayName } from "./days";
 import { count } from "./format";
 import { ACTIVITY_PER_PAGE, fetchActivity, type Activity } from "./people";
 import { Link } from "./router";
+import { cardAddress } from "./settingsCards";
 import { text } from "./text";
 import { ErrorText, PageTitle, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
@@ -28,7 +29,7 @@ export function ActivityPage() {
     <>
       <PageTitle title={text("activity")} />
       <p className="subtitle">
-        <Link to="/settings/people">{text("nav.settings")}</Link>
+        <Link to={cardAddress("members")}>{text("nav.settings")}</Link>
       </p>
       <p className="muted">{text("activity.text")}</p>
       {error && <Waiting error={error} retry={reload} />}

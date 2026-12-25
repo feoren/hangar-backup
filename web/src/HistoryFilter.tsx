@@ -3,7 +3,8 @@
 
 import { useCallback, useId, useRef } from "react";
 
-import { fetchDevices, fetchJobs, type Answer, type Device, type Job } from "./api";
+import type { Job } from "./api";
+import { fetchKnown } from "./known";
 import { historyAddress, navigate, RUN_RESULTS, type RunFilter, type RunResult } from "./router";
 import { text } from "./text";
 import { useLoaded } from "./useLoaded";
@@ -18,18 +19,6 @@ export const isFiltered = ({ device, job, result }: RunFilter) =>
 const show = (filter: RunFilter) => {
   navigate(historyAddress(filter), "replace");
 };
-
-interface Known {
-  devices: Device[];
-  jobs: Job[];
-}
-
-async function fetchKnown(): Promise<Answer<Known>> {
-  const [devices, jobs] = await Promise.all([fetchDevices(), fetchJobs()]);
-  if (!devices.ok) return devices;
-  if (!jobs.ok) return jobs;
-  return { ok: true, value: { devices: devices.value, jobs: jobs.value } };
-}
 
 interface PickProps {
   label: string;

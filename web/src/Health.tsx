@@ -7,6 +7,7 @@ import { quotaLevel } from "./Quota";
 import { useRights } from "./rights";
 import { Link } from "./router";
 import { shownState } from "./RunParts";
+import { cardAddress } from "./settingsCards";
 import { text } from "./text";
 
 const DAY_MS = 86_400_000;
@@ -153,7 +154,8 @@ export function Health({ jobs, devices, overview, damage, untrusted, nowMs }: Ev
         {damage.parts > 0 && (
           <p>
             {look.length > 0 && `${text("notices.event.store_damaged")}. `}
-            {text("check.damaged.next")} <Link to="/settings/safe">{text("nav.settings")}</Link>
+            {text("check.damaged.next")}{" "}
+            <Link to={cardAddress("check")}>{text("nav.settings")}</Link>
           </p>
         )}
         {manage && state === "none" && devices.length > 0 && (

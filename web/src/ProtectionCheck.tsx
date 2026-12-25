@@ -10,6 +10,7 @@ import type { Everything } from "./Overview";
 import { Link } from "./router";
 import { StateIcon } from "./RunParts";
 import { remember, remembered } from "./stored";
+import { cardAddress } from "./settingsCards";
 import { text } from "./text";
 import { useLoaded } from "./useLoaded";
 import {
@@ -54,7 +55,7 @@ function noticesPoint(notices: NoticeSettings | null): Point {
     name: "notices",
     state: stateOf(notices !== null, told === true),
     hint: text("protect.notices.hint"),
-    to: "/settings/told",
+    to: cardAddress("notices"),
   };
 }
 
@@ -64,7 +65,7 @@ function copyPoint(copy: CopyStatus | null): Point {
     name: "copy",
     state: stateOf(copy !== null, isSetUp && copy.completeAt !== null && copy.error === null),
     hint: text(isSetUp ? "protect.copy.unfinished" : "protect.copy.hint"),
-    to: "/settings/safe",
+    to: cardAddress("copy"),
   };
 }
 
@@ -93,7 +94,7 @@ function trialPoint(trials: TrialStatus | null, jobs: Job[], damage: Damage): Po
     name: "trial",
     state: stateOf(trials !== null, good && wrong === undefined),
     hint: text(wrong ? "health.why.trial" : "protect.trial.hint"),
-    to: wrong ? `/jobs/${String(wrong.jobId)}` : "/settings/safe",
+    to: wrong ? `/jobs/${String(wrong.jobId)}` : cardAddress("trials"),
   };
 }
 
@@ -108,7 +109,7 @@ export function pointsOf({ devices, jobs, damage, keySaved }: Known, watched: Wa
       name: "key",
       state: stateOf(true, keySaved),
       hint: text("protect.key.hint"),
-      to: "/settings/safe",
+      to: cardAddress("key"),
     },
     ...(jobsNow ? [jobsNow] : []),
     noticesPoint(notices),
@@ -118,7 +119,7 @@ export function pointsOf({ devices, jobs, damage, keySaved }: Known, watched: Wa
       name: "factor",
       state: stateOf(factor !== null, factor?.enabled === true),
       hint: text("protect.factor.hint"),
-      to: "/settings/access",
+      to: cardAddress("second-factor"),
     },
   ];
 }

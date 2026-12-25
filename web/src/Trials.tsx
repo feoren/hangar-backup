@@ -26,6 +26,7 @@ import { ago, bytes, count } from "./format";
 import { Icon } from "./Icon";
 import { Why, type Reason } from "./reason";
 import { Link } from "./router";
+import { cardAddress } from "./settingsCards";
 import { text } from "./text";
 import { ErrorText, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
@@ -211,7 +212,7 @@ function Result({ last, planned, overtaken }: ResultProps) {
         </p>
       )}
       <p>
-        {text("trial.next")} <Link to="/settings/safe">{text("nav.settings")}</Link>
+        {text("trial.next")} <Link to={cardAddress("trials")}>{text("nav.settings")}</Link>
       </p>
     </div>
   );

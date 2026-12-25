@@ -63,7 +63,8 @@ export function History({ filter = ALL_RUNS }: { filter?: RunFilter }) {
     <>
       <PageTitle title={text("nav.runs")} />
       <HistoryFilter filter={filter} />
-      <Restores device={device} />
+      {/* A choice of a job or a result is about backups. */}
+      {job === null && result === null && <Restores device={device} />}
       <h2 className="runs-title">{text("backups")}</h2>
       {/* Another choice begins at the newest again, with nothing chosen. */}
       <RunList key={historyAddress(filter)} device={device} job={job} result={result} withJobs />

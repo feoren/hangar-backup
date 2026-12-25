@@ -1483,8 +1483,7 @@ export const el: Messages = {
   "emergency.cases": "Τι κάνετε σε κάθε περίπτωση",
   "emergency.file": "Λείπει ένα αρχείο",
   "emergency.file.open": "Ανοίξτε το {address} σε ένα πρόγραμμα περιήγησης και συνδεθείτε.",
-  "emergency.file.search":
-    "Ανοίξτε τον υπολογιστή όπου ήταν το αρχείο και αναζητήστε εκεί το όνομά του.",
+  "emergency.file.search": "Ανοίξτε «{button}» και αναζητήστε το όνομα του αρχείου.",
   "emergency.file.back": "Επιλέξτε την έκδοση που θέλετε και επαναφέρετέ την ή κατεβάστε την.",
   "emergency.computer": "Ένας υπολογιστής δεν ξεκινά",
   "emergency.computer.open":

@@ -17,11 +17,13 @@ import {
   type Device,
   type Job,
 } from "./api";
+import { pointsOf } from "./ProtectionCheck";
 import { rightsOf, RightsContext } from "./rights";
 import { historyAddress, parseRoute } from "./router";
 import { History, RunPage } from "./Runs";
 import { asked, clear, problem, sent, serveInvented, settle, show, shown, type } from "./testing";
 import { text } from "./text";
+import { NO_DAMAGE } from "./watch";
 
 const ADDRESS = () => `${location.pathname}${location.search}`;
 
@@ -72,7 +74,20 @@ describe("the protection check", () => {
 
   it("names what is open and leads there", async () => {
     await show(<Overview keySaved={false} />);
-    expect(points()).toMatchObject({ "/settings/safe": "open", "/settings/access": "open" });
+    // Right to its card, not only to the tab.
+    expect(points()).toMatchObject({
+      "/settings/safe?card=key": "open",
+      "/settings/access?card=second-factor": "open",
+    });
+    const nothing = { notices: null, copy: null, factor: null, trials: null };
+    const known = { devices: [], jobs: [], damage: NO_DAMAGE, keySaved: true };
+    expect(pointsOf(known, nothing).map(({ to }) => to)).toEqual(
+      expect.arrayContaining([
+        "/settings/told?card=notices",
+        "/settings/safe?card=copy",
+        "/settings/safe?card=trials",
+      ]),
+    );
     expect(shown()).toContain(text("protect.key.hint"));
   });
 
@@ -255,6 +270,22 @@ describe("the quick search", () => {
     expect(member).toContain(text("settings.access"));
   });
 
+  it("leads to a single setting and to the pages beside the menu", async () => {
+    const all = await known();
+    const found = (typed: string, role: "admin" | "member") =>
+      groupsFor(typed, rightsOf(role), all).flatMap(({ entries }) =>
+        entries.map(({ does }) => ("to" in does ? does.to : "")),
+      );
+    expect(found(text("copy2"), "admin")).toContain("/settings/safe?card=copy");
+    expect(found(text("copy2"), "member")).not.toContain("/settings/safe?card=copy");
+    expect(found(text("password.label"), "member")).toContain("/settings/access?card=password");
+    expect(found("", "admin")).toEqual(expect.arrayContaining(["/search", "/emergency"]));
+    expect(found("", "member")).toContain("/search");
+    expect(found("", "member")).not.toContain("/emergency");
+    // Without a word the tabs are enough.
+    expect(found("", "admin")).not.toContain("/settings/safe?card=copy");
+  });
+
   it("does not start what could not begin", async () => {
     const all = await known();
     const start = text("quick.start", { job: "Photos" });
@@ -287,7 +318,7 @@ describe("the quick search", () => {
     expect(chosen()?.textContent).toBe(text("nav.overview"));
     expect(field().getAttribute("aria-activedescendant")).toBe(chosen()?.id);
     await key("ArrowDown");
-    expect(chosen()?.textContent).toBe(text("nav.runs"));
+    expect(chosen()?.textContent).toBe(text("nav.files"));
     await key("ArrowUp");
     await key("ArrowUp");
     expect(chosen()).toBe([...document.querySelectorAll("[role=option]")].at(-1));

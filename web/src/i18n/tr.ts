@@ -1425,7 +1425,7 @@ export const tr: Messages = {
   "emergency.cases": "Hangi durumda ne yapılır",
   "emergency.file": "Bir dosya eksik",
   "emergency.file.open": "Tarayıcıda {address} adresini aç ve oturum aç.",
-  "emergency.file.search": "Dosyanın bulunduğu bilgisayarı aç ve orada adını ara.",
+  "emergency.file.search": "“{button}” bölümünü aç ve dosyanın adını ara.",
   "emergency.file.back": "İstediğin sürümü seç, sonra geri yükle ya da indir.",
   "emergency.computer": "Bir bilgisayar açılmıyor",
   "emergency.computer.open":

@@ -1330,7 +1330,7 @@ export const zh: Messages = {
   "emergency.cases": "遇到问题怎么办",
   "emergency.file": "文件不见了",
   "emergency.file.open": "在浏览器中打开 {address} 并登录。",
-  "emergency.file.search": "打开文件原来所在的电脑，在那里按名称搜索。",
+  "emergency.file.search": "打开“{button}”，按文件名搜索。",
   "emergency.file.back": "选择需要的版本，然后恢复或下载。",
   "emergency.computer": "电脑无法启动",
   "emergency.computer.open": "在另一台电脑上打开 {address}，再打开无法启动的那台电脑。",

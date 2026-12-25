@@ -17,6 +17,10 @@ export function text(key: MessageKey, values?: Values): string {
   return translate(translation, key, values);
 }
 
+/** In small letters and without accents, as people type: "schlussel" finds "Schlüssel". */
+export const simple = (said: string) =>
+  said.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase(language);
+
 /** Tells the page its language and whether its times end in "AM" and "PM", which take more room. */
 export function describePage() {
   const page = document.documentElement;

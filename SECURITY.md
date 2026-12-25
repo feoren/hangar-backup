@@ -68,8 +68,8 @@ Custom → Releases** and **Security alerts**).
 - A link to a file gives this one file of one backup to whoever has it, without signing in, and tells
   nothing but its name and size. Only the admin can make one. It holds for 30 days at most and for as
   many downloads as the admin set, also when many ask at once, and ends with its backup, when the
-  admin takes it back, and with a new password of the admin; a download that is running then breaks
-  off. The secret in it has 256 random bits; it stands behind the `#`, which browsers do not send, and
+  admin takes it back, and with a new password of the admin, `reset-password` or turning on the
+  second factor; a download that is running then breaks off. The secret in it has 256 random bits; it stands behind the `#`, which browsers do not send, and
   neither in the database, where a hash of it is, nor in the log. The activity lists links and their
   use, without the name of the file. Downloads through links have places and memory of their own, so
   strangers do not keep anybody out who is signed in. The limits: whoever the link is passed on to has

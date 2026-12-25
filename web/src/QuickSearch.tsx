@@ -17,8 +17,9 @@ import { FileIcon } from "./FileIcon";
 import type { MessageKey } from "./i18n";
 import { Icon, type IconName } from "./Icon";
 import { useRights, type Rights } from "./rights";
-import { navigate, parseRoute } from "./router";
-import { language, text } from "./text";
+import { findAddress, navigate, parseRoute, settingsAddress } from "./router";
+import { cardAddress, cardsOn, tabsFor } from "./settingsCards";
+import { language, simple, text } from "./text";
 import { Dialog, ErrorText, useSending } from "./ui";
 import { useLoaded } from "./useLoaded";
 import { MAX_SEARCH_CHARS } from "./wire";
@@ -78,17 +79,11 @@ interface Group {
 
 const PAGES: { to: string; icon: IconName; name: MessageKey }[] = [
   { to: "/", icon: "overview", name: "nav.overview" },
+  { to: "/search", icon: "file", name: "nav.files" },
   { to: "/runs", icon: "runs", name: "nav.runs" },
   { to: "/statistics", icon: "statistics", name: "statistics" },
   { to: "/activity", icon: "versions", name: "activity" },
-];
-
-/** Its last part is all a member has: signing in, but nothing of the server. */
-const SETTINGS: { to: string; icon: IconName; name: MessageKey; ofServer: boolean }[] = [
-  { to: "/settings/told", icon: "bell", name: "settings.told", ofServer: true },
-  { to: "/settings/safe", icon: "check", name: "settings.safe", ofServer: true },
-  { to: "/settings/people", icon: "people", name: "settings.people", ofServer: true },
-  { to: "/settings/access", icon: "lock", name: "settings.access", ofServer: false },
+  { to: "/emergency", icon: "warning", name: "emergency" },
 ];
 
 interface Known {
@@ -112,15 +107,25 @@ async function fetchKnown(): Promise<Answer<Known>> {
   };
 }
 
-/** In small letters and without accents, as people type. */
-const simple = (said: string) =>
-  said.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase(language);
-
 /** Whether every word somebody typed is in it. */
 const fits = ({ label, detail = "" }: Entry, words: string[]) => {
   const said = simple(`${label} ${detail}`);
   return words.every((word) => said.includes(word));
 };
+
+/** The tabs of the settings, and once somebody types also each card on them. */
+const settingsFor = (rights: Rights, withCards: boolean): Entry[] =>
+  tabsFor(rights).flatMap(({ tab, title, icon }) => [
+    { icon, label: text(title), does: { to: settingsAddress(tab) } },
+    ...(withCards ? cardsOn(tab) : [])
+      .filter((card) => text(card.title) !== text(title))
+      .map(({ id, title: name }) => ({
+        icon,
+        label: text(name),
+        detail: text(title),
+        does: { to: cardAddress(id) },
+      })),
+  ]);
 
 /** Everything whoever is signed in may do, in the order it is shown. */
 export function groupsFor(typed: string, rights: Rights, known: Known | undefined): Group[] {
@@ -183,9 +188,7 @@ export function groupsFor(typed: string, rights: Rights, known: Known | undefine
     },
     {
       name: text("nav.settings"),
-      entries: SETTINGS.filter(({ ofServer }) => rights.manage || !ofServer).map(
-        ({ to, icon, name }) => ({ icon, label: text(name), does: { to } }),
-      ),
+      entries: settingsFor(rights, words.length > 0),
     },
   ];
   const found = groups.map(({ name, entries }) => ({
@@ -202,7 +205,7 @@ export function groupsFor(typed: string, rights: Rights, known: Known | undefine
         {
           icon: "search",
           label: text("quick.files", { query: wanted }),
-          does: { to: `/search?${new URLSearchParams({ q: wanted }).toString()}` },
+          does: { to: findAddress(wanted) },
         },
       ],
     });

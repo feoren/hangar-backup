@@ -1456,7 +1456,7 @@ export const ru: Messages = {
   "emergency.cases": "Что делать в каком случае",
   "emergency.file": "Пропал файл",
   "emergency.file.open": "Откройте {address} в браузере и войдите.",
-  "emergency.file.search": "Откройте компьютер, на котором был файл, и найдите там его по имени.",
+  "emergency.file.search": "Откройте «{button}» и найдите файл по имени.",
   "emergency.file.back": "Выберите нужную версию и восстановите её или скачайте.",
   "emergency.computer": "Компьютер не запускается",
   "emergency.computer.open":

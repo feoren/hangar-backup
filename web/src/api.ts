@@ -17,6 +17,7 @@ import {
   WrongAnswer,
 } from "./check";
 import { forgetSecret, keepSecret, withSecret } from "./secret";
+import type { RunResult } from "./router";
 import * as wire from "./wire";
 
 /** The error codes this interface has a text for; every other one is `other`. */
@@ -1009,7 +1010,7 @@ interface RunsAsked {
   before: number | null;
   device?: number | null;
   /** Only those with a problem, or only those with every file in them. */
-  result?: "trouble" | "complete" | null;
+  result?: RunResult | null;
 }
 
 export const fetchRuns = ({ job, before, device = null, result = null }: RunsAsked) =>

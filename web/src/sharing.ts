@@ -1,4 +1,4 @@
-// A file of a backup, shared by a link (docs/http-api.md, "Shares"). Whoever has the link needs no
+// A file of a backup, shared by a link (docs/http-api.md, "Links to a file"). Whoever has the link needs no
 // account. Its token stands behind the `#`, which is sent to no server; it is taken out of the
 // address bar at once and lives only here.
 
