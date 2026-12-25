@@ -5,7 +5,7 @@ resolver = "2"
 members = ["crates/hangar-backup-protocol", "crates/hangar-backup-tls", "crates/hangar-backup-disk", "server", "agent", "tray"]
 
 [workspace.package]
-version = "0.2.0+238"
+version = "0.2.0+240"
 edition = "2021"
 rust-version = "1.91"
 license = "MIT"
