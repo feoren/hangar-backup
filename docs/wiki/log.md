@@ -207,3 +207,6 @@ The session cookie alone opens nothing any more: every request also needs the se
 
 ## [2026-12-25] update | Types of the web interface made from Rust
 `web/src/wire.ts` is made from the protocol crate by its test `web_types`, which reads the sources with `syn` and stops at every serde attribute it does not know. The checks of the answers are typed by it, so a field that is new, gone or may be missing does not compile. Still by hand: which route answers with which type, and what is not in the protocol crate (the codes of errors, which a test of the web interface compares). Changed: `CONTRIBUTING.md`, `docs/http-api.md`.
+
+## [2026-12-25] update | A standstill is told
+The icon tells of a lost server and of a stopped agent, the service ends with an error when nobody asked for its end, and the server sends heartbeats to a monitoring service. Not checked: an installed service, notices on a real desktop, sleep and networks of a real notebook. Changed: `decisions/0006-watching-over-backups.md`.

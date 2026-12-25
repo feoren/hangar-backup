@@ -520,6 +520,34 @@
         "ru": "Браузер отправляет cookie входа и другим службам с тем же именем. Сам по себе он больше ничего не открывает. Зато для каждой новой вкладки нужен отдельный вход.",
         "tr": "Tarayıcı, oturum çerezini aynı addaki başka hizmetlere de gönderir. Çerez artık tek başına hiçbir şey açmaz. Buna karşılık her yeni sekme için ayrıca oturum açman gerekir.",
         "zh": "浏览器也会把登录 Cookie 发送给同名的其他服务。现在仅凭 Cookie 无法打开任何内容。相应地，每个新标签页都需要单独登录。"
+      },
+      {
+        "de": "Das Symbol neben der Uhr sagt dir nach ein paar Stunden, wenn dein Backup-Server nicht mehr antwortet, und nach einer Viertelstunde, wenn der Agent nicht läuft. Endet der Agent ungewollt, startet ihn das System neu.",
+        "en": "The icon beside the clock tells you after a few hours when your backup server no longer answers, and after a quarter of an hour when the agent is not running. If the agent ends unintentionally, the system starts it again.",
+        "el": "Το εικονίδιο δίπλα στο ρολόι σε ειδοποιεί μετά από λίγες ώρες όταν ο διακομιστής backup δεν απαντά πια και μετά από ένα τέταρτο όταν δεν εκτελείται ο agent. Αν ο agent τερματιστεί άθελά σου, το σύστημα τον ξεκινά ξανά.",
+        "es": "El icono junto al reloj te avisa al cabo de unas horas si tu servidor de copias ya no responde, y tras un cuarto de hora si el agente no está en marcha. Si el agente termina sin que nadie lo pida, el sistema lo vuelve a iniciar.",
+        "fr": "L’icône à côté de l’horloge te prévient après quelques heures si ton serveur de sauvegarde ne répond plus, et après un quart d’heure si l’agent ne tourne pas. Si l’agent s’arrête sans qu’on le lui demande, le système le relance.",
+        "it": "L’icona accanto all’orologio ti avvisa dopo qualche ora se il server di backup non risponde più e dopo un quarto d’ora se l’agente non è in esecuzione. Se l’agente termina senza che nessuno lo chieda, il sistema lo riavvia.",
+        "ja": "時計の横のアイコンが、バックアップサーバーが数時間応答しないとき、またエージェントが15分間動いていないときに知らせます。エージェントが意図せず終了した場合は、システムが再び起動します。",
+        "pl": "Ikona obok zegara powiadomi cię po kilku godzinach, gdy serwer kopii zapasowych przestanie odpowiadać, a po kwadransie, gdy agent nie działa. Jeśli agent zakończy się w sposób niezamierzony, system uruchomi go ponownie.",
+        "pt": "O ícone junto ao relógio avisa-te ao fim de algumas horas se o servidor de cópias já não responder e após um quarto de hora se o agente não estiver a funcionar. Se o agente terminar sem ninguém pedir, o sistema volta a iniciá-lo.",
+        "ru": "Значок рядом с часами сообщит через несколько часов, если сервер резервного копирования больше не отвечает, и через четверть часа, если агент не работает. Если агент завершится непреднамеренно, система запустит его снова.",
+        "tr": "Saatin yanındaki simge, yedekleme sunucun birkaç saat yanıt vermezse ve aracı on beş dakika çalışmazsa sana haber verir. Aracı istenmeden sonlanırsa sistem onu yeniden başlatır.",
+        "zh": "如果备份服务器几个小时没有响应，或者代理程序有一刻钟没有运行，时钟旁边的图标会提醒你。如果代理程序意外结束，系统会重新启动它。"
+      },
+      {
+        "de": "Fällt der Server selbst aus, kann dich ein Dienst wie Healthchecks oder Uptime Kuma warnen: Der Server schickt ihm regelmäßig ein Lebenszeichen, solange er Backups annehmen kann. Eingerichtet wird das beim Server, die Anleitung steht in der Dokumentation.",
+        "en": "When the server itself is down, a service such as Healthchecks or Uptime Kuma can warn you: the server regularly sends it a sign of life as long as it can take backups. It is set up at the server; the guide is in the documentation.",
+        "el": "Όταν πέσει ο ίδιος ο διακομιστής, μπορεί να σε ειδοποιήσει μια υπηρεσία όπως το Healthchecks ή το Uptime Kuma: ο διακομιστής τής στέλνει τακτικά σημάδι ζωής όσο μπορεί να δέχεται backup. Η ρύθμιση γίνεται στον διακομιστή, οι οδηγίες βρίσκονται στην τεκμηρίωση.",
+        "es": "Si se cae el propio servidor, un servicio como Healthchecks o Uptime Kuma puede avisarte: el servidor le envía regularmente una señal de vida mientras pueda aceptar copias. Se configura en el servidor; la guía está en la documentación.",
+        "fr": "Si le serveur lui-même tombe en panne, un service comme Healthchecks ou Uptime Kuma peut te prévenir : le serveur lui envoie régulièrement un signe de vie tant qu’il peut accepter des sauvegardes. Cela se règle sur le serveur ; le guide est dans la documentation.",
+        "it": "Se si ferma il server stesso, un servizio come Healthchecks o Uptime Kuma può avvisarti: il server gli invia regolarmente un segno di vita finché può accettare backup. Si configura sul server; la guida è nella documentazione.",
+        "ja": "サーバー自体が停止したときは、Healthchecks や Uptime Kuma などのサービスが知らせてくれます。サーバーは、バックアップを受け付けられる間、定期的に生存信号を送ります。設定はサーバー側で行います。手順はドキュメントにあります。",
+        "pl": "Gdy przestanie działać sam serwer, może cię ostrzec usługa taka jak Healthchecks lub Uptime Kuma: serwer regularnie wysyła jej znak życia, dopóki może przyjmować kopie zapasowe. Ustawia się to na serwerze, instrukcja jest w dokumentacji.",
+        "pt": "Se o próprio servidor falhar, um serviço como o Healthchecks ou o Uptime Kuma pode avisar-te: o servidor envia-lhe regularmente um sinal de vida enquanto puder aceitar cópias. Configura-se no servidor; o guia está na documentação.",
+        "ru": "Если откажет сам сервер, вас может предупредить служба вроде Healthchecks или Uptime Kuma: сервер регулярно посылает ей сигнал, пока может принимать резервные копии. Это настраивается на сервере, инструкция есть в документации.",
+        "tr": "Sunucunun kendisi çökerse Healthchecks veya Uptime Kuma gibi bir hizmet seni uyarabilir: Sunucu, yedek kabul edebildiği sürece ona düzenli olarak yaşam belirtisi gönderir. Bu, sunucuda ayarlanır; kılavuz belgelerdedir.",
+        "zh": "如果服务器本身停止运行，Healthchecks 或 Uptime Kuma 等服务可以提醒你：只要服务器还能接收备份，就会定期向该服务发送存活信号。此功能在服务器上设置，说明见文档。"
       }
     ]
   },

@@ -6,7 +6,7 @@ superseded_by:
 tags: [notices, check, copy, alarm, retention, sign-in, agent, web]
 sources: []
 created: 2026-12-23
-updated: 2026-12-23
+updated: 2026-12-25
 ---
 
 # ADR 0006: Watching over the backups, second copy and calm agents
@@ -70,6 +70,16 @@ better statistics, and a menu that folds smoothly with its button on the edge of
   hooks starts at the earliest 15 minutes after its last run. A running backup is not stopped.
 - **Reminder on the desktop:** the icon tells when no good backup of a job was made for 5 days (with a
   longer schedule: its longest gap and a day more; without a schedule never for its age) or the last one failed, once per trouble and at most once a day.
+- **A standstill is told within hours (2026-12-25).** Server and agent of the owner's own computer had stood
+  still for days and nobody was told. The icon now tells when the server did not answer for 4 hours in
+  which the computer was awake, counted only in the network in which it last answered, so a notebook on
+  the road stays calm; and when the installed agent did not run for 15 minutes. Together at most once a
+  day.
+- **An end nobody asked for is a failure (2026-12-25).** A device removed on the server ended its service
+  as a success, so no system started it again; so would a part of the agent that died have left it alive
+  and backing up nothing. Both now end the service with an error, the first after an hour's wait.
+- **The server gives signs of life (2026-12-25)** to a monitoring service, only while the store could take a
+  backup. Only the environment names the address: with a session nobody sends the server anywhere.
 
 ## Consequences
 The image needs root certificates for mail, ntfy, webhooks and S3. Older agents keep working: jobs with
