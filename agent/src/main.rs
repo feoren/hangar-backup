@@ -3,6 +3,8 @@
 use std::process::ExitCode;
 
 use anyhow::{bail, Context as _, Result};
+#[cfg(windows)]
+use hangar_backup_agent::setup::texts::{self, fill};
 use hangar_backup_agent::{
     connect, default_dir, only_system_libraries, platform, run_in_foreground, setup, system,
     update_probe, write_template, ServiceError, Settings, Template, DIR_VARIABLE,
@@ -187,19 +189,21 @@ impl Failure {
 #[cfg(windows)]
 impl From<system::SystemError> for Failure {
     fn from(error: system::SystemError) -> Self {
-        Self::new(error.to_string(), setup::next_step(&error))
+        let texts = texts::own();
+        Self::new(setup::told(&error, texts), setup::next_step(&error, texts))
     }
 }
 
 #[cfg(windows)]
 fn double_click(elevated: bool) -> Result<()> {
+    let texts = texts::own();
     let invite = match system::own_invite() {
         Ok(Some(invite)) => invite,
         Ok(None) if !elevated => bail!("{USAGE}"),
-        Ok(None) => return finish(Err(Failure::new("this installer holds no invite", None))),
+        Ok(None) => return finish(Err(Failure::new(texts.no_invite, None))),
         Err(error) => {
-            let error = Failure::new(error.to_string(), Some(setup::DOUBLE_CLICK_AGAIN));
-            return finish(Err(error));
+            let message = format!("{} {error}", texts.failed);
+            return finish(Err(Failure::new(message, Some(texts.double_click_again))));
         }
     };
     finish(installer(&invite, elevated))
@@ -216,7 +220,7 @@ fn finish(result: Result<bool, Failure>) -> Result<()> {
             Ok(())
         }
         Err(failure) => {
-            eprintln!("hangar-backup-agent: {}", failure.message);
+            eprintln!("{}", failure.message);
             if let Some(next) = failure.next {
                 eprintln!("{next}");
             }
@@ -229,7 +233,7 @@ fn finish(result: Result<bool, Failure>) -> Result<()> {
 
 #[cfg(windows)]
 fn wait_for_enter() {
-    println!("Press Enter to close");
+    println!("{}", texts::own().press_enter);
     let _ = std::io::stdin().read_line(&mut String::new());
 }
 
@@ -245,21 +249,17 @@ fn ask(question: &str) -> String {
 
 #[cfg(windows)]
 fn installer(invite: &str, marked: bool) -> Result<bool, Failure> {
+    let texts = texts::own();
     match setup::step(system::is_admin(), marked)? {
         setup::Step::Elevate => {
-            println!(
-                "Installing in the window Windows opened. Allow the administrator rights if \
-                 Windows asks."
-            );
+            println!("{}", texts.elevating);
             let ended = system::run_elevated(setup::ELEVATED_ARGUMENT).map_err(|error| {
-                Failure::new(error.to_string(), Some(setup::DOUBLE_CLICK_AGAIN))
+                Failure::new(setup::told(&error, texts), Some(texts.double_click_again))
             })?;
             match ended {
                 0 => Ok(false),
                 code => Err(Failure::new(
-                    format!(
-                        "the installation failed (exit code {code}); see the window Windows opened"
-                    ),
+                    fill(texts.failed_code, "code", &code.to_string()),
                     None,
                 )),
             }
@@ -272,40 +272,37 @@ fn installer(invite: &str, marked: bool) -> Result<bool, Failure> {
 /// somebody else's invite would connect it there as well.
 #[cfg(windows)]
 fn install_here(invite: &str) -> Result<(), Failure> {
-    let parsed: Invite = invite.parse().map_err(|error: InviteError| {
-        Failure::new(error.to_string(), Some(setup::NEW_INSTALLER))
-    })?;
-    println!(
-        "This installer connects this computer to {}",
-        parsed.address
-    );
+    let texts = texts::own();
+    let parsed: Invite = invite
+        .parse()
+        .map_err(|_: InviteError| Failure::new(texts.bad_invite, Some(texts.download_again)))?;
+    println!("{}", fill(texts.connects_to, "address", &parsed.address));
     if let Some(fingerprint) = parsed.fingerprint {
-        println!("Certificate fingerprint of the server: {fingerprint}");
+        let fingerprint = fingerprint.to_string();
+        println!("{}", fill(texts.fingerprint, "fingerprint", &fingerprint));
     }
-    if !setup::confirmed(&ask("Continue? [y/N] ")) {
-        return Err(Failure::new("cancelled, nothing was installed", None));
+    if !setup::confirmed(&ask(texts.question), texts) {
+        return Err(Failure::new(texts.cancelled, None));
     }
+    let failed = |error: String| Failure::new(format!("{} {error}", texts.failed), None);
     let layout = system::Layout::system()?;
     let (invite, replace) = match Access::load(&layout.data) {
         Ok(access) => {
-            let question = format!(
-                "This computer is already connected to {}. Type R and Enter to connect it again \
-                 as a new device, or Enter to keep the connection and only install. ",
-                access.address
-            );
+            let question = fill(texts.connected, "address", &access.address);
             match setup::existing(&ask(&question)) {
                 setup::Existing::Replace => (Some(invite), true),
                 setup::Existing::Keep => (None, false),
             }
         }
         Err(AccessError::Missing) => (Some(invite), false),
-        Err(error) => return Err(Failure::new(error.to_string(), None)),
+        Err(error) => return Err(failed(error.to_string())),
     };
     let installing = system::install(invite, None, replace, system::IconSource::Server);
     let layout = runtime()
-        .map_err(|error| Failure::new(error.to_string(), None))?
+        .map_err(|error| failed(error.to_string()))?
         .block_on(installing)?;
-    println!("{}", installed(&layout));
+    let program = layout.agent.display().to_string();
+    println!("{}", fill(texts.installed, "path", &program));
     Ok(())
 }
 

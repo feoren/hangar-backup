@@ -6,13 +6,14 @@ use std::io::{self, Read as _, Seek as _, SeekFrom};
 use hangar_backup_protocol::{max_tag_bytes, read_tag};
 
 use crate::system::SystemError;
-use crate::ConnectError;
+use crate::{ApiError, ConnectError};
+
+pub mod texts;
+
+use texts::{fill, Texts};
 
 /// The argument with which the installer starts itself elevated. It never elevates again.
 pub const ELEVATED_ARGUMENT: &str = "elevated-setup";
-pub const NEW_INSTALLER: &str = "Download a new installer in the web interface.";
-pub const DOUBLE_CLICK_AGAIN: &str =
-    "Double-click the file again and allow the administrator rights.";
 
 /// What the installer does at its start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,9 +34,10 @@ pub fn step(elevated: bool, marked: bool) -> Result<Step, SystemError> {
     }
 }
 
-/// An answer to "Continue? [y/N]".
-pub fn confirmed(answer: &str) -> bool {
-    matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes")
+/// An answer to [`Texts::question`]. The English one counts in every language.
+pub fn confirmed(answer: &str, texts: &Texts) -> bool {
+    let answer = answer.trim().to_lowercase();
+    ["y", "yes"].contains(&answer.as_str()) || texts.yes.contains(&answer.as_str())
 }
 
 /// What to do with a connection that is there already.
@@ -54,17 +56,31 @@ pub fn existing(answer: &str) -> Existing {
     }
 }
 
-/// The installer holds an invite of its own, so it can connect the computer as a new device.
-const CONNECT_AGAIN: &str = "Double-click the installer again and answer R to connect it anew.";
+/// What went wrong, in the language of the user. The rare rest stays in English behind a sentence
+/// that is not: it is for whoever is asked for help.
+pub fn told(error: &SystemError, texts: &Texts) -> String {
+    match error {
+        SystemError::NotAdmin | SystemError::ElevationDeclined => texts.declined.into(),
+        SystemError::Removed => texts.removed.into(),
+        SystemError::NotRunning(log) => fill(texts.not_running, "log", log),
+        SystemError::Connect(ConnectError::Refused) => texts.refused.into(),
+        SystemError::Connect(ConnectError::Invite(_)) => texts.bad_invite.into(),
+        SystemError::Connect(ConnectError::Api(ApiError::Network(_) | ApiError::Timeout)) => {
+            format!("{}\n({error})", texts.unreachable)
+        }
+        _ => format!("{} {error}", texts.failed),
+    }
+}
 
-/// What the user can do about a failure of the installer.
-pub fn next_step(error: &SystemError) -> Option<&'static str> {
+/// What the user can do about a failure of the installer. It holds an invite of its own, so it can
+/// connect the computer as a new device.
+pub fn next_step(error: &SystemError, texts: &Texts) -> Option<&'static str> {
     match error {
         SystemError::Connect(ConnectError::Refused | ConnectError::Invite(_)) => {
-            Some(NEW_INSTALLER)
+            Some(texts.download_again)
         }
-        SystemError::NotAdmin | SystemError::ElevationDeclined => Some(DOUBLE_CLICK_AGAIN),
-        SystemError::Removed => Some(CONNECT_AGAIN),
+        SystemError::NotAdmin | SystemError::ElevationDeclined => Some(texts.double_click_again),
+        SystemError::Removed => Some(texts.connect_again),
         _ => None,
     }
 }
@@ -108,17 +124,23 @@ mod tests {
         assert_eq!(step(true, true).unwrap(), Step::Install);
         let refused = step(false, true).unwrap_err();
         assert!(matches!(refused, SystemError::ElevationDeclined));
-        assert_eq!(next_step(&refused), Some(DOUBLE_CLICK_AGAIN));
+        let texts = texts::of("de");
+        assert_eq!(next_step(&refused, texts), Some(texts.double_click_again));
     }
 
     #[test]
     fn the_answers_are_read_strictly() {
         for yes in ["y", "Y", " yes\r\n"] {
-            assert!(confirmed(yes), "{yes:?}");
+            assert!(confirmed(yes, texts::of("en")), "{yes:?}");
+            assert!(confirmed(yes, texts::of("ru")), "{yes:?}");
         }
         for no in ["", "\n", "n", "ja", "yy"] {
-            assert!(!confirmed(no), "{no:?}");
+            assert!(!confirmed(no, texts::of("en")), "{no:?}");
         }
+        for (language, yes) in [("de", "J\r\n"), ("ru", "Д"), ("es", "Sí"), ("tr", "E")] {
+            assert!(confirmed(yes, texts::of(language)), "{yes:?}");
+        }
+        assert!(!confirmed("n", texts::of("de")));
         assert_eq!(existing("r\r\n"), Existing::Replace);
         assert_eq!(existing(" R "), Existing::Replace);
         for keep in ["", "\n", "x", "replace"] {
@@ -128,9 +150,23 @@ mod tests {
 
     #[test]
     fn a_refused_invite_says_what_to_do() {
+        let texts = texts::of("de");
         let refused = SystemError::Connect(ConnectError::Refused);
-        assert_eq!(next_step(&refused), Some(NEW_INSTALLER));
-        assert_eq!(next_step(&SystemError::NoInvite), None);
+        assert_eq!(told(&refused, texts), texts.refused);
+        assert_eq!(next_step(&refused, texts), Some(texts.download_again));
+        assert_eq!(next_step(&SystemError::NoInvite, texts), None);
+    }
+
+    #[test]
+    fn a_failure_keeps_what_helps_to_find_its_cause() {
+        let texts = texts::of("de");
+        let away = SystemError::Connect(ConnectError::Api(ApiError::Network("refused".into())));
+        let told_away = told(&away, texts);
+        assert!(told_away.starts_with(texts.unreachable) && told_away.contains("refused"));
+        let rare = told(&SystemError::System("code 5".into()), texts);
+        assert_eq!(rare, format!("{} code 5", texts.failed));
+        let log = told(&SystemError::NotRunning("agent.log".into()), texts);
+        assert!(log.ends_with("agent.log"), "{log}");
     }
 
     #[test]

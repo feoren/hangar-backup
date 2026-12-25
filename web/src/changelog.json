@@ -16,6 +16,20 @@
         "ru": "Установщик для Windows и другие программы теперь показывают логотип в качестве значка.",
         "tr": "Windows yükleyicisi ve diğer programlar artık simge olarak logoyu gösteriyor.",
         "zh": "Windows 安装程序和其他程序现在以徽标作为图标。"
+      },
+      {
+        "de": "Das Installationsprogramm für Windows spricht jetzt deine Sprache, wie die Weboberfläche in 12 Sprachen.",
+        "en": "The installer for Windows now speaks your language, in 12 languages like the web interface.",
+        "el": "Το πρόγραμμα εγκατάστασης για Windows μιλά πλέον τη γλώσσα σου, σε 12 γλώσσες όπως και το περιβάλλον ιστού.",
+        "es": "El instalador para Windows habla ahora tu idioma, en 12 idiomas como la interfaz web.",
+        "fr": "Le programme d’installation pour Windows parle désormais ta langue, en 12 langues comme l’interface web.",
+        "it": "Il programma di installazione per Windows ora parla la tua lingua, in 12 lingue come l’interfaccia web.",
+        "ja": "Windows 用インストーラーが、ウェブ画面と同じ 12 の言語に対応しました。",
+        "pl": "Instalator dla Windows mówi teraz w twoim języku, w 12 językach jak interfejs webowy.",
+        "pt": "O instalador para Windows fala agora a tua língua, em 12 línguas como a interface web.",
+        "ru": "Установщик для Windows теперь говорит на твоём языке, на 12 языках, как и веб-интерфейс.",
+        "tr": "Windows yükleyicisi artık senin dilini konuşuyor, web arayüzü gibi 12 dilde.",
+        "zh": "Windows 安装程序现在支持您的语言，与网页界面一样共 12 种语言。"
       }
     ]
   },
