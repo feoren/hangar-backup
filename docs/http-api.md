@@ -127,13 +127,18 @@ versions. Of several session cookies the first 4 are looked at, and the first va
 Cookies do not tell ports apart, so the cookie alone opens nothing. A session is one tab: signing in
 answers with its secret as well (`SignedIn`), and every request sends it in the header
 `x-hangar-backup-session`. The web interface keeps it in `sessionStorage`, which belongs to one port
-and one tab, so a new tab signs in anew. All tabs of a browser share the cookie: signing in again as
-the same person keeps it, as somebody else replaces it and so ends the others. `POST /logout` ends
-every tab of the browser. The server keeps hashes of both only.
+and one tab, so a new tab signs in anew; "duplicate tab" and restoring the last session of the browser
+take `sessionStorage` along, and with it the secret. All tabs of a browser share the cookie: signing in
+again as the same person keeps it, as somebody else replaces it. The other tabs are then locked out,
+but their sessions are not over: whoever has their cookie and secret could go on. `POST /logout`
+therefore goes by the secret alone, whatever the cookie is by now, and ends every session with the same
+cookie. It takes the cookie away only when it is the one of these sessions, and answers 401
+`signed_out` to a secret nobody has. One person has 64 sessions at most; with a new one the one used
+longest ago ends. The server keeps hashes of both only.
 
 Every request that changes something also needs the header `x-hangar-backup: 1`, which another
 website cannot send. Without a session, thus also without one of its two halves, the answer is 401
-`signed_out`. A session ends 24 hours after its last use and 30 days after signing in.
+`signed_out`, but for `/logout` as said above. A session ends 24 hours after its last use and 30 days after signing in.
 
 **Tickets.** A browser that loads a download, a picture or a PDF by itself cannot send a header. For
 that, `POST /tickets` takes a `TicketRequest`: the path and the query below `/api/v1`, exactly as they

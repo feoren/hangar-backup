@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use hangar_backup_protocol::Fingerprint;
-use hangar_backup_server::admin::{SESSION_IDLE_MS, SESSION_LIFE_MS};
+use hangar_backup_server::admin::{MAX_SESSIONS, SESSION_IDLE_MS, SESSION_LIFE_MS};
 use hangar_backup_server::devices::INVITE_LIFE_MS;
 use hangar_backup_server::proxies::TrustedProxies;
 use hangar_backup_server::serve::MAX_PER_ADDRESS;
@@ -260,6 +260,99 @@ async fn a_new_tab_signs_in_beside_the_others() {
     let out = server.web("POST", "/logout", &again, Value::Null).await;
     assert_eq!(out.status, 204);
     assert_eq!(states(&again, &second).await, ["signed_out", "signed_out"]);
+}
+
+/// Somebody else signed in in another tab, or another service on the host replaced the cookie: the
+/// tab is locked out, and signing out there must still end what the old cookie would open.
+#[tokio::test]
+async fn signing_out_needs_no_cookie_and_leaves_that_of_somebody_else() {
+    let server = Server::start("logout-replaced").await;
+    let admin = server.set_up().await;
+    let tab = server.web(
+        "POST",
+        "/login",
+        cookie_alone(&admin),
+        json!({ "password": PASSWORD }),
+    );
+    let tab = tab.await.cookie();
+    let elsewhere = server.log_in(PASSWORD).await.cookie();
+    let (_, anna) = server.member(&admin, "Anna", &[]).await;
+
+    let replaced = with_secret(cookie_alone(&anna), secret_of(&admin));
+    assert_eq!(server.session_state(&replaced).await, "signed_out");
+    // The header against other websites stays necessary.
+    let headers = format!("x-hangar-backup-session: {}\r\n", secret_of(&admin));
+    let answer = server.raw("POST", "/api/v1/logout", &headers, "").await;
+    assert_eq!((answer.status, answer.code()), (403, "header"));
+    assert_eq!(server.session_state(&admin).await, "signed_in");
+
+    let out = server.web("POST", "/logout", &replaced, Value::Null).await;
+    assert_eq!(out.status, 204, "{}", out.text);
+    assert_eq!(out.header("set-cookie"), None);
+    // Every tab with the old cookie is over, and nobody else is.
+    for ended in [&admin, &tab] {
+        assert_eq!(server.session_state(ended).await, "signed_out");
+    }
+    for other in [&elsewhere, &anna] {
+        assert_eq!(server.session_state(other).await, "signed_in");
+    }
+    let again = server.web("POST", "/logout", &replaced, Value::Null).await;
+    assert_eq!((again.status, again.code()), (401, "signed_out"));
+
+    // Without any cookie, and with its own behind a planted one, which goes.
+    let alone = with_secret("none=1", secret_of(&elsewhere));
+    let out = server.web("POST", "/logout", &alone, Value::Null).await;
+    assert_eq!((out.status, out.header("set-cookie")), (204, None));
+    let planted = format!("__Host-hangar_backup_session=abc; {anna}");
+    let out = server.web("POST", "/logout", &planted, Value::Null).await;
+    assert!(out.header("set-cookie").unwrap().contains("Max-Age=0"));
+}
+
+/// Every sign-in without the cookie of the one before adds one, so they would only grow.
+#[tokio::test]
+async fn a_person_has_a_limited_number_of_sessions() {
+    let server = Server::start("many-sessions").await;
+    let cookie = server.set_up().await;
+    let (_, anna) = server.member(&cookie, "Anna", &[]).await;
+    let admin = &server.app.admin;
+    let now = common::people::now_ms();
+    let count = async |of: &str| -> i64 {
+        let text = format!("SELECT COUNT(*) FROM sessions WHERE member_id {of}");
+        let text = sqlx::AssertSqlSafe(text);
+        let pool = server.app.store.pool();
+        sqlx::query_scalar(text).fetch_one(&pool).await.unwrap()
+    };
+    let sign_in = async |at| {
+        let claim = admin.claim(None).await.unwrap();
+        let password = PASSWORD.to_owned().into();
+        admin.log_in(claim, password, None, at).await.unwrap()
+    };
+    let is_open = async |session, at| admin.session(session, at).await.is_ok();
+    // The one of the setup is the first.
+    let mut opened = Vec::new();
+    for at in 1..MAX_SESSIONS {
+        opened.push(sign_in(now + at * 1000).await);
+    }
+    assert_eq!(count("IS NULL").await, MAX_SESSIONS);
+    // Used again, the oldest are no longer the ones to go.
+    let later = now + 60 * 60 * 1000;
+    assert_eq!(server.session_state(&cookie).await, "signed_in");
+    assert!(is_open(&opened[0], later).await);
+
+    let new = sign_in(later + 1).await;
+    assert_eq!(count("IS NULL").await, MAX_SESSIONS);
+    assert_eq!(server.session_state(&cookie).await, "signed_out");
+    assert!(is_open(&opened[0], later + 1).await && is_open(&new, later + 1).await);
+    let new = sign_in(later + 2).await;
+    assert!(!is_open(&opened[1], later + 2).await && is_open(&opened[2], later + 2).await);
+    assert!(is_open(&new, later + 2).await);
+
+    // With a clock that went back the new one is the one used longest ago, and stays all the same.
+    let back = sign_in(now).await;
+    assert_eq!(count("IS NULL").await, MAX_SESSIONS);
+    assert!(is_open(&back, now).await);
+    assert_eq!(count("IS NOT NULL").await, 1);
+    assert_eq!(server.session_state(&anna).await, "signed_in");
 }
 
 #[tokio::test]

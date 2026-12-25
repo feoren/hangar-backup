@@ -72,11 +72,15 @@ pub(super) fn session_tokens<'a>(app: &App, headers: &'a HeaderMap) -> Vec<&'a s
     cookie_values(headers, session_cookie(app)).collect()
 }
 
-pub(super) async fn current_session(app: &App, headers: &HeaderMap) -> Result<Session, AdminError> {
+pub(super) fn page_secret(headers: &HeaderMap) -> Result<&str, AdminError> {
     let secret = headers
         .get(SECRET_HEADER)
         .and_then(|value| value.to_str().ok());
-    let secret = secret.ok_or(AdminError::SignedOut)?;
+    secret.ok_or(AdminError::SignedOut)
+}
+
+pub(super) async fn current_session(app: &App, headers: &HeaderMap) -> Result<Session, AdminError> {
+    let secret = page_secret(headers)?;
     let tokens = session_tokens(app, headers);
     app.admin.session_of_page(&tokens, secret, now_ms()).await
 }

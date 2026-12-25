@@ -122,8 +122,11 @@ Browsers send a cookie to every port of a host name. The session cookie alone th
 nothing: every request also needs a secret that only the tab has that signed in, and what a browser
 loads without it needs a ticket for this one address, which works once, within a minute and only
 together with the cookie. A way to use a session with the cookie alone is in scope. Another service
-under the same name can still replace the cookie and so sign you out; that is out of scope, so run the
-web interface under a host name of its own
+under the same name can still replace the cookie and so sign you out. It also receives the cookie by
+which the server knows a browser that has signed in before. With that it can use up this browser's
+attempts and so keep you from signing in for a while, and, if it has the right password too, get
+around the pause after wrong codes of the second factor, which is counted apart for known browsers.
+All of this is out of scope, so run the web interface under a host name of its own
 ([self-hosting guide](docs/self-hosting.md#a-host-name-of-its-own)). The `__Host-` prefix of the
 cookie keeps other hosts and unencrypted pages from setting it. The secret does not help against a
 script that runs in the web interface itself; against that stands its `Content-Security-Policy`.

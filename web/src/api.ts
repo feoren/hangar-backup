@@ -333,9 +333,11 @@ export const logIn = (name: string, password: string, code?: string) =>
     ...withCode(code),
   } satisfies wire.SignInRequest);
 
+/** The secret goes once the server has ended the session or knows of none; until then it is needed
+ * to try again. */
 export async function logOut() {
   const answer = await send("POST", "/logout", {}, nothing);
-  if (answer.ok) forgetSecret();
+  if (answer.ok || answer.error === "signed_out") forgetSecret();
   return answer;
 }
 

@@ -68,6 +68,14 @@ it("goes with signing out, once the server has done it", async () => {
   expect(carried).toEqual([null, "one", "one", null]);
 });
 
+it("goes with signing out also when the server no longer knows the session", async () => {
+  answer(() => Response.json({ secret: "one" }));
+  await logIn("", "right", "");
+  answer(() => Response.json({ code: "signed_out" }, { status: 401 }));
+  await logOut();
+  expect(sessionStorage).toHaveLength(0);
+});
+
 it("lasts until the page is loaded again when the browser keeps nothing", async () => {
   vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
     throw new DOMException("", "QuotaExceededError");

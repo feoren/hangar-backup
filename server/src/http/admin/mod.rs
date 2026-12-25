@@ -91,7 +91,6 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route_layer(from_fn_with_state(app.clone(), require_admin_or_ticket));
     let shared = Router::new()
         .merge(lists)
-        .route("/logout", post(log_out))
         .route("/tickets", post(ticket))
         .route("/password", post(change_password))
         .route("/overview", get(overview))
@@ -184,6 +183,8 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/setup", post(set_up))
         .route("/login", post(log_in))
         .route("/join", post(join))
+        // Asks for the secret of the page itself: it works without the session's cookie.
+        .route("/logout", post(log_out))
         .merge(loaded)
         .merge(loaded_closed)
         .merge(shared)

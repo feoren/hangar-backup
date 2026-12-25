@@ -159,18 +159,26 @@ Give the web interface a host name that no other web service uses, such as
 `backup.example.org`, and not just a port on a machine that serves other things too. Browsers do
 not tell ports apart for cookies: the session cookie of `https://nas:8480` is also sent to
 `https://nas:5001`, `https://nas:9443` and every other HTTPS service under the name `nas`.
+Put no other service under a path of the same address either, such as
+`https://backup.example.org/wiki`: for the browser both are one site, so its scripts can read the
+secret described below and do everything you can.
 
 The cookie alone opens nothing. Signing in also gives the page a secret that stays in its tab and
 that no other port receives, and the server asks for both. That is why every new tab asks you to sign
-in; reloading a tab does not, and your other tabs stay signed in. Downloads and previews, which a
-browser loads without the secret, get an address that works once, within a minute and only in your
-browser. A copied address opens nothing, and "save link as" does not work on a download: click it.
+in; reloading or duplicating a tab does not, and your other tabs stay signed in. Signing out ends all
+tabs of the browser. One person can be signed in 64 times at once; after that a new sign-in ends the
+one used longest ago. Downloads and previews, which a browser loads without the secret, get an address
+that works once, within a minute and only in your browser. A copied address opens nothing, and "save
+link as" does not work on a download: click it.
 
 A name of its own is still better. Over HTTPS the server names the cookie
 `__Host-hangar_backup_session`, so no other host under the same domain and no page without
 encryption can set or replace it, but an HTTPS service on another port of the same host name still
-can, and so sign you out. Your browser may also offer it the password saved for that name. With a
-reverse proxy this costs one more DNS name; on a home network a second name for the same address (a
+can, and so sign you out. It also receives the cookie by which the server knows a browser that has
+signed in before: with it, that service can keep you from signing in for a while by guessing wrong,
+and, if it knows your password as well, get around the pause after wrong codes of the second factor.
+Your browser may also offer it the password saved for that name. With a reverse proxy
+a name of its own costs one more DNS name; on a home network a second name for the same address (a
 `CNAME` or a host entry) is enough.
 
 ## The two volumes

@@ -34,6 +34,10 @@ const MAX_PASSWORD_BYTES: usize = 1000;
 /// A session ends this long after its last use, and in any case this long after signing in.
 pub const SESSION_IDLE_MS: i64 = 24 * 60 * 60 * 1000;
 pub const SESSION_LIFE_MS: i64 = 30 * SESSION_IDLE_MS;
+/// So many sessions one person has at most; the one used longest ago gives way to a new one. Each is
+/// a tab, and nobody works in so many. Without a limit, whoever signs in from a program that keeps no
+/// cookie would let the table grow for a day and longer.
+pub const MAX_SESSIONS: i64 = 64;
 /// The last use is written down at most this often.
 const TOUCH_MS: i64 = 60 * 1000;
 /// What a password is compared with when there is none: as much work as a real one. Its costs are
@@ -543,13 +547,23 @@ impl Admin {
         })
     }
 
-    /// Every tab of the browser: they have one cookie.
-    pub async fn log_out(&self, session: Session) -> Result<(), AdminError> {
-        sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
-            .bind(session.token_hash.as_slice())
-            .execute(&self.pool)
-            .await?;
-        Ok(())
+    /// Ends the session of the page with this secret, and with it every tab that has its cookie.
+    /// The secret alone is enough: the browser may have another cookie by now, and with the old one
+    /// the session would open again. Says whether the cookie is one of `tokens`: any other belongs
+    /// to somebody else's session and stays.
+    pub async fn log_out(&self, tokens: &[&str], secret: &str) -> Result<bool, AdminError> {
+        let ended: Vec<Vec<u8>> = sqlx::query_scalar(
+            "DELETE FROM sessions
+             WHERE token_hash = (SELECT token_hash FROM sessions WHERE secret_hash = ?)
+             RETURNING token_hash",
+        )
+        .bind(secret::hash(secret).as_slice())
+        .fetch_all(&self.pool)
+        .await?;
+        let token_hash = ended.first().ok_or(AdminError::SignedOut)?;
+        Ok(tokens
+            .iter()
+            .any(|token| secret::hash(token).as_slice() == token_hash.as_slice()))
     }
 
     /// Ends every other session of the same person, and with the admin's every open invite and every
@@ -827,6 +841,17 @@ async fn start_session(
     if inserted == 0 {
         return Err(AdminError::WrongPassword);
     }
+    // The new one is left out by its name: with a clock that went back it is not the last used.
+    sqlx::query(
+        "DELETE FROM sessions WHERE secret_hash IN
+         (SELECT secret_hash FROM sessions WHERE member_id IS ?1 AND secret_hash <> ?2
+          ORDER BY last_used_ms DESC, created_ms DESC LIMIT -1 OFFSET ?3)",
+    )
+    .bind(who.member_id())
+    .bind(secret::hash(&signed_in.secret).as_slice())
+    .bind(MAX_SESSIONS - 1)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("UPDATE members SET last_seen_ms = ? WHERE id = ?")
         .bind(now_ms)
         .bind(who.member_id())

@@ -19,7 +19,7 @@ use zeroize::Zeroizing;
 
 use super::confirming::Shown;
 use super::cookies::{
-    browser_cookie, cookie, cookie_values, current_session, session_tokens, signed_in,
+    browser_cookie, cookie, cookie_values, current_session, page_secret, session_tokens, signed_in,
     still_signed_in,
 };
 use crate::admin::{AdminError, AdminSession, Claim, Session};
@@ -234,10 +234,19 @@ pub(super) async fn disable_second_factor(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(super) async fn log_out(session: Session, State(app): State<Arc<App>>) -> ApiResult<Response> {
-    app.admin.log_out(session).await?;
-    let cookie = cookie(&app, "", 0)?;
-    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response())
+/// By the secret alone, see [`crate::admin::Admin::log_out`].
+pub(super) async fn log_out(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let tokens = session_tokens(&app, &headers);
+    let is_its_cookie = app.admin.log_out(&tokens, page_secret(&headers)?).await?;
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    if is_its_cookie {
+        let cookie = cookie(&app, "", 0)?;
+        response.headers_mut().append(header::SET_COOKIE, cookie);
+    }
+    Ok(response)
 }
 
 /// For what the browser loads by itself, without the secret of the page.

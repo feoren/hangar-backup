@@ -206,6 +206,13 @@ async fn no_route_opens_with_the_cookie_alone() {
         let (method, path) = route.split_once(' ').unwrap();
         let path = path.replace("{id}", "1").replace("{target}", "1");
         for way in &ways {
+            // Signing out goes by the secret alone, so that it works without the cookie too:
+            // `signing_out_needs_no_cookie_and_leaves_that_of_somebody_else`.
+            let secrets = [&setup.admin, &setup.anna].map(|who| secret_of(who));
+            let is_real = secrets.iter().any(|secret| way.ends_with(secret));
+            if route == "POST /logout" && is_real {
+                continue;
+            }
             for path in [&path, &format!("{path}?ticket=nonsense")] {
                 let refused = server.web(method, path, way, Value::Null).await;
                 let answer = (refused.status, refused.code());
