@@ -1,6 +1,6 @@
 //! One round of copying and cleaning.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::PoisonError;
 use std::time::Instant;
@@ -11,7 +11,7 @@ use tokio::sync::watch;
 use super::failure::Failure;
 use super::marker::{Marker, Owner};
 use super::place::Place;
-use super::{Missing, Outcome, SecondCopy, DAY_MS};
+use super::{Outcome, SecondCopy, DAY_MS};
 use crate::clock::now_ms;
 use crate::pace::Pace;
 use crate::store::copying::{path_of_manifest, path_of_object, MAX_MANIFEST_BYTES};
@@ -387,29 +387,48 @@ impl Job<'_> {
         Ok(Some((found, false)))
     }
 
-    /// Manifests that have to be in the copy and are not. The first time nothing may be deleted: the
-    /// disk may be back only in part, and what they name would look unneeded. Those that the look
-    /// before did not find either are lost, and no longer keep anything from being cleaned.
+    /// Manifests that have to be in the copy and are not. At first nothing may be deleted: the disk may
+    /// be back only in part, and what they name would look unneeded. Those that no look found for a day
+    /// are lost, and no longer keep anything from being cleaned.
     async fn forget_lost(&self, missing: HashSet<i64>) -> Result<(), Failure> {
         if !missing.is_empty() {
             self.may_delete().await?;
         }
         let copy_id = self.copy.state().await?.copy_id;
-        let before = {
-            let now = Missing {
-                copy_id: copy_id.clone(),
-                snapshots: missing.clone(),
-            };
-            let known = self.copy.missing.lock();
-            std::mem::replace(&mut *known.unwrap_or_else(PoisonError::into_inner), now)
+        let last = {
+            let now = (!missing.is_empty()).then(Instant::now);
+            let missed = self.copy.missed.lock();
+            std::mem::replace(&mut *missed.unwrap_or_else(PoisonError::into_inner), now)
         };
+        let since_last = last.map_or(0, |at| at.elapsed().as_millis());
+        let since_last = i64::try_from(since_last).unwrap_or(i64::MAX);
+        let mut tx = self.copy.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let known: Vec<(i64, Option<String>, i64)> =
+            sqlx::query_as("DELETE FROM copy_missing RETURNING run_id, copy_id, waited_ms")
+                .fetch_all(&mut *tx)
+                .await?;
+        let known: HashMap<i64, i64> = known
+            .into_iter()
+            .filter(|(_, on, _)| *on == copy_id)
+            .map(|(snapshot, _, waited_ms)| (snapshot, waited_ms.saturating_add(since_last)))
+            .collect();
+        for snapshot in &missing {
+            sqlx::query("INSERT INTO copy_missing (run_id, copy_id, waited_ms) VALUES (?, ?, ?)")
+                .bind(snapshot)
+                .bind(&copy_id)
+                .bind(known.get(snapshot).copied().unwrap_or(0))
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        let is_lost = |id| known.get(id).is_some_and(|waited_ms| *waited_ms >= DAY_MS);
+        if !missing.iter().all(is_lost) {
+            let cause = "the manifest of a deleted backup is missing in the copy; nothing is \
+                         deleted there until it is back or was missing for a day";
+            return Err(Failure::new(CopyError::Failed, cause));
+        }
         if missing.is_empty() {
             return Ok(());
-        }
-        if before.copy_id != copy_id || !missing.is_subset(&before.snapshots) {
-            let cause = "the manifest of a deleted backup is missing in the copy; nothing is \
-                         deleted there before another look";
-            return Err(Failure::new(CopyError::Failed, cause));
         }
         eprintln!(
             "error: {} deleted backups can no longer be restored from the second copy: their \

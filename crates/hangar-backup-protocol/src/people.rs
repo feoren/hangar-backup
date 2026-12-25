@@ -165,16 +165,23 @@ pub enum Deed {
     TrialsChanged,
     /// The retention, held after the database was completed, deletes old backups again.
     RetentionResumed,
+    /// A link to a file of a backup of the device was made.
+    ShareCreated,
+    /// It was taken back before its time.
+    ShareEnded,
+    /// Somebody downloaded the file through it; one an hour for each link.
+    ShareUsed,
 }
 
 /// Who did something. A boot stick is nobody who is signed in: whoever holds it may be somebody
-/// else than the admin who made its code.
+/// else than the admin who made its code. The same goes for a guest, who has a link to a file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Actor {
     Admin,
     Member,
     Stick,
+    Guest,
 }
 
 impl From<Role> for Actor {
@@ -192,7 +199,7 @@ pub struct Activity {
     pub id: i64,
     pub at: i64,
     pub role: Actor,
-    /// Of the member as it was then, also when they are gone; `None` for the admin and a stick, and
+    /// Of the member as it was then, also when they are gone; `None` for the admin, a stick and a guest, and
     /// with [`Actor::Member`] for a sign-in with a name nobody has.
     pub member: Option<String>,
     pub deed: Deed,

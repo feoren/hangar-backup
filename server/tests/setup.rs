@@ -97,7 +97,7 @@ async fn a_link_is_no_program() {
 }
 
 #[tokio::test]
-async fn the_list_names_what_is_there_and_the_pin() {
+async fn the_list_names_what_is_there_the_pin_and_the_fingerprint() {
     let server = Server::start("downloads").await;
     let cookie = server.set_up().await;
     let list = server.web("GET", "/downloads", &cookie, Value::Null).await;
@@ -115,6 +115,11 @@ async fn the_list_names_what_is_there_and_the_pin() {
     let pin = list.body["pin"].as_str().unwrap();
     assert_eq!(Some(pin), server.app.pin.as_deref());
     assert!(pin.starts_with("sha256//") && pin.ends_with('='), "{pin}");
+    // As the log says it: that of the certificate this connection was made with.
+    let fingerprint = list.body["fingerprint"].as_str().unwrap();
+    assert_eq!(fingerprint, server.fingerprint.to_string());
+    let is_hex = |letter: char| matches!(letter, '0'..='9' | 'a'..='f');
+    assert!(fingerprint.len() == 64 && fingerprint.chars().all(is_hex));
 
     let answer = server.web("GET", "/downloads", "", Value::Null).await;
     assert_eq!((answer.status, answer.code()), (401, "signed_out"));
@@ -122,7 +127,7 @@ async fn the_list_names_what_is_there_and_the_pin() {
 }
 
 #[tokio::test]
-async fn behind_a_proxy_there_is_no_pin() {
+async fn behind_a_proxy_there_is_no_pin_and_no_fingerprint() {
     let root = root("downloads-proxy");
     let hold = Duration::from_millis(50);
     let server = Server::start_with(&root, false, Some("https://nas.example"), hold).await;
@@ -130,6 +135,7 @@ async fn behind_a_proxy_there_is_no_pin() {
     let list = server.web("GET", "/downloads", &cookie, Value::Null).await;
     assert_eq!(list.status, 200);
     assert_eq!(list.body["pin"], Value::Null);
+    assert_eq!(list.body["fingerprint"], Value::Null);
     server.stop().await;
 }
 

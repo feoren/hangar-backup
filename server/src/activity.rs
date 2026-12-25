@@ -17,7 +17,7 @@ const REPEAT_MS: i64 = 60 * 60 * 1000;
 /// Two at the same moment are not always written in the order of their times, so an entry may be this
 /// much newer. One that is later still comes from a clock that was set back and does not count.
 const DISORDER_MS: i64 = 60 * 1000;
-/// Of the admin or the boot sticks and one deed; the oldest go first.
+/// Of the admin, the boot sticks or the guests and one deed; the oldest go first.
 const MAX_PER_DEED: i64 = 5000;
 const DEFAULT_LISTED: u32 = 50;
 const MAX_LISTED: u32 = 200;
@@ -250,7 +250,8 @@ impl ActivityLog {
     /// Something of a backup was sent to a browser. An entry that cannot be written is no reason to
     /// refuse the download.
     pub async fn downloaded(&self, who: Person, snapshot: i64, now_ms: i64) {
-        let (role, member, deed) = (who.role(), who.member_id(), Deed::Downloaded);
+        let (role, member) = (Actor::from(who.role()), who.member_id());
+        let deed = Deed::Downloaded;
         let noted = async {
             let device: Option<(i64, String)> = sqlx::query_as(
                 "SELECT devices.id, devices.name FROM runs JOIN devices ON devices.id = device_id
@@ -270,6 +271,29 @@ impl ActivityLog {
         }
     }
 
+    /// Somebody downloaded the shared file of this backup.
+    pub async fn share_used(&self, share: i64, snapshot: i64, now_ms: i64) {
+        let (role, deed) = (Actor::Guest, Deed::ShareUsed);
+        let noted = async {
+            if self.is_noted(role, None, deed, now_ms, Some(share)).await? {
+                return Ok(());
+            }
+            let about: Option<String> = sqlx::query_scalar(
+                "SELECT devices.name FROM runs JOIN devices ON devices.id = device_id
+                 WHERE runs.id = ?",
+            )
+            .bind(snapshot)
+            .fetch_optional(&self.pool)
+            .await?;
+            self.once(role, None, deed, about, Some(share), now_ms)
+                .await?;
+            drop_oldest(&mut *self.pool.acquire().await?, role, deed).await
+        };
+        if let Err(error) = noted.await {
+            eprintln!("error: noting a download through a link: {error}");
+        }
+    }
+
     /// A sign-in failed. `None`: with a name nobody has, which is not kept; it may be a password
     /// typed into the wrong field.
     pub async fn sign_in_failed(&self, who: Option<Person>, now_ms: i64) {
@@ -277,6 +301,7 @@ impl ActivityLog {
             Some(who) => (who.role(), who.member_id()),
             None => (Role::Member, None),
         };
+        let role = Actor::from(role);
         let deed = Deed::SignInFailed;
         let noted = async {
             if self.is_noted(role, member, deed, now_ms, None).await? {
@@ -292,7 +317,7 @@ impl ActivityLog {
     /// Whether this was noted in the last hour, asked first: writing holds up everything else.
     async fn is_noted(
         &self,
-        role: Role,
+        role: Actor,
         member: Option<i64>,
         deed: Deed,
         now_ms: i64,
@@ -316,7 +341,7 @@ impl ActivityLog {
     /// One statement, so two at the same moment make one entry.
     async fn once(
         &self,
-        role: Role,
+        role: Actor,
         member: Option<i64>,
         deed: Deed,
         about: Option<String>,

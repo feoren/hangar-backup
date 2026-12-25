@@ -248,6 +248,47 @@ async fn a_good_backup_does_not_hide_what_a_broken_one_left() {
     assert!(matches!(refused, Err(StoreError::Quota)), "{refused:?}");
 }
 
+/// What a broken run sent counts on, although a new backup names what a deleted one had brought: that
+/// is not the broken one's.
+#[tokio::test]
+async fn a_deleted_backup_does_not_pay_for_a_broken_one() {
+    for measured in [true, false] {
+        let folders = Folders::new(&format!("limit-deleted-{measured}"));
+        let store = folders.open().await.unwrap();
+        let job = add_job(&store, 1).await;
+        set_quota(&store, 10_000_000).await;
+        let old = noise(300_000, 1);
+        let first = back_up(&store, job, &[&old]).await;
+        if measured {
+            measure(&store).await;
+        }
+        let broken = start(&store, job).await;
+        put(&store, broken, &noise(500_000, 2)).await.unwrap();
+        put(&store, broken, &noise(50_000, 3)).await.unwrap();
+        let failed = end(RunState::Failed, 0);
+        store.finish_run(broken, failed).await.unwrap();
+        // It names one of the two that the broken one sent.
+        back_up(&store, job, &[&old, &noise(50_000, 3)]).await;
+        store.delete_snapshot(first).await.unwrap();
+        let left = async || -> i64 {
+            sqlx::query_scalar("SELECT bytes FROM fresh_bytes WHERE run_id = ?")
+                .bind(broken.run)
+                .fetch_one(&store.pool())
+                .await
+                .unwrap()
+        };
+        let sent = left().await;
+        measure(&store).await;
+        let counted = sent - left().await;
+        assert!((50_000..51_000).contains(&counted), "{measured}: {counted}");
+        // The next one names the same again, which takes nothing off once more.
+        let kept = left().await;
+        back_up(&store, job, &[&old, &noise(50_000, 3)]).await;
+        measure(&store).await;
+        assert_eq!(left().await, kept, "{measured}");
+    }
+}
+
 /// One device leaves a run open. The space of all others comes back, and it loses nothing itself.
 #[tokio::test]
 async fn an_open_run_keeps_only_what_it_needs() {

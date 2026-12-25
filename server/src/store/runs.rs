@@ -1,6 +1,6 @@
 //! The rows of runs, their pages and the chunks a device knows.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use hangar_backup_protocol::agent::{FinishRun, Platform};
@@ -47,6 +47,14 @@ pub struct NewRun {
     pub job: i64,
     pub kind: BackupKind,
     pub trigger: Trigger,
+}
+
+/// A chunk that a measurement counted with the backups of a device, and the run it counted for.
+#[derive(Debug, Clone, Copy)]
+pub struct Counted {
+    pub chunk: u128,
+    pub run: i64,
+    pub bytes: u64,
 }
 
 /// Whether the measured use of a device in `devices` still counts: all backups it had then are there.
@@ -771,12 +779,13 @@ impl Db {
     ) -> Result<bool, StoreError> {
         let mut tx = self.quick.begin_with("BEGIN IMMEDIATE").await?;
         let new = sqlx::query(
-            "INSERT INTO device_chunks (device_id, chunk, masked_len) VALUES (?, ?, ?)
-             ON CONFLICT DO NOTHING",
+            "INSERT INTO device_chunks (device_id, chunk, masked_len, charged_to)
+             VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
         )
         .bind(of.device)
         .bind(chunk.to_be_bytes().as_slice())
         .bind(masked_len)
+        .bind(of.run)
         .execute(&mut *tx)
         .await?
         .rows_affected()
@@ -794,6 +803,65 @@ impl Db {
         Ok(within)
     }
 
+    /// The chunks that count for a run of the device, each with that run, but for the backups up to
+    /// `newest`: those are measured now. Goes through all chunks of the device, only when there is
+    /// such a run.
+    pub async fn charged_chunks(
+        &self,
+        device: i64,
+        newest: i64,
+    ) -> Result<HashMap<u128, i64>, StoreError> {
+        let runs: Vec<i64> = sqlx::query_scalar(
+            "SELECT run_id FROM fresh_bytes JOIN runs ON runs.id = run_id
+             WHERE fresh_bytes.device_id = ? AND bytes > 0 AND NOT (has_snapshot = 1 AND id <= ?)",
+        )
+        .bind(device)
+        .bind(newest)
+        .fetch_all(&self.pool)
+        .await?;
+        if runs.is_empty() {
+            return Ok(HashMap::new());
+        }
+        let rows: Vec<(Vec<u8>, i64)> = sqlx::query_as(
+            "SELECT chunk, charged_to FROM device_chunks
+             WHERE device_id = ? AND charged_to IN (SELECT value FROM json_each(?))",
+        )
+        .bind(device)
+        .bind(to_json(&runs)?)
+        .fetch_all(&self.pool)
+        .await?;
+        rows.into_iter()
+            .map(|(chunk, run)| Ok((short_name(chunk)?, run)))
+            .collect()
+    }
+
+    /// Takes chunks off the runs they counted for, each only once.
+    pub async fn uncharge(&self, device: i64, counted: &[Counted]) -> Result<(), StoreError> {
+        let mut tx = self.quick.begin_with("BEGIN IMMEDIATE").await?;
+        for Counted { chunk, run, bytes } in counted {
+            let was_charged = sqlx::query(
+                "UPDATE device_chunks SET charged_to = NULL
+                 WHERE device_id = ? AND chunk = ? AND charged_to = ?",
+            )
+            .bind(device)
+            .bind(chunk.to_be_bytes().as_slice())
+            .bind(run)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+                == 1;
+            if was_charged {
+                sqlx::query("UPDATE fresh_bytes SET bytes = MAX(bytes - ?, 0) WHERE run_id = ?")
+                    .bind(i64::try_from(*bytes).unwrap_or(i64::MAX))
+                    .bind(run)
+                    .execute(&mut *tx)
+                    .await?;
+            }
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// The next chunks a device has sent, in their order.
     pub async fn chunks_after(
         &self,
@@ -809,12 +877,7 @@ impl Db {
         .bind(after)
         .fetch_all(&self.pool)
         .await?;
-        let short = |bytes: Vec<u8>| {
-            let bytes = <[u8; 16]>::try_from(bytes)
-                .map_err(|_| sqlx::Error::Decode("a short name has 16 bytes".into()))?;
-            Ok(u128::from_be_bytes(bytes))
-        };
-        rows.into_iter().map(short).collect()
+        rows.into_iter().map(short_name).collect()
     }
 
     /// Forgets that a device has sent these chunks, but for those `kept` names. Asked once nobody
@@ -862,6 +925,12 @@ impl Db {
         }
         Ok(())
     }
+}
+
+fn short_name(bytes: Vec<u8>) -> Result<u128, StoreError> {
+    let bytes = <[u8; 16]>::try_from(bytes)
+        .map_err(|_| sqlx::Error::Decode("a short name has 16 bytes".into()))?;
+    Ok(u128::from_be_bytes(bytes))
 }
 
 async fn known_chunks(

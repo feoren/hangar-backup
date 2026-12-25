@@ -111,6 +111,7 @@ export interface Enrollment {
 export interface Downloads {
   targets: Target[];
   pin: string | null;
+  fingerprint: string | null;
 }
 
 export interface InstallerRequest {
@@ -756,10 +757,13 @@ export const Deed = [
   "trials_off",
   "trials_changed",
   "retention_resumed",
+  "share_created",
+  "share_ended",
+  "share_used",
 ] as const;
 export type Deed = (typeof Deed)[number];
 
-export const Actor = ["admin", "member", "stick"] as const;
+export const Actor = ["admin", "member", "stick", "guest"] as const;
 export type Actor = (typeof Actor)[number];
 
 export interface Activity {
@@ -788,6 +792,44 @@ export interface LockStatus {
 export interface LockLowering {
   days: number | null;
   from: number;
+}
+
+// share.rs
+
+export interface ShareRequest {
+  path: string;
+  valid_hours: number;
+  max_downloads?: number | null;
+}
+
+export interface NewShare {
+  id: number;
+  token: string;
+  expires_ms: number;
+}
+
+export interface Share {
+  id: number;
+  snapshot_id: number;
+  device_name: string;
+  job_name: string;
+  path: string;
+  size: number;
+  created_ms: number;
+  expires_ms: number;
+  downloads: number;
+  max_downloads: number | null;
+}
+
+export interface ShareTokenRequest {
+  token: string;
+}
+
+export interface SharedFile {
+  name: string;
+  size: number;
+  expires_ms: number;
+  downloads_left: number | null;
 }
 
 // watch.rs

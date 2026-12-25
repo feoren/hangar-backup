@@ -163,7 +163,7 @@ takes the header and no ticket. `Range` is not supported, so nothing goes on wit
 | ✓ `POST /retention/resume` | none; the admin has checked what each job keeps |
 | ✓ `GET /devices`, `PATCH /devices/{id}`, `DELETE /devices/{id}` | `Device` (`can_keep_both`: the agent can restore with "keep both"; `can_image`: it can back up and write back images; `can_disks`: whole disks as well; all known after its first poll); `DeviceName`; with its backups, 409 `restoring` while another device restores one |
 | ✓ `POST /enrollments` | `Enrollment`, valid for one hour; 409 without an https:// address |
-| ✓ `GET /downloads` | `Downloads`: the systems whose agent the server has, and the pin of its own certificate's public key for `curl --pinnedpubkey`; no pin with `HANGAR_BACKUP_TLS=off` |
+| ✓ `GET /downloads` | `Downloads`: the systems whose agent the server has, and the pin of its own certificate's public key for `curl --pinnedpubkey`, and as `fingerprint` the SHA-256 of that certificate, 64 lower case hex digits without separators, as the log says it at the start; both `null` with `HANGAR_BACKUP_TLS=off` |
 | ✓ `POST /installers/{target}` | `InstallerRequest`, the Windows agent with the invite appended (ADR 0004) as `hangar-backup-setup.exe`; only checks that it is an invite, 422 `invite` otherwise; 404 for another system or one whose agent is missing; 503 `busy` as for `/downloads`. The invite stays out of the URL and every log |
 | ✓ `POST /devices/{id}/browse` | `BrowseRequest`, `BrowseResponse`: at most 5000 entries, folders first, without `path` the drives or `/`; no `GET`, because the device does something; 409 `not_listed` when the device cannot list it, 504 `silent` when it does not answer within 20 seconds |
 | ✓ `POST /devices/{id}/disks` | none, `DiskList`: the disks of the device and their partitions, at most 64, with `no_backup` and `no_restore` for what cannot be done and why. Asked and answered as `browse`: 409 `unsupported` for an agent without `disks`, 409 `not_listed` when the device cannot, 504 `silent`. The agent answers the command `list_disks` with `disks`; a list outside the limits, with a disk that nobody could recognize or that shares serial number and size with another one and is not refused both ways, or with a control, format or direction character in a text, is 422 `answer` to it, and the admin's request goes on waiting |
@@ -172,7 +172,7 @@ takes the header and no ticket. `Range` is not supported, so nothing goes on wit
 | ✓ `GET /jobs`, `POST /devices/{id}/jobs` | `ListedJob` (a `Job` with `held` when a move keeps it off), `JobSettings`; a job with `image: { source }` backs up the image of a file or device of the device, named by an absolute path (no `paths`, no `excludes`, full schedules only, 422 `job` otherwise), 409 `unsupported` when its agent cannot read images; with `disk` in `image` it is a whole disk, found by serial number and size wherever it is, 409 `unsupported` for an agent without `disks` |
 | ✓ `PUT /jobs/{id}`, `DELETE /jobs/{id}` | `JobSettings`, 409 `method` when that is another one, 409 `content` when it would turn files into an image or back, or name another `disk`, one more or none (`source` may change), 409 `restoring_files` when it would turn the job on while the files it was moved with come back; with its backups, 409 `restoring` while one is being restored; an open trial is withdrawn instead. `PUT` with the password when it keeps fewer backups, see [below](#asking-for-the-password-again) |
 | ✓ `POST /jobs/{id}/run` | `RunJobRequest`, `CommandStatus`; 409 while the job runs, 409 `method` for the kind it does not make (an image only makes full ones), 409 `paused`, 409 `quota` while the backups of the device take as much as they may, 409 `restoring_files` while the files it was moved with come back; open until the backup begins, withdrawn after a day without the device |
-| ✓ `GET /runs?device_id=&job_id=&before=&limit=` | `Run`, newest first; `image` is set for a run of a job with an image, whose snapshot has blocks and no files |
+| ✓ `GET /runs?device_id=&job_id=&result=&before=&limit=` | `Run`, newest first, all of them combined and every page full; `result=trouble`: those whose backup has gaps or is damaged and those that failed, but for one that a pause only put off; `result=complete`: those whose backup is there, whole and undamaged; a cancelled run and one whose backup was deleted are in neither; 400 for any other value; `image` is set for a run of a job with an image, whose snapshot has blocks and no files |
 | ✓ `GET /runs/{id}`, `POST /runs/{id}/cancel` | `RunDetails`; the device hears of it with its next progress |
 | ✓ `GET /snapshots/{id}/entries?path=&after=` | `SnapshotFolder`, what lies directly in one folder; without `path` what the snapshot starts with; `next` is the `after` of the next question |
 | ✓ `GET /snapshots/{id}/search?q=&path=&after=&limit=` | `SnapshotSearch`: the entries (files, folders, links) of the whole snapshot, or below the folder `path`, whose name holds `q` in any case (Unicode lower case), as a part of the name, never of the path, in the order of the file list, with the fields of `/entries` so the interface can jump to the folder. `q` has 1 to 255 characters after trimming, else 422 `query`; `limit` is 100 by default and at most 500. An answer reads at most 50 pages of the list (up to 100,000 entries): when it stops there or at `limit`, `next` is the last entry looked at and the next question names it as `after`, also when `entries` is empty. 404 for an unknown snapshot or a `path` that is no folder of it. Measured: see below |
@@ -216,13 +216,15 @@ takes the header and no ticket. `Range` is not supported, so nothing goes on wit
 | ✓ `POST /notices/weekly/test` | none; sends the report of the last 7 days now to every saved channel; answers like `POST /notices/test`. The one of the week still comes |
 | ✓ `GET /lock`, `PUT /lock`, `DELETE /lock/lowering` | `LockStatus`; `LockRequest`, `LockStatus`; none: the lowering is withdrawn. 422 `lock` for days other than 1 to 365. A longer period than the one in force, also turning it on, needs `password`, and `code` with the second factor: 403 `wrong_password`, also without one, 401 `code_needed` or `code`, 429 as at the sign-in. See below |
 | ✓ `DELETE /devices/{id}/access` | none: the token of the device ends at once with what it asks for right now, its running backup is cancelled, its jobs are turned off, its backups stay; `Device.detached`. 204, also the second time. From then on 409 `detached` for a run, a job, a restore or a move to it, and 409 `unsupported` for what needs a feature of its agent; its backups can be restored on other devices |
+| ✓ `POST /snapshots/{id}/shares` | `ShareRequest` (`path` of an ordinary file, `valid_hours` 1 to 720, `max_downloads` 1 to 100 or `null`), `NewShare`: the token of a link, see [below](#links-to-a-file), told only here; 400 for other numbers and for what is no ordinary file of a backup of files, 404 for a backup or path that is not there, 409 `too_many_shares` beyond 100 open ones |
+| ✓ `GET /shares`, `DELETE /shares/{id}` | `Share`, newest first, only those that still open something; 204, ends the link and what is being downloaded through it, 404 for an unknown one |
 | ✓ `GET /members`, `POST /members` | `Member`; `MemberSettings` with the password, see [below](#asking-for-the-password-again), `MemberInvite`; 422 `member` for a name or device that is none, 409 `name` when somebody has it, 409 `too_many` |
 | ✓ `PUT /members/{id}`, `DELETE /members/{id}` | `MemberSettings`, with the password when a device is added, none; in force at once; removing ends the sessions and withdraws the restores that have not begun |
 | ✓ `POST /members/{id}/invite` | `LoginRequest` (`password`, `code`), 401 and 403 as below, `MemberInvite`: a new password; the old one, the second factor and all sessions end at once; one that is locked stays so, and joins only once unlocked |
 | ✓ `PUT /members/{id}/locked` | `MemberLock`; locking ends the sessions and withdraws the restores no device has begun, unlocking takes the password |
 | ✓ `POST /members/{id}/second-factor/disable` | `LoginRequest` with the password of the admin and the code; 204, also when the member has none; 404 for an unknown member. The password of the member stays |
 | ✓ `POST /join` | `JoinRequest`, `SignedIn`, 200, no session needed; signs in. 403 `invite` for a code that is unknown, used or too old, 422 `password_length` and `password_common`; counts like a sign-in |
-| ✓ `GET /activity?before=&limit=` | `Activity`, newest first, 50 by default and 200 at most; `role` is `admin`, `member` or `stick`; `member` without a `member` is a sign-in with a name nobody has; failed sign-ins, and downloads from the backups of one device, once an hour for each person; what else a member does again within an hour is counted in `count` of the one entry; of the admin and of the boot sticks at most the newest 5000 entries of each deed |
+| ✓ `GET /activity?before=&limit=` | `Activity`, newest first, 50 by default and 200 at most; `role` is `admin`, `member`, `stick` or `guest` (whoever has a link to a file); `member` without a `member` is a sign-in with a name nobody has; failed sign-ins, and downloads from the backups of one device, once an hour for each person; what else a member does again within an hour is counted in `count` of the one entry; of the admin, the boot sticks and the guests at most the newest 5000 entries of each deed |
 | ✓ `POST /devices/{id}/hooks` | `{}`, `HookList`; 409 `unsupported`, 504 `silent`. The agent answers the command `list_hooks` with `browsed`: first the folder, then the programs that may start now; names that are none are left out |
 
 **Boot stick, `/api/v1/rescue`.** The stick writes an image back without the installed system. It has no cookie: `POST /rescue/session` takes the code, every
@@ -246,6 +248,25 @@ The code holds the start of the fingerprint of the server's certificate when tha
 `HANGAR_BACKUP_TLS=off` it holds none, and only the certificates of the stick's system count. `GET /activity` lists `rescue_code`,
 `rescue_session`, `rescue_read`, `rescue_restored`, `rescue_failed` and `rescue_ended`, those of the stick with the
 `role` `stick`, and `rescue_session` with the `address` it came from. The events `rescue_code` and `rescue_used` tell the admin of every code and of its use.
+
+<a id="links-to-a-file"></a>**Links to a file, `/api/v1/share`.** For somebody without an account. The web interface makes the link `/share#<token>`: what follows the `#` is
+never sent to a server. There is no cookie, and neither route asks for `x-hangar-backup`. The token goes in the body, never in an address.
+
+| Route | Body, answer |
+| --- | --- |
+| ✓ `POST /share` | `ShareTokenRequest` as JSON, `SharedFile`: name, size, end and downloads left, nothing of the folder, the computer or the job. Uses nothing up |
+| ✓ `POST /share/download` | the same as a form (`application/x-www-form-urlencoded`, field `token`), so that a browser saves the file without holding it; the file as an attachment. 503 `busy` with `Retry-After` when no place is free |
+
+A wrong token, a link that expired, was used up or taken back, and a backup or file that is gone or damaged are all 404 `share_gone` with the same words. A right token always gets
+through. Only wrong ones are counted, apart from all other limits and with the same numbers: beyond them a wrong one is 429 `too_many_attempts` with `Retry-After`.
+A download counts once its first piece is read, in one step with the look at how many are left; one that breaks off later has counted, a refused one has not. The last one
+runs to its end. It breaks off before the next piece once the link is taken back or expires or the backup is deleted. A link keeps no backup from being deleted.
+A new password of the admin, turning their second factor on, and `reset-password` end all links. The server keeps a hash of the token, and path and size
+encrypted. `GET /activity` lists `share_created`, `share_ended` and, once an hour for each link, `share_used` with the `role` `guest`, each with the name of the computer and never of the file.
+A rebuilt database has no links.
+
+Downloads through links have places and memory of their own: 16 at a time, 8 for one link, 50 MiB in all and 25 MiB for one link, and 2 file lists read at a time, one for each link.
+So they keep nobody out who is signed in. A request waits up to 3 seconds for each.
 
 **Room for downloads.** What `/snapshots/{id}/file` and `/preview` have in memory is limited to 75 MiB in all, 50 MiB for all members
 together and 25 MiB for one person: room for 6 downloads of large files by one person at the same time, and for many more of small ones. A
@@ -346,8 +367,8 @@ lists, then its manifest. In a place without the marker, or with that of another
 `server_id` or an unknown `round_id`, nothing is written or deleted: `error` is `not_prepared` or `foreign`. The marker is read again before each
 manifest and every 64 other files, so a server whose copy was taken over stops with `foreign`. What was
 deleted here goes there after `keep_deleted_days`, manifests first, and only once everything still needed is known.
-If the manifest of a deleted backup is missing there, the round deletes nothing and stops with `failed`; if it is still missing in the
-next round, it counts as lost and the cleaning goes on. A
+If the manifest of a deleted backup is missing there, the round deletes nothing and stops with `failed`; once no round found
+it for a day of the running server, it counts as lost and the cleaning goes on. A
 failure is tried again after 1 minute, then twice as long each time, 15 minutes at most; once a day the place is
 looked at, once a week it is listed whole and what is missing is copied again. S3: Signature Version 4, the bucket in the path,
 no redirects, and a list of more than 15 million names (32 bytes of memory each) or 50,000 pages counts as a failure. A folder is never followed

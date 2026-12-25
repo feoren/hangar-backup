@@ -16,6 +16,7 @@ use hangar_backup_protocol::watch::{JobStorage, StorageDay, StorageFigures};
 use hangar_backup_protocol::{
     is_below, reason, BackupKind, Job, JobError, JobSettings, Reason, Retention, Schedule, Trigger,
 };
+use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
 
 use crate::activity::note;
@@ -24,7 +25,7 @@ use crate::commands::trials::newest;
 use crate::commands::Commands;
 use crate::confirmed::Asked;
 use crate::devices::{has_feature, limits_of, PauseRow};
-use crate::names::{from_json, is_whole, parse, to_json};
+use crate::names::{from_json, is_whole, name, parse, to_json};
 use crate::person::{in_scope, Person};
 use crate::store::{is_detached, Going, LockClock, Report, SealError};
 
@@ -155,11 +156,23 @@ pub struct Jobs {
     lock_clock: Arc<LockClock>,
 }
 
+/// What became of a run, as the web interface shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunResult {
+    /// Its backup has gaps or is damaged, or it failed, but for one a pause only put off. A run
+    /// somebody cancelled is none, nor is one whose backup was deleted since.
+    Trouble,
+    /// Its backup is there, whole and without gaps.
+    Complete,
+}
+
 /// Which runs to list, newest first.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct RunFilter {
     pub device: Option<i64>,
     pub job: Option<i64>,
+    pub result: Option<RunResult>,
     /// Only runs with a smaller id, for the next page.
     pub before: Option<i64>,
     pub limit: Option<u32>,
@@ -580,13 +593,23 @@ impl Jobs {
             " WHERE (?1 IS NULL OR runs.device_id = ?1) AND (?2 IS NULL OR job_id = ?2)
                AND (?3 IS NULL OR runs.id < ?3) AND ",
             in_scope!("runs.device_id", "?5"),
-            " ORDER BY runs.id DESC LIMIT ?4",
+            // The first is whether its backup is there and damaged.
+            " AND CASE ?6
+                WHEN 'trouble' THEN damaged OR (state = 'failed' AND NOT ",
+            is_postponed!(),
+            ") OR (has_snapshot AND state = 'warnings' AND NOT ",
+            is_whole!(),
+            ") WHEN 'complete' THEN has_snapshot AND NOT damaged AND ",
+            is_whole!(),
+            " ELSE 1 END
+             ORDER BY runs.id DESC LIMIT ?4",
         ))
         .bind(filter.device)
         .bind(filter.job)
         .bind(filter.before)
         .bind(filter.limit.unwrap_or(50).clamp(1, MAX_RUNS))
         .bind(who.member_id())
+        .bind(filter.result.map(name).transpose()?)
         .fetch_all(&self.pool)
         .await?;
         let run = |row: RunRow| row.run(&self.lock_clock);

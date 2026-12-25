@@ -1,7 +1,7 @@
 //! Error answers: a stable code the web interface translates, and a short English text. Causes
 //! inside the server go to its log only.
 
-use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
+use axum::extract::rejection::{FormRejection, JsonRejection, PathRejection, QueryRejection};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -18,6 +18,7 @@ use crate::notices::NoticeError;
 use crate::rescue::RescueError;
 use crate::restores::RestoreError;
 use crate::second_factor::FactorError;
+use crate::shares::ShareError;
 use crate::store::{ObjectError, StoreError};
 use crate::tickets::TicketError;
 
@@ -353,6 +354,23 @@ impl From<RestoreError> for ApiError {
     }
 }
 
+impl From<ShareError> for ApiError {
+    fn from(error: ShareError) -> Self {
+        let (status, code) = match error {
+            ShareError::Gone => (StatusCode::NOT_FOUND, "share_gone"),
+            ShareError::Unknown => (StatusCode::NOT_FOUND, "not_found"),
+            ShareError::Limits | ShareError::NotAFile => (StatusCode::BAD_REQUEST, "bad_request"),
+            ShareError::TooMany => (StatusCode::CONFLICT, "too_many_shares"),
+            ShareError::Store(error) => return error.into(),
+            ShareError::Unreadable(_)
+            | ShareError::Random(_)
+            | ShareError::Seal(_)
+            | ShareError::Database(_) => return Self::internal(&error),
+        };
+        Self::new(status, code, error.to_string())
+    }
+}
+
 impl From<RescueError> for ApiError {
     fn from(error: RescueError) -> Self {
         let (status, code) = match error {
@@ -487,6 +505,12 @@ impl From<JsonRejection> for ApiError {
 
 impl From<PathRejection> for ApiError {
     fn from(rejection: PathRejection) -> Self {
+        bad_request(rejection.status())
+    }
+}
+
+impl From<FormRejection> for ApiError {
+    fn from(rejection: FormRejection) -> Self {
         bad_request(rejection.status())
     }
 }

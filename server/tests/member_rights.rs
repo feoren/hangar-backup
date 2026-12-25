@@ -71,7 +71,7 @@ const OPEN_WITH_ID: [(&str, Id, &str); 13] = [
 ];
 
 /// Everything else, for the admin alone. A new route goes into one of these lists on purpose.
-const CLOSED: [&str; 67] = [
+const CLOSED: [&str; 70] = [
     "POST /recovery-key",
     "POST /recovery-key/saved",
     "GET /statistics",
@@ -127,6 +127,9 @@ const CLOSED: [&str; 67] = [
     "GET /snapshots/{id}/image/entries",
     "GET /snapshots/{id}/image/file",
     "GET /snapshots/{id}/image/zip",
+    "POST /snapshots/{id}/shares",
+    "GET /shares",
+    "DELETE /shares/{id}",
     "GET /members",
     "POST /members",
     "PUT /members/{id}",
@@ -593,6 +596,9 @@ async fn a_member_sees_what_is_given_and_no_trace_of_the_rest() {
             }
         }
     }
+    let complete = setup.get("/runs?result=complete").await.body;
+    assert_eq!(complete.as_array().unwrap().len(), 2);
+    assert_eq!(setup.get("/runs?result=trouble").await.body, json!([]));
     assert_eq!(setup.get("/restores").await.body, json!([]));
     for path in ["/overview", "/devices", "/jobs", "/runs", "/restores"] {
         let text = setup.get(path).await.text;

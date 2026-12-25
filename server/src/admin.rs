@@ -615,7 +615,8 @@ impl Admin {
     }
 
     /// For whoever lost the password but has access to the server itself: back to the setup.
-    /// The second factor, the open invites and the accesses of boot sticks go as well. Members, devices and backups stay.
+    /// The second factor, the open invites, the links to files and the accesses of boot sticks go as
+    /// well. Members, devices and backups stay.
     pub async fn forget_password(&self) -> Result<(), AdminError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("DELETE FROM meta WHERE key = 'admin_password'")

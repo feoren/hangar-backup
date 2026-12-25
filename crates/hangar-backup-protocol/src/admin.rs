@@ -171,6 +171,9 @@ pub struct Downloads {
     /// `sha256//` and the base64 of the SHA-256 of the public key of the server's own certificate,
     /// for `curl --pinnedpubkey`; none behind a proxy with a certificate of its own.
     pub pin: Option<String>,
+    /// SHA-256 of the whole certificate, for comparing by eye: 64 small hex digits without a sign in
+    /// between, as the log of the server says it at the start; none as above.
+    pub fingerprint: Option<String>,
 }
 
 /// `POST /api/v1/installers/{target}`: the invite to append to the agent. No `Debug`, which would show

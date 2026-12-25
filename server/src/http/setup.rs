@@ -69,6 +69,7 @@ pub async fn list(_: AdminSession, State(app): State<Arc<App>>) -> ApiResult<Jso
     Ok(Json(Downloads {
         targets: app.agents.targets().await?,
         pin: app.pin.clone(),
+        fingerprint: app.fingerprint.map(|own| own.to_string()),
     }))
 }
 

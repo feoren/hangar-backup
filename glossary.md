@@ -86,6 +86,8 @@ One English term per German domain term. Code, comments and documentation use th
 | Admin | admin | the one person who may do everything |
 | Mitglied | member | signs in with a name; sees, restores and downloads only from the devices given to them |
 | Freigabe (eines Computers) | given device | the admin gave it to a member |
+| Geteilter Link | share | a link that gives one file of a backup to somebody without an account, for a time and a number of downloads |
+| Gast | guest | whoever has such a link; not a member |
 | Einladung (eines Mitglieds) | member invite | link with a code that works once, to set the own password; not the invite of a device |
 | Protokoll | activity | who did what, for the admin; never names a file |
 | Schutzfrist | lock period | for so many days nobody and nothing deletes a backup |

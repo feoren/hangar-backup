@@ -22,7 +22,7 @@ use crate::clock::now_ms;
 use crate::confirmed::Asked;
 use crate::http::error::{ApiError, ApiResult};
 use crate::http::{Body, Client};
-use crate::jobs::{JobsError, RunFilter};
+use crate::jobs::{JobsError, RunFilter, RunResult};
 
 pub(super) async fn jobs(
     session: Session,
@@ -221,6 +221,7 @@ pub(super) async fn cancel_command(
 pub(super) struct RunsQuery {
     device_id: Option<i64>,
     job_id: Option<i64>,
+    result: Option<RunResult>,
     before: Option<i64>,
     limit: Option<u32>,
 }
@@ -234,6 +235,7 @@ pub(super) async fn runs(
     let filter = RunFilter {
         device: query.device_id,
         job: query.job_id,
+        result: query.result,
         before: query.before,
         limit: query.limit,
     };

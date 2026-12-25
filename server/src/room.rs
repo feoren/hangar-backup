@@ -23,7 +23,15 @@ pub struct Room {
 /// Goes back when it is dropped.
 #[derive(Debug)]
 pub struct Place {
-    _permits: Vec<OwnedSemaphorePermit>,
+    permits: Vec<OwnedSemaphorePermit>,
+}
+
+impl Place {
+    /// Both go back together.
+    pub fn and(mut self, other: Self) -> Self {
+        self.permits.extend(other.permits);
+        self
+    }
 }
 
 impl Room {
@@ -70,7 +78,7 @@ impl Room {
         let sources = self.sources(person).into_iter();
         let permits = sources.map(|source| source.try_acquire_many_owned(units).ok());
         Some(Place {
-            _permits: permits.collect::<Option<_>>()?,
+            permits: permits.collect::<Option<_>>()?,
         })
     }
 
@@ -81,7 +89,7 @@ impl Room {
             for source in self.sources(person) {
                 permits.push(source.acquire_many_owned(units).await.ok()?);
             }
-            Some(Place { _permits: permits })
+            Some(Place { permits })
         };
         tokio::time::timeout(patience, wait).await.ok().flatten()
     }

@@ -294,14 +294,17 @@ impl SecondFactors {
         Ok(())
     }
 
-    /// Ends every open invite, for devices and for members, and every access of a boot stick: whoever
-    /// could sign in as the admin before may have made one. The member stays and needs a new one.
+    /// Ends every open invite, for devices and for members, every link to a file and every access of a
+    /// boot stick: whoever could sign in as the admin before may have made one. The member stays and
+    /// needs a new one.
     pub async fn end_invites(
         &self,
         tx: &mut SqliteConnection,
         now_ms: i64,
     ) -> Result<(), FactorError> {
-        sqlx::query("DELETE FROM invites").execute(&mut *tx).await?;
+        for end in ["DELETE FROM invites", "DELETE FROM shares"] {
+            sqlx::query(end).execute(&mut *tx).await?;
+        }
         sqlx::query(
             "UPDATE members SET invite_hash = NULL, invite_expires_ms = NULL
              WHERE invite_hash IS NOT NULL",

@@ -8,6 +8,7 @@ mod jobs;
 mod members;
 mod overview;
 mod rescue;
+mod shares;
 mod sign_in;
 mod snapshots;
 mod watch;
@@ -167,6 +168,12 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
             get(image_files::partitions),
         )
         .route("/snapshots/{id}/image/entries", get(image_files::entries))
+        .route(
+            "/snapshots/{id}/shares",
+            post(shares::create).route_layer(from_fn_with_state(app.clone(), in_turn)),
+        )
+        .route("/shares", get(shares::list))
+        .route("/shares/{id}", delete(shares::end))
         .route("/members", get(members).post(add_member))
         .route("/members/{id}", put(change_member).delete(remove_member))
         .route("/members/{id}/invite", post(invite_member))
