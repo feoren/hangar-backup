@@ -3,11 +3,12 @@
 
 import { useEffect, useState } from "react";
 
-import { field, optional, text as string, type Check } from "./check";
+import { object, optional, text as string } from "./check";
 import type { Language } from "./i18n";
 import { plain } from "./paths";
 import type { en } from "./reasons/en";
 import { language } from "./text";
+import type * as wire from "./wire";
 
 export type Sentences = Record<keyof typeof en, string>;
 
@@ -18,16 +19,16 @@ export interface Reason {
   detail: string | null;
 }
 
-export const reason: Check<Reason> = (value) => ({
-  code: field(value, "code", string),
-  detail: field(value, "detail", optional(string)),
-});
+export const reason = object<wire.Reason, Reason>((value) => ({
+  code: value("code", string),
+  detail: value("detail", optional(string)),
+}));
 
 /** For the fields of an answer: nothing when the server names no reason. */
-export const reasonOf = (value: unknown): { reason?: Reason } => {
-  const named = field(value, "reason", optional(reason));
+export const reasonOf = object<{ reason?: wire.Reason | null }, { reason?: Reason }>((value) => {
+  const named = value("reason", optional(reason));
   return named === null ? {} : { reason: named };
-};
+});
 
 type Load = () => Promise<Sentences>;
 

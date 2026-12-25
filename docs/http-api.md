@@ -1,7 +1,8 @@
 # HTTP API
 
 Version 1. Built so far: everything marked with ✓. Types:
-[`crates/hangar-backup-protocol`](../crates/hangar-backup-protocol/src). Bodies are JSON unless noted;
+[`crates/hangar-backup-protocol`](../crates/hangar-backup-protocol/src), and those of the web interface
+as TypeScript, made from them, in [`web/src/wire.ts`](../web/src/wire.ts). Bodies are JSON unless noted;
 an error carries `ErrorBody` with a stable `code`, which is in the header `x-error-code` too. Requests without a body of their own may send
 none. No answer may be cached.
 

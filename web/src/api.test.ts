@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 
+import serverErrors from "../../server/src/http/error.rs?raw";
 import {
   createJob,
   fetchJobs,
@@ -149,4 +150,37 @@ it("knows every error it has words for", () => {
     .filter((code) => code !== "unreachable");
   expect(codes).toContain("detached");
   for (const code of codes) expect(parseErrorCode({ code })).toBe(code);
+});
+
+/** Codes that only an agent or the stick gets, or that no request of this interface leads to: it
+ * would show them as `other`. A new code of the server belongs here or in `ERROR_CODES`. */
+const NOT_SHOWN = [
+  "answer",
+  "bad_request",
+  "cancelled",
+  "chunk",
+  "chunks_missing",
+  "entry",
+  "handed_out",
+  "not_included",
+  "order",
+  "page_conflict",
+  "page_limits",
+  "pages_missing",
+  "request_used",
+  "rescue_code",
+  "state",
+  "token",
+  "too_many_runs",
+  "version",
+];
+
+it("knows every code of the server's errors, or leaves it out on purpose", () => {
+  const [errors = ""] = serverErrors.split("#[cfg(test)]");
+  const codes = [...errors.matchAll(/StatusCode::[A-Z_]+,\s*"(\w+)"/g)].map(
+    ([, code = ""]) => code,
+  );
+  expect(codes.length).toBeGreaterThan(100);
+  const unknown = codes.filter((code) => parseErrorCode({ code }) === "other");
+  expect([...new Set(unknown)].sort()).toEqual(NOT_SHOWN);
 });

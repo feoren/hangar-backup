@@ -29,7 +29,8 @@ import {
   shown,
   type,
 } from "./testing";
-import { field, text as string } from "./check";
+import { object, text as string } from "./check";
+import type * as wire from "./wire";
 import { text } from "./text";
 import { Trial, TrialPlan } from "./Trials";
 
@@ -48,6 +49,8 @@ const invented = (...[options, first]: Parameters<typeof serveInvented>) => {
 };
 
 const anyId: unknown = expect.stringMatching(/^[0-9a-f]{32}$/);
+
+const requestIdOf = object<wire.MoveRequest, string>((body) => body("request_id", string));
 
 const at = () => location.pathname + location.search;
 const press = (key: string) => {
@@ -782,7 +785,7 @@ describe("moving to a new computer", () => {
     await submit();
     const ids = sent
       .filter(({ path }) => path.endsWith("/move"))
-      .map(({ body }) => field(body, "request_id", string));
+      .map(({ body }) => requestIdOf(body));
     expect(ids).toHaveLength(4);
     expect(ids[1]).toBe(ids[0]);
     expect(ids[2]).not.toBe(ids[0]);

@@ -18,6 +18,11 @@ serde_json.workspace = true
 # in the tree as the provider of rustls. Not part of the library.
 aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 
+# Reads the sources of this crate in `tests/web_types`, which makes the types of the web interface
+# from them. MIT/Apache-2.0, dtolnay; already in the tree, as serde's derive is made with it. Not part
+# of the library. Instead of ts-rs, which needs a derive and an attribute for every u64 on the types.
+syn = { version = "3", default-features = false, features = ["full", "parsing"] }
+
 [[example]]
 name = "sign-release"
 test = true

@@ -1,10 +1,23 @@
-// The server's routes and types (docs/http-api.md, crates/hangar-backup-protocol/src/admin.rs).
-// Names are the server's. Times are seconds since 1970.
+// The server's routes (docs/http-api.md) and what the interface makes of their answers. The types of
+// the server are in `wire.ts`, made from its own; the checks here read them and do not compile once
+// they no longer fit. Times are seconds since 1970.
 
 import { noteServerDate } from "./calendar";
 import { reasonOf, type Reason } from "./reason";
-import { field, flag, list, number, oneOf, optional, text, type Check, WrongAnswer } from "./check";
+import {
+  flag,
+  list,
+  number,
+  object,
+  oneOf,
+  optional,
+  tagged,
+  text,
+  type Check,
+  WrongAnswer,
+} from "./check";
 import { forgetSecret, keepSecret, withSecret } from "./secret";
+import * as wire from "./wire";
 
 /** The error codes this interface has a text for; every other one is `other`. */
 export const ERROR_CODES = [
@@ -98,14 +111,23 @@ export type Answer<T> =
 /** Whether an answer may still come: the question got lost on the way, not the order. */
 export const isLostOnTheWay = (error: ErrorCode) => error === "unreachable" || error === "timeout";
 
-export function parseErrorCode(value: unknown): ErrorCode {
-  if (typeof value !== "object" || value === null || !("code" in value)) return "other";
-  return ERROR_CODES.find((known) => known === value.code) ?? "other";
+const codeOf = object<Pick<wire.ErrorBody, "code">, string>((value) => value("code", text));
+const untilOf = object<Pick<wire.ErrorBody, "until">, number | null>((value) =>
+  value("until", optional(number)),
+);
+
+/** For an error, which is one even when a proxy wrote its body. */
+function readOr<T, O>(check: Check<T>, value: unknown, otherwise: O): T | O {
+  try {
+    return check(value);
+  } catch {
+    return otherwise;
+  }
 }
 
-function untilOf(body: unknown): { until?: number } {
-  if (typeof body !== "object" || body === null || !("until" in body)) return {};
-  return typeof body.until === "number" ? { until: body.until } : {};
+export function parseErrorCode(value: unknown): ErrorCode {
+  const code = readOr(codeOf, value, null);
+  return ERROR_CODES.find((known) => known === code) ?? "other";
 }
 
 const API = "/api/v1";
@@ -149,7 +171,13 @@ export async function ask<T>(
     const error = parseErrorCode(body);
     if (error === "signed_out") signedOut();
     const seconds = Number(response.headers.get("retry-after") ?? "");
-    return { ok: false, error, ...(seconds > 0 && { retryAfter: seconds }), ...untilOf(body) };
+    const until = readOr(untilOf, body, null);
+    return {
+      ok: false,
+      error,
+      ...(seconds > 0 && { retryAfter: seconds }),
+      ...(until !== null && { until }),
+    };
   } catch (error) {
     if (error instanceof WrongAnswer) console.error(path, error.message);
     return { ok: false, error: "other" };
@@ -213,11 +241,13 @@ export const send = <T>(method: Verb, path: string, body: object, check: Check<T
 /** `address` as the browser may load it by itself, which it does without the secret of this page:
  * once, and within a minute. */
 export async function ticketed(address: string, signal?: AbortSignal): Promise<Answer<string>> {
-  const order = changing("POST", { address: address.replace(API, "") });
+  const order = changing("POST", {
+    address: address.replace(API, ""),
+  } satisfies wire.TicketRequest);
   const answer = await ask(
     "/tickets",
     { ...order, ...(signal && { signal }) },
-    json((value) => field(value, "ticket", text)),
+    json(object<wire.Ticket, string>((value) => value("ticket", text))),
   );
   if (!answer.ok) return answer;
   // The last parameter: the server takes everything before it for the address.
@@ -236,8 +266,8 @@ export const query = (values: Record<string, string | number | null>) => {
 
 // Session
 
-const SESSION_STATES = ["setup", "signed_out", "signed_in"] as const;
-const ROLES = ["admin", "member"] as const;
+const SESSION_STATES = wire.SessionState;
+const ROLES = wire.Role;
 
 export interface SessionInfo {
   state: (typeof SESSION_STATES)[number];
@@ -252,27 +282,32 @@ export interface SessionInfo {
   hasMembers: boolean;
 }
 
-const session: Check<SessionInfo> = (value) => ({
-  state: field(value, "state", oneOf(SESSION_STATES)),
-  serverVersion: field(value, "server_version", optional(text)),
-  recoveryKeySaved: field(value, "recovery_key_saved", flag),
-  role: field(value, "role", optional(oneOf(ROLES))) ?? "admin",
-  name: field(value, "name", optional(text)),
-  hasMembers: field(value, "has_members", optional(flag)) ?? false,
-});
+const session = object<wire.SessionInfo, SessionInfo>((value) => ({
+  state: value("state", oneOf(SESSION_STATES)),
+  serverVersion: value("server_version", optional(text)),
+  recoveryKeySaved: value("recovery_key_saved", flag),
+  role: value("role", optional(oneOf(ROLES))) ?? "admin",
+  name: value("name", optional(text)),
+  hasMembers: value("has_members", optional(flag)) ?? false,
+}));
 
 export const fetchSession = () => get("/session", session);
 
 /** Everything that signs in: from then on this tab has the secret of the session. */
 export async function signIn(path: string, body: object): Promise<Answer<null>> {
-  const answer = await send("POST", path, body, (value) => field(value, "secret", text));
+  const answer = await send(
+    "POST",
+    path,
+    body,
+    object<wire.SignedIn, string>((value) => value("secret", text)),
+  );
   if (!answer.ok) return answer;
   keepSecret(answer.value);
   return { ok: true, value: null };
 }
 
 export const setUp = (setupCode: string, password: string) =>
-  signIn("/setup", { setup_code: setupCode, password });
+  signIn("/setup", { setup_code: setupCode, password } satisfies wire.SetupRequest);
 
 /** The one of the second factor or a recovery code; the server asks for it when needed. */
 export const withCode = (code: string | undefined) =>
@@ -284,8 +319,11 @@ export interface Identity {
   code: string | undefined;
 }
 
+/** The same as the server reads it, beside the settings it is shown for. */
+export type Shown = Partial<wire.LoginRequest>;
+
 export const withIdentity = (identity: Identity | undefined) =>
-  identity ? { password: identity.password, ...withCode(identity.code) } : {};
+  (identity ? { password: identity.password, ...withCode(identity.code) } : {}) satisfies Shown;
 
 /** Without a name it is the admin. */
 export const logIn = (name: string, password: string, code?: string) =>
@@ -293,7 +331,7 @@ export const logIn = (name: string, password: string, code?: string) =>
     ...(name.trim() !== "" && { name: name.trim() }),
     password,
     ...withCode(code),
-  });
+  } satisfies wire.SignInRequest);
 
 export async function logOut() {
   const answer = await send("POST", "/logout", {}, nothing);
@@ -302,18 +340,26 @@ export async function logOut() {
 }
 
 export const changePassword = (old: string, password: string, code?: string) =>
-  send("POST", "/password", { old, new: password, ...withCode(code) }, nothing);
+  send(
+    "POST",
+    "/password",
+    { old, new: password, ...withCode(code) } satisfies wire.PasswordChange,
+    nothing,
+  );
 
 export const fetchRecoveryKey = (password: string, code?: string) =>
-  send("POST", "/recovery-key", { password, ...withCode(code) }, (value) =>
-    field(value, "key", text),
+  send(
+    "POST",
+    "/recovery-key",
+    { password, ...withCode(code) } satisfies wire.LoginRequest,
+    object<wire.RecoveryKey, string>((value) => value("key", text)),
   );
 
 export const setRecoveryKeySaved = () => send("POST", "/recovery-key/saved", {}, nothing);
 
 // Devices
 
-const PLATFORMS = ["windows", "linux", "macos"] as const;
+const PLATFORMS = wire.Platform;
 export type Platform = (typeof PLATFORMS)[number];
 
 export interface Device {
@@ -362,7 +408,7 @@ export interface Pause {
   /** By the server's clock; `null` until somebody goes on. */
   untilMs: number | null;
   /** `device`: somebody at the computer itself, with the icon. */
-  by: "admin" | "device";
+  by: wire.PausedBy;
 }
 
 /** What the backups of a device may take. Above it no new one begins; nothing is deleted for it. */
@@ -395,68 +441,66 @@ export const NO_LIMITS: DeviceLimits = {
   waitOnMetered: false,
 };
 
-const deviceLimits: Check<DeviceLimits> = (value) => ({
-  uploadKibPerSecond: field(value, "upload_kib_per_second", optional(number)),
-  waitOnBattery: field(value, "wait_on_battery", optional(flag)) ?? false,
-  waitOnMetered: field(value, "wait_on_metered", optional(flag)) ?? false,
+const deviceLimits = object<wire.DeviceLimits, DeviceLimits>((value) => ({
+  uploadKibPerSecond: value("upload_kib_per_second", optional(number)),
+  waitOnBattery: value("wait_on_battery", optional(flag)) ?? false,
+  waitOnMetered: value("wait_on_metered", optional(flag)) ?? false,
+}));
+
+const pause = object<wire.Pause, Pause>((value) => ({
+  sinceMs: value("since_ms", number),
+  untilMs: value("until_ms", optional(number)),
+  by: value("by", oneOf(wire.PausedBy)),
+}));
+
+const quota = object<wire.Quota, Quota>((value) => ({
+  bytes: value("bytes", optional(number)),
+  usedBytes: value("used_bytes", number),
+  measuredMs: value("measured_ms", optional(number)),
+}));
+
+const updateOrder = tagged<wire.UpdateOrder, "state", UpdateOrder>("state", {
+  waiting: () => ({ state: "waiting" }),
+  failed: (value) => ({ state: "failed", atMs: value("at_ms", number), ...value.all(reasonOf) }),
 });
 
-const pause: Check<Pause> = (value) => ({
-  sinceMs: field(value, "since_ms", number),
-  untilMs: field(value, "until_ms", optional(number)),
-  by: field(value, "by", oneOf(["admin", "device"] as const)),
-});
+const agentUpdate = object<wire.AgentUpdate, AgentUpdate>((value) => ({
+  version: value("version", text),
+  order: value("order", optional(updateOrder)),
+}));
 
-const quota: Check<Quota> = (value) => ({
-  bytes: field(value, "bytes", optional(number)),
-  usedBytes: field(value, "used_bytes", number),
-  measuredMs: field(value, "measured_ms", optional(number)),
-});
-
-const updateOrder: Check<UpdateOrder> = (value) => {
-  const state = field(value, "state", oneOf(["waiting", "failed"] as const));
-  return state === "waiting"
-    ? { state }
-    : { state, atMs: field(value, "at_ms", number), ...reasonOf(value) };
-};
-
-const agentUpdate: Check<AgentUpdate> = (value) => ({
-  version: field(value, "version", text),
-  order: field(value, "order", optional(updateOrder)),
-});
-
-const device: Check<Device> = (value) => ({
-  id: field(value, "id", number),
-  name: field(value, "name", text),
-  platform: field(value, "platform", oneOf(PLATFORMS)),
-  osVersion: field(value, "os_version", text),
-  agentVersion: field(value, "agent_version", text),
-  enrolledAt: field(value, "enrolled_at", number),
-  lastSeenAt: field(value, "last_seen_at", optional(number)),
-  online: field(value, "online", flag),
-  canKeepBoth: field(value, "can_keep_both", optional(flag)) ?? false,
-  canImage: field(value, "can_image", optional(flag)) ?? false,
-  canDisks: field(value, "can_disks", optional(flag)) ?? false,
-  canLimit: field(value, "can_limit", optional(flag)) ?? false,
-  canHooks: field(value, "can_hooks", optional(flag)) ?? false,
-  canTry: field(value, "can_try", optional(flag)) ?? false,
-  canFolders: field(value, "can_folders", optional(flag)) ?? false,
-  canDrives: field(value, "can_drives", optional(flag)) ?? false,
-  canPause: field(value, "can_pause", optional(flag)) ?? false,
-  canWake: field(value, "can_wake", optional(flag)) ?? false,
-  canNoLinks: field(value, "can_no_links", optional(flag)) ?? false,
-  detached: field(value, "detached", optional(flag)) ?? false,
-  limits: field(value, "limits", optional(deviceLimits)) ?? NO_LIMITS,
-  pause: field(value, "pause", optional(pause)),
-  wake: field(value, "wake", optional(flag)) ?? false,
-  quota: field(value, "quota", optional(quota)),
-  update: field(value, "update", optional(agentUpdate)),
-});
+const device = object<wire.Device, Device>((value) => ({
+  id: value("id", number),
+  name: value("name", text),
+  platform: value("platform", oneOf(PLATFORMS)),
+  osVersion: value("os_version", text),
+  agentVersion: value("agent_version", text),
+  enrolledAt: value("enrolled_at", number),
+  lastSeenAt: value("last_seen_at", optional(number)),
+  online: value("online", flag),
+  canKeepBoth: value("can_keep_both", optional(flag)) ?? false,
+  canImage: value("can_image", optional(flag)) ?? false,
+  canDisks: value("can_disks", optional(flag)) ?? false,
+  canLimit: value("can_limit", optional(flag)) ?? false,
+  canHooks: value("can_hooks", optional(flag)) ?? false,
+  canTry: value("can_try", optional(flag)) ?? false,
+  canFolders: value("can_folders", optional(flag)) ?? false,
+  canDrives: value("can_drives", optional(flag)) ?? false,
+  canPause: value("can_pause", optional(flag)) ?? false,
+  canWake: value("can_wake", optional(flag)) ?? false,
+  canNoLinks: value("can_no_links", optional(flag)) ?? false,
+  detached: value("detached", optional(flag)) ?? false,
+  limits: value("limits", optional(deviceLimits)) ?? NO_LIMITS,
+  pause: value("pause", optional(pause)),
+  wake: value("wake", optional(flag)) ?? false,
+  quota: value("quota", optional(quota)),
+  update: value("update", optional(agentUpdate)),
+}));
 
 export const fetchDevices = () => get("/devices", list(device));
 
 export const renameDevice = (id: number, name: string) =>
-  send("PATCH", `/devices/${String(id)}`, { name }, nothing);
+  send("PATCH", `/devices/${String(id)}`, { name } satisfies wire.DeviceName, nothing);
 
 export const removeDevice = (id: number) => send("DELETE", `/devices/${String(id)}`, {}, nothing);
 
@@ -472,23 +516,23 @@ export const setLimits = (id: number, limits: DeviceLimits) =>
       upload_kib_per_second: limits.uploadKibPerSecond,
       wait_on_battery: limits.waitOnBattery,
       wait_on_metered: limits.waitOnMetered,
-    },
+    } satisfies wire.DeviceLimits,
     nothing,
   );
 
 /** `null` until somebody goes on. The server counts the minutes by its own clock. */
 export const pauseDevice = (id: number, minutes: number | null) =>
-  send("PUT", `/devices/${String(id)}/pause`, { minutes }, nothing);
+  send("PUT", `/devices/${String(id)}/pause`, { minutes } satisfies wire.PauseRequest, nothing);
 
 export const resumeDevice = (id: number) =>
   send("DELETE", `/devices/${String(id)}/pause`, {}, nothing);
 
 export const setWake = (id: number, wake: boolean) =>
-  send("PUT", `/devices/${String(id)}/wake`, { wake }, nothing);
+  send("PUT", `/devices/${String(id)}/wake`, { wake } satisfies wire.WakeRequest, nothing);
 
 /** `null` for no limit. */
 export const setQuota = (id: number, bytes: number | null) =>
-  send("PUT", `/devices/${String(id)}/quota`, { bytes }, nothing);
+  send("PUT", `/devices/${String(id)}/quota`, { bytes } satisfies wire.QuotaRequest, nothing);
 
 /** Orders the newer agent for a device; `Device.update` says how it goes. */
 export const updateAgent = (id: number) =>
@@ -501,10 +545,15 @@ export interface HookScripts {
 }
 
 export const fetchHooks = (id: number) =>
-  send("POST", `/devices/${String(id)}/hooks`, {}, (value): HookScripts => ({
-    names: field(value, "names", list(text)),
-    folder: field(value, "folder", text),
-  }));
+  send(
+    "POST",
+    `/devices/${String(id)}/hooks`,
+    {},
+    object<wire.HookList, HookScripts>((value) => ({
+      names: value("names", list(text)),
+      folder: value("folder", text),
+    })),
+  );
 
 export interface Enrollment {
   invite: string;
@@ -512,24 +561,28 @@ export interface Enrollment {
 }
 
 export const invite = () =>
-  send("POST", "/enrollments", {}, (value): Enrollment => ({
-    invite: field(value, "invite", text),
-    expiresAt: field(value, "expires_at", number),
-  }));
+  send(
+    "POST",
+    "/enrollments",
+    {},
+    object<wire.Enrollment, Enrollment>((value) => ({
+      invite: value("invite", text),
+      expiresAt: value("expires_at", number),
+    })),
+  );
 
 // Adding a computer in one step (ADR 0004)
 
 /** A system and a processor the agent is built for, as the server writes it: `windows-x86_64`. */
 export interface Target {
   platform: Platform;
-  arch: "x86_64" | "aarch64";
+  arch: (typeof ARCHES)[number];
 }
 
 const ARCHES = ["x86_64", "aarch64"] as const;
 
-const target: Check<Target> = (value) => {
-  const [platform, arch, ...rest] = text(value).split("-");
-  if (rest.length > 0) throw new WrongAnswer("not a system");
+const target: Check<Target, wire.Target> = (value) => {
+  const [platform, arch] = oneOf(wire.Target)(value).split("-");
   return { platform: oneOf(PLATFORMS)(platform), arch: oneOf(ARCHES)(arch) };
 };
 
@@ -543,15 +596,20 @@ export interface Downloads {
 }
 
 export const fetchDownloads = () =>
-  get("/downloads", (value): Downloads => ({
-    targets: field(value, "targets", list(target)),
-    pin: field(value, "pin", optional(text)),
-  }));
+  get(
+    "/downloads",
+    object<wire.Downloads, Downloads>((value) => ({
+      targets: value("targets", list(target)),
+      pin: value("pin", optional(text)),
+    })),
+  );
 
 /** The Windows agent that installs itself with the invite on a double click. */
 export const installer = (system: Target, invite: string) =>
-  ask(`/installers/${targetName(system)}`, changing("POST", { invite }), (response) =>
-    response.blob(),
+  ask(
+    `/installers/${targetName(system)}`,
+    changing("POST", { invite } satisfies wire.InstallerRequest),
+    (response) => response.blob(),
   );
 
 export interface BrowseEntry {
@@ -566,31 +624,32 @@ export interface Listing {
   more: boolean;
 }
 
-const listing: Check<Listing> = (value) => ({
-  entries: field(
-    value,
+const listing = object<wire.BrowseResponse, Listing>((value) => ({
+  entries: value(
     "entries",
-    list((entry) => ({
-      path: field(entry, "path", text),
-      name: field(entry, "name", text),
-      isFolder: field(entry, "is_folder", flag),
-      size: field(entry, "size", optional(number)),
-    })),
+    list(
+      object<wire.BrowseEntry, BrowseEntry>((entry) => ({
+        path: entry("path", text),
+        name: entry("name", text),
+        isFolder: entry("is_folder", flag),
+        size: entry("size", optional(number)),
+      })),
+    ),
   ),
-  more: field(value, "more", flag),
-});
+  more: value("more", flag),
+}));
 
 /** Without a path the drives or `/`. */
 export const browse = (id: number, path: string | null) =>
-  send("POST", `/devices/${String(id)}/browse`, { path }, listing);
+  send("POST", `/devices/${String(id)}/browse`, { path } satisfies wire.BrowseRequest, listing);
 
 // Jobs
 
-export const KINDS = ["full", "incremental", "differential"] as const;
+export const KINDS = wire.BackupKind;
 export type Kind = (typeof KINDS)[number];
 
 /** What a job makes between its full backups, for as long as it exists. */
-export const METHODS = ["incremental", "differential"] as const;
+export const METHODS = wire.Method;
 export type Method = (typeof METHODS)[number];
 
 export interface Schedule {
@@ -658,7 +717,7 @@ export interface JobSettings {
   onConnect?: OnConnect;
 }
 
-const HELD = ["restoring", "restore_failed"] as const;
+const HELD = wire.HeldJob;
 
 export interface Job extends JobSettings {
   id: number;
@@ -681,80 +740,83 @@ export const NEW_JOB: JobSettings = {
   retention: { keepLast: 10, keepDays: 90 },
 };
 
-const schedule: Check<Schedule> = (value) => ({
-  kind: field(value, "kind", oneOf(KINDS)),
-  weekdays: field(value, "weekdays", list(number)),
-  minute: field(value, "minute", number),
+const schedule = object<wire.Schedule, Schedule>((value) => ({
+  kind: value("kind", oneOf(KINDS)),
+  weekdays: value("weekdays", list(number)),
+  minute: value("minute", number),
+}));
+
+const retention = object<wire.Retention, Retention>((value) => ({
+  keepLast: value("keep_last", optional(number)),
+  keepDays: value("keep_days", optional(number)),
+}));
+
+export const diskId = object<wire.DiskId, DiskId>((value) => ({
+  serial: value("serial", text),
+  bytes: value("bytes", number),
+}));
+
+const imageSettings = object<wire.ImageSettings, ImageSettings>((value) => {
+  const disk = value("disk", optional(diskId));
+  return { source: value("source", text), ...(disk && { disk }) };
 });
 
-const retention: Check<Retention> = (value) => ({
-  keepLast: field(value, "keep_last", optional(number)),
-  keepDays: field(value, "keep_days", optional(number)),
-});
-
-export const diskId: Check<DiskId> = (value) => ({
-  serial: field(value, "serial", text),
-  bytes: field(value, "bytes", number),
-});
-
-const imageSettings: Check<ImageSettings> = (value) => {
-  const disk = field(value, "disk", optional(diskId));
-  return { source: field(value, "source", text), ...(disk && { disk }) };
-};
-
-const job: Check<Job> = (value) => ({
-  id: field(value, "id", number),
-  deviceId: field(value, "device_id", number),
-  name: field(value, "name", text),
-  paths: field(value, "paths", list(text)),
-  excludes: field(value, "excludes", list(text)),
-  enabled: field(value, "enabled", flag),
-  method: field(value, "method", oneOf(METHODS)),
-  schedules: field(value, "schedules", list(schedule)),
-  retention: field(value, "retention", retention),
-  ...imageOf(value),
-  ...hooksOf(value),
-  ...onConnectOf(value),
-  ...heldOf(value),
-});
+const job = object<wire.ListedJob, Job>((value) => ({
+  id: value("id", number),
+  deviceId: value("device_id", number),
+  name: value("name", text),
+  paths: value("paths", list(text)),
+  excludes: value("excludes", list(text)),
+  enabled: value("enabled", flag),
+  method: value("method", oneOf(METHODS)),
+  schedules: value("schedules", list(schedule)),
+  retention: value("retention", retention),
+  ...value.all(imageOf),
+  ...value.all(hooksOf),
+  ...value.all(onConnectOf),
+  ...value.all(heldOf),
+}));
 
 /** Only a job with an image has the field. */
-const imageOf = (value: unknown): { image?: ImageSettings } => {
-  const image = field(value, "image", optional(imageSettings));
+const imageOf = object<Pick<wire.JobSettings, "image">, Pick<Job, "image">>((value) => {
+  const image = value("image", optional(imageSettings));
   return image === null ? {} : { image };
-};
-
-const heldOf = (value: unknown): Pick<Job, "held"> => {
-  const held = field(value, "held", optional(oneOf(HELD)));
-  return held === null ? {} : { held };
-};
-
-const hooks: Check<Hooks> = (value) => ({
-  before: field(value, "before", optional(text)),
-  after: field(value, "after", optional(text)),
 });
 
-/** A job without a script has no field, whichever way the server says it. */
-const hooksOf = (value: unknown): { hooks?: Hooks } => {
-  const set = field(value, "hooks", optional(hooks));
-  return set === null || (set.before === null && set.after === null) ? {} : { hooks: set };
-};
+const heldOf = object<Pick<wire.ListedJob, "held">, Pick<Job, "held">>((value) => {
+  const held = value("held", optional(oneOf(HELD)));
+  return held === null ? {} : { held };
+});
 
-const onConnectOf = (value: unknown): { onConnect?: OnConnect } => {
-  const onConnect = field(
-    value,
-    "on_connect",
-    optional((set) => ({
-      volume: field(set, "volume", text),
-      everyHours: field(set, "every_hours", number),
-    })),
-  );
-  return onConnect === null ? {} : { onConnect };
-};
+const hooks = object<wire.Hooks, Hooks>((value) => ({
+  before: value("before", optional(text)),
+  after: value("after", optional(text)),
+}));
+
+/** A job without a script has no field, whichever way the server says it. */
+const hooksOf = object<Pick<wire.JobSettings, "hooks">, Pick<Job, "hooks">>((value) => {
+  const set = value("hooks", optional(hooks));
+  return set === null || (set.before === null && set.after === null) ? {} : { hooks: set };
+});
+
+const onConnectOf = object<Pick<wire.JobSettings, "on_connect">, Pick<Job, "onConnect">>(
+  (value) => {
+    const onConnect = value(
+      "on_connect",
+      optional(
+        object<wire.OnConnect, OnConnect>((set) => ({
+          volume: set("volume", text),
+          everyHours: set("every_hours", number),
+        })),
+      ),
+    );
+    return onConnect === null ? {} : { onConnect };
+  },
+);
 
 const diskBody = ({ serial, bytes }: DiskId) => ({ serial, bytes });
 
-const jobBody = ({ retention, ...settings }: JobSettings) => ({
+const jobBody = ({ retention, ...settings }: JobSettings): wire.JobSettings => ({
   name: settings.name,
   enabled: settings.enabled,
   method: settings.method,
@@ -788,7 +850,12 @@ export const createJob = (deviceId: number, settings: JobSettings) =>
 
 /** The password is asked for only when the job keeps fewer backups than before. */
 export const changeJob = (id: number, settings: JobSettings, identity?: Identity) =>
-  send("PUT", `/jobs/${String(id)}`, { ...jobBody(settings), ...withIdentity(identity) }, nothing);
+  send(
+    "PUT",
+    `/jobs/${String(id)}`,
+    { ...jobBody(settings), ...withIdentity(identity) } satisfies wire.JobSettings & Shown,
+    nothing,
+  );
 
 /**
  * Changes a job as it is now, not as it was when the page was opened: somebody may have paused or
@@ -811,11 +878,11 @@ export const removeJob = (id: number) => send("DELETE", `/jobs/${String(id)}`, {
 
 // Runs
 
-const RUN_STATES = ["running", "succeeded", "warnings", "failed", "cancelled"] as const;
+const RUN_STATES = wire.RunState;
 export type RunState = (typeof RUN_STATES)[number];
 
 /** What started a run: `local` somebody at the device itself, `connected` a drive that came. */
-const TRIGGERS = ["schedule", "manual", "local", "connected"] as const;
+const TRIGGERS = wire.Trigger;
 export type Trigger = (typeof TRIGGERS)[number];
 
 export interface RunStats {
@@ -857,54 +924,56 @@ export interface Run {
   lockedUntil?: number;
 }
 
-const stats: Check<RunStats> = (value) => ({
-  files: field(value, "files", number),
-  folders: field(value, "folders", number),
-  bytes: field(value, "bytes", number),
-  filesRead: field(value, "files_read", number),
-  bytesRead: field(value, "bytes_read", number),
-  bytesUploaded: field(value, "bytes_uploaded", number),
-  filesSkipped: field(value, "files_skipped", number),
-});
+const stats = object<wire.RunStats, RunStats>((value) => ({
+  files: value("files", number),
+  folders: value("folders", number),
+  bytes: value("bytes", number),
+  filesRead: value("files_read", number),
+  bytesRead: value("bytes_read", number),
+  bytesUploaded: value("bytes_uploaded", number),
+  filesSkipped: value("files_skipped", number),
+}));
 
-const run: Check<Run> = (value) => ({
-  id: field(value, "id", number),
-  jobId: field(value, "job_id", number),
-  jobName: field(value, "job_name", text),
-  deviceId: field(value, "device_id", number),
-  deviceName: field(value, "device_name", text),
-  kind: field(value, "kind", oneOf(KINDS)),
-  trigger: field(value, "trigger", oneOf(TRIGGERS)),
-  state: field(value, "state", oneOf(RUN_STATES)),
-  startedAt: field(value, "started_at", number),
-  finishedAt: field(value, "finished_at", optional(number)),
-  stats: field(value, "stats", stats),
-  currentPath: field(value, "current_path", optional(text)),
-  message: field(value, "message", optional(text)),
-  restorable: field(value, "restorable", flag),
-  ...(field(value, "image", optional(flag)) ? { image: true } : {}),
-  ...(field(value, "held", optional(flag)) ? { held: true } : {}),
-  ...postponedOf(value),
-  ...damagedOf(value),
-  ...keptOf(value),
-  ...lockedOf(value),
-});
+const run = object<wire.Run, Run>((value) => ({
+  id: value("id", number),
+  jobId: value("job_id", number),
+  jobName: value("job_name", text),
+  deviceId: value("device_id", number),
+  deviceName: value("device_name", text),
+  kind: value("kind", oneOf(KINDS)),
+  trigger: value("trigger", oneOf(TRIGGERS)),
+  state: value("state", oneOf(RUN_STATES)),
+  startedAt: value("started_at", number),
+  finishedAt: value("finished_at", optional(number)),
+  stats: value("stats", stats),
+  currentPath: value("current_path", optional(text)),
+  message: value("message", optional(text)),
+  restorable: value("restorable", flag),
+  ...(value("image", optional(flag)) ? { image: true } : {}),
+  ...(value("held", optional(flag)) ? { held: true } : {}),
+  ...value.all(postponedOf),
+  ...value.all(damagedOf),
+  ...value.all(keptOf),
+  ...value.all(lockedOf),
+}));
 
-const postponedOf = (value: unknown): { postponed?: true } =>
-  field(value, "postponed", optional(flag)) ? { postponed: true } : {};
+const postponedOf = object<Pick<wire.Run, "postponed">, Pick<Run, "postponed">>((value) =>
+  value("postponed", optional(flag)) ? { postponed: true } : {},
+);
 
-const damagedOf = (value: unknown): { damaged?: true } =>
-  field(value, "damaged", optional(flag)) ? { damaged: true } : {};
+const damagedOf = object<Pick<wire.Run, "damaged">, Pick<Run, "damaged">>((value) =>
+  value("damaged", optional(flag)) ? { damaged: true } : {},
+);
 
-const keptOf = (value: unknown): { kept?: string } => {
-  const kept = field(value, "kept", optional(text));
+const keptOf = object<Pick<wire.Run, "kept">, Pick<Run, "kept">>((value) => {
+  const kept = value("kept", optional(text));
   return kept === null ? {} : { kept };
-};
+});
 
-const lockedOf = (value: unknown): { lockedUntil?: number } => {
-  const lockedUntil = field(value, "locked_until", optional(number));
+const lockedOf = object<Pick<wire.Run, "locked_until">, Pick<Run, "lockedUntil">>((value) => {
+  const lockedUntil = value("locked_until", optional(number));
   return lockedUntil === null ? {} : { lockedUntil };
-};
+});
 
 export interface Warning {
   path: string;
@@ -913,11 +982,11 @@ export interface Warning {
   reason?: Reason;
 }
 
-const warning: Check<Warning> = (value) => ({
-  path: field(value, "path", text),
-  message: field(value, "message", text),
-  ...reasonOf(value),
-});
+const warning = object<wire.Warning, Warning>((value) => ({
+  path: value("path", text),
+  message: value("message", text),
+  ...value.all(reasonOf),
+}));
 
 export interface RunDetails extends Run {
   /** Why it ended as it did, beside `message`. */
@@ -934,11 +1003,14 @@ export const fetchRuns = (filter: { job: number | null; before: number | null })
   );
 
 export const fetchRun = (id: number) =>
-  get(`/runs/${String(id)}`, (value): RunDetails => ({
-    ...run(value),
-    ...reasonOf(value),
-    warnings: field(value, "warnings", list(warning)),
-  }));
+  get(
+    `/runs/${String(id)}`,
+    object<wire.RunDetails, RunDetails>((value) => ({
+      ...value.all(run),
+      ...value.all(reasonOf),
+      warnings: value("warnings", list(warning)),
+    })),
+  );
 
 export const cancelRun = (id: number) => send("POST", `/runs/${String(id)}/cancel`, {}, nothing);
 
@@ -978,15 +1050,15 @@ export interface Alarm {
   before: number | null;
 }
 
-const alarm: Check<Alarm> = (value) => ({
-  id: field(value, "id", number),
-  jobId: field(value, "job_id", number),
-  at: field(value, "at", number),
-  changed: field(value, "changed", number),
-  removed: field(value, "removed", number),
-  total: field(value, "total", number),
-  before: field(value, "before", optional(number)),
-});
+const alarm = object<wire.Alarm, Alarm>((value) => ({
+  id: value("id", number),
+  jobId: value("job_id", number),
+  at: value("at", number),
+  changed: value("changed", number),
+  removed: value("removed", number),
+  total: value("total", number),
+  before: value("before", optional(number)),
+}));
 
 /** Says that all is well: the job deletes old backups again. */
 export const dismissAlarm = (id: number) =>
@@ -1008,45 +1080,50 @@ export interface Overview {
   history: PastRun[];
 }
 
-const overview: Check<Overview> = (value) => ({
-  snapshots: field(value, "snapshots", number),
-  sourceBytes: field(value, "source_bytes", number),
-  storedBytes: field(value, "stored_bytes", optional(number)),
-  freeBytes: field(value, "free_bytes", optional(number)),
-  sweepBlocked: field(
-    value,
+const overview = object<wire.Overview, Overview>((value) => ({
+  snapshots: value("snapshots", number),
+  sourceBytes: value("source_bytes", number),
+  storedBytes: value("stored_bytes", optional(number)),
+  freeBytes: value("free_bytes", optional(number)),
+  sweepBlocked: value(
     "sweep_blocked",
-    optional((blocked) => ({ snapshotId: field(blocked, "snapshot_id", optional(number)) })),
+    optional(
+      object<wire.SweepBlocked, { snapshotId: number | null }>((blocked) => ({
+        snapshotId: blocked("snapshot_id", optional(number)),
+      })),
+    ),
   ),
-  waiting: field(
-    value,
+  waiting: value(
     "waiting",
-    list((waiting) => ({
-      commandId: field(waiting, "command_id", number),
-      jobId: field(waiting, "job_id", number),
-      taken: field(waiting, "taken", flag),
-    })),
+    list(
+      object<wire.WaitingRun, WaitingRun>((waiting) => ({
+        commandId: waiting("command_id", number),
+        jobId: waiting("job_id", number),
+        taken: waiting("taken", flag),
+      })),
+    ),
   ),
-  retentionHeld: field(value, "retention_held", flag),
-  alarms: field(value, "alarms", optional(list(alarm))) ?? [],
-  running: field(value, "running", list(run)),
-  latest: field(value, "latest", list(run)),
-  history: field(
-    value,
+  retentionHeld: value("retention_held", flag),
+  alarms: value("alarms", optional(list(alarm))) ?? [],
+  running: value("running", list(run)),
+  latest: value("latest", list(run)),
+  history: value(
     "history",
-    list((past) => ({
-      id: field(past, "id", number),
-      jobId: field(past, "job_id", number),
-      kind: field(past, "kind", oneOf(KINDS)),
-      state: field(past, "state", oneOf(RUN_STATES)),
-      startedAt: field(past, "started_at", number),
-      restorable: field(past, "restorable", flag),
-      filesSkipped: field(past, "files_skipped", number),
-      ...damagedOf(past),
-      ...postponedOf(past),
-    })),
+    list(
+      object<wire.PastRun, PastRun>((past) => ({
+        id: past("id", number),
+        jobId: past("job_id", number),
+        kind: past("kind", oneOf(KINDS)),
+        state: past("state", oneOf(RUN_STATES)),
+        startedAt: past("started_at", number),
+        restorable: past("restorable", flag),
+        filesSkipped: past("files_skipped", number),
+        ...past.all(damagedOf),
+        ...past.all(postponedOf),
+      })),
+    ),
   ),
-});
+}));
 
 export const fetchOverview = () => get("/overview", overview);
 
@@ -1063,14 +1140,14 @@ export interface DayFigures {
   bytesUploaded: number;
 }
 
-const dayFigures: Check<DayFigures> = (value) => ({
-  day: field(value, "day", number),
-  deviceId: field(value, "device_id", number),
-  succeeded: field(value, "succeeded", number),
-  warnings: field(value, "warnings", number),
-  failed: field(value, "failed", number),
-  bytesUploaded: field(value, "bytes_uploaded", number),
-});
+const dayFigures = object<wire.DayFigures, DayFigures>((value) => ({
+  day: value("day", number),
+  deviceId: value("device_id", number),
+  succeeded: value("succeeded", number),
+  warnings: value("warnings", number),
+  failed: value("failed", number),
+  bytesUploaded: value("bytes_uploaded", number),
+}));
 
 export const fetchStatistics = (days: number, offsetMinutes: number) =>
   get(`/statistics${query({ days, offset_minutes: offsetMinutes })}`, list(dayFigures));
@@ -1101,28 +1178,30 @@ export interface StorageFigures {
 export const fetchStorage = (days: number, offsetMinutes: number) =>
   get(
     `/statistics/storage${query({ days, offset_minutes: offsetMinutes })}`,
-    (value): StorageFigures => ({
-      days: field(
-        value,
+    object<wire.StorageFigures, StorageFigures>((value) => ({
+      days: value(
         "days",
-        list((day) => ({
-          day: field(day, "day", number),
-          storedBytes: field(day, "stored_bytes", number),
-          freeBytes: field(day, "free_bytes", optional(number)),
-        })),
+        list(
+          object<wire.StorageDay, StorageDay>((day) => ({
+            day: day("day", number),
+            storedBytes: day("stored_bytes", number),
+            freeBytes: day("free_bytes", optional(number)),
+          })),
+        ),
       ),
-      jobs: field(
-        value,
+      jobs: value(
         "jobs",
-        list((entry) => ({
-          jobId: field(entry, "job_id", number),
-          deviceId: field(entry, "device_id", number),
-          snapshots: field(entry, "snapshots", number),
-          latestBytes: field(entry, "latest_bytes", number),
-          bytesUploaded: field(entry, "bytes_uploaded", number),
-        })),
+        list(
+          object<wire.JobStorage, JobStorage>((entry) => ({
+            jobId: entry("job_id", number),
+            deviceId: entry("device_id", number),
+            snapshots: entry("snapshots", number),
+            latestBytes: entry("latest_bytes", number),
+            bytesUploaded: entry("bytes_uploaded", number),
+          })),
+        ),
       ),
-    }),
+    })),
   );
 
 // Commands
@@ -1162,29 +1241,29 @@ export interface RestoreProgress {
   totalBytes: number | null;
 }
 
-const restoreProgress: Check<RestoreProgress> = (value) => ({
-  files: field(value, "files", number),
-  bytes: field(value, "bytes", number),
-  kept: field(value, "kept", number),
-  failed: field(value, "failed", number),
-  totalFiles: field(value, "total_files", optional(number)),
-  totalBytes: field(value, "total_bytes", optional(number)),
-});
+const restoreProgress = object<wire.RestoreProgress, RestoreProgress>((value) => ({
+  files: value("files", number),
+  bytes: value("bytes", number),
+  kept: value("kept", number),
+  failed: value("failed", number),
+  totalFiles: value("total_files", optional(number)),
+  totalBytes: value("total_bytes", optional(number)),
+}));
 
-const restoreEntry: Check<Restore> = (value) => ({
-  id: field(value, "id", number),
-  snapshotId: field(value, "snapshot_id", number),
-  jobName: field(value, "job_name", text),
-  snapshotAt: field(value, "snapshot_at", number),
-  deviceId: field(value, "device_id", number),
-  deviceName: field(value, "device_name", text),
-  orderedAt: field(value, "ordered_at", number),
-  state: field(value, "state", oneOf(RUN_STATES)),
-  kept: field(value, "kept", number),
-  progress: field(value, "progress", optional(restoreProgress)),
-  rescue: field(value, "rescue", optional(flag)) ?? false,
-  rescueDisk: field(value, "rescue_disk", optional(diskId)),
-});
+const restoreEntry = object<wire.Restore, Restore>((value) => ({
+  id: value("id", number),
+  snapshotId: value("snapshot_id", number),
+  jobName: value("job_name", text),
+  snapshotAt: value("snapshot_at", number),
+  deviceId: value("device_id", number),
+  deviceName: value("device_name", text),
+  orderedAt: value("ordered_at", number),
+  state: value("state", oneOf(RUN_STATES)),
+  kept: value("kept", number),
+  progress: value("progress", optional(restoreProgress)),
+  rescue: value("rescue", optional(flag)) ?? false,
+  rescueDisk: value("rescue_disk", optional(diskId)),
+}));
 
 export const fetchRestores = () => get("/restores", list(restoreEntry));
 
@@ -1211,42 +1290,36 @@ export interface CommandStatus {
   result: CommandResult | null;
 }
 
-const commandResult: Check<CommandResult> = (value) => {
-  const result = field(
-    value,
-    "result",
-    oneOf(["done", "restored", "failed", "cancelled"] as const),
-  );
-  switch (result) {
-    case "done":
-    case "cancelled":
-      return { result };
-    case "restored":
-      return {
-        result,
-        files: field(value, "files", number),
-        bytes: field(value, "bytes", number),
-        kept: field(value, "kept", number),
-        failed: field(value, "failed", number),
-        warnings: field(value, "warnings", list(warning)),
-      };
-    case "failed":
-      return {
-        result,
-        message: field(value, "message", text),
-        ...reasonOf(value),
-        warnings: field(value, "warnings", optional(list(warning))) ?? [],
-      };
-  }
-};
-
-export const commandStatus: Check<CommandStatus> = (value) => ({
-  id: field(value, "id", number),
-  result: field(value, "result", optional(commandResult)),
+const commandResult = tagged<wire.CommandResult, "result", CommandResult>("result", {
+  done: () => ({ result: "done" }),
+  cancelled: () => ({ result: "cancelled" }),
+  restored: (value) => ({
+    result: "restored",
+    files: value("files", number),
+    bytes: value("bytes", number),
+    kept: value("kept", number),
+    failed: value("failed", number),
+    warnings: value("warnings", list(warning)),
+  }),
+  failed: (value) => ({
+    result: "failed",
+    message: value("message", text),
+    ...value.all(reasonOf),
+    warnings: value("warnings", optional(list(warning))) ?? [],
+  }),
+  // The server answers these with the order itself, on routes of their own.
+  browsed: null,
+  folders: null,
+  disks: null,
 });
 
+export const commandStatus = object<wire.CommandStatus, CommandStatus>((value) => ({
+  id: value("id", number),
+  result: value("result", optional(commandResult)),
+}));
+
 export const runJob = (id: number, kind: Kind) =>
-  send("POST", `/jobs/${String(id)}/run`, { kind }, commandStatus);
+  send("POST", `/jobs/${String(id)}/run`, { kind } satisfies wire.RunJobRequest, commandStatus);
 
 export const fetchCommand = (id: number) => get(`/commands/${String(id)}`, commandStatus);
 
@@ -1255,13 +1328,10 @@ export const cancelCommand = (id: number) =>
 
 // Snapshots
 
-const ENTRY_TYPES = ["file", "directory", "symlink"] as const;
-export const entryType = oneOf(ENTRY_TYPES);
-
 export interface SnapshotEntry {
   path: string;
   name: string;
-  type: (typeof ENTRY_TYPES)[number];
+  type: wire.SnapshotEntryKind["type"];
   size: number | null;
   /** Milliseconds, as `Date` wants them. */
   modifiedMs: number;
@@ -1272,20 +1342,31 @@ export interface SnapshotFolder {
   next: string | null;
 }
 
-const snapshotFolder: Check<SnapshotFolder> = (value) => ({
-  entries: field(
-    value,
-    "entries",
-    list((entry) => ({
-      path: field(entry, "path", text),
-      name: field(entry, "name", text),
-      type: field(entry, "type", entryType),
-      size: field(entry, "size", optional(number)),
-      modifiedMs: field(entry, "modified_ns", number) / 1e6,
-    })),
-  ),
-  next: field(value, "next", optional(text)),
+/** What an entry is, and of a file how large. */
+export const entryKind = tagged<
+  wire.SnapshotEntryKind,
+  "type",
+  Pick<SnapshotEntry, "type" | "size">
+>("type", {
+  file: (value) => ({ type: "file", size: value("size", number) }),
+  directory: () => ({ type: "directory", size: null }),
+  symlink: () => ({ type: "symlink", size: null }),
 });
+
+const snapshotFolder = object<wire.SnapshotFolder, SnapshotFolder>((value) => ({
+  entries: value(
+    "entries",
+    list(
+      object<wire.SnapshotEntry, SnapshotEntry>((entry) => ({
+        path: entry("path", text),
+        name: entry("name", text),
+        ...entry.all(entryKind),
+        modifiedMs: entry("modified_ns", number) / 1e6,
+      })),
+    ),
+  ),
+  next: value("next", optional(text)),
+}));
 
 export const fetchFolder = (snapshot: number, path: string | null, after: string | null) =>
   getPatiently(`/snapshots/${String(snapshot)}/entries${query({ path, after })}`, snapshotFolder);
@@ -1323,7 +1404,7 @@ export const searchSnapshot = (
 export const fileAddress = (snapshot: number, path: string) =>
   `/api/v1/snapshots/${String(snapshot)}/file${query({ path })}`;
 
-const REFUSALS = ["restoring", "kept", "locked"] as const;
+const REFUSALS = wire.RefusedReason;
 export type Refusal = (typeof REFUSALS)[number];
 
 export interface Deletion {
@@ -1332,24 +1413,30 @@ export interface Deletion {
 }
 
 /** At most this many in one request. */
-export const MAX_DELETIONS = 1000;
+export const MAX_DELETIONS = wire.MAX_DELETE;
 
 export const removeSnapshots = (ids: number[]) =>
-  send("POST", "/snapshots/delete", { ids }, (value): Deletion => ({
-    deleted: field(value, "deleted", list(number)),
-    refused: field(
-      value,
-      "refused",
-      list((refused) => ({
-        id: field(refused, "id", number),
-        reason: field(refused, "reason", oneOf(REFUSALS)),
-      })),
-    ),
-  }));
+  send(
+    "POST",
+    "/snapshots/delete",
+    { ids } satisfies wire.DeleteSnapshots,
+    object<wire.DeletedSnapshots, Deletion>((value) => ({
+      deleted: value("deleted", list(number)),
+      refused: value(
+        "refused",
+        list(
+          object<wire.RefusedDelete, { id: number; reason: Refusal }>((refused) => ({
+            id: refused("id", number),
+            reason: refused("reason", oneOf(REFUSALS)),
+          })),
+        ),
+      ),
+    })),
+  );
 
 /** Keeps a backup under a name until `letSnapshotGo`; also changes the name. */
 export const keepSnapshot = (id: number, label: string) =>
-  send("PUT", `/snapshots/${String(id)}/keep`, { label }, nothing);
+  send("PUT", `/snapshots/${String(id)}/keep`, { label } satisfies wire.KeepRequest, nothing);
 
 export const letSnapshotGo = (id: number) =>
   send("DELETE", `/snapshots/${String(id)}/keep`, {}, nothing);
@@ -1372,24 +1459,25 @@ export interface FileVersions {
 export const fetchVersions = (deviceId: number, path: string) =>
   getPatiently(
     `/devices/${String(deviceId)}/versions${query({ path })}`,
-    (value): FileVersions => ({
-      versions: field(
-        value,
+    object<wire.FileVersions, FileVersions>((value) => ({
+      versions: value(
         "versions",
-        list((version) => ({
-          snapshotId: field(version, "snapshot_id", number),
-          jobId: field(version, "job_id", number),
-          backedUpAt: field(version, "backed_up_at", number),
-          size: field(version, "size", number),
-          modifiedMs: field(version, "modified_ns", number) / 1e6,
-        })),
+        list(
+          object<wire.FileVersion, FileVersion>((version) => ({
+            snapshotId: version("snapshot_id", number),
+            jobId: version("job_id", number),
+            backedUpAt: version("backed_up_at", number),
+            size: version("size", number),
+            modifiedMs: version("modified_ns", number) / 1e6,
+          })),
+        ),
       ),
-      more: field(value, "more", flag),
-    }),
+      more: value("more", flag),
+    })),
   );
 
 /** At most this many paths in one restore. */
-export const MAX_RESTORE_PATHS = 1000;
+export const MAX_RESTORE_PATHS = wire.MAX_RESTORE_PATHS;
 
 export interface RestoreRequest {
   deviceId: number;
@@ -1425,7 +1513,7 @@ export const restore = (snapshot: number, request: RestoreRequest) =>
             offset_minutes: -new Date().getTimezoneOffset(),
           }
         : {}),
-    },
+    } satisfies wire.RestoreRequest,
     commandStatus,
   );
 
@@ -1454,6 +1542,6 @@ export const restoreImage = (snapshot: number, request: ImageRestoreRequest) =>
       target: request.target,
       overwrite: request.overwrite,
       ...(request.disk && { disk: diskBody(request.disk) }),
-    },
+    } satisfies wire.ImageRestoreRequest,
     commandStatus,
   );

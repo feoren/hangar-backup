@@ -5,7 +5,7 @@
 import {
   ask,
   commandStatus,
-  entryType,
+  entryKind,
   get,
   getPatiently,
   nothing,
@@ -16,9 +16,10 @@ import {
   type Answer,
   type SnapshotEntry,
 } from "./api";
-import { field, flag, list, number, oneOf, optional, text, type Check, WrongAnswer } from "./check";
+import { flag, list, number, object, oneOf, optional, text, WrongAnswer } from "./check";
 import { reasonOf, type Reason } from "./reason";
 import type { Damage } from "./watch";
+import * as wire from "./wire";
 
 // Trials
 
@@ -44,29 +45,32 @@ export interface TrialStatus {
   jobs: TrialResult[];
 }
 
-const trialResult: Check<TrialResult> = (value) => ({
-  jobId: field(value, "job_id", number),
-  snapshotId: field(value, "snapshot_id", number),
-  finishedAt: field(value, "finished_at", number),
-  files: field(value, "files", number),
-  bytes: field(value, "bytes", number),
-  failed: field(value, "failed", number),
-  message: field(value, "message", optional(text)),
-  ...reasonOf(value),
-});
+const trialResult = object<wire.TrialResult, TrialResult>((value) => ({
+  jobId: value("job_id", number),
+  snapshotId: value("snapshot_id", number),
+  finishedAt: value("finished_at", number),
+  files: value("files", number),
+  bytes: value("bytes", number),
+  failed: value("failed", number),
+  message: value("message", optional(text)),
+  ...value.all(reasonOf),
+}));
+
+const everyDaysOf = object<wire.TrialSettings, number | null>((value) =>
+  value("every_days", optional(number)),
+);
 
 export const fetchTrials = () =>
-  get("/trials", (value): TrialStatus => ({
-    everyDays: field(
-      field(value, "settings", (settings) => settings),
-      "every_days",
-      optional(number),
-    ),
-    jobs: field(value, "jobs", list(trialResult)),
-  }));
+  get(
+    "/trials",
+    object<wire.TrialStatus, TrialStatus>((value) => ({
+      everyDays: value("settings", everyDaysOf),
+      jobs: value("jobs", list(trialResult)),
+    })),
+  );
 
 export const saveTrials = (everyDays: number | null) =>
-  send("PUT", "/trials", { every_days: everyDays }, nothing);
+  send("PUT", "/trials", { every_days: everyDays } satisfies wire.TrialSettings, nothing);
 
 export const startTrial = (job: number) =>
   send("POST", `/jobs/${String(job)}/trial`, {}, commandStatus);
@@ -92,7 +96,7 @@ export const wrongTrials = (trials: TrialStatus | undefined) =>
 
 // Comparing two backups
 
-export const CHANGE_KINDS = ["added", "changed", "removed"] as const;
+export const CHANGE_KINDS = wire.ChangeKind;
 export type ChangeKind = (typeof CHANGE_KINDS)[number];
 
 type Found = Omit<SnapshotEntry, "name">;
@@ -110,28 +114,31 @@ export interface ChangesPage {
   next: string | null;
 }
 
-const found: Check<Found> = (value) => ({
-  path: field(value, "path", text),
-  type: field(value, "type", entryType),
-  size: field(value, "size", optional(number)),
-  modifiedMs: field(value, "modified_ns", number) / 1e6,
-});
+const found = object<
+  wire.SnapshotEntryKind & Pick<wire.SnapshotEntry, "path" | "modified_ns">,
+  Found
+>((value) => ({
+  path: value("path", text),
+  ...value.all(entryKind),
+  modifiedMs: value("modified_ns", number) / 1e6,
+}));
 
 export const fetchChanges = (snapshot: number, since: number, cursor: string | null) =>
   getPatiently(
     `/snapshots/${String(snapshot)}/changes${query({ since, cursor })}`,
-    (value): ChangesPage => ({
-      changes: field(
-        value,
+    object<wire.ChangesPage, ChangesPage>((value) => ({
+      changes: value(
         "changes",
-        list((change) => ({
-          ...found(change),
-          what: field(change, "what", oneOf(CHANGE_KINDS)),
-          sizeBefore: field(change, "size_before", optional(number)),
-        })),
+        list(
+          object<wire.Change, FileChange>((change) => ({
+            ...change.all(found),
+            what: change("what", oneOf(CHANGE_KINDS)),
+            sizeBefore: change("size_before", optional(number)),
+          })),
+        ),
       ),
-      next: field(value, "next", optional(text)),
-    }),
+      next: value("next", optional(text)),
+    })),
   );
 
 // Previews
@@ -204,23 +211,24 @@ export interface DeviceSearch {
 export const searchDevice = (device: number, wanted: string, cursor: string | null) =>
   getPatiently(
     `/devices/${String(device)}/search${query({ q: wanted, cursor })}`,
-    (value): DeviceSearch => ({
-      found: field(
-        value,
+    object<wire.DeviceSearch, DeviceSearch>((value) => ({
+      found: value(
         "found",
-        list((one) => ({
-          ...found(one),
-          snapshotId: field(one, "snapshot_id", number),
-          jobId: field(one, "job_id", number),
-          backedUpAt: field(one, "backed_up_at", number),
-          inNewest: field(one, "in_newest", flag),
-        })),
+        list(
+          object<wire.FoundFile, FoundFile>((one) => ({
+            ...one.all(found),
+            snapshotId: one("snapshot_id", number),
+            jobId: one("job_id", number),
+            backedUpAt: one("backed_up_at", number),
+            inNewest: one("in_newest", flag),
+          })),
+        ),
       ),
-      next: field(value, "next", optional(text)),
-      searched: field(value, "searched", number),
-      total: field(value, "total", number),
-      incomplete: field(value, "incomplete", flag),
-    }),
+      next: value("next", optional(text)),
+      searched: value("searched", number),
+      total: value("total", number),
+      incomplete: value("incomplete", flag),
+    })),
   );
 
 // Moving to a new device
@@ -254,9 +262,15 @@ export const moveDevice = (
   send(
     "POST",
     `/devices/${String(from)}/move`,
-    { request_id: requestId, to_device: toDevice, jobs, folder, restore },
-    (value): MoveAnswer => ({
-      jobs: field(value, "jobs", list(number)),
-      restores: field(value, "restores", list(number)),
-    }),
+    {
+      request_id: requestId,
+      to_device: toDevice,
+      jobs,
+      folder,
+      restore,
+    } satisfies wire.MoveRequest,
+    object<wire.MoveAnswer, MoveAnswer>((value) => ({
+      jobs: value("jobs", list(number)),
+      restores: value("restores", list(number)),
+    })),
   );

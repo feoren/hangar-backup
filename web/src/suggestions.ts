@@ -11,20 +11,13 @@ import {
   type Job,
   type JobSettings,
 } from "./api";
-import { field, flag, list, number, oneOf, optional, text as string, type Check } from "./check";
+import { flag, list, number, object, oneOf, optional, text as string } from "./check";
 import { takesAlong } from "./exclude";
 import { isBelow, lastName, plain, shownPath } from "./paths";
 import { text } from "./text";
+import * as wire from "./wire";
 
-export const FOLDER_KINDS = [
-  "documents",
-  "pictures",
-  "desktop",
-  "music",
-  "videos",
-  "browser",
-  "saved_games",
-] as const;
+export const FOLDER_KINDS = wire.FolderKind;
 export type FolderKind = (typeof FOLDER_KINDS)[number];
 
 interface Place {
@@ -58,38 +51,40 @@ export interface Suggestions {
   drives: KnownDrive[];
 }
 
-const place = (value: unknown): Place => ({
-  path: field(value, "path", string),
-  covered: field(value, "covered", flag),
-  hidden: field(value, "hidden", flag),
-});
+const place = object<Pick<wire.SuggestedDrive, "path" | "covered" | "hidden">, Place>((value) => ({
+  path: value("path", string),
+  covered: value("covered", flag),
+  hidden: value("hidden", flag),
+}));
 
-const suggestions: Check<Suggestions> = (value) => ({
-  seenMs: field(value, "seen_ms", number),
-  folders: field(
-    value,
+const suggestions = object<wire.Suggestions, Suggestions>((value) => ({
+  seenMs: value("seen_ms", number),
+  folders: value(
     "folders",
-    list((folder) => ({
-      ...place(folder),
-      kind: field(folder, "kind", oneOf(FOLDER_KINDS)),
-      user: field(folder, "user", string),
-      exclude: field(folder, "exclude", list(string)),
-    })),
+    list(
+      object<wire.SuggestedFolder, KnownFolder>((folder) => ({
+        ...folder.all(place),
+        kind: folder("kind", oneOf(FOLDER_KINDS)),
+        user: folder("user", string),
+        exclude: folder("exclude", list(string)),
+      })),
+    ),
   ),
-  drives: field(
-    value,
+  drives: value(
     "drives",
-    list((drive) => ({
-      ...place(drive),
-      label: field(drive, "label", optional(string)),
-      volume: field(drive, "volume", optional(string)),
-      removable: field(drive, "removable", flag),
-      system: field(drive, "system", flag),
-      size: field(drive, "size", number),
-      free: field(drive, "free", number),
-    })),
+    list(
+      object<wire.SuggestedDrive, KnownDrive>((drive) => ({
+        ...drive.all(place),
+        label: drive("label", optional(string)),
+        volume: drive("volume", optional(string)),
+        removable: drive("removable", flag),
+        system: drive("system", flag),
+        size: drive("size", number),
+        free: drive("free", number),
+      })),
+    ),
   ),
-});
+}));
 
 const address = (device: number) => `/devices/${String(device)}/suggestions`;
 
@@ -100,7 +95,7 @@ export const fetchSuggestions = (device: number) => get(address(device), suggest
 export const lookAgain = (device: number) => send("POST", address(device), {}, suggestions);
 
 /** Paths nobody wants to hear of any more, or wants to again; the others stay as they are. */
-export const changeHidden = (device: number, change: { hide?: string[]; show?: string[] }) =>
+export const changeHidden = (device: number, change: Partial<wire.HiddenSuggestions>) =>
   send("PUT", `${address(device)}/hidden`, change, nothing);
 
 // Names
@@ -240,19 +235,23 @@ export const MOST_LARGE = 50;
 
 /** What takes most room in the newest backup of a job, directly in a folder of it. */
 export const fetchLarge = (job: number, path: string | null) =>
-  get(`/jobs/${String(job)}/large${query({ path })}`, (value): LargeFolders => ({
-    items: field(
-      value,
-      "items",
-      list((item) => ({
-        path: field(item, "path", string),
-        isFolder: field(item, "is_folder", flag),
-        bytes: field(item, "bytes", number),
-        files: field(item, "files", number),
-      })),
-    ),
-    totalBytes: field(value, "total_bytes", number),
-  }));
+  get(
+    `/jobs/${String(job)}/large${query({ path })}`,
+    object<wire.LargeFolders, LargeFolders>((value) => ({
+      items: value(
+        "items",
+        list(
+          object<wire.LargeItem, LargeItem>((item) => ({
+            path: item("path", string),
+            isFolder: item("is_folder", flag),
+            bytes: item("bytes", number),
+            files: item("files", number),
+          })),
+        ),
+      ),
+      totalBytes: value("total_bytes", number),
+    })),
+  );
 
 /**
  * The pattern that leaves out just this file or folder: its whole path. `null` when no pattern can,

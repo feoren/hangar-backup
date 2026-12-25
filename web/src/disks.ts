@@ -14,19 +14,11 @@ import {
   type DiskId,
   type ErrorCode,
 } from "./api";
-import { field, flag, list, number, oneOf, optional, text, type Check } from "./check";
+import { flag, list, number, object, oneOf, optional, text } from "./check";
 import type { MessageKey } from "./i18n";
+import * as wire from "./wire";
 
-const REFUSALS = [
-  "no_identity",
-  "in_use",
-  "system",
-  "read_only",
-  "unsupported",
-  "encrypted_locked",
-  "no_rights",
-  "partition_table",
-] as const;
+const REFUSALS = wire.DiskRefusal;
 /** Why a disk cannot be backed up or written. */
 export type DiskRefusal = (typeof REFUSALS)[number];
 
@@ -50,28 +42,31 @@ export interface Disk {
   noRestore: DiskRefusal | null;
 }
 
-const diskPartition: Check<DiskPartition> = (value) => ({
-  number: field(value, "number", number),
-  bytes: field(value, "bytes", number),
-  fileSystem: field(value, "file_system", optional(text)),
-  mounts: field(value, "mounts", list(text)),
-});
+const diskPartition = object<wire.DiskPartition, DiskPartition>((value) => ({
+  number: value("number", number),
+  bytes: value("bytes", number),
+  fileSystem: value("file_system", optional(text)),
+  mounts: value("mounts", list(text)),
+}));
 
-const disk: Check<Disk> = (value) => ({
-  path: field(value, "path", text),
-  model: field(value, "model", text),
-  id: field(value, "id", diskId),
-  removable: field(value, "removable", flag),
-  system: field(value, "system", flag),
-  partitions: field(value, "partitions", list(diskPartition)),
-  noBackup: field(value, "no_backup", optional(oneOf(REFUSALS))),
-  noRestore: field(value, "no_restore", optional(oneOf(REFUSALS))),
-});
+const disk = object<wire.DiskInfo, Disk>((value) => ({
+  path: value("path", text),
+  model: value("model", text),
+  id: value("id", diskId),
+  removable: value("removable", flag),
+  system: value("system", flag),
+  partitions: value("partitions", list(diskPartition)),
+  noBackup: value("no_backup", optional(oneOf(REFUSALS))),
+  noRestore: value("no_restore", optional(oneOf(REFUSALS))),
+}));
 
 /** Asks the computer itself, so it has to be there. */
 export const fetchDisks = (device: number) =>
-  send("POST", `/devices/${String(device)}/disks`, {}, (value) =>
-    field(value, "disks", list(disk)),
+  send(
+    "POST",
+    `/devices/${String(device)}/disks`,
+    {},
+    object<wire.DiskList, Disk[]>((value) => value("disks", list(disk))),
   );
 
 export const isSameDisk = (one: DiskId, other: DiskId) =>
@@ -147,25 +142,29 @@ export interface ImagePartition {
 }
 
 export const fetchImagePartitions = (snapshot: number) =>
-  get(`/snapshots/${String(snapshot)}/image/partitions`, (value) =>
-    field(
-      value,
-      "partitions",
-      list((part): ImagePartition => ({
-        number: field(part, "number", number),
-        bytes: field(part, "bytes", number),
-        fileSystem: field(part, "file_system", optional(text)),
-        label: field(part, "label", optional(text)),
-        readable: field(part, "readable", flag),
-      })),
+  get(
+    `/snapshots/${String(snapshot)}/image/partitions`,
+    object<wire.ImagePartitions, ImagePartition[]>((value) =>
+      value(
+        "partitions",
+        list(
+          object<wire.ImagePartition, ImagePartition>((part) => ({
+            number: part("number", number),
+            bytes: part("bytes", number),
+            fileSystem: part("file_system", optional(text)),
+            label: part("label", optional(text)),
+            readable: part("readable", flag),
+          })),
+        ),
+      ),
     ),
   );
 
-export const UNREADABLE = ["compressed", "encrypted", "link", "damaged", "unsupported"] as const;
+export const UNREADABLE = wire.ImageUnreadable;
 
 export interface ImageEntry {
   name: string;
-  kind: "folder" | "file" | "link" | "other";
+  kind: wire.ImageEntryKind;
   size: number | null;
   modifiedMs: number | null;
   /** Why it cannot be opened or loaded; the image itself holds it all the same. */
@@ -193,20 +192,21 @@ export const fetchImageFolder = (
 ) =>
   getPatiently(
     `/snapshots/${String(snapshot)}/image/entries${query({ partition, path, cursor })}`,
-    (value): ImageFolder => ({
-      entries: field(
-        value,
+    object<wire.ImageEntries, ImageFolder>((value) => ({
+      entries: value(
         "entries",
-        list((entry) => ({
-          name: field(entry, "name", text),
-          kind: field(entry, "kind", oneOf(["folder", "file", "link", "other"] as const)),
-          size: field(entry, "size", optional(number)),
-          modifiedMs: field(entry, "modified_ms", optional(number)),
-          unreadable: field(entry, "unreadable", optional(oneOf(UNREADABLE))),
-        })),
+        list(
+          object<wire.ImageEntry, ImageEntry>((entry) => ({
+            name: entry("name", text),
+            kind: entry("kind", oneOf(wire.ImageEntryKind)),
+            size: entry("size", optional(number)),
+            modifiedMs: entry("modified_ms", optional(number)),
+            unreadable: entry("unreadable", optional(oneOf(UNREADABLE))),
+          })),
+        ),
       ),
-      next: field(value, "next", optional(text)),
-    }),
+      next: value("next", optional(text)),
+    })),
   );
 
 export const imageFileAddress = (snapshot: number, { partition, path }: ImagePlace) =>
@@ -230,10 +230,10 @@ export const createRescueCode = (device: number, identity: Identity) =>
     "POST",
     `/devices/${String(device)}/rescue`,
     withIdentity(identity),
-    (value): RescueCode => ({
-      code: field(value, "code", text),
-      expiresMs: field(value, "expires_ms", number),
-    }),
+    object<wire.RescueCode, RescueCode>((value) => ({
+      code: value("code", text),
+      expiresMs: value("expires_ms", number),
+    })),
   );
 
 export const endRescue = (device: number) =>

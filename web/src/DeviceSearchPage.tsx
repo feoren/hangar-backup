@@ -25,6 +25,7 @@ import type { Picked } from "./selection";
 import { text } from "./text";
 import { ErrorText, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
+import { MAX_SEARCH_CHARS } from "./wire";
 
 interface Known {
   device: Device;
@@ -79,7 +80,7 @@ export function SearchForm({ device, query }: { device: number; query: string })
             aria-label={text("search.name")}
             placeholder={text("search.name")}
             value={typed}
-            maxLength={255}
+            maxLength={MAX_SEARCH_CHARS}
             required
             enterKeyHint="search"
             onChange={(event) => {

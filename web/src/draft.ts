@@ -13,7 +13,7 @@ import {
   type Retention,
   type Schedule,
 } from "./api";
-import { field, list, number, oneOf, optional, text, type Check } from "./check";
+import { list, number, object, oneOf, optional, text } from "./check";
 
 type Typed = "enabled" | "excludes" | "image" | "hooks" | "onConnect";
 
@@ -95,51 +95,51 @@ export function draftOf(settings: JobSettings, suggested: string | null): JobDra
   };
 }
 
-const schedule: Check<Schedule> = (value) => ({
-  kind: field(value, "kind", oneOf(KINDS)),
-  weekdays: field(value, "weekdays", list(number)),
-  minute: field(value, "minute", number),
-});
+const schedule = object<Schedule, Schedule>((value) => ({
+  kind: value("kind", oneOf(KINDS)),
+  weekdays: value("weekdays", list(number)),
+  minute: value("minute", number),
+}));
 
-const retention: Check<Retention> = (value) => ({
-  keepLast: field(value, "keepLast", optional(number)),
-  keepDays: field(value, "keepDays", optional(number)),
-});
+const retention = object<Retention, Retention>((value) => ({
+  keepLast: value("keepLast", optional(number)),
+  keepDays: value("keepDays", optional(number)),
+}));
 
-const hooks: Check<Hooks> = (value) => ({
-  before: field(value, "before", optional(text)),
-  after: field(value, "after", optional(text)),
-});
+const hooks = object<Hooks, Hooks>((value) => ({
+  before: value("before", optional(text)),
+  after: value("after", optional(text)),
+}));
 
-const connect: Check<ConnectDraft> = (value) => ({
-  volume: field(value, "volume", text),
-  hours: field(value, "hours", text),
-});
+const connect = object<ConnectDraft, ConnectDraft>((value) => ({
+  volume: value("volume", text),
+  hours: value("hours", text),
+}));
 
-const chosenDisk: Check<ChosenDisk> = (value) => ({
-  path: field(value, "path", text),
-  id: field(value, "id", diskId),
-});
+const chosenDisk = object<ChosenDisk, ChosenDisk>((value) => ({
+  path: value("path", text),
+  id: value("id", diskId),
+}));
 
-const draft: Check<JobDraft> = (value) => ({
-  name: field(value, "name", text),
-  suggested: field(value, "suggested", optional(text)),
-  method: field(value, "method", oneOf(METHODS)),
-  paths: field(value, "paths", list(text)),
-  excludes: field(value, "excludes", text),
+const draft = object<JobDraft, JobDraft>((value) => ({
+  name: value("name", text),
+  suggested: value("suggested", optional(text)),
+  method: value("method", oneOf(METHODS)),
+  paths: value("paths", list(text)),
+  excludes: value("excludes", text),
   // A draft from before images had no such field: it was one of files.
-  image: field(value, "image", optional(text)),
+  image: value("image", optional(text)),
   // One from before whole disks says it with the image alone.
   content:
-    field(value, "content", optional(oneOf(CONTENTS))) ??
-    (field(value, "image", optional(text)) === null ? "files" : "image"),
-  disk: field(value, "disk", optional(chosenDisk)),
-  schedules: field(value, "schedules", list(schedule)),
-  retention: field(value, "retention", retention),
+    value("content", optional(oneOf(CONTENTS))) ??
+    (value("image", optional(text)) === null ? "files" : "image"),
+  disk: value("disk", optional(chosenDisk)),
+  schedules: value("schedules", list(schedule)),
+  retention: value("retention", retention),
   // A draft from before scripts had no such field either.
-  hooks: field(value, "hooks", optional(hooks)) ?? { before: null, after: null },
-  connect: field(value, "connect", optional(connect)),
-});
+  hooks: value("hooks", optional(hooks)) ?? { before: null, after: null },
+  connect: value("connect", optional(connect)),
+}));
 
 // Whose drafts lie here, so nobody who signs in later in this tab gets to see them.
 const OWNER = "hangar-backup-drafts-of";
