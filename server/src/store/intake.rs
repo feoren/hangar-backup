@@ -189,7 +189,7 @@ impl Store {
             _ => Sent::First,
         };
         let (chunks, reserve) = (self.chunks.clone(), self.backup_reserve());
-        let turn = self.turn(of.device).await?;
+        let turn = self.write_turn(of.device, len).await?;
         self.held.hold(of, [short]);
         let (name, stored, bytes) = blocking(move || {
             let _turn = turn;

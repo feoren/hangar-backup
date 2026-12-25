@@ -22,6 +22,44 @@ const NEW_FOLDER: Mode = Mode::from_raw_mode(0o700);
 /// A program with these runs as its owner or group.
 const SPECIAL: RawMode = 0o6000;
 
+/// Gives a file that was written beside its place its name, see [`Dir::placer`].
+pub struct Placer {
+    fd: OwnedFd,
+    from: String,
+    to: String,
+}
+
+impl Placer {
+    /// Fails when there is anything.
+    pub fn place(&self) -> io::Result<()> {
+        place_in(&self.fd, &self.from, &self.to)
+    }
+
+    /// Removes what was written and gets no name.
+    pub fn discard(&self) {
+        let _ = fs::unlinkat(&self.fd, self.from.as_str(), AtFlags::empty());
+    }
+}
+
+fn place_in(folder: &OwnedFd, from: &str, to: &str) -> io::Result<()> {
+    #[cfg(feature = "test-hooks")]
+    crate::testing::before_place(to)?;
+    let flags = RenameFlags::NOREPLACE;
+    match fs::renameat_with(folder, from, folder, to, flags) {
+        // Not every file system can do it in one step. A new hard link fails with `EEXIST`
+        // in one step as well, however many other writers there are, and then the old name
+        // goes. Where even that is not possible the file is not placed: replacing would
+        // destroy what somebody put there in the meantime.
+        Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => place_by_link(folder, from, to),
+        placed => Ok(placed?),
+    }
+}
+
+fn place_by_link(folder: &OwnedFd, from: &str, to: &str) -> io::Result<()> {
+    fs::linkat(folder, from, folder, to, AtFlags::empty())?;
+    Ok(fs::unlinkat(folder, from, AtFlags::empty())?)
+}
+
 pub struct Dir {
     fd: OwnedFd,
     budget: Budget,
@@ -205,20 +243,17 @@ impl Dir {
     /// Fails when there is anything.
     pub fn place(&self, from: &str, to: &str) -> io::Result<()> {
         self.spare(to)?;
-        let flags = RenameFlags::NOREPLACE;
-        match fs::renameat_with(&self.fd, from, &self.fd, to, flags) {
-            // Not every file system can do it in one step. A new hard link fails with `EEXIST`
-            // in one step as well, however many other writers there are, and then the old name
-            // goes. Where even that is not possible the file is not placed: replacing would
-            // destroy what somebody put there in the meantime.
-            Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => self.place_by_link(from, to),
-            placed => Ok(placed?),
-        }
+        place_in(&self.fd, from, to)
     }
 
-    fn place_by_link(&self, from: &str, to: &str) -> io::Result<()> {
-        fs::linkat(&self.fd, from, &self.fd, to, AtFlags::empty())?;
-        Ok(fs::unlinkat(&self.fd, from, AtFlags::empty())?)
+    /// [`Dir::place`] for another thread to do later.
+    pub fn placer(&self, from: &str, to: &str) -> io::Result<Placer> {
+        self.spare(to)?;
+        Ok(Placer {
+            fd: self.fd.try_clone()?,
+            from: from.to_owned(),
+            to: to.to_owned(),
+        })
     }
 
     pub fn link(&self, name: &str, target: &str, _folder: bool) -> io::Result<()> {
@@ -353,13 +388,28 @@ impl Dir {
         entry: &Entry,
         handover: Handover,
     ) -> io::Result<Lacking> {
-        finish(file.as_fd(), entry, handover)
+        finish_file(file, entry, handover)
     }
 
     /// Everything is set already.
-    pub fn finish_placed(&self, _file: &File, _entry: &Entry) -> io::Result<()> {
-        Ok(())
+    pub fn finish_placed(&self, file: &File, entry: &Entry) -> io::Result<()> {
+        finish_placed(file, entry)
     }
+
+    #[cfg(test)]
+    fn place_by_link(&self, from: &str, to: &str) -> io::Result<()> {
+        place_by_link(&self.fd, from, to)
+    }
+}
+
+/// [`Dir::finish_file`], which needs nothing of the folder.
+pub fn finish_file(file: &File, entry: &Entry, handover: Handover) -> io::Result<Lacking> {
+    finish(file.as_fd(), entry, handover)
+}
+
+/// [`Dir::finish_placed`], likewise.
+pub fn finish_placed(_file: &File, _entry: &Entry) -> io::Result<()> {
+    Ok(())
 }
 
 fn finish(file: BorrowedFd<'_>, entry: &Entry, handover: Handover) -> io::Result<Lacking> {

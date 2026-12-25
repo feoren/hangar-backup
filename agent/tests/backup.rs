@@ -688,3 +688,22 @@ async fn one_hanging_question_for_folders_does_not_end_the_next() {
     agent.stop().await.unwrap();
     assert_eq!(failed, [true, false, true, true]);
 }
+
+/// More files than one question to the server holds.
+#[tokio::test]
+async fn the_same_content_in_many_files_is_sent_once() {
+    let (data, config, mock) = prepare("same-content", root, &[]).await;
+    for n in 0..200 {
+        fs::write(
+            data.path().join(format!("data/{n}.same")),
+            b"the same everywhere",
+        )
+        .unwrap();
+    }
+    let agent = Agent::start(settings(config.path()));
+    until(&mock, "finish", |s| s.finish.is_some()).await;
+    agent.stop().await.unwrap();
+    let state = mock.state();
+    assert_eq!(state.finish.as_ref().unwrap().state, RunState::Succeeded);
+    assert_eq!(state.put_attempts as usize, state.chunks.len());
+}

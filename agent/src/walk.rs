@@ -1152,6 +1152,8 @@ mod tests {
         let (dir, root) = tree("walk-leftover");
         for name in [
             ".hangar-backup-restore.tmp",
+            ".hangar-backup-restore.tmp.0",
+            ".hangar-backup-restore.tmp.15",
             ".hangar-backup-restore.new",
             ".hangar-backup-restore.0123456789abcdef.guard",
         ] {

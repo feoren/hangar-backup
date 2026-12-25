@@ -35,6 +35,8 @@ Windows 11 (Ryzen 9 9900X, SSD, NTFS), release build, synthetic trees of noise b
 - Server growth for three runs of the small-file job: 466 MiB against 457 MiB after the first;
   each further snapshot costs about 5.5 MiB of pages plus changed chunks.
 
+Newer figures for many small files: [[source-measurements-small-files]].
+
 ## Significance for Hangar Backup
 - Nothing is unreasonably slow or large for 0.1.0. The slowest part is per-file overhead of a full
   backup and a restore (about 1.7 and 2.3 ms a file on a fast local disk); a home folder with

@@ -131,7 +131,9 @@ pub struct Store {
     told: std::sync::Mutex<seek::Sessions>,
     /// What takes most room in the backups somebody looked at last.
     sums: std::sync::Mutex<large::Kept>,
-    device_work: std::sync::Mutex<HashMap<i64, Arc<Semaphore>>>,
+    turns: turns::Turns,
+    /// The writes of small chunks, see [`turns::MAX_SMALL_WRITES`].
+    small_turns: turns::Turns,
     /// How far the file list of each running run is. Only in memory, because it names files; a run
     /// ends with the server anyway.
     lists: std::sync::Mutex<HashMap<i64, RunList>>,
@@ -213,6 +215,7 @@ impl Store {
         let pages =
             Objects::open(pages, &key, "page", MAX_PAGE_BYTES).map_err(folder_error(data))?;
         let manifests = Manifests::open(manifests, &key).map_err(folder_error(data))?;
+        let work = Arc::new(Semaphore::new(MAX_WORK));
         let store = Self {
             db,
             chunks: Arc::new(chunks),
@@ -221,11 +224,15 @@ impl Store {
             key,
             lock_clock: Arc::new(lock_clock),
             safeguards: Arc::new(safeguards),
-            work: Arc::new(Semaphore::new(MAX_WORK)),
+            turns: turns::Turns::new(work.clone(), turns::MAX_WORK_PER_DEVICE),
+            small_turns: turns::Turns::new(
+                Arc::new(Semaphore::new(turns::MAX_SMALL_WRITES)),
+                turns::MAX_SMALL_WRITES_PER_DEVICE,
+            ),
+            work,
             searches: Semaphore::new(MAX_SEARCHES),
             told: std::sync::Mutex::default(),
             sums: std::sync::Mutex::default(),
-            device_work: std::sync::Mutex::default(),
             lists: std::sync::Mutex::default(),
             held: Arc::default(),
             counted_up_to: std::sync::Mutex::default(),

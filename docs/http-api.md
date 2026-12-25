@@ -57,7 +57,8 @@ needs no token. Another version gets 426, an unknown token 401. A device reaches
 
 Requests for another device's run get 409 like those for a run that has ended. Bodies of chunks,
 pages, ends and results need a `Content-Length`. Of these and of the answers to a restore or from `earlier` the
-server holds 48 MiB at a time, 24 MiB per device, and works on 4, 2 per device; more wait. A body above 8 MiB takes none of that
+server holds 48 MiB at a time, 24 MiB per device, and works on 4, 2 per device; more wait. Chunks of up to 256 KiB have turns of
+their own, 32 at a time and 16 per device, as writing one is mostly waiting for the disk. A body above 8 MiB takes none of that
 room: there is one place for those, and one device has at most one of them waiting for it, so the devices take turns. Every other request has one minute. A body has to come at 4 KiB/s, one above 8 MiB at
 64 KiB/s and within five minutes; with the same 30 seconds of patience as above, or 408. Such
 a request has as long as its body needs at that rate plus 30 seconds, at least 10 minutes; an answer

@@ -5,6 +5,7 @@
 //! The state is shared by the whole process, so a test takes [`Hooks::take`] first; the next test
 //! gets everything off again.
 
+use std::io;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -23,11 +24,15 @@ pub enum Numbers {
 }
 
 type OpenHook = Box<dyn FnMut(&Path) + Send>;
+type PlaceHook = Box<dyn FnMut(&str) -> io::Result<()> + Send>;
 
 static NUMBERS: AtomicU8 = AtomicU8::new(0);
 #[cfg(unix)]
 static LOOKS: AtomicU64 = AtomicU64::new(0);
 static BEFORE_OPEN: Mutex<Option<OpenHook>> = Mutex::new(None);
+static BEFORE_PLACE: Mutex<Option<PlaceHook>> = Mutex::new(None);
+/// Threads that may still be started to write restored files.
+static THREADS: AtomicU64 = AtomicU64::new(u64::MAX);
 static STATFS: AtomicU64 = AtomicU64::new(0);
 static TAKEN: Mutex<()> = Mutex::new(());
 /// Milliseconds the drives and the folders take to answer, as behind a dead drive.
@@ -91,6 +96,17 @@ impl Hooks {
     pub fn before_open(&self, hook: impl FnMut(&Path) + Send + 'static) {
         *BEFORE_OPEN.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
     }
+
+    /// Runs `hook` with the name a restored file is about to get, on a file system where nothing
+    /// may have that name yet. What it returns as an error is what the file system says.
+    pub fn before_place(&self, hook: impl FnMut(&str) -> io::Result<()> + Send + 'static) {
+        *BEFORE_PLACE.lock().unwrap_or_else(PoisonError::into_inner) = Some(Box::new(hook));
+    }
+
+    /// The system starts only this many more threads that write restored files.
+    pub fn restore_threads(&self, allowed: u64) {
+        THREADS.store(allowed, Ordering::SeqCst);
+    }
 }
 
 impl Drop for Hooks {
@@ -107,6 +123,8 @@ fn reset() {
     HIDDEN.store(false, Ordering::SeqCst);
     ON_BATTERY.store(false, Ordering::SeqCst);
     *BEFORE_OPEN.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    *BEFORE_PLACE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    THREADS.store(u64::MAX, Ordering::SeqCst);
 }
 
 #[cfg(unix)]
@@ -161,4 +179,20 @@ pub(crate) fn before_open(path: &Path) {
     if let Some(hook) = hook.as_mut() {
         hook(path);
     }
+}
+
+pub(crate) fn before_place(name: &str) -> io::Result<()> {
+    let mut hook = BEFORE_PLACE.lock().unwrap_or_else(PoisonError::into_inner);
+    match hook.as_mut() {
+        Some(hook) => hook(name),
+        None => Ok(()),
+    }
+}
+
+/// Whether one more thread may be started.
+pub(crate) fn takes_thread() -> bool {
+    // Only the restore itself starts them, one after the other.
+    let left = THREADS.load(Ordering::SeqCst);
+    THREADS.store(left.saturating_sub(1), Ordering::SeqCst);
+    left > 0
 }

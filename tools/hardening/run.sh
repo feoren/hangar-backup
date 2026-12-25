@@ -63,6 +63,7 @@ small delete_reserve what_is_deleted_makes_room_when_backups_stopped_at_the_rese
 small delete_none the_server_lives_through_a_disk_with_no_byte_left $server_disk
 small restore a_restore_onto_a_full_disk_keeps_what_was_there $target_disk
 small image an_image_written_onto_a_full_disk_keeps_the_file_that_was_there $target_disk
+small restore_many many_small_files_onto_a_full_disk_leave_nothing_half_written $target_disk
 
 start usb --privileged hb-e-runner sh /src/tools/hardening/usb.sh
 

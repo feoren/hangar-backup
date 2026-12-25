@@ -201,3 +201,9 @@ Slice D of ADR 0007 is built, with two security reviews and a second look at the
 
 ## [2026-12-25] update | Slice E and the security audit
 Whole disks with the rescue stick, installation packages and hardening tests are built. The whole tool went through a security audit with fixes and reviews of the fixes. Not checked: the stick on real computers, a Windows system disk on its way back, packages for Windows and macOS outside CI. Added: `syntheses/security-audit-0.2.0.md`. Changed: `decisions/0002`, `0004`, `0005`.
+
+## [2026-12-25] ingest | Measurements for many small files
+Full backup and restore of many small files are two to three times as fast, the restore without
+dropping any sync. Added: `raw/2026-12-25-measurements-small-files.md`,
+`sources/source-measurements-small-files.md`. Changed: `sources/source-measurements-0.1.0.md`
+(reference only), `index.md`.
