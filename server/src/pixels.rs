@@ -120,7 +120,35 @@ fn png(head: &[u8]) -> Size {
 }
 
 fn gif(head: &[u8]) -> Size {
-    Ok(Some((le_16(head, 6)?, le_16(head, 8)?)))
+    let canvas = (le_16(head, 6)?, le_16(head, 8)?);
+    let [flags] = at(head, 10)?;
+    // Behind the head and the colours for all pictures in it.
+    let mut place = 13;
+    if flags & 0x80 != 0 {
+        place += 3 << ((flags & 7) + 1);
+    }
+    loop {
+        match at(head, place)? {
+            // The first picture. Browsers enlarge the canvas to it when it does not fit.
+            [b','] => {
+                let right = le_16(head, place + 1)? + le_16(head, place + 5)?;
+                let bottom = le_16(head, place + 3)? + le_16(head, place + 7)?;
+                return Ok(Some((canvas.0.max(right), canvas.1.max(bottom))));
+            }
+            // Something else, in pieces that each say how long they are. An empty one is the last.
+            [b'!'] => {
+                place += 2;
+                loop {
+                    let [len] = at(head, place)?;
+                    place += 1 + usize::from(len);
+                    if len == 0 {
+                        break;
+                    }
+                }
+            }
+            _ => return Ok(None),
+        }
+    }
 }
 
 fn webp(head: &[u8]) -> Size {
@@ -314,6 +342,44 @@ mod tests {
         [b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR", &sides[..]].concat()
     }
 
+    /// The canvas, what stands before the first picture, and that picture.
+    fn gif_of(canvas: (u16, u16), before: &[u8], picture: (u16, u16)) -> Vec<u8> {
+        let sides =
+            |(width, height): (u16, u16)| [width.to_le_bytes(), height.to_le_bytes()].concat();
+        // With four colours, which look like a picture.
+        [
+            &b"GIF89a"[..],
+            &sides(canvas),
+            b"\x81\0\0",
+            &[b','; 12],
+            before,
+            b",\0\0\0\0",
+            &sides(picture),
+        ]
+        .concat()
+    }
+
+    #[test]
+    fn a_gif_is_as_large_as_its_first_picture() {
+        let bomb = gif_of((1, 1), &[], (12_000, 12_000));
+        assert_eq!(pixels("image/gif", &bomb), Pixels::Of(144_000_000));
+        // An animated one: how often it runs, a remark and how long each picture stays.
+        let before = b"!\xff\x0bNETSCAPE2.0\x03\x01\0\0\0!\xfe\x02,,\x01,\0!\xf9\x04\0\x0a\0\0\0";
+        let animated = gif_of((640, 480), before, (300, 200));
+        assert_eq!(pixels("image/gif", &animated), Pixels::Of(640 * 480));
+        // Without a canvas browsers take the size of the picture.
+        let bare = gif_of((0, 0), &[], (300, 200));
+        assert_eq!(pixels("image/gif", &bare), Pixels::Of(300 * 200));
+        // Pushed to the side it needs the way there too.
+        let mut pushed = gif_of((1, 1), &[], (300, 200));
+        let place = pushed.len() - 8;
+        pushed[place..place + 4].copy_from_slice(&[0xFF; 4]);
+        assert_eq!(
+            pixels("image/gif", &pushed),
+            Pixels::Of((65_535 + 300) * (65_535 + 200))
+        );
+    }
+
     #[test]
     fn each_kind_tells_its_size() {
         let jpeg = [
@@ -332,7 +398,7 @@ mod tests {
         .concat();
         for (media, head) in [
             ("image/png", png_of(512, 256)),
-            ("image/gif", b"GIF89a\0\x02\0\x01".to_vec()),
+            ("image/gif", gif_of((512, 256), &[], (512, 256))),
             (
                 "image/webp",
                 b"RIFF....WEBPVP8X\x0a\0\0\0\0\0\0\0\xff\x01\0\xff\0\0".to_vec(),
@@ -367,8 +433,10 @@ mod tests {
                 "image/png",
                 b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR\0\0\0\0\0\0\0\x01",
             ),
-            // Browsers take the size of the first picture in it then.
-            ("image/gif", b"GIF89a\0\0\0\0"),
+            // No picture in it, one without a side, and something no browser knows.
+            ("image/gif", b"GIF89a\0\x02\0\x01\0\0\0;"),
+            ("image/gif", b"GIF89a\0\0\0\0\0\0\0,\0\0\0\0\0\0\x01\0"),
+            ("image/gif", b"GIF89a\0\x02\0\x01\0\0\0?"),
             ("image/jpeg", b"\xff\xd8\xff\xda\0\x02"),
             ("image/jpeg", b"\xff\xd8\xff\xd9"),
             ("image/jpeg", b"\xff\xd8\xff\xc0\0\x11\x08\0\0\xff\xff\x03"),
