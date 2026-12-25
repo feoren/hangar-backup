@@ -392,7 +392,9 @@ const removeWork = () =>
 
 async function main() {
   const { scenes, out } = readArguments(process.argv.slice(2));
-  const { version } = JSON.parse(readFileSync(path.join(REPO, "web/package.json"), "utf8"));
+  const manifest = JSON.parse(readFileSync(path.join(REPO, "web/package.json"), "utf8"));
+  // A release writes X.Y.Z+Build there; shown is X.Y.Z-Build, as the real server says it.
+  const version = manifest.version.replace("+", "-");
   const browser = findBrowser();
   let server = null;
   let page = null;

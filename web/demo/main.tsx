@@ -10,7 +10,8 @@ import "./demo.css";
 import { NOTE } from "./note";
 import { installServer } from "./server";
 
-installServer(version);
+// A release writes X.Y.Z+Build there; shown is X.Y.Z-Build, as the real server says it.
+installServer(version.replace("+", "-"));
 // No server answers the addresses of the pages here, so they stand behind the "#".
 setWay({ read: () => location.hash.slice(1) || "/", show: (address) => `#${address}` });
 
