@@ -105,6 +105,7 @@ computer is in the [agent guide](docs/agent.md).
 - **Whole disks as an image.** On Windows also the disk with the running system, on Linux a disk that
   is not in use. A job can also keep the image of one large file, such as a virtual disk. Later
   backups store only the blocks that changed.
+- **Quick with many small files.** The agent sends and restores several of them at once.
 - **Honest results.** A file that could not be read is a warning with its path, never a silent gap.
 - **Tried out by itself.** Once a week every computer restores a few files it still has, compares them
   and deletes them again. The job says whether it worked.
@@ -133,6 +134,10 @@ computer is in the [agent guide](docs/agent.md).
 
 - **Tells you when something is wrong.** By e-mail, on your phone or through a webhook, when a backup
   fails or does not come, and with a short report every week if you like.
+- **A standstill is noticed.** The icon beside the clock says so when the server does not answer for
+  hours or the agent is not running, and a
+  [monitoring service](docs/self-hosting.md#when-the-server-itself-is-down) can warn you when the
+  server itself is down.
 - **Several users.** Invite others and give them single computers. They see only those backups and
   get their files back themselves; a list shows you who did what.
 - **Lock period.** For as many days as you choose nobody can delete a backup in the web interface,
@@ -145,6 +150,8 @@ computer is in the [agent guide](docs/agent.md).
   has to be opened on your computers.
 - **No domain needed.** The server makes its own certificate, and the invite tells the agent which
   one to trust.
+- **Up to date with one click.** The web interface updates the agents, one or several at once; they
+  take only signed versions.
 - **Runs in the background.** The agent is a service on Windows, Linux (systemd) and macOS (launchd).
   On Windows and macOS an icon beside the clock shows how the backups stand and starts one on a
   click.
@@ -264,6 +271,8 @@ Your backups stay on your own hardware, encrypted on the way and on the disk.
   a reverse proxy, the certificates the system trusts count.
 - **Password guessing is slowed down.** After 10 wrong passwords the server takes no more from that
   address for up to 10 minutes. Signing in can also ask for a code from your phone.
+- **A stolen cookie is not enough.** Each tab holds a second secret, and before protection is taken
+  away the server asks for the password again.
 - **Users see only what you give them** and restore a backup only to the computer it is from: to
   its original place, or into a folder a job backs up that is not one of the system.
 
