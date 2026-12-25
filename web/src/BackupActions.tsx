@@ -13,6 +13,7 @@ import {
 } from "./api";
 import { count, date, dateTime } from "./format";
 import { Icon } from "./Icon";
+import { ExportDialog } from "./ExportDialog";
 import { useRights } from "./rights";
 import { changesAddress, navigate } from "./router";
 import { whatIsLeft, type Left } from "./remaining";
@@ -49,7 +50,7 @@ interface BackupMenuProps {
 /** The three dots beside a backup. */
 export function BackupMenu({ run, nowMs, changed }: BackupMenuProps) {
   const { manage } = useRights();
-  const [open, setOpen] = useState<"keep" | "let_go" | "delete" | null>(null);
+  const [open, setOpen] = useState<"keep" | "let_go" | "delete" | "export" | null>(null);
   const close = () => {
     setOpen(null);
   };
@@ -70,6 +71,17 @@ export function BackupMenu({ run, nowMs, changed }: BackupMenuProps) {
             }}
           >
             {text("changes.open")}
+          </button>
+        )}
+        {manage && !run.image && run.restorable && (
+          <button
+            type="button"
+            className="plain"
+            onClick={() => {
+              setOpen("export");
+            }}
+          >
+            {text("export")}
           </button>
         )}
         {manage && (
@@ -110,6 +122,7 @@ export function BackupMenu({ run, nowMs, changed }: BackupMenuProps) {
             </button>
           ))}
       </MoreMenu>
+      {open === "export" && <ExportDialog snapshot={run.id} path={null} close={close} />}
       {open === "keep" && (
         <Keep
           run={run}

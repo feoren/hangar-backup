@@ -8,6 +8,7 @@ import { CoverPage } from "./CoverPage";
 import { DevicePage } from "./DevicePage";
 import { DeviceSearchPage } from "./DeviceSearchPage";
 import { draftsBelongTo, forgetDrafts, keepDrafts, releaseDrafts } from "./draft";
+import { DrillPage } from "./DrillPage";
 import { EmergencyPage } from "./EmergencyPage";
 import { FindPage } from "./FindPage";
 import { EditJob, NewJob } from "./JobForm";
@@ -23,6 +24,7 @@ import { RestorePage } from "./RestorePage";
 import { rightsOf, RightsContext, useRights } from "./rights";
 import { Link, navigate, parseRoute, settingsAddress, useAddress, type Route } from "./router";
 import { History, JobPage, RunPage } from "./Runs";
+import { ServerUpdateHint } from "./ServerUpdateCard";
 import { Settings } from "./Settings";
 import { SharedPage } from "./SharedPage";
 import { JoinForm, LoginForm, SetupForm } from "./SignIn";
@@ -181,7 +183,7 @@ const NAVIGATION: { to: string; icon: IconName; name: MessageKey; pages: Route["
     to: "/settings",
     icon: "settings",
     name: "nav.settings",
-    pages: ["settings", "activity", "emergency"],
+    pages: ["settings", "activity", "emergency", "drill"],
   },
 ];
 
@@ -229,6 +231,7 @@ function SignedIn({ session, refresh }: SignedInProps) {
             )}
           </nav>
           <div className="aside-end">
+            <ServerUpdateHint folded={folded} />
             <ThemeSwitch />
             {session.serverVersion !== null && <WhatsNewButton version={session.serverVersion} />}
             <button
@@ -308,6 +311,8 @@ function Page({ route, session, refresh }: SignedInProps & { route: Route }) {
       return <Settings session={session} refresh={refresh} tab={route.tab} card={route.card} />;
     case "emergency":
       return <EmergencyPage version={session.serverVersion} />;
+    case "drill":
+      return <DrillPage />;
     case "transfer":
       return <TransferPage key={route.id} id={route.id} />;
     case "activity":

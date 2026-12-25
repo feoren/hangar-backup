@@ -105,3 +105,5 @@ One English term per German domain term. Code, comments and documentation use th
 | Ausschluss-Gruppe | exclude group | patterns that are left out together with one tick, for example "Temporary files" |
 | Vor dem Löschen prüfen | cover check | whether everything in a folder is in backups, compared by size and time |
 | Einrichten | first steps | the way from the password to the first backup, at `/start` |
+| Passkey | passkey | signs in with the finger, the face or the PIN of a device instead of the password |
+| Export zum Mitnehmen | export | a backup or a folder of it as one encrypted file that opens without the server |

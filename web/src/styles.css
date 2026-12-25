@@ -5812,8 +5812,8 @@ ol.disk-notes {
     order: 1;
   }
 
-  /* The name needs the room; the file itself, looked at, has the same button. */
-  .entry:not(.file-tile) .share-file {
+  /* The name needs the room; the file itself, looked at, has the same button. A folder has not. */
+  .entry:not(.file-tile) .share-file:not(.share-folder) {
     display: none;
   }
 
@@ -6410,4 +6410,175 @@ aside:has(> .quick-open) {
   .leave-out .choice {
     min-height: 44px;
   }
+}
+
+/* Signing in with a passkey, the second way below the form. */
+.passkey-login {
+  display: grid;
+  gap: 8px;
+  width: min(100%, 380px);
+}
+
+.passkey-login > button {
+  justify-self: center;
+}
+
+/* A password that goes along with a link, and whatever else is there to be copied. */
+.inline.secret input {
+  font-family: var(--mono);
+}
+
+.made-password {
+  display: grid;
+  gap: 8px;
+}
+
+.copy-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.copy-line > .command {
+  flex: 1 1 240px;
+  min-width: 0;
+}
+
+.update-steps,
+.update-steps ol,
+.update-steps li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+.update-steps ol {
+  padding-inline-start: 22px;
+}
+
+.update-steps li {
+  display: list-item;
+}
+
+.update-steps li > * + * {
+  margin-top: 8px;
+}
+
+aside .update-hint,
+aside .update-hint:not(:disabled):hover {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+/* The emergency drill: one step is open, the others are one line each. */
+.drill-progress {
+  display: grid;
+  gap: 6px;
+}
+
+.drill-steps {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.drill-step > h2 {
+  width: 100%;
+}
+
+.drill-step > h2 > button {
+  flex: 1;
+  justify-content: start;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  color: var(--text);
+  font-size: inherit;
+  font-weight: inherit;
+  text-align: start;
+  white-space: normal;
+}
+
+.drill-step > h2 > button:not(:disabled):hover {
+  background: transparent;
+  text-decoration: underline;
+}
+
+.drill-step > h2 > small {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 400;
+}
+
+.drill-step[data-done] .step-number {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 13%, transparent);
+}
+
+.drill-step .step-number svg {
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.8;
+}
+
+.drill-body,
+.drill-body form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  width: 100%;
+}
+
+.drill-ways {
+  display: grid;
+  gap: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.drill-ways a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+
+.drill-rest {
+  display: flex;
+  gap: 16px;
+}
+
+.drill-rest > .icon {
+  width: 44px;
+  height: 44px;
+  padding: 11px;
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 13%, transparent);
+  border-radius: 50%;
+}
+
+.drill-rest > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-width: 0;
+}
+
+/* The dialog of the export lies among the tools of a folder; its systems stay in one line. */
+.folder-tools dialog .segments {
+  display: flex;
+  flex-wrap: nowrap;
+}
+
+/* What is done with the folder stands together at the end of the line. */
+.folder-tools > .pick-all {
+  margin-inline-end: auto;
 }

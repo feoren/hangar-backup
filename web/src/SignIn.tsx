@@ -3,6 +3,7 @@ import { useState, type ReactNode, type SubmitEvent } from "react";
 import { logIn, setUp, type Answer, type ErrorCode } from "./api";
 import type { MessageKey } from "./i18n";
 import { join } from "./people";
+import { PasskeyLogin } from "./PasskeyLogin";
 import { text } from "./text";
 import { errorText } from "./ui";
 
@@ -71,49 +72,52 @@ export function LoginForm({ done, hasMembers }: LoginFormProps) {
     );
   }
   return (
-    <Form
-      key="password"
-      submit="login.submit"
-      send={() => logIn(name, password)}
-      done={done}
-      goOn={(error) => {
-        if (error !== "code_needed") return false;
-        setCode("");
-        return true;
-      }}
-      // The server does not say which of the two it was, and neither does this.
-      say={hasMembers ? { wrong_password: "login.wrong" } : undefined}
-    >
-      {(wrong) => (
-        <>
-          {hasMembers && (
-            <Field
-              id="name"
+    <>
+      <Form
+        key="password"
+        submit="login.submit"
+        send={() => logIn(name, password)}
+        done={done}
+        goOn={(error) => {
+          if (error !== "code_needed") return false;
+          setCode("");
+          return true;
+        }}
+        // The server does not say which of the two it was, and neither does this.
+        say={hasMembers ? { wrong_password: "login.wrong" } : undefined}
+      >
+        {(wrong) => (
+          <>
+            {hasMembers && (
+              <Field
+                id="name"
+                wrong={wrong}
+                label="name"
+                hint="login.name.hint"
+                value={name}
+                change={setName}
+                autoComplete="username"
+                autoCapitalize="off"
+                spellCheck={false}
+                autoFocus
+                required={false}
+              />
+            )}
+            <PasswordField
+              id="password"
               wrong={wrong}
-              label="name"
-              hint="login.name.hint"
-              value={name}
-              change={setName}
-              autoComplete="username"
-              autoCapitalize="off"
-              spellCheck={false}
-              autoFocus
-              required={false}
+              label="password.label"
+              value={password}
+              change={setPassword}
+              autoComplete="current-password"
+              autoFocus={!hasMembers}
             />
-          )}
-          <PasswordField
-            id="password"
-            wrong={wrong}
-            label="password.label"
-            value={password}
-            change={setPassword}
-            autoComplete="current-password"
-            autoFocus={!hasMembers}
-          />
-          <p className="muted">{text("login.tab")}</p>
-        </>
-      )}
-    </Form>
+            <p className="muted">{text("login.tab")}</p>
+          </>
+        )}
+      </Form>
+      <PasskeyLogin done={done} />
+    </>
   );
 }
 

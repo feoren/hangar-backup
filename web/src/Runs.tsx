@@ -29,6 +29,7 @@ import {
 import { serverNow } from "./calendar";
 import { byDay, clock, dayName, shortMoment, moment } from "./days";
 import { Alarms } from "./Alarms";
+import { Concerns } from "./Concerns";
 import { FileIcon } from "./FileIcon";
 import { bytes, count, dateTime, duration } from "./format";
 import { Gaps } from "./Gaps";
@@ -552,6 +553,7 @@ export function JobPage({ id }: { id: number }) {
         <Paused device={device} nowMs={value.nowMs} reload={reload} />
       )}
       <Alarms all={value} reload={reload} jobs={[job]} />
+      <Concerns all={value} reload={reload} jobs={[job]} />
       {job.held && <Held job={job} device={device} why={job.held} reload={reload} />}
       <DamagedBackups damaged={damaged} nowMs={value.nowMs} />
       <div className="card job-facts">

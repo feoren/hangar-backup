@@ -253,6 +253,9 @@ export const pt: Messages = {
 
   "error.wrong_code": "O código de configuração está errado.",
   "error.wrong_password": "A palavra-passe está errada.",
+  "error.share_password": "Esta ligação precisa da sua palavra-passe.",
+  "error.wrong_key": "Essa não é a chave de recuperação deste servidor.",
+  "error.drill": "O servidor ainda não vê que este passo está feito.",
   "error.wrong_password.again":
     "A palavra-passe está errada ou algo acabou de mudar no teu acesso. Escreve de novo a tua palavra-passe.",
   "error.too_many_attempts": "Demasiadas tentativas falhadas. Espera alguns minutos.",
@@ -598,6 +601,18 @@ export const pt: Messages = {
   "alarm.advice":
     "Se não foste tu, pode ser software malicioso. Nesse caso, recupera os teus ficheiros da cópia mais antiga. Até decidires, a tarefa não elimina cópias antigas.",
   "alarm.before": "Abrir a cópia mais antiga",
+  "concern.folder_empty": "Uma pasta está de repente vazia",
+  "concern.folder_empty.text": "Antes havia ficheiros em {path}, desde {when} já não há nenhum.",
+  "concern.folder_empty.advice":
+    "Foi movida ou há uma unidade desligada? As cópias mais antigas ainda têm os ficheiros.",
+  "concern.nothing_new": "Nada de novo há semanas",
+  "concern.nothing_new.text":
+    "Nada mudou desde {when}, embora antes houvesse quase sempre algo novo.",
+  "concern.nothing_new.advice":
+    "Talvez agora guardes noutro sítio. Verifica se a tarefa ainda copia as pastas certas.",
+  "concern.open": "Ver pasta",
+  "concern.job": "Ver tarefa",
+  "concern.dismiss": "Está bem assim",
   "alarm.dismiss": "Está tudo bem",
   "backup.more": "Mais sobre a cópia de {when}",
   "keep.start": "Conservar a cópia",
@@ -749,6 +764,25 @@ export const pt: Messages = {
   "check.damaged.backups": "Estas cópias são afetadas:",
   "check.damaged.next":
     "Inicia uma cópia completa para as tarefas afetadas. Verifica também o disco do servidor.",
+  server_update: "Nova versão do servidor",
+  "server_update.look": "Procurar novas versões",
+  "server_update.look.hint":
+    "O servidor pergunta ao GitHub uma vez por dia. Não envia nada sobre ti nem sobre as tuas cópias.",
+  "server_update.looking": "A procurar …",
+  "server_update.none": "Tens a versão mais recente",
+  "server_update.failed":
+    "Da última vez não foi possível contactar o GitHub. O servidor volta a tentar amanhã.",
+  "server_update.checked": "Última procura: {when}",
+  "server_update.newer": "Saiu a versão {version}.",
+  "server_update.news": "Novidades",
+  "server_update.before":
+    "Guarda primeiro os dados do servidor. Depois, uma versão mais antiga já não arranca com eles.",
+  "server_update.version":
+    "Põe esta linha no ficheiro {file}, ao lado de {beside}. Se já lá estiver uma versão, substitui-a.",
+  "server_update.commands":
+    "Executa isto na mesma pasta. O servidor fica indisponível por um momento.",
+  "server_update.hint": "Saiu a versão {version}",
+
   copy2: "Segunda cópia",
   "copy2.text": "Todas as cópias estão também noutro local, caso aconteça algo ao servidor.",
   "copy2.set_up": "Configurar",
@@ -790,6 +824,42 @@ export const pt: Messages = {
   "copy2.keep.hint": "O que o servidor eliminou fica na cópia durante este tempo.",
   "copy2.key":
     "A cópia está encriptada. Sem a chave de recuperação ninguém a consegue abrir, nem tu. A chave nunca é copiada em conjunto.",
+  passkeys: "Chaves de acesso",
+  "passkeys.text":
+    "Entra com a impressão digital, o rosto ou o PIN do teu dispositivo, sem palavra-passe nem código. Uma nova palavra-passe remove todas as tuas chaves de acesso.",
+  "passkeys.no_host":
+    "As chaves de acesso só funcionam se o servidor tiver um nome e um certificado válido, não com um endereço IP.",
+  "passkeys.other_host":
+    "As chaves de acesso pertencem ao endereço {host}. Abre esta página lá para adicionares uma.",
+  "passkeys.no_browser":
+    "Aqui não funciona: é preciso um navegador atual e uma ligação com um certificado válido.",
+  "passkeys.full": "Não pode haver mais de {count}. Remove primeiro uma.",
+  "passkeys.add": "Adicionar chave de acesso",
+  "passkeys.added": "“{name}” foi adicionada. A partir de agora podes entrar com ela.",
+  "passkeys.remove.title": "Remover “{name}”?",
+  "passkeys.remove.text":
+    "Ninguém poderá entrar mais com ela. Depois apaga-a também no teu dispositivo.",
+  "passkeys.removed": "“{name}” foi removida.",
+  "passkeys.since": "Desde {when}.",
+  "passkeys.unused": "Ainda não usada.",
+  "passkeys.used": "Última utilização: {when}.",
+  "passkeys.begin":
+    "Introduz primeiro a tua palavra-passe. Depois o teu dispositivo pede a impressão digital, o rosto ou o PIN.",
+  "passkeys.create.text":
+    "Dá-lhe um nome para a reconheceres mais tarde. O teu dispositivo faz o resto.",
+  "passkeys.name.hint": "Por exemplo: telemóvel do Alex",
+  "passkeys.create": "Criar chave de acesso",
+  "passkeys.waits": "O teu dispositivo pergunta …",
+  "passkeys.again": "A chave de acesso não foi guardada. Fecha isto e começa de novo.",
+  "passkey.login": "Entrar com chave de acesso",
+  "passkey.refused":
+    "Não foi possível entrar com ela. Usa outra chave de acesso ou a tua palavra-passe.",
+  "passkey.certificate":
+    "O navegador não permite aqui chaves de acesso, porque não confia no certificado do servidor.",
+  "passkey.known": "Neste dispositivo já existe uma chave de acesso para ti.",
+  "passkey.failed":
+    "O teu navegador ou dispositivo não conseguiu. Tenta de novo ou usa outro dispositivo.",
+
   factor: "Início de sessão em dois passos",
   "factor.text": "Além da palavra-passe, é pedido um código de uma aplicação no teu telemóvel.",
   "factor.enable": "Ativar",
@@ -935,6 +1005,15 @@ export const pt: Messages = {
   share: "Partilhar",
   "share.of": "Partilhar {name}",
   "share.text": "Quem tiver a ligação pode transferir este ficheiro sem iniciar sessão.",
+  "share.text.folder":
+    "Quem tiver a ligação pode transferir esta pasta como ZIP sem iniciar sessão.",
+  "share.password": "Proteger com uma palavra-passe",
+  "share.password.hint": "Só a ligação não abre então nada.",
+  "share.password.suggest": "Sugerir outra",
+  "share.password.rule": "Pelo menos {count} caracteres",
+  "share.password.send":
+    "Envia a palavra-passe por outro meio que não o da ligação, por exemplo por telefone. A palavra-passe também só se vê agora.",
+  "share.password.copy": "Copiar palavra-passe",
   "share.period": "Duração da ligação",
   "share.once": "Transferir só uma vez",
   "share.once.hint": "Após a primeira transferência, a ligação deixa de funcionar.",
@@ -947,20 +1026,39 @@ export const pt: Messages = {
   "share.local":
     "Esta ligação só funciona no computador onde o servidor é executado. Para outros computadores, abre esta página com o endereço de rede do servidor e cria aí a ligação.",
   "share.copy_now": "A ligação só é mostrada agora. Copia-a antes de fechar.",
-  shares: "Ficheiros partilhados",
+  export: "Exportar para levar",
+  "export.of": "Exportar {name} para levar",
+  "export.text":
+    "Recebes um único ficheiro cifrado. Abre-se sem este servidor, por exemplo a partir de uma pen USB.",
+  "export.lost": "Sem esta palavra-passe ninguém volta a abrir o ficheiro, nem tu. Guarda-a bem.",
+  "export.open": "Como abrir o ficheiro",
+  "export.started": "{name} está a ser transferido.",
+  "export.open.windows":
+    "Abre o {program} e cola isto. Procura o ficheiro na pasta Transferências, pede a palavra-passe e põe tudo ao lado como ZIP.",
+  "export.open.terminal":
+    "Abre um terminal e cola isto. Procura o ficheiro na pasta Transferências, pede a palavra-passe e põe tudo ao lado como ZIP.",
+  "export.program":
+    "O Hangar Backup tem de estar instalado nesse computador. Não precisa de estar ligado ao servidor.",
+  "export.program.get": "Transferir o programa",
+
+  shares: "Ligações partilhadas",
   "shares.text":
-    "Ligações para ficheiros individuais que ainda funcionam. Quem tiver uma não precisa de conta.",
+    "Ligações para ficheiros e pastas que ainda funcionam. Quem tiver uma não precisa de conta.",
   "shares.none":
-    "De momento não há ficheiros partilhados. Podes partilhar um a partir de uma cópia.",
+    "De momento não há nada partilhado. Partilhas ficheiros e pastas a partir de uma cópia.",
+  "shares.folder": "Pasta",
+  "shares.password": "com palavra-passe",
   "shares.ended": "A ligação terminou.",
   "shares.end": "Terminar",
   "shares.end.title": "Terminar a ligação para {name}?",
-  "shares.end.text": "A ligação deixa logo de funcionar. O ficheiro fica na cópia.",
+  "shares.end.text": "A ligação deixa logo de funcionar. Na cópia fica tudo como está.",
   "shares.downloads": "Transferências: {count}",
   "shares.downloads.of": "Transferências: {count} de {all}",
-  shared: "Um ficheiro para ti",
+  shared: "Partilhado contigo",
   "shared.missing": "Abre de novo a ligação que recebeste. Esta página não a guarda.",
-  "shared.once": "Podes transferi-lo uma vez.",
+  "shared.once": "Só é possível transferir uma vez.",
+  "shared.password": "Esta ligação está protegida. Introduz a palavra-passe que recebeste.",
+  "shared.folder": "Pasta como ZIP, {size} antes de comprimir",
   "shared.left": "Transferências restantes: {count}.",
   "shared.started": "A transferência está a começar.",
   "preview.of": "Ver",
@@ -1495,6 +1593,60 @@ export const pt: Messages = {
     "Terminaste, ou alguém viu o código? Termina o acesso. Podes fazê-lo sempre, mesmo que nenhum esteja aberto.",
   "rescue.ended": "Já não há nenhum acesso aberto.",
   "rescue.guide": "Guia detalhado no GitHub (em inglês)",
+  drill: "Exercício de emergência",
+  "drill.text": "Verifica com calma se está tudo pronto para uma emergência. Cinco passos curtos.",
+  "drill.hint": "Para que numa emergência esteja tudo pronto e saibas o que fazer.",
+  "drill.hint.due": "O último já foi há algum tempo.",
+  "drill.never": "Ainda não fizeste nenhum.",
+  "drill.last": "Último feito em {when}.",
+  "drill.plan": "Lembrar-me",
+  "drill.plan.never": "Nunca",
+  "drill.open": "Ir para o exercício",
+  "drill.intro": "Cinco passos curtos. Podes parar quando quiseres e continuar mais tarde.",
+  "drill.finished": "Feito. Está tudo pronto.",
+  "drill.good": "Está tudo pronto",
+  "drill.next": "O próximo é em {when}.",
+  "drill.next.never": "Não serás lembrado do próximo.",
+  "drill.again": "Fazer outra vez",
+  "drill.reminder": "Mudar o lembrete",
+  "drill.progress": "Progresso do exercício",
+  "drill.why": "Porquê?",
+  "drill.key": "Chave de recuperação",
+  "drill.key.do": "Vai buscá-la onde a guardas e escreve-a.",
+  "drill.key.why": "Se o servidor se perder, só esta chave abre as tuas cópias.",
+  "drill.key.hint": "É apenas comparada e não fica guardada em lado nenhum.",
+  "drill.key.wrong":
+    "Verifica se te enganaste a escrever. Se não for mesmo a certa, guarda a certa:",
+  "drill.key.submit": "Verificar chave",
+  "drill.copy": "Segunda cópia",
+  "drill.copy.do": "Vê se a segunda cópia está completa e onde está. O servidor também verifica.",
+  "drill.copy.why": "Depois de um incêndio ou de um disco avariado, é tudo o que te resta.",
+  "drill.copy.open": "Ir para a segunda cópia",
+  "drill.copy.done": "Verificar agora",
+  "drill.copy.skip": "Não tenho",
+  "drill.copy.missing": "O servidor ainda não encontra uma segunda cópia completa.",
+  "drill.restore": "Recuperar um ficheiro",
+  "drill.restore.do":
+    "Recupera um ficheiro qualquer de uma cópia e abre-o. Um teste de recuperação também conta.",
+  "drill.restore.why": "Só um ficheiro aberto prova que as tuas cópias servem.",
+  "drill.restore.open": "Procurar um ficheiro",
+  "drill.restore.done": "Verificar agora",
+  "drill.restore.skip": "Não consigo fazer isto",
+  "drill.restore.missing":
+    "O servidor não encontra nenhum ficheiro recuperado recentemente. Recupera um e verifica de novo.",
+  "drill.stick": "Pen de arranque",
+  "drill.stick.do":
+    "Arranca um computador com a pen até veres a primeira página. Depois desliga-o simplesmente.",
+  "drill.stick.why": "Se um computador já não arrancar, com ela recupera-lo por inteiro.",
+  "drill.stick.open": "Pen para {name}",
+  "drill.stick.done": "A pen arranca",
+  "drill.stick.skip": "Não preciso",
+  "drill.sheet": "Folha de emergência",
+  "drill.sheet.do":
+    "Vê se a tua folha de emergência impressa ainda está certa. Se não, imprime uma nova.",
+  "drill.sheet.why": "Numa emergência talvez já não consigas abrir esta página.",
+  "drill.sheet.done": "Está à mão e certa",
+
   emergency: "Folha de emergência",
   "emergency.text": "Imprime o que precisas para quando já não conseguires abrir esta página.",
   "emergency.open": "Abrir a folha de emergência",

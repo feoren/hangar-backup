@@ -239,7 +239,9 @@ export const createRescueCode = (device: number, identity: Identity) =>
 export const endRescue = (device: number) =>
   send("DELETE", `/devices/${String(device)}/rescue`, {}, nothing);
 
-const REPOSITORY = "https://github.com/feoren/hangar-backup";
+export const REPOSITORY = "https://github.com/feoren/hangar-backup";
+/** A newer program opens what an older server made. */
+export const LATEST_RELEASE = `${REPOSITORY}/releases/latest`;
 export const RESCUE_FILE = "hangar-backup-rescue-amd64.iso";
 
 /** The stick belongs to the version of the server, so it comes from that release and no other. */

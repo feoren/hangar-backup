@@ -248,6 +248,9 @@ export const en = {
 
   "error.wrong_code": "The setup code is wrong.",
   "error.wrong_password": "The password is wrong.",
+  "error.share_password": "This link needs its password.",
+  "error.wrong_key": "That is not the recovery key of this server.",
+  "error.drill": "The server cannot see yet that this step is done.",
   "error.wrong_password.again":
     "The password is wrong, or something about your access has just changed. Please enter your password again.",
   "error.too_many_attempts": "Too many failed attempts. Please wait a few minutes.",
@@ -590,6 +593,18 @@ export const en = {
   "alarm.advice":
     "If this was not you, it can be malware. In that case get your files from the earlier backup. Until you decide, the job deletes no old backups.",
   "alarm.before": "Open the earlier backup",
+  "concern.folder_empty": "A folder is suddenly empty",
+  "concern.folder_empty.text": "There used to be files in {path}, since {when} there are none.",
+  "concern.folder_empty.advice":
+    "Was it moved, or is a drive not connected? Older backups still hold the files.",
+  "concern.nothing_new": "Nothing new for weeks",
+  "concern.nothing_new.text":
+    "Nothing has changed since {when}, although there used to be something new nearly every time.",
+  "concern.nothing_new.advice":
+    "Maybe you save somewhere else by now. Check whether the job still backs up the right folders.",
+  "concern.open": "Look at the folder",
+  "concern.job": "Look at the job",
+  "concern.dismiss": "This is fine",
   "alarm.dismiss": "Everything is fine",
   "backup.more": "More for the backup from {when}",
   "keep.start": "Keep backup",
@@ -740,6 +755,24 @@ export const en = {
   "check.damaged.backups": "These backups are affected:",
   "check.damaged.next":
     "Start a full backup for the affected jobs. Check the disk of the server as well.",
+  server_update: "New server version",
+  "server_update.look": "Look for new versions",
+  "server_update.look.hint":
+    "The server asks GitHub for it once a day. It sends nothing about you or your backups.",
+  "server_update.looking": "Looking …",
+  "server_update.none": "You have the newest version",
+  "server_update.failed": "GitHub could not be reached last time. The server tries again tomorrow.",
+  "server_update.checked": "Last looked {when}",
+  "server_update.newer": "Version {version} is out.",
+  "server_update.news": "What's new",
+  "server_update.before":
+    "Back up the data of the server first. An older version does not start with it afterwards.",
+  "server_update.version":
+    "Put this line into the file {file} beside {beside}. If a version is there already, replace it.",
+  "server_update.commands":
+    "Run this in the same folder. The server cannot be reached for a moment then.",
+  "server_update.hint": "Version {version} is out",
+
   copy2: "Second copy",
   "copy2.text": "All backups also lie in another place, in case something happens to the server.",
   "copy2.set_up": "Set up",
@@ -781,6 +814,38 @@ export const en = {
   "copy2.keep.hint": "What the server has deleted stays in the copy for this long.",
   "copy2.key":
     "The copy is encrypted. Without the recovery key nobody can open it, not even you. The key is never copied along.",
+  passkeys: "Passkeys",
+  "passkeys.text":
+    "Sign in with the fingerprint, face or PIN of your device, without password and code. A new password removes all your passkeys.",
+  "passkeys.no_host":
+    "Passkeys work only when the server has a name and a valid certificate, not with an IP address.",
+  "passkeys.other_host": "Passkeys belong to the address {host}. Open this page there to add one.",
+  "passkeys.no_browser":
+    "It does not work here: it needs a current browser and a connection with a valid certificate.",
+  "passkeys.full": "There can be no more than {count}. Remove one first.",
+  "passkeys.add": "Add a passkey",
+  "passkeys.added": "“{name}” is added. From now on you can sign in with it.",
+  "passkeys.remove.title": "Remove “{name}”?",
+  "passkeys.remove.text":
+    "Nobody can sign in with it any more. Then delete it on your device as well.",
+  "passkeys.removed": "“{name}” is removed.",
+  "passkeys.since": "Since {when}.",
+  "passkeys.unused": "Not used yet.",
+  "passkeys.used": "Last used {when}.",
+  "passkeys.begin":
+    "Enter your password first. Then your device asks for your fingerprint, face or PIN.",
+  "passkeys.create.text": "Give it a name, so you know it later. Your device does the rest.",
+  "passkeys.name.hint": "For example: Alex's phone",
+  "passkeys.create": "Create passkey",
+  "passkeys.waits": "Your device asks …",
+  "passkeys.again": "The passkey was not saved. Close this and start again.",
+  "passkey.login": "Sign in with a passkey",
+  "passkey.refused": "Signing in did not work with it. Use another passkey or your password.",
+  "passkey.certificate":
+    "The browser allows no passkeys here, because it does not trust the certificate of the server.",
+  "passkey.known": "There already is a passkey for you on this device.",
+  "passkey.failed": "Your browser or device could not do this. Try again or use another device.",
+
   factor: "Signing in with two steps",
   "factor.text":
     "In addition to the password, signing in asks for a code from an app on your phone.",
@@ -924,6 +989,14 @@ export const en = {
   share: "Share",
   "share.of": "Share {name}",
   "share.text": "Whoever has the link can download this file without signing in.",
+  "share.text.folder": "Whoever has the link can download this folder as a ZIP without signing in.",
+  "share.password": "Protect it with a password",
+  "share.password.hint": "The link alone then opens nothing.",
+  "share.password.suggest": "Suggest a new one",
+  "share.password.rule": "At least {count} characters",
+  "share.password.send":
+    "Send the password another way than the link, for example by phone. You see the password only now, too.",
+  "share.password.copy": "Copy password",
   "share.period": "How long the link works",
   "share.once": "Can be downloaded only once",
   "share.once.hint": "After the first download the link no longer works.",
@@ -936,18 +1009,39 @@ export const en = {
   "share.local":
     "This link works only on the computer the server runs on. For other computers, open this page with the network address of the server and create the link there.",
   "share.copy_now": "The link is shown only now. Copy it before you close this.",
-  shares: "Shared files",
-  "shares.text": "Links to single files that still work. Whoever has one needs no account.",
-  "shares.none": "No file is shared at the moment. You share one from within a backup.",
+  export: "Export to take along",
+  "export.of": "Export {name} to take along",
+  "export.text":
+    "You get one encrypted file. It opens without this server, for example from a USB stick.",
+  "export.lost":
+    "Without this password nobody can open the file again, not even you. Keep it safe.",
+  "export.open": "How to open the file",
+  "export.started": "{name} is being downloaded.",
+  "export.open.windows":
+    "Open {program} and paste this. It looks for the file in the Downloads folder, asks for the password and puts everything beside it as a ZIP.",
+  "export.open.terminal":
+    "Open a terminal and paste this. It looks for the file in the Downloads folder, asks for the password and puts everything beside it as a ZIP.",
+  "export.program":
+    "Hangar Backup must be installed on that computer. It does not have to be connected.",
+  "export.program.get": "Download the program",
+
+  shares: "Shared links",
+  "shares.text": "Links to files and folders that still work. Whoever has one needs no account.",
+  "shares.none":
+    "Nothing is shared at the moment. You share files and folders from within a backup.",
+  "shares.folder": "Folder",
+  "shares.password": "with password",
   "shares.ended": "The link has ended.",
   "shares.end": "End",
   "shares.end.title": "End the link to {name}?",
-  "shares.end.text": "The link stops working at once. The file stays in the backup.",
+  "shares.end.text": "The link stops working at once. In the backup everything stays as it is.",
   "shares.downloads": "Downloads: {count}",
   "shares.downloads.of": "Downloads: {count} of {all}",
-  shared: "A file for you",
+  shared: "Shared with you",
   "shared.missing": "Open the link you were sent once more. This page does not keep it.",
-  "shared.once": "You can download it once.",
+  "shared.once": "It can be downloaded only once.",
+  "shared.password": "This link is protected. Enter the password you were given for it.",
+  "shared.folder": "Folder as a ZIP, {size} before packing",
   "shared.left": "Downloads left: {count}.",
   "shared.started": "The download is starting.",
   "preview.of": "View",
@@ -1479,6 +1573,62 @@ export const en = {
     "Done, or did somebody see the code? End the access. You can do so at any time, even if none is open.",
   "rescue.ended": "No access is open any more.",
   "rescue.guide": "Detailed guide on GitHub (in English)",
+  drill: "Emergency drill",
+  "drill.text":
+    "Check once, in peace, whether everything is there for an emergency. Five short steps.",
+  "drill.hint": "So everything is there in an emergency and you know how it goes.",
+  "drill.hint.due": "The last one was a while ago.",
+  "drill.never": "You have not done one yet.",
+  "drill.last": "Last done on {when}.",
+  "drill.plan": "Remind me",
+  "drill.plan.never": "Never",
+  "drill.open": "Go to the drill",
+  "drill.intro": "Five short steps. You can stop at any time and go on later.",
+  "drill.finished": "Done. You are prepared.",
+  "drill.good": "You are prepared",
+  "drill.next": "The next one is due on {when}.",
+  "drill.next.never": "You will not be reminded of the next one.",
+  "drill.again": "Do it once more",
+  "drill.reminder": "Change the reminder",
+  "drill.progress": "Progress of the drill",
+  "drill.why": "Why?",
+  "drill.key": "Recovery key",
+  "drill.key.do": "Get it from where you keep it and type it in.",
+  "drill.key.why": "When the server is lost, only this key opens your backups.",
+  "drill.key.hint": "It is only compared and kept nowhere.",
+  "drill.key.wrong":
+    "Check whether you mistyped it. If it really is not the right one, keep the right one:",
+  "drill.key.submit": "Check key",
+  "drill.copy": "Second copy",
+  "drill.copy.do":
+    "See whether the second copy is complete and where it is. The server checks it, too.",
+  "drill.copy.why": "After a fire or a broken disk it is all you have.",
+  "drill.copy.open": "Go to the second copy",
+  "drill.copy.done": "Check now",
+  "drill.copy.skip": "I have none",
+  "drill.copy.missing": "The server does not find a complete second copy yet.",
+  "drill.restore": "Bring back a file",
+  "drill.restore.do":
+    "Bring back any file from a backup and open it. A restore test counts as well.",
+  "drill.restore.why": "Only a file you have opened proves that your backups are worth something.",
+  "drill.restore.open": "Find a file",
+  "drill.restore.done": "Check now",
+  "drill.restore.skip": "I cannot do this",
+  "drill.restore.missing":
+    "The server does not find a file that was brought back lately. Bring one back, then check again.",
+  "drill.stick": "Boot stick",
+  "drill.stick.do":
+    "Start a computer from the stick until you see the first page. Then simply turn it off again.",
+  "drill.stick.why": "When a computer does not start any more, this brings all of it back.",
+  "drill.stick.open": "Stick for {name}",
+  "drill.stick.done": "The stick starts",
+  "drill.stick.skip": "I need none",
+  "drill.sheet": "Emergency sheet",
+  "drill.sheet.do":
+    "See whether your printed emergency sheet is still right. If not, print a new one.",
+  "drill.sheet.why": "In an emergency you may not be able to open this page any more.",
+  "drill.sheet.done": "It is at hand and right",
+
   emergency: "Emergency sheet",
   "emergency.text": "Print what you need when this page cannot be reached any more.",
   "emergency.open": "Open the emergency sheet",

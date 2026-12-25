@@ -101,6 +101,9 @@ export const ERROR_CODES = [
   "image_damaged",
   "image_unsupported",
   "share_gone",
+  "share_password",
+  "wrong_key",
+  "drill",
   "too_many_shares",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number] | "unreachable" | "other";
@@ -1133,6 +1136,29 @@ const alarm = object<wire.Alarm, Alarm>((value) => ({
 export const dismissAlarm = (id: number) =>
   send("POST", `/alarms/${String(id)}/dismiss`, {}, nothing);
 
+const CONCERN_KINDS = wire.ConcernKind;
+
+/** A job whose backups end well and yet may no longer hold what they should. It holds nothing back. */
+export interface Concern {
+  id: number;
+  jobId: number;
+  at: number;
+  what: (typeof CONCERN_KINDS)[number];
+  /** Of the job, when one of its folders is empty all at once. */
+  path: string | null;
+}
+
+const concern = object<wire.Concern, Concern>((value) => ({
+  id: value("id", number),
+  jobId: value("job_id", number),
+  at: value("at", number),
+  what: value("what", oneOf(CONCERN_KINDS)),
+  path: value("path", optional(text)),
+}));
+
+export const dismissConcern = (id: number) =>
+  send("POST", `/concerns/${String(id)}/dismiss`, {}, nothing);
+
 export interface Overview {
   snapshots: number;
   sourceBytes: number;
@@ -1143,6 +1169,7 @@ export interface Overview {
   /** The database was older than the backups: no job deletes any until somebody has looked. */
   retentionHeld: boolean;
   alarms: Alarm[];
+  concerns: Concern[];
   waiting: WaitingRun[];
   running: Run[];
   latest: Run[];
@@ -1174,6 +1201,7 @@ const overview = object<wire.Overview, Overview>((value) => ({
   ),
   retentionHeld: value("retention_held", flag),
   alarms: value("alarms", optional(list(alarm))) ?? [],
+  concerns: value("concerns", optional(list(concern))) ?? [],
   running: value("running", list(run)),
   latest: value("latest", list(run)),
   history: value(

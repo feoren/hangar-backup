@@ -40,7 +40,7 @@ const PLANS = [
     ends: {},
   },
   {
-    job: job(3, 2, "Family files", ["C:/Users/Family/Documents"], 19 * 60),
+    job: job(3, 2, "Family files", ["C:/Users/Family/Documents", "C:/Users/Family/Scans"], 19 * 60),
     source: {
       files: 18_260,
       size: 64.3 * GB,
@@ -258,7 +258,11 @@ const FOLDERS = {
     ],
   },
   3: {
-    "": [folder("Documents", 1, "18:05", "C:/Users/Family/Documents")],
+    "": [
+      folder("Documents", 1, "18:05", "C:/Users/Family/Documents"),
+      folder("Scans", 4, "18:20", "C:/Users/Family/Scans"),
+    ],
+    "C:/Users/Family/Scans": [],
     "C:/Users/Family/Documents": [
       folder("Recipes", 12, "12:40"),
       folder("School", 1, "18:05"),
@@ -307,6 +311,10 @@ const GONE = {
   1: { "D:/Office": [{ ...file("Price list 2025.xlsx", 74_600, 120, "13:20"), gone: 1 }] },
   2: { "D:/Photos/Birthday": [{ ...file("Balloons.jpg", 4_050_000, 19, "19:12"), gone: 6 }] },
   3: {
+    "C:/Users/Family/Scans": [
+      { ...file("Insurance.pdf", 640_000, 120, "18:02"), gone: 3 },
+      { ...file("Tax return 2025.pdf", 1_310_000, 33, "19:47"), gone: 3 },
+    ],
     "C:/Users/Family/Documents": [
       { ...file("Rental contract.pdf", 512_000, 260, "10:44"), gone: 9 },
     ],
@@ -738,6 +746,17 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0", disk
       .id,
   };
 
+  // A folder of the laptop that has been empty since a few days.
+  const concerns = [
+    {
+      id: 1,
+      job_id: PLANS[2].job.id,
+      at: now - 4 * DAY,
+      what: "folder_empty",
+      path: PLANS[2].job.paths[1],
+    },
+  ];
+
   const people = makePeople(now, disks);
 
   // Every job proved a few days ago that its files come back.
@@ -762,6 +781,7 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0", disk
     runs,
     restores,
     alarm,
+    concerns,
     /** The backup the restore scene looks into. */
     opened: latestOf(1).id,
   };

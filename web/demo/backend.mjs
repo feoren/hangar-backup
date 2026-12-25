@@ -90,6 +90,10 @@ const OPEN_TO_MEMBERS = [
   "POST /second-factor/begin",
   "POST /second-factor/confirm",
   "POST /second-factor/disable",
+  "GET /passkeys",
+  "POST /passkeys/begin",
+  "POST /passkeys",
+  "DELETE /passkeys/#",
   "GET /overview",
   "GET /devices",
   "GET /jobs",
@@ -109,6 +113,12 @@ const OPEN_TO_MEMBERS = [
   "GET /commands/#",
   "POST /commands/#/cancel",
 ];
+const DRILL_STEPS = ["key", "copy", "restore", "stick", "sheet"];
+const RECOVERY_KEY = "7QXM-4KTB-9HRC-2WNP-6VJD-8FLG-3YAS-5EUZ";
+/** So many wrong passwords end a link. */
+const SHARE_GUESSES = 20;
+/** What a passkey is made or used with; any will do here. */
+const CHALLENGE = "ZGVtbw";
 /** What the interface keeps for its tab; nothing here asks for it. */
 const SECRET = "demo";
 /** An invite counts that long, in seconds. */
@@ -116,6 +126,7 @@ const INVITED_FOR = 86_400;
 /** What a HEAD may ask before a download, with the code of a refusal in a header. */
 const DOWNLOADS = /\/snapshots\/\d+\/(image\/)?(file|zip)$/;
 const DEMO_FILE = { type: "application/octet-stream", text: "Demo" };
+const DEMO_EXPORT = { type: "application/octet-stream", text: "Demo" };
 const DEMO_ZIP = { type: "application/zip", text: "Demo" };
 const found = (body) => (body ? ok(body) : NOT_FOUND);
 
@@ -139,6 +150,9 @@ const CODES = [
  * admin, `as` the name of the one who is signed in, `lockDays` the lock period,
  * `disks` whether a whole disk is backed up, `fresh` a server that was just set up: no computer until
  * the first invite, `live` whether a long backup is on its way, `runSeconds` how long one takes.
+ * `host` the name passkeys belong to (`null` for a server without one), `concerns` whether a folder
+ * is suddenly empty, `newer` the version of a newer server, `drill` what of the emergency drill is
+ * different from the calm start.
  * `answer` returns `undefined` for a request this server does not know; `file` stands for bytes.
  */
 export function createBackend({
@@ -155,6 +169,10 @@ export function createBackend({
   fresh = false,
   live = false,
   runSeconds = TAKES.run,
+  host = "backup.example.org",
+  newer = null,
+  concerns: quiet = false,
+  drill: drilled = {},
 }) {
   const made = data.makeData({ now: clock(), offsetMinutes, version, disks });
   const { devices, jobs, opened } = made;
@@ -197,8 +215,50 @@ export function createBackend({
   /** Which command belongs to which member. */
   const ordered = new Map(restores.map(({ id }) => [id, null]));
 
-  /** The files that have a link, with its token: the server itself keeps only what proves it. */
+  /** What has a link, with its token and password: the server itself keeps only what proves them. */
   let shares = [];
+  /** The passkeys with whose they are; `null` is the admin. */
+  let passkeys = [
+    { owner: null, name: "Windows", created_at: 40, last_used_at: 0.1 },
+    { owner: null, name: "iPhone", created_at: 12, last_used_at: null },
+  ].map((one, at) => ({
+    ...one,
+    id: at + 1,
+    created_at: clock() - one.created_at * 86_400,
+    last_used_at: one.last_used_at && clock() - one.last_used_at * 86_400,
+  }));
+  const asPasskey = (key) => ({ ...key, owner: undefined });
+  const ownPasskeys = () => passkeys.filter(({ owner }) => owner === (user?.id ?? null));
+  /** The files to take along that nobody fetched yet, by their ticket. */
+  const exported = new Set();
+  let concerns = quiet ? made.concerns : [];
+  const drill = {
+    every_days: 180,
+    last_at: clock() - 35 * 86_400,
+    since: clock() - 90 * 86_400,
+    done: [],
+    ...drilled,
+  };
+  const drillStatus = () => ({
+    every_days: drill.every_days,
+    last_at: drill.last_at,
+    due_at:
+      drill.every_days === null ? null : (drill.last_at ?? drill.since) + drill.every_days * 86_400,
+    done: drill.done,
+  });
+  function drillStep(step) {
+    drill.done = DRILL_STEPS.filter((one) => one === step || drill.done.includes(one));
+    if (drill.done.length === DRILL_STEPS.length) {
+      Object.assign(drill, { last_at: clock(), done: [] });
+    }
+    return ok(drillStatus());
+  }
+  const news = {
+    looks: newer !== null,
+    checked_at: newer === null ? null : clock() - 5 * 3_600,
+    failed: false,
+    newer,
+  };
 
   function note(deed, about = null, count = null, member = user?.name ?? null) {
     record(member === null ? "admin" : "member", deed, about, count, member);
@@ -675,6 +735,7 @@ export function createBackend({
       sweep_blocked: null,
       retention_held: false,
       alarms: user ? [] : open,
+      concerns: user ? [] : concerns,
       waiting: [],
       running,
       latest: jobs.flatMap((job) => all.find((run) => run.job_id === job.id) ?? []).map(listed),
@@ -732,13 +793,26 @@ export function createBackend({
     const folder = data.snapshotFolder(run, path.slice(0, path.lastIndexOf("/")));
     return folder?.entries.find((entry) => entry.path === path)?.size ?? 0;
   }
+  /** What the files of a folder take, or `null` for one that is not there or is a whole backup. */
+  function sizeOfFolder(run, path) {
+    if (!run?.restorable || run.image || !path) return null;
+    const entries = data.snapshotFolder(run, path)?.entries;
+    // A folder nobody described further has something in it all the same.
+    const known = data
+      .snapshotFolder(run, path.slice(0, path.lastIndexOf("/")))
+      ?.entries.some((entry) => entry.path === path && entry.type === "directory");
+    if (!entries && !known) return null;
+    return (entries ?? []).reduce((sum, { size }) => sum + (size ?? 0), 0) || 84 * MB;
+  }
   const isOpen = (share) =>
+    share.guesses < SHARE_GUESSES &&
     share.expires_ms > clock() * 1000 &&
     share.downloads < (share.max_downloads ?? Infinity) &&
     runOf(share.snapshot_id)?.restorable;
   const shareOf = (token) => shares.find((share) => share.token === token && isOpen(share));
-  function shareFile(run, { path, valid_hours: hours, max_downloads: most }) {
-    const size = sizeIn(run, path);
+  function shareFile(run, { path, valid_hours: hours, max_downloads: most, password }) {
+    const file = sizeIn(run, path);
+    const size = file ?? sizeOfFolder(run, path);
     if (size === null) return NOT_FOUND;
     if (shares.filter(isOpen).length >= 100) return refused(409, "too_many_shares");
     const made = {
@@ -753,6 +827,9 @@ export function createBackend({
       job_name: run.job_name,
       path,
       size,
+      folder: file === null,
+      password: password ?? null,
+      guesses: 0,
       created_ms: clock() * 1000,
       downloads: 0,
       max_downloads: most,
@@ -789,12 +866,18 @@ export function createBackend({
     if (path === "/share" || path === "/share/download") {
       const shared = shareOf(body?.token);
       if (!shared) return refused(404, "share_gone");
+      if (shared.password !== null && body.password !== shared.password) {
+        // Asking without one is no guess.
+        if (body.password) shared.guesses += 1;
+        return isOpen(shared) ? refused(403, "share_password") : refused(404, "share_gone");
+      }
       if (path === "/share/download") {
         shared.downloads += 1;
         record("guest", "share_used", shared.device_name, null, null);
-        return { ...ok(), file: DEMO_FILE };
+        return { ...ok(), file: shared.folder ? DEMO_ZIP : DEMO_FILE };
       }
       return ok({
+        folder: shared.folder,
         name: shared.path.slice(shared.path.lastIndexOf("/") + 1),
         size: shared.size,
         expires_ms: shared.expires_ms,
@@ -802,9 +885,25 @@ export function createBackend({
           shared.max_downloads === null ? null : shared.max_downloads - shared.downloads,
       });
     }
+    if (path === "/passkeys/challenge") {
+      return host === null ? refused(409, "address") : ok({ challenge: CHALLENGE, host });
+    }
+    if (path === "/passkeys/login") {
+      const used = passkeys.at(-1);
+      if (!used) return refused(403, "passkey");
+      used.last_used_at = clock();
+      user = members.find((one) => one.id === used.owner) ?? null;
+      signedIn = true;
+      return ok({ secret: SECRET });
+    }
     if (user) {
       const refusal = closed(route, id, query, body);
       if (refusal) return refusal;
+    }
+    if (method === "GET" && path.startsWith("/exports/")) {
+      return exported.delete(path.slice("/exports/".length))
+        ? { ...ok(), file: DEMO_EXPORT }
+        : NOT_FOUND;
     }
     const member = path.startsWith("/members/") && members.find((one) => one.id === id);
     if (member === undefined) return NOT_FOUND;
@@ -935,7 +1034,7 @@ export function createBackend({
         return ok();
       case "POST /recovery-key":
         if (codeMissing(body)) return codeMissing(body);
-        return ok({ key: "7QXM-4KTB-9HRC-2WNP-6VJD-8FLG-3YAS-5EUZ" });
+        return ok({ key: RECOVERY_KEY });
 
       case "GET /devices":
         return ok(
@@ -1127,6 +1226,39 @@ export function createBackend({
         return ok(data.statistics(runs, clock(), days, offset));
       case "GET /statistics/storage":
         return ok(data.storage(runs, jobs, clock(), days, offset));
+      case "POST /concerns/#/dismiss":
+        concerns = concerns.filter((concern) => concern.id !== id);
+        return ok();
+      case "GET /drill":
+        return ok(drillStatus());
+      case "PUT /drill":
+        drill.every_days = body.every_days;
+        return ok(drillStatus());
+      case "POST /drill/steps": {
+        if (body.step === "key") return refused(422, "bad_request");
+        const there = {
+          copy: copy.settings.target !== null && copy.complete_at !== null && !copy.error,
+          restore: trials.jobs.some(({ message }) => message === null),
+        };
+        return body.skipped || (there[body.step] ?? true)
+          ? drillStep(body.step)
+          : refused(409, "drill");
+      }
+      case "POST /drill/key": {
+        const plain = (key) => key.replace(/[^0-9a-z]/gi, "").toUpperCase();
+        return plain(body.recovery_key) === plain(RECOVERY_KEY)
+          ? drillStep("key")
+          : refused(403, "wrong_key");
+      }
+      case "GET /server-update":
+        return ok(news);
+      case "PUT /server-update":
+        Object.assign(news, {
+          looks: body.looks,
+          checked_at: body.looks ? clock() : null,
+          newer: body.looks ? newer : null,
+        });
+        return ok(news);
       case "POST /alarms/#/dismiss":
         open = open.filter((alarm) => alarm.id !== id);
         return ok();
@@ -1196,10 +1328,28 @@ export function createBackend({
         const file = data.previewOf(query.get("path"), runOf(id));
         return file ? { status: 200, body: null, file } : refused(415, "no_preview");
       }
+      case "POST /snapshots/#/exports": {
+        const run = runOf(id);
+        if (!run?.restorable) return NOT_FOUND;
+        if (run.image) return refused(409, "image");
+        if (body.path !== null && sizeOfFolder(run, body.path) === null) return NOT_FOUND;
+        const name = body.path?.slice(body.path.lastIndexOf("/") + 1) || run.job_name;
+        const ticket = `demo-export-${String((nextId += 1))}`;
+        exported.add(ticket);
+        return ok({ ticket, name: `${name}.hbexport` });
+      }
       case "POST /snapshots/#/shares":
         return shareFile(runOf(id), body);
       case "GET /shares":
-        return ok(shares.filter(isOpen).map((one) => ({ ...one, token: undefined })));
+        return ok(
+          shares.filter(isOpen).map((one) => ({
+            ...one,
+            has_password: one.password !== null,
+            token: undefined,
+            password: undefined,
+            guesses: undefined,
+          })),
+        );
       case "DELETE /shares/#": {
         const ended = shares.find((one) => one.id === id && isOpen(one));
         if (!ended) return NOT_FOUND;
@@ -1281,6 +1431,35 @@ export function createBackend({
           },
         });
         return ok();
+      case "GET /passkeys":
+        return ok({ host, keys: ownPasskeys().map(asPasskey) });
+      case "POST /passkeys/begin":
+        if (host === null) return refused(409, "address");
+        if (notShown(body)) return notShown(body);
+        return ok({
+          challenge: CHALLENGE,
+          host,
+          user_handle: "ZGVtbw",
+          user_name: user?.name ?? "admin",
+          exclude: [],
+        });
+      case "POST /passkeys": {
+        const made = {
+          id: (nextId += 1),
+          owner: user?.id ?? null,
+          name: body.name,
+          created_at: clock(),
+          last_used_at: null,
+        };
+        passkeys.push(made);
+        return ok(asPasskey(made));
+      }
+      case "DELETE /passkeys/#": {
+        const gone = ownPasskeys().find((one) => one.id === id);
+        if (!gone) return NOT_FOUND;
+        passkeys = passkeys.filter((one) => one !== gone);
+        return ok();
+      }
       case "GET /second-factor":
         return ok(factor());
       case "POST /second-factor/begin":

@@ -17,6 +17,7 @@ import { BackupMenu, KeptMark, LockedMark } from "./BackupActions";
 import { serverNow } from "./calendar";
 import { zipAddress } from "./ease";
 import { DownloadLink, useDownload } from "./download";
+import { ExportButton } from "./ExportDialog";
 import { FileIcon } from "./FileIcon";
 import { FileRow, PickBox, SaveLink } from "./FileRow";
 import { bytes, count, dateTime } from "./format";
@@ -106,8 +107,8 @@ export function SnapshotPage({ id, path, partition = null }: SnapshotPageProps) 
   const [sharing, setSharing] = useState<SharedPlace | null>(null);
   const { manage } = useRights();
   const share = manage
-    ? (path: string) => {
-        setSharing({ snapshot: id, path });
+    ? (path: string, folder = false) => {
+        setSharing({ snapshot: id, path, folder });
       }
     : undefined;
   const [shownFiles, setShownFiles] = useState<{ files: PreviewFile[]; start: number } | null>(
@@ -417,8 +418,8 @@ interface BrowseProps {
   choose: (chosen: Picked[]) => void;
   /** Shows a file, with the ones around it. */
   preview: (entries: SnapshotEntry[], entry: SnapshotEntry) => void;
-  /** Makes a link to a file, for the admin. */
-  share: ((path: string) => void) | undefined;
+  /** Makes a link to a file or folder, for the admin. */
+  share: ((path: string, folder?: boolean) => void) | undefined;
 }
 
 /** A folder, or what a search through the whole backup finds; a new folder starts without one. */
@@ -505,8 +506,8 @@ interface FoundProps {
   choose: (chosen: Picked[]) => void;
   /** Shows a file, with the ones around it. */
   preview: (entries: SnapshotEntry[], entry: SnapshotEntry) => void;
-  /** Makes a link to a file, for the admin. */
-  share: ((path: string) => void) | undefined;
+  /** Makes a link to a file or folder, for the admin. */
+  share: ((path: string, folder?: boolean) => void) | undefined;
 }
 
 /** What a search finds, in pieces: a part of a big backup can hold nothing and still go on. */
@@ -615,8 +616,8 @@ interface FolderProps {
   choose: (chosen: Picked[]) => void;
   /** Shows a file, with the ones around it. */
   preview: (entries: SnapshotEntry[], entry: SnapshotEntry) => void;
-  /** Makes a link to a file, for the admin. */
-  share: ((path: string) => void) | undefined;
+  /** Makes a link to a file or folder, for the admin. */
+  share: ((path: string, folder?: boolean) => void) | undefined;
 }
 
 function Folder(props: FolderProps) {
@@ -716,6 +717,7 @@ function Folder(props: FolderProps) {
           <FileIcon name="zip" />
           {text(path === null ? "zip.all" : "zip.this")}
         </DownloadLink>
+        {share && path !== null && <ExportButton snapshot={snapshot} path={path} />}
       </div>
       <ul className={tiles ? "file-tiles" : "entries"}>
         {entries.map((entry) => (
@@ -783,9 +785,29 @@ interface EntryProps {
   chosen: Picked[];
   choose: (chosen: Picked[]) => void;
   open: () => void;
-  share: ((path: string) => void) | undefined;
+  share: ((path: string, folder?: boolean) => void) | undefined;
   /** Shown as a tile, with its picture from here. */
   thumbs?: Thumbs | undefined;
+}
+
+interface ShareButtonProps {
+  name: string;
+  folder?: boolean;
+  start: () => void;
+}
+
+function ShareButton({ name, folder = false, start }: ShareButtonProps) {
+  return (
+    <button
+      type="button"
+      className={`quiet download share-file${folder ? " share-folder" : ""}`}
+      aria-label={text("share.of", { name })}
+      title={text("share.of", { name })}
+      onClick={start}
+    >
+      <FileIcon name="share" />
+    </button>
+  );
 }
 
 function Entry(props: EntryProps) {
@@ -836,17 +858,12 @@ function Entry(props: EntryProps) {
               <Icon name="versions" />
             </Link>
             {share && (
-              <button
-                type="button"
-                className="quiet download share-file"
-                aria-label={text("share.of", { name })}
-                title={text("share.of", { name })}
-                onClick={() => {
+              <ShareButton
+                name={name}
+                start={() => {
                   share(path);
                 }}
-              >
-                <FileIcon name="share" />
-              </button>
+              />
             )}
             <SaveLink
               href={href}
@@ -857,13 +874,24 @@ function Entry(props: EntryProps) {
           </>
         ) : (
           type === "directory" && (
-            <SaveLink
-              href={href}
-              download={`${lastName(path)}.zip`}
-              label={text("zip.of", { name })}
-              zip
-              start={download.start}
-            />
+            <>
+              {share && (
+                <ShareButton
+                  name={name}
+                  folder
+                  start={() => {
+                    share(path, true);
+                  }}
+                />
+              )}
+              <SaveLink
+                href={href}
+                download={`${lastName(path)}.zip`}
+                label={text("zip.of", { name })}
+                zip
+                start={download.start}
+              />
+            </>
           )
         )
       }

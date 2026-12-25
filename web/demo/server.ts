@@ -15,6 +15,8 @@ export function installServer(version: string) {
     offsetMinutes,
     version,
     alarms: true,
+    concerns: true,
+    newer: "0.4.1",
     members: true,
     lockDays: 3,
     disks: true,

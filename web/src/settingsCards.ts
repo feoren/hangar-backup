@@ -37,6 +37,12 @@ const CARDS = [
     title: "notices",
     words: ["notices.text", "notices.mail", "notices.ntfy", "notices.webhook", "weekly"],
   },
+  {
+    id: "server-update",
+    tab: "told",
+    title: "server_update",
+    words: ["server_update.look", "server_update.look.hint"],
+  },
   { id: "key", tab: "safe", title: "key", words: ["key.text", "emergency"] },
   { id: "check", tab: "safe", title: "check", words: ["check.text"] },
   { id: "trials", tab: "safe", title: "trials", words: ["trials.trouble"] },
@@ -47,6 +53,7 @@ const CARDS = [
     words: ["copy2.text", "copy2.folder", "copy2.folder.hint", "copy2.bucket"],
   },
   { id: "lock-period", tab: "safe", title: "lock", words: ["lock.text"] },
+  { id: "drill", tab: "safe", title: "drill", words: ["drill.text", "drill.plan"] },
   {
     id: "members",
     tab: "people",
@@ -55,6 +62,7 @@ const CARDS = [
   },
   { id: "shares", tab: "people", title: "shares", words: ["shares.text"] },
   { id: "second-factor", tab: "access", title: "factor", words: ["factor.text", "factor.codes"] },
+  { id: "passkeys", tab: "access", title: "passkeys", words: ["passkeys.text", "passkey.login"] },
   {
     id: "password",
     tab: "access",

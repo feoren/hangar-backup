@@ -33,6 +33,14 @@ export interface BackendOptions {
   runSeconds?: number;
   /** The lock period at the start; it is off without one. */
   lockDays?: number;
+  /** The name passkeys belong to; `null` for a server without one. */
+  host?: string | null;
+  /** Whether a folder of a job is suddenly empty at the start. */
+  concerns?: boolean;
+  /** The version of a newer server; without one there is none. */
+  newer?: string | null;
+  /** What of the emergency drill is different at the start, times in seconds since 1970. */
+  drill?: { every_days?: number | null; last_at?: number | null; done?: string[] };
 }
 
 export interface Backend {
