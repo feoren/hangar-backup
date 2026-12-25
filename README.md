@@ -33,7 +33,7 @@ hardware and is open source under the MIT license.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-light.png">
-  <img alt="The overview of Hangar Backup in the browser. At the top it says One job needs a look: Family files on Family laptop, The last backup is missing files. Below it two computers: Office PC, online, with the jobs Documents and Photos, and Family laptop, offline and last seen 2 hours ago. Each job shows its folder, a bar for each of the last 30 days, tall for a full backup, how the last backup ended and when, and the buttons Get files back and Back up now" src="docs/images/hangar-backup-dark.png">
+  <img alt="The overview of Hangar Backup in the browser. At the top it says One job needs a look: Family files on Family laptop, The last backup is missing files. Then the Protection check, 5 of 6 done, where only Signing in with two steps is open. Below it the computers: Office PC, online, with the jobs Documents and Photos, and Family laptop, offline and last seen 2 hours ago. Each job shows its folder, how the last backup ended and when, a bar for each of the last 30 days, tall for a full backup, and the buttons Get files back and Back up now" src="docs/images/hangar-backup-dark.png">
 </picture>
 
 <a id="status"></a>
@@ -196,7 +196,7 @@ is in the [order of work](docs/wiki/pages/decisions/0002-roadmap.md).
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-history-light.png">
-        <img alt="The history: a completed restore of Projects on MacBook Air at the top, then the backups of today and yesterday with their time, job, computer, kind and size. All are complete except Family files on Family laptop, which is marked With gaps. Each has the button Get files back" src="docs/images/hangar-backup-history-dark.png">
+        <img alt="The history, with a choice of computer, job and result on top: a completed restore of Projects on MacBook Air at the top, then the backups of today and yesterday with their time, job, computer, kind and size. All are complete except Family files on Family laptop, which is marked With gaps. Each has the button Get files back" src="docs/images/hangar-backup-history-dark.png">
       </picture>
       <br><sub>Every backup and restore with its result. Gaps are named, not hidden.</sub>
     </td>

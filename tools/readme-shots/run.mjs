@@ -1,7 +1,7 @@
 // Renders the README screenshots into docs/images: the built web interface (web/dist) and the
 // status window of the icon beside the clock, with invented data, in a headless Chromium based
 // browser. One image per scene and color scheme, e.g. hangar-backup-dark.png (the overview) and
-// hangar-backup-restore-light.png. Modeled on the readme-shots tools of Hangar and Hangar Drive
+// hangar-backup-history-light.png. Modeled on the readme-shots tools of Hangar and Hangar Drive
 // (MIT, same owner).
 //
 // Usage, in web/: pnpm readme:shots [--scene <name>]... [--out <dir>]   (default: every scene)
@@ -79,7 +79,8 @@ const typeInDialog = (value) => `(() => {
  * `ready`: what must be true once it is there; `steps`: what to run then, each with what must be
  * true before the next; `top`: the element the page is scrolled to; `width` and `height`: the
  * window, if not the usual one; `state`: what the invented server starts with; `named`: whether the
- * page is opened at PUBLIC_ADDRESS, as it shows where it is.
+ * page is opened at PUBLIC_ADDRESS, as it shows where it is; `extra`: not in the README now, so it
+ * is taken only when `--scene` names it.
  */
 const SCENES = [
   {
@@ -93,6 +94,7 @@ const SCENES = [
   {
     // A folder of a backup with a few things chosen, ready to go back.
     name: "restore",
+    extra: true,
     file: "hangar-backup-restore",
     address: `/backups/${DATA.opened}?${new URLSearchParams({ path: OPENED_FOLDER })}`,
     ready: shows(".entries li", "Contracts"),
@@ -169,6 +171,7 @@ const SCENES = [
   {
     // What is different in a backup from the one before.
     name: "changes",
+    extra: true,
     file: "hangar-backup-changes",
     address: `/backups/${DATA.opened}/changes`,
     ready: shows(".entries li"),
@@ -177,6 +180,7 @@ const SCENES = [
   {
     // The users with the computers each of them sees.
     name: "users",
+    extra: true,
     file: "hangar-backup-users",
     address: "/settings/people",
     ready: `document.querySelectorAll(".members > li").length === 3`,
@@ -186,6 +190,7 @@ const SCENES = [
   {
     // The backup of a whole disk: its partitions and the ways to get all of it back.
     name: "disk",
+    extra: true,
     file: "hangar-backup-disk",
     address: `/backups/${DISK_BACKUP}`,
     ready: shows(".entries li", "Partition 2"),
@@ -266,6 +271,7 @@ const SCENES = [
   {
     // What was kept of one file, from the newest version on.
     name: "versions",
+    extra: true,
     file: "hangar-backup-versions",
     address: `/devices/1/versions?${new URLSearchParams({ path: `${OPENED_FOLDER}/Budget 2027.xlsx` })}`,
     ready: shows(".versions li"),
@@ -274,6 +280,7 @@ const SCENES = [
   {
     // The recovery key, the check, the test restores and the second copy.
     name: "settings",
+    extra: true,
     file: "hangar-backup-settings",
     address: "/settings/safe",
     ready: shows(".settings .ok-line"),
@@ -416,7 +423,9 @@ function readArguments(argv) {
     const known = SCENES.map((scene) => scene.name).join(", ");
     throw new Error(`Unknown scene ${unknown.join(", ")}. Known: ${known}.`);
   }
-  const scenes = SCENES.filter((scene) => names.length === 0 || names.includes(scene.name));
+  const scenes = SCENES.filter(({ name, extra }) =>
+    names.length === 0 ? !extra : names.includes(name),
+  );
   return { scenes, out };
 }
 
