@@ -320,9 +320,8 @@ function Page({ route, session, refresh }: SignedInProps & { route: Route }) {
     case "restore":
       return <RestorePage key={route.id} id={route.id} />;
     case "snapshot":
-      return (
-        <SnapshotPage key={route.id} id={route.id} path={route.path} partition={route.partition} />
-      );
+      // Without a key: from one backup of a job to the next the page stays.
+      return <SnapshotPage id={route.id} path={route.path} partition={route.partition} />;
     case "versions":
       return (
         <VersionsPage key={`${String(route.id)} ${route.path}`} id={route.id} path={route.path} />

@@ -406,7 +406,20 @@ export interface Device {
   quota: Quota | null;
   /** A newer agent the server has for it. */
   update: AgentUpdate | null;
+  look: DeviceLook;
 }
+
+/** Where a computer stands in the overview and by what it is known there; the same everywhere. */
+export interface DeviceLook {
+  group: string | null;
+  icon: wire.DeviceIcon;
+  color: wire.DeviceColor;
+  /** Smaller ones come first, those that are the same by their name. */
+  position: number;
+}
+
+/** Of a computer nobody has given one, and of every one of an older server. */
+export const PLAIN_LOOK: DeviceLook = { group: null, icon: "computer", color: "none", position: 0 };
 
 export interface Pause {
   sinceMs: number;
@@ -474,6 +487,13 @@ const agentUpdate = object<wire.AgentUpdate, AgentUpdate>((value) => ({
   order: value("order", optional(updateOrder)),
 }));
 
+const deviceLook = object<wire.DeviceLook, DeviceLook>((value) => ({
+  group: value("group", optional(text)),
+  icon: value("icon", oneOf(wire.DeviceIcon)),
+  color: value("color", oneOf(wire.DeviceColor)),
+  position: value("position", number),
+}));
+
 const device = object<wire.Device, Device>((value) => ({
   id: value("id", number),
   name: value("name", text),
@@ -500,6 +520,7 @@ const device = object<wire.Device, Device>((value) => ({
   wake: value("wake", optional(flag)) ?? false,
   quota: value("quota", optional(quota)),
   update: value("update", optional(agentUpdate)),
+  look: value("look", optional(deviceLook)) ?? PLAIN_LOOK,
 }));
 
 export const fetchDevices = () => get("/devices", list(device));
@@ -538,6 +559,9 @@ export const setWake = (id: number, wake: boolean) =>
 /** `null` for no limit. */
 export const setQuota = (id: number, bytes: number | null) =>
   send("PUT", `/devices/${String(id)}/quota`, { bytes } satisfies wire.QuotaRequest, nothing);
+
+export const setLook = (id: number, look: DeviceLook) =>
+  send("PUT", `/devices/${String(id)}/look`, look satisfies wire.DeviceLook, nothing);
 
 /** Orders the newer agent for a device; `Device.update` says how it goes. */
 export const updateAgent = (id: number) =>

@@ -12,6 +12,7 @@ import {
   type Run,
 } from "./api";
 import { serverNow } from "./calendar";
+import { CompareDialog } from "./Compare";
 import { moment } from "./days";
 import { CHANGE_KINDS, fetchChanges, type ChangeKind, type FileChange } from "./ease";
 import { useDownload } from "./download";
@@ -211,7 +212,7 @@ function useChanges(newer: number, older: number, shown: Shown) {
   };
 }
 
-function Changes({ newer, older, source, devices }: PairProps) {
+function Changes({ newer, older, source, devices, nowMs }: PairProps) {
   const [kind, setKind] = useState<Shown>("all");
   const { all, shown, over, loading, error, more, goOn, retry } = useChanges(
     newer.id,
@@ -221,6 +222,7 @@ function Changes({ newer, older, source, devices }: PairProps) {
   const [chosen, setChosen] = useState<Picked[]>([]);
   const [restoring, setRestoring] = useState<{ run: Run; chosen: Picked[] } | null>(null);
   const [preview, setPreview] = useState<{ files: PreviewFile[]; start: number } | null>(null);
+  const [comparing, setComparing] = useState<FileChange | null>(null);
   const { platform } = source;
 
   // What was changed or deleted is looked at as it was; what was no file then, only as it is now.
@@ -312,6 +314,13 @@ function Changes({ newer, older, source, devices }: PairProps) {
                 open={() => {
                   open(change);
                 }}
+                compare={
+                  change.what === "changed" && !isOnlyNewer(change)
+                    ? () => {
+                        setComparing(change);
+                      }
+                    : undefined
+                }
               />
             ))}
           </ul>
@@ -379,6 +388,22 @@ function Changes({ newer, older, source, devices }: PairProps) {
           }}
         />
       )}
+      {comparing && (
+        <CompareDialog
+          path={comparing.path}
+          platform={platform}
+          older={{ snapshot: older.id, size: comparing.sizeBefore, backedUpAt: older.startedAt }}
+          newer={{ snapshot: newer.id, size: comparing.size, backedUpAt: newer.startedAt }}
+          nowMs={nowMs}
+          restore={({ size }) => {
+            setComparing(null);
+            setRestoring({ run: older, chosen: [{ path: comparing.path, type: "file", size }] });
+          }}
+          close={() => {
+            setComparing(null);
+          }}
+        />
+      )}
       {restoring && (
         <RestoreDialog
           {...restoring}
@@ -404,9 +429,12 @@ interface ChangeRowProps {
   chosen: Picked[];
   choose: (chosen: Picked[]) => void;
   open: () => void;
+  /** Both states beside each other, for a file that has two. */
+  compare: (() => void) | undefined;
 }
 
-function ChangeRow({ change, snapshot, platform, chosen, choose, open }: ChangeRowProps) {
+function ChangeRow(props: ChangeRowProps) {
+  const { change, snapshot, platform, chosen, choose, open, compare } = props;
   const { path, type, what, size, sizeBefore } = change;
   const name = shownPath(lastName(path), platform);
   const covered = isCovered(chosen, path);
@@ -452,12 +480,25 @@ function ChangeRow({ change, snapshot, platform, chosen, choose, open }: ChangeR
       }
       actions={
         type === "file" && (
-          <SaveLink
-            href={href}
-            download={lastName(path)}
-            label={text("browse.download", { name })}
-            start={download.start}
-          />
+          <>
+            {compare && (
+              <button
+                type="button"
+                className="quiet download"
+                aria-label={text("compare.of", { name })}
+                title={text("compare.of", { name })}
+                onClick={compare}
+              >
+                <FileIcon name="compare" />
+              </button>
+            )}
+            <SaveLink
+              href={href}
+              download={lastName(path)}
+              label={text("browse.download", { name })}
+              start={download.start}
+            />
+          </>
         )
       }
     >

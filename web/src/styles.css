@@ -3908,7 +3908,7 @@ button.entry:not(:disabled):hover {
 }
 
 .spots .icon,
-.large .icon {
+ul.large .icon {
   color: var(--muted);
 }
 

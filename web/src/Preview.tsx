@@ -155,7 +155,7 @@ export function PreviewDialog({ files, start, source, restore, share, close }: P
   );
 }
 
-function Content({ file, name }: { file: PreviewFile; name: string }) {
+export function Content({ file, name }: { file: PreviewFile; name: string }) {
   const { snapshot, path } = file;
   const load = useCallback(() => fetchPreview(snapshot, path), [snapshot, path]);
   const { value, error, reload } = useLoaded(load, null);

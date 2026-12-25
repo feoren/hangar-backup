@@ -23,6 +23,8 @@ export interface BackendOptions {
   as?: string;
   /** Whether the first computer backs up a whole disk, too. */
   disks?: boolean;
+  /** Whether the computers have groups, signs and colors. */
+  groups?: boolean;
   /** The lock period at the start; it is off without one. */
   lockDays?: number;
 }

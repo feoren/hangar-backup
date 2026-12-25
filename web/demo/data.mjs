@@ -956,18 +956,62 @@ export function searchDevice(runs, deviceId, wanted, cursor) {
 }
 
 const TEXTS = {
-  md: "# Weekly\n\n- Offers: two sent, one answered\n- The printer is repaired\n- Next meeting on Thursday at 10:00\n",
   txt: "Ideas\n\nA calmer start page\nFewer colors, more space\nAsk Robin about the pictures\n",
   php: "<?php\n\nreturn [\n    'name' => 'Example shop',\n    'currency' => 'EUR',\n];\n",
   html: '<!doctype html>\n<html lang="en">\n  <head>\n    <title>Example</title>\n  </head>\n  <body>\n    <h1>Example</h1>\n  </body>\n</html>\n',
 };
 
+/** Notes somebody goes on with: every backup has them a little further. */
+function notesOf({ id, started_at: at }) {
+  const pick = (...all) => all[id % all.length];
+  const day = (later) => new Date((at + later * DAY) * 1000).toISOString().slice(0, 10);
+  const line = (index) => `${index + 1}. ${NOTES[index % NOTES.length]}`;
+  return [
+    "# Weekly",
+    "",
+    `As of ${day(0)}`,
+    "",
+    `- Offers: ${pick("two", "three", "four")} sent, ${pick("none", "one")} answered`,
+    `- The printer is ${pick("broken", "ordered again", "repaired")}`,
+    `- Next meeting on ${day(5)} at ${pick("10:00", "14:30")}`,
+    ...(id % 2 === 0 ? ["- Robin brings the photos"] : []),
+    "",
+    "## Agreed",
+    "",
+    ...Array.from({ length: 14 }, (_, index) => line(index)),
+    "",
+    "## Open",
+    "",
+    `- ${pick("Ask for the new contract", "Sign the new contract", "File the new contract")}`,
+    "- Water the plants on Friday",
+    "",
+  ].join("\n");
+}
+
+const NOTES = [
+  "Everybody writes down what is finished",
+  "The door is locked by whoever leaves last",
+  "Invoices go out on the first of the month",
+  "Photos are sorted once a week",
+  "The archive stays as it is",
+];
+
+/** What somebody could have chosen for the four computers. */
+const LOOKS = {
+  1: { group: "Work", icon: "work", color: "blue", position: -3 },
+  2: { group: "Home", icon: "laptop", color: "orange", position: -1 },
+  3: { group: "Work", icon: "laptop", color: "teal", position: -2 },
+  4: { group: "Home", icon: "server", color: "violet", position: 0 },
+};
+export const lookOf = (id, grouped) =>
+  (grouped && LOOKS[id]) || { group: null, icon: "computer", color: "none", position: 0 };
+
 /** `GET /snapshots/{id}/preview`: its type and, of a text, what is in it; `null` for none. */
-export function previewOf(path) {
+export function previewOf(path, run) {
   const ending = path.slice(path.lastIndexOf(".") + 1).toLowerCase();
   if (["jpg", "png", "tif"].includes(ending)) return { type: "image/webp" };
   if (ending === "pdf") return { type: "application/pdf" };
-  const text = TEXTS[ending];
+  const text = ending === "md" ? notesOf(run) : TEXTS[ending];
   return text === undefined ? null : { type: "text/plain; charset=utf-8", text };
 }
 

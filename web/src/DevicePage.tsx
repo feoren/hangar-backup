@@ -7,6 +7,7 @@ import { SearchForm } from "./DeviceSearchPage";
 import { DeviceLimitsForm } from "./DeviceLimits";
 import { date } from "./format";
 import { Icon } from "./Icon";
+import { LookDialog, LookIcon } from "./LookDialog";
 import { JobList, Presence, useEverything } from "./Overview";
 import { Paused, PauseMenu } from "./Pause";
 import { QuotaCard } from "./Quota";
@@ -19,7 +20,7 @@ import { Unprotected } from "./Unprotected";
 export function DevicePage({ id }: { id: number }) {
   const { manage, restoreAnywhere } = useRights();
   const { value, error, reload } = useEverything();
-  const [open, setOpen] = useState<"rename" | "detach" | "remove" | null>(null);
+  const [open, setOpen] = useState<"rename" | "look" | "detach" | "remove" | null>(null);
   if (!value) return <Waiting error={error} />;
   const device = value.devices.find((known) => known.id === id);
   if (!device) return <Waiting error="not_found" />;
@@ -29,6 +30,7 @@ export function DevicePage({ id }: { id: number }) {
   const jobs = value.jobs.filter((job) => job.deviceId === id);
   const hasJobs = jobs.length > 0;
   const { detached } = device;
+  const isStyled = device.look.color !== "none" || device.look.icon !== "computer";
   return (
     <>
       <PageTitle title={device.name}>
@@ -43,6 +45,8 @@ export function DevicePage({ id }: { id: number }) {
         )}
       </PageTitle>
       <p className="subtitle">
+        {isStyled && <LookIcon look={device.look} />}
+        {device.look.group !== null && <span>{device.look.group}</span>}
         <Presence device={device} nowMs={value.nowMs} />
       </p>
       {error && <Waiting error={error} />}
@@ -106,6 +110,15 @@ export function DevicePage({ id }: { id: number }) {
             >
               {text("rename")}
             </button>
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => {
+                setOpen("look");
+              }}
+            >
+              {text("look")}
+            </button>
             {hasJobs && (
               <Link to={`/devices/${String(id)}/move`} className="button quiet">
                 {text("move")}
@@ -140,6 +153,17 @@ export function DevicePage({ id }: { id: number }) {
       {open === "rename" && (
         <Rename
           device={device}
+          close={close}
+          done={() => {
+            close();
+            void reload();
+          }}
+        />
+      )}
+      {open === "look" && (
+        <LookDialog
+          device={device}
+          devices={value.devices}
           close={close}
           done={() => {
             close();

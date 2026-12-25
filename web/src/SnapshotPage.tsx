@@ -24,8 +24,7 @@ import { Icon } from "./Icon";
 import type { ImagePlace } from "./disks";
 import { ImageFiles } from "./ImageFiles";
 import { ImageWays } from "./ImageWays";
-import { MomentPick } from "./MomentCalendar";
-import { momentsAround, type Moments } from "./moments";
+import { MomentBook, type Moments } from "./moments";
 import { isBelow, lastName, parentOf, placeOf, shownPath, wayTo } from "./paths";
 import { PreviewDialog, type PreviewFile } from "./Preview";
 import { RestoreDialog } from "./RestoreDialog";
@@ -44,6 +43,7 @@ import { chooseAll, dropAll, isChosen, isCovered, summary, toggle, type Picked }
 import { ShareDialog, type SharedPlace } from "./Shares";
 import { remember, remembered } from "./stored";
 import { text } from "./text";
+import { MomentBar } from "./Timeline";
 import { FileTile } from "./FileTile";
 import { isPicture, isSmallEnough, Thumbs } from "./thumbs";
 import { ErrorText, PageTitle, useLostFocus, Waiting } from "./ui";
@@ -61,7 +61,7 @@ interface Backup {
   nowMs: number;
 }
 
-async function fetchBackup(id: number): Promise<Answer<Backup>> {
+async function fetchBackup(id: number, book: MomentBook): Promise<Answer<Backup>> {
   const [run, devices, top] = await Promise.all([
     fetchRun(id),
     fetchDevices(),
@@ -74,7 +74,7 @@ async function fetchBackup(id: number): Promise<Answer<Backup>> {
   const source = devices.value.find((known) => known.id === run.value.deviceId);
   if (!source) return { ok: false, error: "not_found" };
   const tops = top.ok ? top.value.entries.map((entry) => entry.path) : [];
-  const moments = await momentsAround(run.value);
+  const moments = await book.around(run.value);
   return {
     ok: true,
     value: {
@@ -95,8 +95,11 @@ interface SnapshotPageProps {
   partition?: number | null;
 }
 
+/** Going to another backup of the job keeps the page: the last one stays until the next one is
+ * there, and the slider that leads there keeps the focus. */
 export function SnapshotPage({ id, path, partition = null }: SnapshotPageProps) {
-  const load = useCallback(() => fetchBackup(id), [id]);
+  const [book] = useState(() => new MomentBook());
+  const load = useCallback(() => fetchBackup(id, book), [id, book]);
   const { value, error, reload } = useLoaded(load, null);
   const [chosen, setChosen] = useState<Picked[]>([]);
   const [restoring, setRestoring] = useState<Picked[] | null>(null);
@@ -110,18 +113,29 @@ export function SnapshotPage({ id, path, partition = null }: SnapshotPageProps) 
   const [shownFiles, setShownFiles] = useState<{ files: PreviewFile[]; start: number } | null>(
     null,
   );
-  if (!value) return <Waiting error={error} retry={reload} />;
+  // What was chosen and opened belongs to the backup it was chosen in.
+  const [seen, setSeen] = useState(id);
+  if (seen !== id) {
+    setSeen(id);
+    setChosen([]);
+    setRestoring(null);
+    setSharing(null);
+    setShownFiles(null);
+  }
+  if (!value || (value.run.id !== id && error)) return <Waiting error={error} retry={reload} />;
   if (value.run.image) {
     const place = partition === null ? null : { partition, path };
-    return <ImageBackup backup={value} place={place} reload={reload} />;
+    return <ImageBackup open={id} book={book} backup={value} place={place} reload={reload} />;
   }
   const { run, source, devices, tops, moments, nowMs } = value;
+  // The next backup is on its way, and what is still shown is not the one that was asked for.
+  const loading = run.id !== id;
   const steps = path === null ? [] : wayTo(path);
   const preview = (entries: SnapshotEntry[], entry: SnapshotEntry) => {
     const files = entries.filter(({ type }) => type === "file");
     setShownFiles({
       files: files.map(({ path, size }) => ({
-        snapshot: id,
+        snapshot: run.id,
         path,
         size,
         backedUpAt: run.startedAt,
@@ -132,10 +146,11 @@ export function SnapshotPage({ id, path, partition = null }: SnapshotPageProps) 
   const shown = steps.filter((step) => tops.some((top) => step === top || isBelow(step, top)));
   return (
     <>
-      <PageTitle title={run.jobName}>
+      <PageTitle key={run.jobId} title={run.jobName}>
         <button
           type="button"
           className="quiet"
+          disabled={loading}
           onClick={() => {
             setRestoring([]);
           }}
@@ -143,42 +158,50 @@ export function SnapshotPage({ id, path, partition = null }: SnapshotPageProps) 
           <FileIcon name="restore" />
           {text("restore.all")}
         </button>
-        <OpenedMenu run={run} nowMs={nowMs} reload={reload} />
+        <OpenedMenu key={run.id} run={run} nowMs={nowMs} reload={reload} />
       </PageTitle>
       <About run={run} source={source} nowMs={nowMs} />
-      <MomentPick
+      <MomentBar
+        key={`moments ${String(run.jobId)}`}
+        open={id}
         run={run}
         moments={moments}
-        go={(other) => {
-          navigate(snapshotAddress(other, path));
-        }}
+        book={book}
         nowMs={nowMs}
+        go={(other, how) => {
+          navigate(snapshotAddress(other, path), how);
+        }}
       />
       {run.state !== "succeeded" && (
         <p className="backup-state">
           <StateMark state={shownState(run)} />
-          <Link to={`/runs/${String(id)}`}>{text("run.details")}</Link>
+          <Link to={`/runs/${String(run.id)}`}>{text("run.details")}</Link>
         </p>
       )}
       {run.damaged && <DamagedBackup />}
       {moments.runs.length > 1 && (
         <p>
-          <Link to={changesAddress(id, null)} className="with-sign">
+          <Link to={changesAddress(run.id, null)} className="with-sign">
             <FileIcon name="compare" size={18} />
             {text("changes")}
           </Link>
         </p>
       )}
       <p className="muted">{text("browse.hint")}</p>
-      <section className="card browse" aria-label={text("browse.files")}>
+      <section
+        className="card browse"
+        aria-label={text("browse.files")}
+        aria-busy={loading || undefined}
+        inert={loading}
+      >
         <nav aria-label={text("picker.way")} className="way crumbs">
-          <Link to={snapshotAddress(id, null)} current={path === null}>
+          <Link to={snapshotAddress(run.id, null)} current={path === null}>
             {run.jobName}
           </Link>
           {shown.map((step) => (
             <Link
               key={step}
-              to={snapshotAddress(id, step)}
+              to={snapshotAddress(run.id, step)}
               current={step === path}
               title={shownPath(step, source.platform)}
             >
@@ -188,7 +211,7 @@ export function SnapshotPage({ id, path, partition = null }: SnapshotPageProps) 
         </nav>
         <Browse
           key={path ?? ""}
-          snapshot={id}
+          snapshot={run.id}
           path={path}
           source={source}
           rootName={run.jobName}
@@ -239,6 +262,7 @@ export function SnapshotPage({ id, path, partition = null }: SnapshotPageProps) 
       )}
       {restoring && (
         <RestoreDialog
+          key={run.id}
           run={run}
           source={source}
           devices={devices}
@@ -285,6 +309,9 @@ function OpenedMenu({ run, nowMs, reload }: OpenedMenuProps) {
 }
 
 interface ImageBackupProps {
+  /** The one the page is about, which may still be loading. */
+  open: number;
+  book: MomentBook;
   backup: Backup;
   /** The folder that is open inside the image of a disk. */
   place: ImagePlace | null;
@@ -292,23 +319,27 @@ interface ImageBackupProps {
 }
 
 /** A backup of an image: it goes back as a whole, and of a disk files come out of it as well. */
-function ImageBackup({ backup, place, reload }: ImageBackupProps) {
+function ImageBackup({ open, book, backup, place, reload }: ImageBackupProps) {
   const { run, source, devices, moments, nowMs } = backup;
   const { manage } = useRights();
   return (
     <>
-      <PageTitle title={run.jobName}>
-        <OpenedMenu run={run} nowMs={nowMs} reload={reload} />
+      <PageTitle key={run.jobId} title={run.jobName}>
+        <OpenedMenu key={run.id} run={run} nowMs={nowMs} reload={reload} />
       </PageTitle>
       <About run={run} source={source} nowMs={nowMs} />
-      <MomentPick
+      <MomentBar
+        key={`moments ${String(run.jobId)}`}
+        open={open}
         run={run}
         moments={moments}
-        go={(id) => {
+        book={book}
+        go={(id, how) => {
           navigate(
             place && manage
               ? imageAddress(id, place.partition, place.path)
               : snapshotAddress(id, null),
+            how,
           );
         }}
         nowMs={nowMs}
@@ -325,9 +356,9 @@ function ImageBackup({ backup, place, reload }: ImageBackupProps) {
           <p className="muted">{text("given.image")}</p>
         </section>
       ) : place ? (
-        <ImageFiles run={run} place={place} />
+        <ImageFiles key={run.id} run={run} place={place} />
       ) : (
-        <ImageWays run={run} source={source} devices={devices} />
+        <ImageWays key={run.id} run={run} source={source} devices={devices} />
       )}
     </>
   );
@@ -447,7 +478,7 @@ function Browse(props: BrowseProps) {
         />
       ) : (
         <Found
-          key={`${within ?? ""}\n${query}`}
+          key={`${String(snapshot)} ${within ?? ""}\n${query}`}
           snapshot={snapshot}
           query={query}
           within={within}
@@ -590,24 +621,40 @@ interface FolderProps {
 
 function Folder(props: FolderProps) {
   const { snapshot, path, source, rootName, chosen, choose, preview, share } = props;
-  const load = useCallback(() => fetchFolder(snapshot, path, null), [snapshot, path]);
+  const load = useCallback(async () => {
+    const answer = await fetchFolder(snapshot, path, null);
+    // A folder that was not there yet, or no more, is an answer of its own: it must not leave the
+    // files of another backup standing.
+    const isMissing = !answer.ok && answer.error === "not_found" && path !== null;
+    if (!answer.ok && !isMissing) return answer;
+    const value = { snapshot, folder: answer.ok ? answer.value : null };
+    return { ok: true, value } satisfies Answer<unknown>;
+  }, [snapshot, path]);
   const { value, error, reload } = useLoaded(load, null);
+  // The one shown is of the last backup while the next one is on its way.
+  const from = value?.snapshot ?? snapshot;
   const part = useLostFocus<HTMLDivElement>(value !== undefined);
-  const [later, setLater] = useState<{ entries: SnapshotEntry[]; next: string | null }>();
+  const [later, setLater] = useState<{
+    snapshot: number;
+    entries: SnapshotEntry[];
+    next: string | null;
+  }>();
   const [moreError, setMoreError] = useState<ErrorCode | null>(null);
   const [loading, setLoading] = useState(false);
   const all = useRef<HTMLInputElement>(null);
-  const entries = [...(value?.entries ?? []), ...(later?.entries ?? [])];
-  const next = later ? later.next : (value?.next ?? null);
+  const further = later?.snapshot === from ? later : undefined;
+  const entries = [...(value?.folder?.entries ?? []), ...(further?.entries ?? [])];
+  const next = further ? further.next : (value?.folder?.next ?? null);
   const loadMore = async () => {
     if (next === null) return;
     setLoading(true);
-    const answer = await fetchFolder(snapshot, path, next);
+    const answer = await fetchFolder(from, path, next);
     setLoading(false);
     setMoreError(answer.ok ? null : answer.error);
     if (!answer.ok) return;
     setLater((before) => ({
-      entries: [...(before?.entries ?? []), ...answer.value.entries],
+      snapshot: from,
+      entries: [...(before?.snapshot === from ? before.entries : []), ...answer.value.entries],
       next: answer.value.next,
     }));
   };
@@ -622,16 +669,14 @@ function Folder(props: FolderProps) {
     if (all.current) all.current.indeterminate = some && !every;
   });
 
-  if (!value) {
-    if (error === "not_found" && path !== null) {
-      return (
-        <div role="alert" className="empty browse-empty">
-          <p>{text("browse.missing")}</p>
-          <Link to={snapshotAddress(snapshot, null)}>{text("browse.start")}</Link>
-        </div>
-      );
-    }
-    return <Waiting error={error} retry={reload} />;
+  if (!value || (error && from !== snapshot)) return <Waiting error={error} retry={reload} />;
+  if (!value.folder) {
+    return (
+      <div role="alert" className="empty browse-empty">
+        <p>{text("browse.missing")}</p>
+        <Link to={snapshotAddress(from, null)}>{text("browse.start")}</Link>
+      </div>
+    );
   }
   const label = path === null ? rootName : shownPath(path, source.platform);
   if (entries.length === 0) {
@@ -642,7 +687,14 @@ function Folder(props: FolderProps) {
     );
   }
   return (
-    <div ref={part} tabIndex={-1} role="group" aria-label={label} className="folder">
+    <div
+      ref={part}
+      tabIndex={-1}
+      role="group"
+      aria-label={label}
+      className="folder"
+      inert={from !== snapshot}
+    >
       <div className="folder-tools">
         <label className="pick-all">
           <input
@@ -658,7 +710,7 @@ function Folder(props: FolderProps) {
         </label>
         {pictures && <ViewSwitch tiles={tiles} show={setAsTiles} />}
         <DownloadLink
-          href={zipAddress(snapshot, path)}
+          href={zipAddress(from, path)}
           download={`${path === null ? rootName : lastName(path)}.zip`}
         >
           <FileIcon name="zip" />
@@ -668,9 +720,9 @@ function Folder(props: FolderProps) {
       <ul className={tiles ? "file-tiles" : "entries"}>
         {entries.map((entry) => (
           <Entry
-            key={entry.path}
+            key={`${String(from)} ${entry.path}`}
             entry={entry}
-            snapshot={snapshot}
+            snapshot={from}
             source={source}
             place={path === null ? { folder: null, shown: entry.path } : null}
             chosen={chosen}

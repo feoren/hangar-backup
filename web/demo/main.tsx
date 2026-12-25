@@ -5,6 +5,7 @@ import { version } from "../package.json";
 import { App } from "../src/App";
 import { setWay } from "../src/router";
 import "../src/styles.css";
+import "../src/views.css";
 import { describePage, language } from "../src/text";
 import "./demo.css";
 import { NOTE } from "./note";

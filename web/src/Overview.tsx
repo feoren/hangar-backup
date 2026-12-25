@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { Fragment, useCallback, useState, type ReactNode } from "react";
 
 import {
   fetchDevices,
@@ -13,14 +13,15 @@ import {
 import { AddDevice } from "./AddDevice";
 import { AgentUpdates } from "./AgentUpdates";
 import { Alarms } from "./Alarms";
+import { ArrangeDialog } from "./ArrangeDialog";
 import { serverNow } from "./calendar";
+import { Computers } from "./Computers";
 import { fetchTrials, wrongTrials } from "./ease";
 import { ago, bytes } from "./format";
 import { Health } from "./Health";
 import { Icon } from "./Icon";
 import { JobRow } from "./JobRow";
-import { Paused, PauseMenu } from "./Pause";
-import { QuotaLine } from "./Quota";
+import { rememberedView, rememberView, type Card } from "./overviewView";
 import { ProtectionCheck } from "./ProtectionCheck";
 import { useRights } from "./rights";
 import { Link } from "./router";
@@ -28,6 +29,7 @@ import { cardAddress } from "./settingsCards";
 import { text } from "./text";
 import { ErrorText, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
+import { ViewDialog } from "./ViewDialog";
 import { fetchCopy, fetchDamage, NO_DAMAGE, type Damage } from "./watch";
 
 export interface Everything {
@@ -106,11 +108,38 @@ export function Overview({ keySaved }: OverviewProps) {
   const close = useCallback(() => {
     setAdding(false);
   }, []);
+  const [view, setView] = useState(rememberedView);
+  const [changing, setChanging] = useState<"view" | "order" | null>(null);
+  const changed = () => {
+    setChanging(null);
+  };
   if (!value) return <Waiting error={error} />;
   const { devices, overview } = value;
+  // What has to be done is no card: it stands above them, whatever somebody chose.
+  const cards: Partial<Record<Card, ReactNode>> = {
+    ...(manage &&
+      keySaved !== undefined && {
+        protection: <ProtectionCheck {...value} keySaved={keySaved} />,
+      }),
+    devices: <Computers all={value} compact={view.compact} reload={reload} />,
+    ...(manage && { storage: <Storage overview={overview} /> }),
+  };
   return (
     <>
       <PageTitle title={text("nav.overview")}>
+        {devices.length > 0 && (
+          <button
+            type="button"
+            className="quiet"
+            aria-haspopup="dialog"
+            onClick={() => {
+              setChanging("view");
+            }}
+          >
+            <Icon name="view" />
+            {text("files.view")}
+          </button>
+        )}
         {manage && devices.length > 0 && (
           <button type="button" onClick={add}>
             <Icon name="plus" />
@@ -134,33 +163,42 @@ export function Overview({ keySaved }: OverviewProps) {
             <>
               <Notices overview={overview} reload={reload} />
               <AgentUpdates devices={devices} reload={reload} />
-              {keySaved !== undefined && <ProtectionCheck {...value} keySaved={keySaved} />}
             </>
           )}
-          <section className="devices" aria-labelledby="devices">
-            <h2 id="devices" className="unseen">
-              {text("devices")}
-            </h2>
-            {devices.map((device) => (
-              <section key={device.id} className="device card" aria-label={device.name}>
-                <header>
-                  <Icon name="computer" />
-                  <h3>
-                    <Link to={`/devices/${String(device.id)}`}>{device.name}</Link>
-                  </h3>
-                  <Presence device={device} nowMs={value.nowMs} />
-                  {value.jobs.some((job) => job.deviceId === device.id) && (
-                    <PauseMenu device={device} nowMs={value.nowMs} reload={reload} brief />
-                  )}
-                </header>
-                <Paused device={device} nowMs={value.nowMs} reload={reload} brief />
-                {manage && <QuotaLine device={device} />}
-                <JobList device={device} all={value} reload={reload} />
-              </section>
+          {view.order
+            .filter((card) => !view.hidden.includes(card))
+            .map((card) => (
+              <Fragment key={card}>{cards[card]}</Fragment>
             ))}
-          </section>
-          {manage && <Storage overview={overview} />}
         </>
+      )}
+      {changing === "view" && (
+        <ViewDialog
+          view={view}
+          change={(next) => {
+            rememberView(next);
+            setView(next);
+          }}
+          cards={view.order.filter((card) => cards[card] !== undefined)}
+          arrange={
+            manage && devices.length > 1
+              ? () => {
+                  setChanging("order");
+                }
+              : undefined
+          }
+          close={changed}
+        />
+      )}
+      {changing === "order" && (
+        <ArrangeDialog
+          devices={devices}
+          close={changed}
+          done={() => {
+            changed();
+            void reload();
+          }}
+        />
       )}
       {adding && <AddDevice known={devices} close={close} reload={reload} />}
     </>

@@ -13,7 +13,9 @@ import { isInJob, leftOut, samePattern } from "./exclude";
 import { bytes, count } from "./format";
 import { Icon } from "./Icon";
 import { lastName, shownPath, wayTo } from "./paths";
+import { LargeMap } from "./LargeMap";
 import { largeAddress, Link } from "./router";
+import { remember, remembered } from "./stored";
 import {
   fetchLarge,
   MOST_LARGE,
@@ -148,6 +150,7 @@ function Folder({ owner, at, start, reload }: FolderProps) {
   const { value, error, reload: again } = useLoaded(load, null);
   const { sending, error: failed, send } = useSending();
   const [news, setNews] = useState({ said: "", turn: 0 });
+  const [asMap, setAsMap] = useState(() => remembered("large") === "map");
   const part = useLostFocus<HTMLDivElement>(value !== undefined);
   const page = `/jobs/${String(id)}`;
   if (error === "no_backup") {
@@ -182,14 +185,58 @@ function Folder({ owner, at, start, reload }: FolderProps) {
         : text(answer.value === "pattern" ? "large.pattern" : "large.above");
     setNews(({ turn }) => ({ said, turn: turn + 1 }));
   };
+  // One thing alone, or nothing, makes no map.
+  const canMap = value.items.filter((item) => item.bytes > 0).length > 1;
+  const show = (map: boolean) => {
+    remember("large", map ? "map" : "list");
+    setAsMap(map);
+  };
   return (
     <div ref={part} tabIndex={-1} className="large-folder">
       {news.turn > 0 && <Done key={news.turn}>{news.said}</Done>}
       <Problem error={failed} />
-      <p className="muted">{text("large.total", { size: bytes(value.totalBytes) })}</p>
+      <div className="folder-tools">
+        <p className="muted">{text("large.total", { size: bytes(value.totalBytes) })}</p>
+        {canMap && <MapSwitch map={asMap} show={show} />}
+      </div>
       {value.items.length === 0 && <p className="muted">{text("folder.empty")}</p>}
-      <LargeList folders={value} owner={owner} sending={sending} change={change} />
-      {value.items.length >= MOST_LARGE && <p className="muted">{text("large.some")}</p>}
+      {canMap && asMap ? (
+        <LargeMap
+          folders={value}
+          job={job}
+          platform={device.platform}
+          showList={() => {
+            show(false);
+            // The button goes with the map.
+            part.current?.focus();
+          }}
+        />
+      ) : (
+        <LargeList folders={value} owner={owner} sending={sending} change={change} />
+      )}
+      {!(canMap && asMap) && value.items.length >= MOST_LARGE && (
+        <p className="muted">{text("large.some")}</p>
+      )}
+    </div>
+  );
+}
+
+/** The same as lines or as areas: the browser remembers what was chosen. */
+function MapSwitch({ map, show }: { map: boolean; show: (map: boolean) => void }) {
+  return (
+    <div className="segments" role="group" aria-label={text("files.view")}>
+      {[false, true].map((one) => (
+        <button
+          key={String(one)}
+          type="button"
+          aria-pressed={one === map}
+          onClick={() => {
+            show(one);
+          }}
+        >
+          {text(one ? "large.map" : "files.list")}
+        </button>
+      ))}
     </div>
   );
 }

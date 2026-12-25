@@ -18,11 +18,14 @@ export function installServer(version: string) {
     members: true,
     lockDays: 3,
     disks: true,
+    groups: true,
   });
 
   // Without a server there is no address for a picture of a backup: these stand in for all.
-  setPreviewSource((_, path) => {
-    const value = path.endsWith(".pdf") ? paper : path.length % 2 === 0 ? day : evening;
+  // One and the same is another one in every other backup, so there is something to compare.
+  setPreviewSource((snapshot, path) => {
+    const isDay = (path.length + snapshot) % 2 === 0;
+    const value = path.endsWith(".pdf") ? paper : isDay ? day : evening;
     return Promise.resolve({ ok: true, value });
   });
 

@@ -41,11 +41,15 @@ async function readBody(request) {
     : JSON.parse(sent);
 }
 
-/** A file of an invented backup: the words it has, or one of the two pictures for all. */
+/** A file of an invented backup: the words it has, or one of the two pictures for all. One and the
+ * same is another one in every other backup, so there is something to compare. */
 function contentOf({ type, text = "" }, address, samples) {
   if (type !== "image/webp") return text;
   const name = address.searchParams.get("path") ?? "";
-  return readFileSync(path.join(samples, name.length % 2 === 0 ? "day.webp" : "evening.webp"));
+  const snapshot = Number(/\/snapshots\/(\d+)\//.exec(address.pathname)?.[1] ?? 0);
+  return readFileSync(
+    path.join(samples, (name.length + snapshot) % 2 === 0 ? "day.webp" : "evening.webp"),
+  );
 }
 
 /**

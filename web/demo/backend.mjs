@@ -149,6 +149,7 @@ export function createBackend({
   as = null,
   lockDays = null,
   disks = false,
+  groups = false,
 }) {
   const made = data.makeData({ now: clock(), offsetMinutes, version, disks });
   const { devices, jobs, opened } = made;
@@ -251,7 +252,10 @@ export function createBackend({
   };
   const stored = () => data.storedBy(runs);
   const usedBy = (id) => data.storedBy(runs.filter((run) => run.device_id === id));
-  for (const device of devices) device.quota = { bytes: null };
+  for (const device of devices) {
+    device.quota = { bytes: null };
+    device.look = data.lookOf(device.id, groups);
+  }
   const kept = () => runs.filter((run) => run.restorable);
   const check = {
     settings: { every_days: 30 },
@@ -923,6 +927,14 @@ export function createBackend({
       case "PUT /devices/#/wake":
         deviceOf(id).wake = body.wake;
         return ok();
+      case "PUT /devices/#/look": {
+        const { group } = body;
+        if (group !== null && (group.trim() !== group || group === "" || [...group].length > 40)) {
+          return refused(422, "name");
+        }
+        deviceOf(id).look = body;
+        return ok();
+      }
       case "PUT /devices/#/quota":
         if (body.bytes !== null && body.bytes < 2 ** 30) return refused(422, "quota");
         deviceOf(id).quota.bytes = body.bytes;
@@ -1136,7 +1148,7 @@ export function createBackend({
         return changes ? ok(changes) : refused(422, "snapshots");
       }
       case "GET /snapshots/#/preview": {
-        const file = data.previewOf(query.get("path"));
+        const file = data.previewOf(query.get("path"), runOf(id));
         return file ? { status: 200, body: null, file } : refused(415, "no_preview");
       }
       case "POST /snapshots/#/shares":

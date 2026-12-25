@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactNode,
+  type RefObject,
+} from "react";
 
 import type { ErrorCode, Run } from "./api";
 import { clock, dayName, dayStart, moment } from "./days";
@@ -25,10 +33,12 @@ interface MomentPickProps {
   /** Shows the same place in another backup. */
   go: (id: number) => void;
   nowMs: number;
+  /** Ways to go that stand below. */
+  children?: ReactNode;
 }
 
 /** The backup that is open, with the ones before and after it and a calendar with all of them. */
-export function MomentPick({ run, moments, go, nowMs }: MomentPickProps) {
+export function MomentPick({ run, moments, go, nowMs, children }: MomentPickProps) {
   const id = useId();
   const [choosing, setChoosing] = useState(false);
   const { runs } = moments;
@@ -53,7 +63,7 @@ export function MomentPick({ run, moments, go, nowMs }: MomentPickProps) {
           className="quiet"
           aria-label={text("browse.older")}
           title={text("browse.older")}
-          disabled={!older}
+          aria-disabled={!older}
           onClick={() => {
             if (older) go(older.id);
           }}
@@ -78,7 +88,7 @@ export function MomentPick({ run, moments, go, nowMs }: MomentPickProps) {
           className="quiet"
           aria-label={text("browse.newer")}
           title={text("browse.newer")}
-          disabled={!newer}
+          aria-disabled={!newer}
           onClick={() => {
             if (newer) go(newer.id);
           }}
@@ -86,6 +96,7 @@ export function MomentPick({ run, moments, go, nowMs }: MomentPickProps) {
           <FileIcon name="newer" />
         </button>
       </div>
+      {children}
       {choosing && (
         <Calendar
           run={run}
@@ -116,7 +127,7 @@ const monthStart = (ms: number) => {
   return new Date(day.getFullYear(), day.getMonth(), 1).getTime();
 };
 
-interface CalendarProps extends MomentPickProps {
+interface CalendarProps extends Omit<MomentPickProps, "children"> {
   close: () => void;
 }
 

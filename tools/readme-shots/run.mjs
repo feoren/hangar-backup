@@ -38,6 +38,9 @@ const DISK_BACKUP = makeData({ disks: true }).runs.find((run) => run.image && ru
 /** A folder of photos in the newest backup of them. */
 const PHOTOS = `/backups/${DATA.runs.find((run) => run.job_id === 2 && run.restorable).id}?${new URLSearchParams({ path: "D:/Photos/Lake weekend" })}`;
 
+/** Where the notes are that somebody goes on with every day. */
+const NOTES = "D:/Office/Meeting notes";
+
 /** Where the server of the pictures is, for a page that shows its own address. */
 const PUBLIC_ADDRESS = "https://backup.example.org";
 
@@ -285,6 +288,110 @@ const SCENES = [
     address: "/settings/safe",
     ready: shows(".settings .ok-line"),
     height: 900,
+  },
+  {
+    // The computers by their groups, each with its sign and color.
+    name: "groups",
+    extra: true,
+    file: "hangar-backup-groups",
+    address: "/",
+    ready: `document.querySelectorAll(".group-head").length === 2`,
+    state: { groups: true },
+    height: 960,
+  },
+  {
+    // The same, compact.
+    name: "compact",
+    extra: true,
+    file: "hangar-backup-compact",
+    address: "/",
+    ready: shows(".page-title button", "View"),
+    state: { groups: true },
+    steps: [
+      { run: click(".page-title button", "View"), ready: shows("dialog .segments button") },
+      { run: click("dialog .segments button", "Compact"), ready: shows(".brief-jobs li") },
+      {
+        run: click("dialog .actions button:last-child"),
+        ready: `!document.querySelector("dialog")`,
+      },
+    ],
+  },
+  {
+    // How the overview looks here.
+    name: "view",
+    extra: true,
+    file: "hangar-backup-view",
+    address: "/",
+    ready: shows(".page-title button", "View"),
+    steps: [{ run: click(".page-title button", "View"), ready: shows("dialog .arrange li") }],
+  },
+  {
+    // The order of the computers.
+    name: "arrange",
+    extra: true,
+    file: "hangar-backup-arrange",
+    address: "/",
+    ready: shows(".page-title button", "View"),
+    state: { groups: true },
+    steps: [
+      { run: click(".page-title button", "View"), ready: shows("dialog .view-arrange button") },
+      { run: click("dialog .view-arrange button"), ready: shows("dialog .arrange-group") },
+    ],
+  },
+  {
+    // The group, the sign and the color of a computer.
+    name: "look",
+    extra: true,
+    file: "hangar-backup-look",
+    address: "/devices/1",
+    ready: shows(".about button", "Group"),
+    state: { groups: true },
+    steps: [{ run: click(".about button", "Group"), ready: shows("dialog .chip") }],
+  },
+  {
+    // What takes the most space, as a map.
+    name: "map",
+    extra: true,
+    file: "hangar-backup-map",
+    address: `/jobs/1/large?${new URLSearchParams({ path: "D:/Office" })}`,
+    ready: shows(".folder-tools .segments button", "Map"),
+    steps: [{ run: click(".folder-tools .segments button", "Map"), ready: shows(".large-map li") }],
+  },
+  {
+    // Two versions of a text beside each other.
+    name: "compare",
+    extra: true,
+    file: "hangar-backup-compare",
+    address: `/devices/1/versions?${new URLSearchParams({ path: `${NOTES}/Weekly.md` })}`,
+    ready: `${shows(".versions li")} && ${shows(".preview-text pre")}`,
+    steps: [
+      {
+        run: `document.querySelector(".versions li button[title=Compare]").click()`,
+        ready: shows(".diff-row"),
+      },
+    ],
+  },
+  {
+    // The timeline of a file, with what was in it.
+    name: "file-timeline",
+    extra: true,
+    file: "hangar-backup-file-timeline",
+    address: `/devices/1/versions?${new URLSearchParams({ path: `${NOTES}/Weekly.md` })}`,
+    ready: `${shows(".versions li")} && ${shows(".preview-text pre")}`,
+  },
+  {
+    // A picture before and after.
+    name: "compare-picture",
+    extra: true,
+    file: "hangar-backup-compare-picture",
+    address: `/devices/1/versions?${new URLSearchParams({ path: "D:/Photos/Lake weekend/Harbor.jpg" })}`,
+    ready: shows(".versions li"),
+    steps: [
+      {
+        run: `document.querySelector(".versions li button[title=Compare]").click()`,
+        ready: `Boolean(document.querySelector(".split[data-ready]"))`,
+      },
+    ],
   },
   {
     // The window of the icon beside the clock, as wide as the icon opens it.

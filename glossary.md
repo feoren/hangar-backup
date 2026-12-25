@@ -95,3 +95,9 @@ One English term per German domain term. Code, comments and documentation use th
 | Notfallblatt | emergency sheet | one page to print: where the server is, what is backed up and what to do in which case |
 | Schutz-Check | protection check | the points on the overview that say what the protection of the backups still lacks |
 | Auftrag übertragen | transfer a job | make the same job on other computers; the original stays |
+| Zeitleiste | timeline | a slider through all backups of a job, or all versions of a file; stays in the same folder |
+| Vergleich (zweier Stände einer Datei) | comparison | texts beside each other, pictures one over the other; the job's comparison state is the baseline |
+| Speicherkarte | storage map | what takes the most space as areas, the other view of the same list |
+| Gruppe (von Computern) | group | a name computers share, under which they stand together on the overview |
+| Aussehen (eines Computers) | look | its group, symbol, color and position, the same for everyone |
+| Ansicht (der Übersicht) | view | size, order and hidden cards, remembered by one browser |

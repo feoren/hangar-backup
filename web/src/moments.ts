@@ -15,6 +15,12 @@ export interface Moments {
 
 const NONE: Moments = { runs: [], before: null, since: Infinity };
 
+/** Newest first, each once. */
+const inOrder = (runs: Run[]) =>
+  [...new Map(runs.map((run) => [run.id, run])).values()].sort(
+    (one, other) => other.startedAt - one.startedAt,
+  );
+
 /** One page more, further back. */
 export async function olderMoments(job: number, known: Moments): Promise<Answer<Moments>> {
   const answer = await fetchRuns({ job, before: known.before });
@@ -23,9 +29,7 @@ export async function olderMoments(job: number, known: Moments): Promise<Answer<
   return {
     ok: true,
     value: {
-      runs: [...known.runs, ...page.filter(({ restorable }) => restorable)].sort(
-        (one, other) => other.startedAt - one.startedAt,
-      ),
+      runs: inOrder([...known.runs, ...page.filter(({ restorable }) => restorable)]),
       before: page.length < RUNS_PER_PAGE ? null : (page.at(-1)?.id ?? null),
       since: page.reduce((first, { startedAt }) => Math.min(first, startedAt), known.since),
     },
@@ -37,8 +41,8 @@ const MOST_PAGES = 20;
 
 /** Back to the open backup at least, so the ones right before and after it are among them. What
  * cannot be loaded is left out: this one can still be browsed. */
-export async function momentsAround(run: Run): Promise<Moments> {
-  let known = NONE;
+export async function momentsAround(run: Run, start = NONE): Promise<Moments> {
+  let known = start;
   for (let page = 0; page < MOST_PAGES; page += 1) {
     const answer = await olderMoments(run.jobId, known);
     if (!answer.ok) break;
@@ -48,9 +52,64 @@ export async function momentsAround(run: Run): Promise<Moments> {
     if ((at >= 0 && at < known.runs.length - 1) || known.before === null) break;
   }
   if (known.runs.some(({ id }) => id === run.id)) return known;
-  const runs = [...known.runs, run].sort((one, other) => other.startedAt - one.startedAt);
+  const runs = inOrder([...known.runs, run]);
   return { ...known, runs, since: Math.min(known.since, run.startedAt) };
 }
+
+/** The timeline goes back this far: at one an hour, some three months. */
+const MOST_ON_LINE = 40;
+
+/** The backups of the job that is looked at, kept from one to the next, so that going through them
+ * does not ask for all of them again and again. */
+export class MomentBook {
+  #job: number | null = null;
+  #known = NONE;
+
+  async around(run: Run): Promise<Moments> {
+    if (this.#job !== run.jobId) {
+      this.#job = run.jobId;
+      this.#known = NONE;
+    }
+    const { runs, before } = this.#known;
+    const at = runs.findIndex(({ id }) => id === run.id);
+    if (at >= 0 && (at < runs.length - 1 || before === null)) return this.#known;
+    const [newest] = runs;
+    const isNewer = newest !== undefined && run.startedAt > newest.startedAt;
+    const found = await momentsAround(run, isNewer ? NONE : this.#known);
+    return this.#keep(run.jobId, found);
+  }
+
+  /** Everything the timeline shows, as long as somebody waits for it. */
+  async all(job: number, waits: () => boolean): Promise<Moments> {
+    let known = this.#known;
+    for (let page = 0; page < MOST_ON_LINE && known.before !== null && waits(); page += 1) {
+      const answer = await olderMoments(job, known);
+      if (!answer.ok) break;
+      known = answer.value;
+    }
+    return this.#keep(job, known);
+  }
+
+  #keep(job: number, found: Moments): Moments {
+    // Meanwhile somebody may look at another job.
+    if (this.#job !== job) return found;
+    const known = this.#known;
+    const [newest] = known.runs;
+    // With a gap between them, what was known before cannot be joined to what was found.
+    const apart = found.before !== null && newest !== undefined && found.before > newest.id;
+    this.#known = apart
+      ? found
+      : {
+          runs: inOrder([...known.runs, ...found.runs]),
+          before: known === NONE ? found.before : further(known.before, found.before),
+          since: Math.min(known.since, found.since),
+        };
+    return this.#known;
+  }
+}
+
+const further = (one: number | null, other: number | null) =>
+  one === null || other === null ? null : Math.min(one, other);
 
 export type DayState = "complete" | "gaps";
 
