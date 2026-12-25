@@ -20,7 +20,7 @@ hangar-backup-agent = { path = "../agent" }
 hangar-backup-protocol = { path = "../crates/hangar-backup-protocol" }
 # `rwh_06`: the handle of a window, for the web view.
 tao = { version = "0.37", default-features = false, features = ["rwh_06"] }
-tray-icon = { version = "0.25", default-features = false }
+tray-icon = { version = "0.28", default-features = false }
 # The window a click opens: the web view of the system (WebView2, WKWebView), from the makers of
 # tao and the icon and as in Hangar Drive through Tauri. MIT/Apache-2.0, tauri-apps. Alternative: a
 # toolkit such as egui that draws everything itself, with its own look and no screen reader support
