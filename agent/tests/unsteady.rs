@@ -198,7 +198,9 @@ async fn the_file_system_is_asked_once_and_not_for_every_file() {
     let run = setup.run(BackupKind::Full).await;
     assert_eq!(setup.warnings(&run).await, Vec::new());
     assert!(run.stats.files > 300);
-    assert_eq!(hooks.statfs_calls(), 1);
+    // Without `O_PATH` the look at an entry asks once for itself.
+    let times = if cfg!(target_os = "linux") { 1 } else { 2 };
+    assert_eq!(hooks.statfs_calls(), times);
     setup.end().await;
 }
 

@@ -395,8 +395,9 @@ price:
 
 A restore on Linux and macOS holds every folder on the way open, so it goes only as many folders
 deep as the agent may have files open, less 128 (896 with a limit of 1024, 128 with 256). What lies
-deeper is named and left out; the rest is restored. Backups have no such limit, and a trial takes no
-path of more than 128 names.
+deeper is named and left out; the rest is restored. A trial takes no path of more than 128 names.
+Backups have no such limit on Windows and Linux; macOS takes no path of more than 1023 bytes, so a
+backup there leaves out what lies deeper, with a warning.
 
 ## Earlier versions of a file
 

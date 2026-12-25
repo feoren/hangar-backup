@@ -581,6 +581,8 @@ mod unix {
     use std::os::unix::fs::{chown, symlink, MetadataExt, PermissionsExt};
     use std::time::Duration;
 
+    use hangar_backup_agent::platform;
+
     fn mode(path: &Path) -> u32 {
         fs::metadata(path).unwrap().permissions().mode() & 0o7777
     }
@@ -610,6 +612,7 @@ mod unix {
         let list = vec![file(&dir.protocol("x/sub/evil"))];
         let setup = setup_with("hostile-chosen-agent", &[&chosen], vec![list], |state| {
             order(state).target = RestoreTarget::Original;
+            order(state).platform = platform();
             order(state).same_device = true;
         })
         .await;
@@ -659,6 +662,7 @@ mod unix {
             let list = vec![file(&dir.protocol("way/x"))];
             let setup = setup_with("hostile-original", &[], vec![list], |state| {
                 order(state).target = RestoreTarget::Original;
+                order(state).platform = platform();
                 order(state).same_device = same_device;
             })
             .await;
@@ -676,6 +680,7 @@ mod unix {
         program.mode = Some(0o4755);
         let setup = setup_with("hostile-unknown-agent", &[], vec![vec![program]], |state| {
             order(state).target = RestoreTarget::Original;
+            order(state).platform = platform();
             order(state).same_device = true;
         })
         .await;

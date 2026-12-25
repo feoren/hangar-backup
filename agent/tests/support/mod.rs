@@ -78,8 +78,9 @@ impl TempDir {
         static COUNTER: AtomicU32 = AtomicU32::new(0);
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../tests/.tmp")
+            // Short: the socket of the agent lies in here, and macOS takes 103 bytes for its path.
             .join(format!(
-                "agent-it-{name}-{}-{}",
+                "{name}-{}-{}",
                 std::process::id(),
                 COUNTER.fetch_add(1, Ordering::Relaxed)
             ));

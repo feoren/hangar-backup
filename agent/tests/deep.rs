@@ -8,6 +8,7 @@ use std::time::Instant;
 
 use hangar_backup_protocol::admin::RestoreRequest;
 use hangar_backup_protocol::agent::{CommandResult, Existing, RestoreTarget};
+use hangar_backup_protocol::RunState;
 use support::real::{now_ms, Server};
 use support::{make_deep, remove_deep, settings, Agent, TempDir};
 
@@ -57,7 +58,10 @@ async fn the_rest_is_backed_up_and_restored_beside_a_very_deep_folder() {
     let beside = dir.protocol("source/z");
     assert_eq!(held[&beside].content.as_deref(), Some(&b"beside it"[..]));
     let bottom = format!("{}{}/f", dir.protocol("source/deep"), "/d".repeat(LEVELS));
-    assert!(held.contains_key(&bottom), "the deepest file is missing");
+    // macOS takes no path of more than 1023 bytes: what lies deeper is left out, and the run says so.
+    let has_bottom = held.contains_key(&bottom);
+    let is_told = cfg!(target_os = "macos") && run.state == RunState::Warnings;
+    assert!(has_bottom || is_told, "the deepest file is missing");
 
     let begun = Instant::now();
     let request = RestoreRequest {
@@ -109,7 +113,7 @@ async fn the_rest_is_backed_up_and_restored_beside_a_very_deep_folder() {
     let too_deep =
         |warning: &hangar_backup_protocol::Warning| warning.message.contains("too deeply");
     assert!(
-        (files, failed) == (2, 0) || warnings.iter().any(too_deep),
+        (files, failed) == (1 + u64::from(has_bottom), 0) || warnings.iter().any(too_deep),
         "{files} {failed} {warnings:?}"
     );
 
