@@ -7,9 +7,9 @@ or LGPL, so you may have their source code, change it and pass it on.
 
 The source code of every package, in exactly the version used here, is published beside this stick,
 as hangar-backup-rescue-amd64.sources.tar (in numbered parts when it is large) in the release
-v@VERSION@:
+@TAG@:
 
-  https://github.com/feoren/hangar-backup/releases/tag/v@VERSION@
+  https://github.com/feoren/hangar-backup/releases/tag/@TAG@
 
 Debian keeps it too:
 

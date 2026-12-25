@@ -52,7 +52,9 @@ format='${Package}\t${Version}\t${Architecture}\t${source:Package}\t${source:Ver
     grub-pc-bin shim-signed shim-helpers-amd64-signed xkb-data
 } | sed -E 's/[ \t]+$//' | LC_ALL=C sort -u > $work/packages
 {
-  sed "s/@VERSION@/$version/g; s/@SNAPSHOT@/$SNAPSHOT/g" $stick/image/sources.txt
+  # The tag of a release does not name the build: v0.2.0 for 0.2.0-231.
+  tag=v$(sed -E 's/-[0-9]+$//' <<< "$version")
+  sed "s/@VERSION@/$version/g; s/@TAG@/$tag/g; s/@SNAPSHOT@/$SNAPSHOT/g" $stick/image/sources.txt
   printf 'package\tversion\tarchitecture\tsource package\tsource version\tbuilt using\n'
   cat $work/packages
   echo
