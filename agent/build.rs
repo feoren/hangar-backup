@@ -10,7 +10,8 @@ const KEY: &str = "HANGAR_BACKUP_UPDATE_KEY";
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=../crates/hangar-backup-protocol/build_info.rs");
-    build_info::link_version_resource("hangar-backup-agent", "Hangar Backup agent");
+    println!("cargo:rerun-if-changed=../crates/hangar-backup-protocol/program.ico");
+    build_info::link_resources("hangar-backup-agent", "Hangar Backup agent");
     println!("cargo:rerun-if-env-changed={KEY}");
     let given = std::env::var_os(KEY).unwrap_or_default();
     // Empty is unset: that is how a workflow passes a value nobody has put down.

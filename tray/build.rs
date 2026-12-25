@@ -40,7 +40,8 @@ fn main() {
     println!("cargo:rerun-if-changed={LOGO}");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=../crates/hangar-backup-protocol/build_info.rs");
-    build_info::link_version_resource("hangar-backup-tray", "Hangar Backup icon");
+    println!("cargo:rerun-if-changed=../crates/hangar-backup-protocol/program.ico");
+    build_info::link_resources("hangar-backup-tray", "Hangar Backup icon");
     let logo = std::fs::read_to_string(LOGO).expect("the logo can be read");
     let marks = logo.lines().filter(|line| line.contains(DETAIL_FILL));
     assert_eq!(marks.count(), 1, "the logo has its cream mark on one line");

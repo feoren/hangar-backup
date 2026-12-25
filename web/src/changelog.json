@@ -2,7 +2,22 @@
   {
     "version": "0.2.1",
     "date": null,
-    "items": []
+    "items": [
+      {
+        "de": "Das Installationsprogramm für Windows und die anderen Programme zeigen jetzt das Logo als Symbol.",
+        "en": "The installer for Windows and the other programs now show the logo as their icon.",
+        "el": "Το πρόγραμμα εγκατάστασης για Windows και τα άλλα προγράμματα δείχνουν πλέον το λογότυπο ως εικονίδιο.",
+        "es": "El instalador para Windows y los demás programas muestran ahora el logotipo como icono.",
+        "fr": "Le programme d’installation pour Windows et les autres programmes affichent désormais le logo comme icône.",
+        "it": "Il programma di installazione per Windows e gli altri programmi mostrano ora il logo come icona.",
+        "ja": "Windows 用インストーラーとその他のプログラムのアイコンに、ロゴが表示されるようになりました。",
+        "pl": "Instalator dla Windows i pozostałe programy mają teraz logo jako ikonę.",
+        "pt": "O instalador para Windows e os outros programas mostram agora o logótipo como ícone.",
+        "ru": "Установщик для Windows и другие программы теперь показывают логотип в качестве значка.",
+        "tr": "Windows yükleyicisi ve diğer programlar artık simge olarak logoyu gösteriyor.",
+        "zh": "Windows 安装程序和其他程序现在以徽标作为图标。"
+      }
+    ]
   },
   {
     "version": "0.2.0",

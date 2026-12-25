@@ -1,13 +1,16 @@
 //! What the build scripts of this workspace share: the build number and, for Windows programs, the
-//! version resource ("Properties, Details"), which signing services ask for.
+//! icon and the version resource ("Properties, Details"), which signing services ask for.
 //!
-//! The resource is written here as a `.res` file, which the MSVC linker (and `lld-link`) takes as it
+//! The resources are written here as a `.res` file, which the MSVC linker (and `lld-link`) takes as it
 //! is: no resource compiler and no dependency, and nothing happens for other systems.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const BUILD: &str = "HANGAR_BACKUP_BUILD";
+/// The logo in the sizes Windows asks for, drawn by `tools/program-icon.mjs`.
+#[allow(dead_code)] // As below.
+const ICON: &[u8] = include_bytes!("program.ico");
 
 /// The number of commits, so it names the source a program was built from. A build without the
 /// repository, as in Docker, gets the number in `HANGAR_BACKUP_BUILD`.
@@ -40,10 +43,10 @@ fn number(text: String) -> Option<u32> {
     text.trim().parse().ok()
 }
 
-/// Puts the version resource into the programs of this package, when they are for Windows.
+/// Puts the icon and the version resource into the programs of this package, when they are for Windows.
 /// `program` is the name of the file without `.exe`.
 #[allow(dead_code)] // Not every build script that shares this file makes programs.
-pub fn link_version_resource(program: &str, description: &str) {
+pub fn link_resources(program: &str, description: &str) {
     let of = |name: &str| std::env::var(name).unwrap_or_default();
     if of("CARGO_CFG_TARGET_OS") != "windows" || of("CARGO_CFG_TARGET_ENV") != "msvc" {
         return;
@@ -69,39 +72,69 @@ pub fn link_version_resource(program: &str, description: &str) {
         ("ProductName", "Hangar Backup"),
         ("ProductVersion", version.as_str()),
     ];
-    let out = PathBuf::from(of("OUT_DIR")).join("version.res");
+    let out = PathBuf::from(of("OUT_DIR")).join("program.res");
     if let Err(error) = std::fs::write(&out, resource_file(numbers, &strings)) {
-        println!("cargo:warning=no version resource: {error}");
+        println!("cargo:warning=no resources: {error}");
         std::process::exit(1);
     }
     println!("cargo:rustc-link-arg-bins={}", out.display());
 }
 
-/// A `.res` file with one `RT_VERSION` resource: an empty entry that marks the format, then the
-/// resource with its header.
+/// A `.res` file: an empty entry that marks the format, then each resource with its header.
 fn resource_file(version: [u16; 4], strings: &[(&str, &str)]) -> Vec<u8> {
+    const RT_ICON: u16 = 3;
+    const RT_GROUP_ICON: u16 = 14;
     const RT_VERSION: u16 = 16;
-    const ENGLISH_US: u16 = 0x0409;
-    let data = version_info(version, strings);
     let mut file = Vec::new();
-    for (size, kind, name, flags, language) in [
-        (0, 0, 0, 0u16, 0),
-        (data.len(), RT_VERSION, 1, 0x0030, ENGLISH_US),
-    ] {
-        file.extend((size as u32).to_le_bytes());
-        file.extend(32u32.to_le_bytes());
-        // Type and name as numbers, each behind the mark 0xFFFF.
-        for word in [0xffff, kind, 0xffff, name] {
-            file.extend(word.to_le_bytes());
-        }
-        file.extend(0u32.to_le_bytes());
-        file.extend(flags.to_le_bytes());
-        file.extend(language.to_le_bytes());
-        file.extend([0; 8]);
+    add_resource(&mut file, 0, 0, &[]);
+    let (group, pictures) = icon_group(ICON);
+    for (name, picture) in (1..).zip(pictures) {
+        add_resource(&mut file, RT_ICON, name, picture);
     }
-    file.extend(data);
-    align(&mut file);
+    add_resource(&mut file, RT_GROUP_ICON, 1, &group);
+    add_resource(&mut file, RT_VERSION, 1, &version_info(version, strings));
     file
+}
+
+fn add_resource(file: &mut Vec<u8>, kind: u16, name: u16, data: &[u8]) {
+    const ENGLISH_US: u16 = 0x0409;
+    let (flags, language) = if kind == 0 {
+        (0, 0)
+    } else {
+        (0x0030u16, ENGLISH_US)
+    };
+    file.extend((data.len() as u32).to_le_bytes());
+    file.extend(32u32.to_le_bytes());
+    // Type and name as numbers, each behind the mark 0xFFFF.
+    for word in [0xffff, kind, 0xffff, name] {
+        file.extend(word.to_le_bytes());
+    }
+    file.extend(0u32.to_le_bytes());
+    file.extend(flags.to_le_bytes());
+    file.extend(language.to_le_bytes());
+    file.extend([0; 8]);
+    file.extend(data);
+    align(file);
+}
+
+/// Takes an ICO file apart: the list of its pictures, as a program holds it, and the pictures. In the
+/// file an entry ends with the place of its picture, in a program with the number of its resource.
+fn icon_group(ico: &[u8]) -> (Vec<u8>, Vec<&[u8]>) {
+    const HEAD: usize = 6;
+    const ENTRY: usize = 16;
+    let long =
+        |at: usize| u32::from_le_bytes([ico[at], ico[at + 1], ico[at + 2], ico[at + 3]]) as usize;
+    let count = u16::from_le_bytes([ico[4], ico[5]]);
+    let mut group = ico[..HEAD].to_vec();
+    let mut pictures = Vec::new();
+    for number in 1..=count {
+        let entry = HEAD + ENTRY * usize::from(number - 1);
+        let (length, start) = (long(entry + 8), long(entry + 12));
+        group.extend(&ico[entry..entry + 12]);
+        group.extend(number.to_le_bytes());
+        pictures.push(&ico[start..start + length]);
+    }
+    (group, pictures)
 }
 
 fn align(bytes: &mut Vec<u8>) {
