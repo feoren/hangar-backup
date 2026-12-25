@@ -65,6 +65,9 @@ One English term per German domain term. Code, comments and documentation use th
 | Bekannter Browser | known browser | one a person signed in with before; its wrong passwords and codes are counted apart |
 | Sitzungsgeheimnis | session secret | belongs to the session of one tab beside the cookie, which alone opens nothing |
 | Ticket | ticket | lets the browser load one address by itself, once and within a minute; also what the agent reads a file of a trial with |
+| Stille Lücke | concern | the backups succeed and yet lack something: a folder is suddenly empty, or nothing new comes for weeks; holds nothing back |
+| Notfallübung | emergency drill | five steps, now and then, that show whether everything is at hand for a restore |
+| Aussehen (eines Computers) | look | group, icon, colour and place of a computer in the web interface, the same for everybody |
 | Alarm | alarm | unusually many files changed at once; holds back the retention of the job |
 | Festgehaltenes Backup | kept backup | has a label and is never deleted by a rule |
 | Zweiter Faktor | second factor | code of an app beside the password |

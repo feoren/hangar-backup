@@ -31,6 +31,14 @@ pub enum NoticeEvent {
     /// The backups of a computer need 80 % of its limit. Told again only after they needed less than
     /// 75 %.
     QuotaNear,
+    /// A folder of a job had files in the backup before and has none now ([`ConcernKind::FolderEmpty`]).
+    FolderEmpty,
+    /// A job found nothing new for weeks ([`ConcernKind::NothingNew`]).
+    NothingNew,
+    /// There is a newer version of the server. Told once for each, and it has no end.
+    ServerUpdate,
+    /// The emergency drill is due.
+    DrillDue,
     /// Somebody asked for a shorter lock period, or none. Over once it is in force or withdrawn.
     LockLowering,
     /// Somebody made the lock period longer or turned it on. It has no end.

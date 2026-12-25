@@ -13,7 +13,8 @@ use hangar_backup_protocol::ease::{
     Pause, PauseRequest, PausedBy, Quota, MAX_PAUSE_MINUTES, MIN_QUOTA,
 };
 use hangar_backup_protocol::people::Deed;
-use hangar_backup_protocol::Target;
+use hangar_backup_protocol::upkeep::{DeviceLook, MAX_GROUP_CHARS};
+use hangar_backup_protocol::{is_invisible, Target};
 use sqlx::{SqliteConnection, SqlitePool};
 use zeroize::Zeroizing;
 
@@ -45,6 +46,8 @@ pub enum DeviceError {
     Pause,
     #[error("the limit of a device is at least {MIN_QUOTA} bytes")]
     Quota,
+    #[error("a group has 1 to {MAX_GROUP_CHARS} visible characters")]
+    Look,
     #[error("the agent of that device cannot do this yet")]
     Unsupported,
     #[error("another device is restoring a backup of this one")]
@@ -85,6 +88,10 @@ struct Row {
     used_bytes: i64,
     used_ms: Option<i64>,
     detached: bool,
+    look_group: Option<String>,
+    look_icon: String,
+    look_color: String,
+    look_position: i32,
 }
 
 /// The pause of a device as the database has it.
@@ -256,7 +263,8 @@ impl Devices {
         let rows: Vec<Row> = sqlx::query_as(concat!(
             "SELECT id, name, platform, os_version, agent_version, enrolled_ms, last_seen_ms,
                     features, limits, pause_since_ms, pause_until_ms, paused_by, wake,
-                    quota_bytes, used_bytes, used_ms, detached_ms IS NOT NULL AS detached
+                    quota_bytes, used_bytes, used_ms, detached_ms IS NOT NULL AS detached,
+                    look_group, look_icon, look_color, look_position
              FROM devices WHERE ",
             in_scope!("id", "?1"),
             " ORDER BY name COLLATE NOCASE, id",
@@ -410,6 +418,24 @@ impl Devices {
         Ok(())
     }
 
+    /// How the interface shows it, the same for everybody.
+    pub async fn set_look(&self, id: i64, look: &DeviceLook) -> Result<(), DeviceError> {
+        let group = look.group.as_deref().map(checked_group).transpose()?;
+        let changed = sqlx::query(
+            "UPDATE devices SET look_group = ?, look_icon = ?, look_color = ?, look_position = ?
+             WHERE id = ?",
+        )
+        .bind(group)
+        .bind(names::name(look.icon)?)
+        .bind(names::name(look.color)?)
+        .bind(look.position)
+        .bind(id)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        (changed == 1).then_some(()).ok_or(DeviceError::Unknown)
+    }
+
     /// The agent hears of it with its next poll.
     pub async fn set_limits(&self, id: i64, limits: &DeviceLimits) -> Result<(), DeviceError> {
         if !limits.is_valid() {
@@ -493,7 +519,12 @@ impl Row {
             // [`crate::app::App::devices`] knows the programs.
             update: None,
             can_measure: false,
-            look: Default::default(),
+            look: DeviceLook {
+                group: self.look_group,
+                icon: names::parse(&self.look_icon)?,
+                color: names::parse(&self.look_color)?,
+                position: self.look_position,
+            },
         })
     }
 }
@@ -586,6 +617,13 @@ fn checked_name(name: &str) -> Result<&str, DeviceError> {
     let name = name.trim();
     let ok = (1..=100).contains(&name.chars().count()) && !name.chars().any(char::is_control);
     ok.then_some(name).ok_or(DeviceError::Name)
+}
+
+fn checked_group(group: &str) -> Result<&str, DeviceError> {
+    let group = group.trim();
+    let ok =
+        (1..=MAX_GROUP_CHARS).contains(&group.chars().count()) && !group.chars().any(is_invisible);
+    ok.then_some(group).ok_or(DeviceError::Look)
 }
 
 fn check_version(version: &str) -> Result<(), DeviceError> {

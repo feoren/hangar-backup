@@ -34,6 +34,7 @@ pub(super) async fn overview(
     overview.stored_bytes = app.stored_bytes(overview.latest.iter().map(|run| run.id).max());
     overview.sweep_blocked = app.sweep_blocked();
     overview.alarms = app.store.alarms().await?;
+    overview.concerns = app.store.concerns().await?;
     overview.retention_held = app.store.retention_held().await?;
     overview.free_bytes = match app.store.free_bytes().await {
         Ok(bytes) => Some(bytes),

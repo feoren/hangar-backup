@@ -84,7 +84,8 @@ Custom → Releases** and **Security alerts**).
   silences no channel of the notices, adds none and makes none of them hear later. So it has the server
   talk to no address of its choice, not even for a test message. The address of the monitoring service
   that hears when the server is down is set only in the environment of the server; it appears neither in
-  the web interface nor in the log. The limit: it can read and
+  the web interface nor in the log. It can have the server ask GitHub once a day for the newest version,
+  an address nobody can change. The limit: it can read and
   restore the backups, delete those the lock period does not hold, and stop new ones: have a job back up
   less or nothing, much more rarely or without its program, turn it off, pause a computer, give it a
   small limit or end its access. It can also connect a new computer, turn off the regular restore tests

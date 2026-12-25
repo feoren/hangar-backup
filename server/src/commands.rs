@@ -484,7 +484,7 @@ impl Commands {
         let platform = parse(&platform.ok_or(JobsError::Unknown)?)?;
         let fits = |path: &String| validate_path(path).is_ok() && is_path_of(platform, path);
         if !path.as_ref().is_none_or(fits) {
-            return Err(JobsError::Paths);
+            return Err(JobsError::Folder);
         }
         Ok(self.ask(device, Question::Folder(path), now_ms))
     }

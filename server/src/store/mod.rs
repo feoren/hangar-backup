@@ -16,6 +16,7 @@ mod ballast;
 mod browse;
 mod check;
 mod compare;
+mod concerns;
 pub mod copying;
 mod db;
 mod earlier;
@@ -64,11 +65,13 @@ use tokio::sync::{Mutex, OwnedMutexGuard, Semaphore};
 use zeroize::Zeroizing;
 
 use crate::clock::now_ms;
+use crate::secret::is_same;
 pub use adopt::Rebuilt;
 pub use ballast::BALLAST_BYTES;
 pub use browse::{Found, Search, SEARCH_PAGES};
 pub use check::{Damage, ListKind};
 pub use compare::Difference;
+pub(crate) use concerns::still_stands;
 use db::Db;
 use error::folder_error;
 pub use error::StoreError;
@@ -300,6 +303,11 @@ impl Store {
 
     pub fn recovery_key(&self) -> Zeroizing<String> {
         self.key.to_recovery_key()
+    }
+
+    /// Whether this is the recovery key, however it is spelled. Compares in a time that tells nothing.
+    pub fn is_recovery_key(&self, text: &str) -> bool {
+        MasterKey::from_recovery_key(text).is_some_and(|key| is_same(&key.id(), &self.key.id()))
     }
 
     /// Bytes that stay free on the disk.

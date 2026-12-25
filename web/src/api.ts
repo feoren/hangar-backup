@@ -105,6 +105,9 @@ export const ERROR_CODES = [
   "wrong_key",
   "drill",
   "too_many_shares",
+  "drill",
+  "wrong_key",
+  "look",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number] | "unreachable" | "other";
 

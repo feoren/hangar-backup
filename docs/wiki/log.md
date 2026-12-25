@@ -230,3 +230,6 @@ The owner wants `latest` to follow each release without a suffix; the compose fi
 
 ## [2026-12-25] update | 0.3.0: finding, overview and setting up
 Thirteen ideas for the web interface and the server, among them links to single files. Changed: `decisions/0002-roadmap.md`, `glossary.md`.
+
+## [2026-12-25] update | 0.4.0: drill, silent gaps and news of the server's version
+Why the server never updates itself, and what the warnings of silent gaps leave out. New: `decisions/0009-upkeep.md`. Changed: `glossary.md`.
