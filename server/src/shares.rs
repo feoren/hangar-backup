@@ -205,7 +205,8 @@ impl Shares {
         })
     }
 
-    /// Newest first, without those that open nothing any more.
+    /// Newest first, without those that open nothing any more. A damaged one opens nothing either and
+    /// must not hide the others.
     pub async fn list(&self, now_ms: i64) -> Result<Vec<Share>, ShareError> {
         let rows: Vec<ListedRow> = sqlx::query_as(concat!(
             "SELECT shares.id, run_id, shares.token_hash, file, created_ms, expires_ms, downloads,
@@ -220,23 +221,25 @@ impl Shares {
         .bind(now_ms)
         .fetch_all(&self.pool)
         .await?;
-        rows.into_iter()
-            .map(|listed| {
-                let SealedFile { path, size } = self.unseal(&listed.row)?;
-                Ok(Share {
-                    id: listed.row.id,
-                    snapshot_id: listed.row.run_id,
-                    device_name: listed.device_name,
-                    job_name: listed.job_name,
-                    path,
-                    size,
-                    created_ms: listed.created_ms,
-                    expires_ms: listed.row.expires_ms,
-                    downloads: listed.row.downloads,
-                    max_downloads: listed.row.max_downloads,
-                })
+        let shares = rows.into_iter().filter_map(|listed| {
+            let SealedFile { path, size } = self
+                .unseal(&listed.row)
+                .inspect_err(|error| eprintln!("error: {error}"))
+                .ok()?;
+            Some(Share {
+                id: listed.row.id,
+                snapshot_id: listed.row.run_id,
+                device_name: listed.device_name,
+                job_name: listed.job_name,
+                path,
+                size,
+                created_ms: listed.created_ms,
+                expires_ms: listed.row.expires_ms,
+                downloads: listed.row.downloads,
+                max_downloads: listed.row.max_downloads,
             })
-            .collect()
+        });
+        Ok(shares.collect())
     }
 
     /// By the admin. What is being downloaded through it ends before its next piece.

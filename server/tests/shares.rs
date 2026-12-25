@@ -716,6 +716,8 @@ async fn what_a_link_is_for_cannot_be_swapped_in_the_database() {
     let refused = load(server, &token).await;
     assert_eq!((refused.status, refused.code()), (500, "internal"));
     assert!(!refused.text.contains("Secret"));
+    // The one that is still right stays in the list.
+    assert_eq!(setup.list().await.len(), 1);
     setup.server.stop().await;
 }
 

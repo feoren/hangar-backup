@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::PoisonError;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use hangar_backup_protocol::watch::CopyError;
 use tokio::sync::watch;
@@ -19,6 +19,14 @@ use crate::store::{ListKind, ObjectError, ObjectKind, ObjectName, ShortNames, St
 
 /// How often everything in the copy is listed, in case somebody deleted something there.
 const LIST_EVERY_MS: i64 = 7 * DAY_MS;
+
+/// The most that counts between two looks for a missing manifest. After an error the next try is
+/// sooner, so a longer time is one in which nobody could look, such as while the disk was away.
+const LOOK_COUNTS: Duration = Duration::from_secs(60 * 60);
+
+fn counted_ms(between: Duration) -> i64 {
+    i64::try_from(between.min(LOOK_COUNTS).as_millis()).unwrap_or(0)
+}
 /// Backups may end while the ones before them are copied.
 const MAX_PASSES: u32 = 5;
 /// So many files go there or away before the marker is looked at again.
@@ -400,8 +408,7 @@ impl Job<'_> {
             let missed = self.copy.missed.lock();
             std::mem::replace(&mut *missed.unwrap_or_else(PoisonError::into_inner), now)
         };
-        let since_last = last.map_or(0, |at| at.elapsed().as_millis());
-        let since_last = i64::try_from(since_last).unwrap_or(i64::MAX);
+        let since_last = last.map_or(0, |at| counted_ms(at.elapsed()));
         let mut tx = self.copy.pool.begin_with("BEGIN IMMEDIATE").await?;
         let known: Vec<(i64, Option<String>, i64)> =
             sqlx::query_as("DELETE FROM copy_missing RETURNING run_id, copy_id, waited_ms")
@@ -482,5 +489,20 @@ fn whole(read: Result<Vec<u8>, StoreError>) -> Result<Option<Vec<u8>>, Failure> 
             ObjectError::Missing(_) | ObjectError::Damaged(_) | ObjectError::Io(_),
         )) => Ok(None),
         Err(error) => Err(error.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A disk that was away for days and comes back in part has not been looked at for days.
+    #[test]
+    fn time_in_which_nobody_could_look_does_not_count() {
+        assert_eq!(counted_ms(Duration::from_secs(15 * 60)), 15 * 60 * 1000);
+        assert_eq!(
+            counted_ms(Duration::from_secs(2 * 24 * 60 * 60)),
+            60 * 60 * 1000
+        );
     }
 }
