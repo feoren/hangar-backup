@@ -15,6 +15,7 @@ mod marker;
 mod place;
 mod s3;
 
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -116,6 +117,14 @@ struct Retry {
     next: Option<Instant>,
 }
 
+/// Not kept over a restart, which only makes one that is lost count as such a round later.
+#[derive(Default)]
+struct Missing {
+    /// Disks may be changed in turn.
+    copy_id: Option<String>,
+    snapshots: HashSet<i64>,
+}
+
 pub struct SecondCopy {
     pool: SqlitePool,
     seal: Seal,
@@ -133,6 +142,8 @@ pub struct SecondCopy {
     /// Held by whoever changes the settings.
     saving: Mutex<()>,
     lock_clock: Arc<LockClock>,
+    /// Which manifests only the copy still had and the last look there did not find.
+    missing: std::sync::Mutex<Missing>,
     /// So many files are found to delete before the first of them go.
     at_once: usize,
 }
@@ -159,6 +170,7 @@ impl SecondCopy {
             turn: Mutex::default(),
             saving: Mutex::default(),
             lock_clock: store.lock_clock(),
+            missing: std::sync::Mutex::default(),
             at_once: AT_ONCE,
         }
     }

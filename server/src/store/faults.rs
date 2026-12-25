@@ -61,10 +61,14 @@ pub enum Point {
     Written,
     /// A run was told by the database which chunks its device has sent, and holds none of them yet.
     Asked,
+    /// Whoever looks for backups that only manifests know has their names, and has read none yet.
+    Listed,
     /// A sweep has taken in what only manifests knew.
     Adopted,
     /// The second copy looks for what nobody needs any more.
     CopyCleans,
+    /// The second copy has read what the manifests name that only it still has.
+    CopyRead,
 }
 
 struct Stop {

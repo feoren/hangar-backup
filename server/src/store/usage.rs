@@ -1,6 +1,7 @@
 //! How much the store takes and how much is free.
 
 use std::collections::HashSet;
+use std::io;
 
 use hangar_backup_protocol::admin::MAX_STATISTICS_DAYS;
 
@@ -52,6 +53,9 @@ impl Store {
     /// [`charged`] says, and keeps it. Reads each page of its lists once: backups share those that did
     /// not change. A list that is damaged or went meanwhile counts for nothing. `false` once `stop`
     /// says so.
+    ///
+    /// What runs that broke off had sent and a new backup names now counts with the backup from here
+    /// on, so it no longer counts for them. What no backup names still does.
     pub async fn measure_device(
         &self,
         of: &Unmeasured,
@@ -59,14 +63,22 @@ impl Store {
         stop: impl Fn() -> bool,
     ) -> Result<bool, StoreError> {
         let pages: Vec<(i64, Vec<u8>)> = sqlx::query_as(
-            "SELECT MIN(run_id), object FROM run_pages JOIN runs ON runs.id = run_id
-             WHERE device_id = ? AND has_snapshot = 1 GROUP BY object",
+            "SELECT MIN(run_id) AS first, object FROM run_pages JOIN runs ON runs.id = run_id
+             WHERE device_id = ? AND has_snapshot = 1 GROUP BY object ORDER BY first",
         )
         .bind(of.device)
         .fetch_all(&self.db.pool)
         .await?;
+        let measured: Option<i64> =
+            sqlx::query_scalar("SELECT used_until FROM devices WHERE id = ?")
+                .bind(of.device)
+                .fetch_optional(&self.db.pool)
+                .await?
+                .flatten();
         let mut seen: HashSet<u128> = HashSet::new();
-        let mut used = 0;
+        // `named`: what only backups name that were not measured yet, with their pages. Those that
+        // were come first.
+        let (mut used, mut named) = (0, 0);
         for (snapshot, page) in pages {
             if stop() {
                 return Ok(false);
@@ -74,7 +86,7 @@ impl Store {
             let page = object_name(page)?;
             let (lists, chunks) = (self.pages.clone(), self.chunks.clone());
             let mut known = std::mem::take(&mut seen);
-            let (known, bytes) = self
+            let (known, bytes, page_bytes) = self
                 .work(move || {
                     let refs = match read_listing(&lists, snapshot, page) {
                         Ok(listing) => listing.refs(),
@@ -88,11 +100,20 @@ impl Store {
                             bytes += charged(chunks.stored_len(&name).map_err(ObjectError::Io)?);
                         }
                     }
-                    Ok((known, bytes))
+                    if !lists.is_there() || !chunks.is_there() {
+                        // Everything looks missing then, and would count for nothing.
+                        return Err(ObjectError::Io(io::ErrorKind::NotFound.into()).into());
+                    }
+                    let page_bytes = lists.stored_len(&page).map_err(ObjectError::Io)?;
+                    Ok((known, bytes, charged(page_bytes)))
                 })
                 .await?;
             seen = known;
             used += bytes;
+            // One that ended since is for the next time, as are the bytes of its run.
+            if measured.is_none_or(|until| snapshot > until) && snapshot <= of.newest {
+                named += bytes + page_bytes;
+            }
         }
         let mut tx = self.db.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query(
@@ -107,14 +128,37 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         // Counted with the backups now.
-        sqlx::query(
+        let own: Vec<i64> = sqlx::query_scalar(
             "DELETE FROM fresh_bytes WHERE device_id = ?1 AND run_id <= ?2
-               AND run_id IN (SELECT id FROM runs WHERE device_id = ?1 AND has_snapshot = 1)",
+               AND run_id IN (SELECT id FROM runs WHERE device_id = ?1 AND has_snapshot = 1)
+             RETURNING bytes",
         )
         .bind(of.device)
         .bind(of.newest)
-        .execute(&mut *tx)
+        .fetch_all(&mut *tx)
         .await?;
+        // The backups name more than their runs wrote: the rest came from others.
+        let mut from_others = i64::try_from(named).unwrap_or(i64::MAX) - own.iter().sum::<i64>();
+        let broken: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT run_id, bytes FROM fresh_bytes JOIN runs ON runs.id = run_id
+             WHERE fresh_bytes.device_id = ? AND state <> 'running' AND has_snapshot = 0
+             ORDER BY run_id",
+        )
+        .bind(of.device)
+        .fetch_all(&mut *tx)
+        .await?;
+        for (run, bytes) in broken {
+            let counted = bytes.min(from_others);
+            if counted <= 0 {
+                break;
+            }
+            from_others -= counted;
+            sqlx::query("UPDATE fresh_bytes SET bytes = bytes - ? WHERE run_id = ?")
+                .bind(counted)
+                .bind(run)
+                .execute(&mut *tx)
+                .await?;
+        }
         tx.commit().await?;
         Ok(true)
     }

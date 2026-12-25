@@ -96,7 +96,7 @@ impl Place {
             Self::Bucket(bucket) => bucket.list().await,
             Self::Folder { folder, .. } => {
                 let folder = folder.clone();
-                Self::on_disk(move || copying::list_folder(&folder.open()?)).await
+                Self::on_disk(move || copying::list_copy(&folder.open()?)).await
             }
         }
     }

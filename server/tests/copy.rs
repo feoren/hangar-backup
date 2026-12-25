@@ -477,6 +477,111 @@ async fn what_is_deleted_beside_the_cleaning_stays_in_the_copy() {
     assert!(left.contains(&format!("manifests/{beside}.manifest")));
 }
 
+/// Four backups that only the copy still has; the days of the first are over.
+async fn waiting_in_the_copy(app: &App) -> [i64; 4] {
+    prepare(app).await.unwrap();
+    let job = add_job(&app.store, 1).await;
+    let mut ids = [0; 4];
+    for (id, content) in ids.iter_mut().zip([b"0", b"1", b"2", b"3"]) {
+        *id = back_up(&app.store, job, &[content]).await;
+    }
+    copy(app).await;
+    for id in ids {
+        app.store.delete_snapshot(id).await.unwrap();
+    }
+    done(app.store.sweep().await.unwrap());
+    assert_eq!(copy(app).await.error, None);
+    sqlx::query("UPDATE copied_manifests SET gone_ms = gone_ms - ? WHERE run_id = ?")
+        .bind(31 * DAY)
+        .bind(ids[0])
+        .execute(&app.store.pool())
+        .await
+        .unwrap();
+    ids
+}
+
+/// The disk of the copy is away while the round reads there, so its folder is an empty mount point.
+/// What waits for its days to pass must not go because of that.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_disk_that_drops_out_loses_no_deleted_backup() {
+    let (folders, app) = with_folder("copy-drops-out").await;
+    waiting_in_the_copy(&app).await;
+    let all = copied_files(&folders);
+    let mut held = hold_up(&folders.data(), Point::CopyCleans);
+    let mut read = hold_up(&folders.data(), Point::CopyRead);
+    let mut cleaning = tokio::spawn({
+        let app = app.clone();
+        async move { copy(&app).await.error }
+    });
+    held.reached().await;
+    // Windows does not let the folder itself be renamed while the server has it open.
+    let aside = folders.0.join("aside");
+    fs::create_dir(&aside).unwrap();
+    let parts = ["manifests", "pages", "chunks", MARKER];
+    for part in parts {
+        fs::rename(folders.copy().join(part), aside.join(part)).unwrap();
+    }
+    held.go_on(false);
+    let back = || {
+        for part in parts {
+            fs::rename(aside.join(part), folders.copy().join(part)).unwrap();
+        }
+    };
+    // Back before the marker is looked at again, unless the round has ended by then.
+    let error = tokio::select! {
+        error = &mut cleaning => {
+            back();
+            read.go_on(false);
+            error.unwrap()
+        }
+        () = read.reached() => {
+            back();
+            read.go_on(false);
+            cleaning.await.unwrap()
+        }
+    };
+    assert_eq!(copied_files(&folders), all);
+    assert_eq!(error, Some(CopyError::Unreachable));
+
+    let status = copy(&app).await;
+    assert_eq!((status.error, status.snapshots), (None, 3));
+    let gone = all.len() - copied_files(&folders).len();
+    assert_eq!(gone, 3, "manifest, list and chunk of the first one");
+}
+
+/// The manifest of a backup that still waits is missing, seen by the cleaning or by the list of
+/// the week. The disk may be back only in part, so nothing goes at first. One that is really lost
+/// does not hold the cleaning up for good.
+#[tokio::test]
+async fn a_missing_manifest_counts_as_lost_only_the_next_time() {
+    for (test, listed) in [("copy-lost-clean", false), ("copy-lost-list", true)] {
+        let (folders, app) = with_folder(test).await;
+        let [_, away, lost, _] = waiting_in_the_copy(&app).await;
+        let path = |id: i64| folders.copy().join(format!("manifests/{id}.manifest"));
+        let (away, away_bytes) = (path(away), fs::read(path(away)).unwrap());
+        fs::remove_file(&away).unwrap();
+        fs::remove_file(path(lost)).unwrap();
+        let all = copied_files(&folders);
+        if listed {
+            sqlx::query("UPDATE copy_state SET listed_ms = listed_ms - ?")
+                .bind(8 * DAY)
+                .execute(&app.store.pool())
+                .await
+                .unwrap();
+        }
+        assert_eq!(copy(&app).await.error, Some(CopyError::Failed), "{test}");
+        assert_eq!(copied_files(&folders), all, "{test}");
+
+        fs::write(&away, away_bytes).unwrap();
+        let status = copy(&app).await;
+        assert_eq!((status.error, status.snapshots), (None, 2), "{test}");
+        // Three of the first, list and chunk of the lost one; the other one came back.
+        let gone = all.len() + 1 - copied_files(&folders).len();
+        assert_eq!(gone, 5, "{test}");
+        assert_eq!(copy(&app).await.error, None, "{test}");
+    }
+}
+
 /// Only so many names of files to delete are in memory at once.
 #[tokio::test]
 async fn a_copy_is_cleaned_in_parts() {

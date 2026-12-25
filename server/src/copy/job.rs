@@ -11,7 +11,7 @@ use tokio::sync::watch;
 use super::failure::Failure;
 use super::marker::{Marker, Owner};
 use super::place::Place;
-use super::{Outcome, SecondCopy, DAY_MS};
+use super::{Missing, Outcome, SecondCopy, DAY_MS};
 use crate::clock::now_ms;
 use crate::pace::Pace;
 use crate::store::copying::{path_of_manifest, path_of_object, MAX_MANIFEST_BYTES};
@@ -326,12 +326,17 @@ impl Job<'_> {
         store.note_gone_manifests(now_ms()).await?;
         let (old, waiting) = store.gone_manifests(before_ms).await?;
         let only_there = old.into_iter().chain(waiting);
+        self.may_delete().await?;
+        let mut missing = HashSet::new();
         for snapshot in only_there.filter(|snapshot| !over.contains(snapshot)) {
             let sealed = place
                 .get(&path_of_manifest(snapshot), MAX_MANIFEST_BYTES)
                 .await?;
-            // Gone or damaged: it names nothing that could still be restored.
-            let Some(sealed) = sealed else { continue };
+            let Some(sealed) = sealed else {
+                missing.insert(snapshot);
+                continue;
+            };
+            // A damaged one names nothing that could still be restored.
             lists.extend(
                 store
                     .lists_of_manifest(snapshot, sealed)
@@ -339,6 +344,9 @@ impl Job<'_> {
                     .unwrap_or_default(),
             );
         }
+        #[cfg(feature = "faults")]
+        store.reach(crate::store::faults::Point::CopyRead).await?;
+        self.forget_lost(missing).await?;
         let (mut needed_lists, mut needed_chunks) = (HashSet::new(), ShortNames::default());
         for (name, kind) in lists {
             if !needed_lists.insert(name.short()) {
@@ -377,6 +385,41 @@ impl Job<'_> {
             found.push((kind, names));
         }
         Ok(Some((found, false)))
+    }
+
+    /// Manifests that have to be in the copy and are not. The first time nothing may be deleted: the
+    /// disk may be back only in part, and what they name would look unneeded. Those that the look
+    /// before did not find either are lost, and no longer keep anything from being cleaned.
+    async fn forget_lost(&self, missing: HashSet<i64>) -> Result<(), Failure> {
+        if !missing.is_empty() {
+            self.may_delete().await?;
+        }
+        let copy_id = self.copy.state().await?.copy_id;
+        let before = {
+            let now = Missing {
+                copy_id: copy_id.clone(),
+                snapshots: missing.clone(),
+            };
+            let known = self.copy.missing.lock();
+            std::mem::replace(&mut *known.unwrap_or_else(PoisonError::into_inner), now)
+        };
+        if missing.is_empty() {
+            return Ok(());
+        }
+        if before.copy_id != copy_id || !missing.is_subset(&before.snapshots) {
+            let cause = "the manifest of a deleted backup is missing in the copy; nothing is \
+                         deleted there before another look";
+            return Err(Failure::new(CopyError::Failed, cause));
+        }
+        eprintln!(
+            "error: {} deleted backups can no longer be restored from the second copy: their \
+             manifests are gone there",
+            missing.len()
+        );
+        for snapshot in missing {
+            self.store.forget_copied_manifest(snapshot).await?;
+        }
+        Ok(())
     }
 
     async fn set_cleaning(&self, cleaning: bool) -> Result<(), Failure> {

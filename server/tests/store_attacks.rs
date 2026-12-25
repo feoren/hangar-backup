@@ -188,6 +188,66 @@ async fn what_broken_runs_sent_counts_until_it_is_swept() {
     }
 }
 
+/// A backup breaks off, the next one goes on with it and ends well: what the first sent counts with
+/// the backup, and not once more until a sweep.
+#[tokio::test]
+async fn a_backup_that_went_on_is_not_counted_twice() {
+    let folders = Folders::new("limit-resumed");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    set_quota(&store, 1_000_000).await;
+    let broken = start(&store, job).await;
+    let big = noise(700_000, 1);
+    put(&store, broken, &big).await.unwrap();
+    let list = [home(), vec![file("/home/me/a", &[&big])]].concat();
+    store.put_page(broken, 0, list.clone()).await.unwrap();
+    let failed = end(RunState::Failed, 0);
+    store.finish_run(broken, failed).await.unwrap();
+    let begun = store.start_run(job, Some(broken.run)).await.unwrap();
+    assert_eq!(begun.resumes, Some(broken.run));
+    let run = RunOf {
+        run: begun.run_id,
+        ..broken
+    };
+    let known = store.missing_chunks(run, vec![ChunkId::of(&big)]);
+    assert!(known.await.unwrap().is_empty());
+    store.put_page(run, 0, list).await.unwrap();
+    let succeeded = end(RunState::Succeeded, 1);
+    store.finish_run(run, succeeded).await.unwrap();
+    measure(&store).await;
+    let next = NewRun {
+        kind: BackupKind::Incremental,
+        ..job
+    };
+    let run = start(&store, next).await;
+    put(&store, run, &noise(200_000, 2)).await.unwrap();
+    // 700 000 + 200 000 are there, so the limit holds as before.
+    let refused = put(&store, run, &noise(200_000, 3)).await;
+    assert!(matches!(refused, Err(StoreError::Quota)), "{refused:?}");
+}
+
+/// What a broken run sent and no backup names counts on, however well the next one ends.
+#[tokio::test]
+async fn a_good_backup_does_not_hide_what_a_broken_one_left() {
+    let folders = Folders::new("limit-hidden");
+    let store = folders.open().await.unwrap();
+    let job = add_job(&store, 1).await;
+    set_quota(&store, 1_000_000).await;
+    // Named by a backup already, so naming it again forgives nothing.
+    let old = noise(300_000, 1);
+    back_up(&store, job, &[&old]).await;
+    measure(&store).await;
+    let broken = start(&store, job).await;
+    put(&store, broken, &noise(500_000, 2)).await.unwrap();
+    let failed = end(RunState::Failed, 0);
+    store.finish_run(broken, failed).await.unwrap();
+    back_up(&store, job, &[&old, &noise(100_000, 3)]).await;
+    measure(&store).await;
+    let run = start(&store, job).await;
+    let refused = put(&store, run, &noise(200_000, 4)).await;
+    assert!(matches!(refused, Err(StoreError::Quota)), "{refused:?}");
+}
+
 /// One device leaves a run open. The space of all others comes back, and it loses nothing itself.
 #[tokio::test]
 async fn an_open_run_keeps_only_what_it_needs() {

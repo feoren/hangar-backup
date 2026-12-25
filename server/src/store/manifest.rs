@@ -110,8 +110,12 @@ impl Manifests {
         self.root.join(file_name(snapshot))
     }
 
+    /// Fails without the folder, which was made at the start: an empty mount point must not pass for
+    /// a store without backups.
     pub fn ids(&self) -> Result<BTreeSet<i64>, StoreError> {
-        ids(&self.root).map_err(folder_error(&self.root))
+        fs::read_dir(&self.root)
+            .and_then(ids_of)
+            .map_err(folder_error(&self.root))
     }
 
     /// Complete or as it was before, also after a power failure.
@@ -167,12 +171,18 @@ impl Manifests {
     }
 }
 
-/// The snapshots with a manifest below `root`, also without the key.
+/// The snapshots with a manifest below `root`, also without the key. None without the folder.
 pub fn ids(root: &Path) -> io::Result<BTreeSet<i64>> {
+    match fs::read_dir(root) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(BTreeSet::new()),
+        folder => ids_of(folder?),
+    }
+}
+
+fn ids_of(folder: fs::ReadDir) -> io::Result<BTreeSet<i64>> {
     let mut ids = BTreeSet::new();
-    for path in files_in(root)? {
-        let name = path.file_name().and_then(|name| name.to_str());
-        ids.extend(name.and_then(parse_file_name));
+    for file in folder {
+        ids.extend(file?.file_name().to_str().and_then(parse_file_name));
     }
     Ok(ids)
 }

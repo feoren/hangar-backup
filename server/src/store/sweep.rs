@@ -2,10 +2,11 @@
 
 use std::collections::HashSet;
 use std::fs::DirEntry;
+use std::io;
 use std::sync::atomic::Ordering;
 
 use super::tally::Tally;
-use super::{blocking, Removed, Store, StoreError};
+use super::{blocking, ObjectError, Removed, Store, StoreError};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Swept {
@@ -139,6 +140,10 @@ impl Store {
                     stop,
                     |_| {},
                 )?;
+            }
+            // On an empty mount point nothing was found, and nothing gave its space back.
+            if !chunks.is_there() || !pages.is_there() {
+                return Err(ObjectError::Io(io::ErrorKind::NotFound.into()).into());
             }
             let sweep = match complete {
                 true => Sweep::Done(swept),

@@ -162,7 +162,20 @@ pub fn has_store(root: &Folder) -> io::Result<bool> {
     Ok(!list_folder(root)?.is_empty() || root.names()?.iter().any(|name| name == DATABASE_FILE))
 }
 
-pub fn list_folder(root: &Folder) -> io::Result<Listing> {
+/// What lies in a copy. Fails without its folders: an empty mount point has none.
+pub fn list_copy(root: &Folder) -> io::Result<Listing> {
+    list(root, |folder| folder.map(Some))
+}
+
+fn list_folder(root: &Folder) -> io::Result<Listing> {
+    list(root, if_there)
+}
+
+/// `main` says what one of the three folders is that is not there.
+fn list(
+    root: &Folder,
+    main: fn(io::Result<Folder>) -> io::Result<Option<Folder>>,
+) -> io::Result<Listing> {
     let mut listing = Listing::default();
     let mut add = |folder: &Folder, path: &str| {
         for name in folder.names()? {
@@ -170,11 +183,11 @@ pub fn list_folder(root: &Folder) -> io::Result<Listing> {
         }
         io::Result::Ok(())
     };
-    if let Some(manifests) = if_there(root.enter(MANIFESTS))? {
+    if let Some(manifests) = main(root.enter(MANIFESTS))? {
         add(&manifests, MANIFESTS)?;
     }
     for kind in [CHUNKS, PAGES] {
-        let Some(folder) = if_there(root.enter(kind))? else {
+        let Some(folder) = main(root.enter(kind))? else {
             continue;
         };
         for first in first_letters() {
@@ -216,13 +229,25 @@ fn place_of(root: Folder, path: &str) -> io::Result<(Folder, &str)> {
     Ok((folder, name))
 }
 
+/// The first folder on the way to `path`, and the way from there. Every copy has it, so without it
+/// the disk is away, which must not pass for a missing file.
+fn main_folder(root: Folder, path: &str) -> io::Result<(Folder, &str)> {
+    match path.split_once('/') {
+        Some((first, rest)) => Ok((root.enter(first)?, rest)),
+        None => Ok((root, path)),
+    }
+}
+
 /// `None` when the file is not there or longer than `max_bytes`; an error when the copy is gone.
 pub fn read_file(root: Folder, path: &str, max_bytes: usize) -> io::Result<Option<Vec<u8>>> {
+    let (root, path) = main_folder(root, path)?;
     let read = place_of(root, path).and_then(|(folder, name)| folder.read(name, max_bytes));
     Ok(if_there(read)?.flatten())
 }
 
+/// One that is not there is fine; an error when the copy is gone.
 pub fn remove_file(root: Folder, path: &str) -> io::Result<()> {
+    let (root, path) = main_folder(root, path)?;
     let removed = place_of(root, path).and_then(|(folder, name)| folder.remove_if_there(name));
     if_there(removed).map(drop)
 }
@@ -577,12 +602,21 @@ impl Store {
         ] {
             more |= self.adopt_objects(kind, there).await?;
         }
-        let known: Vec<i64> = sqlx::query_scalar("SELECT run_id FROM copied_manifests")
-            .fetch_all(pool)
-            .await?;
-        for id in known {
-            if !listing.manifests.contains(&id) {
+        let known: Vec<(i64, bool)> = sqlx::query_as(
+            "SELECT run_id, run_id IN (SELECT id FROM runs WHERE has_snapshot = 1)
+             FROM copied_manifests",
+        )
+        .fetch_all(pool)
+        .await?;
+        for (id, is_here) in known {
+            if listing.manifests.contains(&id) {
+                continue;
+            }
+            if is_here {
                 self.forget_copied_manifest(id).await?;
+            } else {
+                // Only the copy had it: the cleaning finds out whether it is lost.
+                more = true;
             }
         }
         for id in listing.manifests {

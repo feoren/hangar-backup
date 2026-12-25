@@ -54,6 +54,8 @@ impl Store {
     pub(super) async fn adopt_unknown(&self) -> Result<usize, StoreError> {
         let manifests = self.manifests.clone();
         let there = blocking(move || manifests.ids()).await?;
+        #[cfg(feature = "faults")]
+        self.reach(super::faults::Point::Listed).await?;
         let accounted = self.db.accounted().await?;
         let mut problem = None;
         let mut count = 0;
@@ -62,7 +64,14 @@ impl Store {
             let manifests = self.manifests.clone();
             let adopted = match blocking(move || manifests.read(id)).await? {
                 Some(manifest) => self.db.adopt(&manifest).await,
-                None => Err(StoreError::ManifestDamaged(id)),
+                None => {
+                    // Taken back since the names were read, see `Db::finish_run`.
+                    let manifests = self.manifests.clone();
+                    if !blocking(move || manifests.ids()).await?.contains(&id) {
+                        continue;
+                    }
+                    Err(StoreError::ManifestDamaged(id))
+                }
             };
             match adopted {
                 Ok(()) => {

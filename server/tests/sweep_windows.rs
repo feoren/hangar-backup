@@ -101,6 +101,80 @@ async fn a_run_ends_also_when_its_device_hangs_up() {
     panic!("the run did not end");
 }
 
+/// The end of a run failed, and its manifest is taken back between the look into the folder and
+/// the reading: nothing is damaged.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_manifest_that_is_taken_back_beside_a_sweep_is_not_damaged() {
+    let folders = Folders::new("window-taken-back");
+    let store = Arc::new(folders.open().await.unwrap());
+    let run = before_its_end(&store, 1).await;
+    let written = fail_to_end(&folders, &store, run).await;
+    store
+        .finish_run(run, end(RunState::Failed, 0))
+        .await
+        .unwrap();
+    std::fs::write(manifest(&folders, run), written).unwrap();
+    let mut held = hold_up(&folders.data(), Point::Listed);
+    let sweep = tokio::spawn({
+        let store = store.clone();
+        async move { store.sweep().await }
+    });
+    held.reached().await;
+    std::fs::remove_file(manifest(&folders, run)).unwrap();
+    held.go_on(false);
+    sweep.await.unwrap().unwrap();
+    assert!(backups(&store).await.is_empty());
+    // One that is there and says nothing still is.
+    std::fs::write(folders.data().join("manifests/900.manifest"), b"rubbish").unwrap();
+    let damaged = store.sweep().await;
+    assert!(matches!(damaged, Err(StoreError::ManifestDamaged(900))));
+}
+
+/// The disk of the store is away while a sweep looks for backups that only a manifest knows. An
+/// empty mount point must not pass for a store without any.
+#[tokio::test]
+async fn a_store_whose_disk_is_away_is_not_swept() {
+    let folders = Folders::new("window-away");
+    let store = folders.open().await.unwrap();
+    let run = before_its_end(&store, 1).await;
+    store
+        .finish_run(run, end(RunState::Succeeded, 1))
+        .await
+        .unwrap();
+    let (place, aside) = (folders.data().join("manifests"), folders.0.join("aside"));
+    // As in an older copy of the database.
+    for change in ["DELETE FROM devices", "DELETE FROM gone_snapshots"] {
+        sqlx::query(change).execute(&store.pool()).await.unwrap();
+    }
+    std::fs::rename(&place, &aside).unwrap();
+    let swept = store.sweep().await;
+    std::fs::rename(&aside, &place).unwrap();
+    assert!(swept.is_err(), "{swept:?}");
+    store.sweep().await.unwrap();
+    assert_eq!(read_back(&store, run.run).await, [b"content"]);
+}
+
+/// Nor does what cannot be seen count as nothing: the limit of the device would hold no more.
+#[tokio::test]
+async fn a_store_whose_disk_is_away_is_not_measured() {
+    let folders = Folders::new("window-away-measured");
+    let store = folders.open().await.unwrap();
+    let run = before_its_end(&store, 1).await;
+    store
+        .finish_run(run, end(RunState::Succeeded, 1))
+        .await
+        .unwrap();
+    for part in ["chunks", "pages"] {
+        let (place, aside) = (folders.data().join(part), folders.0.join(part));
+        std::fs::rename(&place, &aside).unwrap();
+        let of = store.unmeasured().await.unwrap().remove(0);
+        let measured = store.measure_device(&of, 0, || false).await;
+        std::fs::rename(&aside, &place).unwrap();
+        assert!(measured.is_err(), "{part}: {measured:?}");
+    }
+    assert_eq!(store.unmeasured().await.unwrap().len(), 1);
+}
+
 /// The manifest is there because the server itself ended at that moment. While the sweep looks,
 /// somebody cancels the run: the backup comes back, and what it names must still be there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
