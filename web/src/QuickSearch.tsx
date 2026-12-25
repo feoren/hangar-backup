@@ -17,7 +17,7 @@ import { FileIcon } from "./FileIcon";
 import type { MessageKey } from "./i18n";
 import { Icon, type IconName } from "./Icon";
 import { useRights, type Rights } from "./rights";
-import { findAddress, navigate, parseRoute, settingsAddress } from "./router";
+import { coverAddress, findAddress, navigate, parseRoute, settingsAddress } from "./router";
 import { cardAddress, cardsOn, tabsFor } from "./settingsCards";
 import { language, simple, text } from "./text";
 import { Dialog, ErrorText, useSending } from "./ui";
@@ -157,11 +157,20 @@ export function groupsFor(typed: string, rights: Rights, known: Known | undefine
     },
     {
       name: text("devices"),
-      entries: devices.map(({ id, name }) => ({
-        icon: "computer",
-        label: name,
-        does: { to: `/devices/${String(id)}` },
-      })),
+      entries: devices.flatMap((device): Entry[] => [
+        { icon: "computer", label: device.name, does: { to: `/devices/${String(device.id)}` } },
+        // Only for whoever looks for it: it would double the list.
+        ...(rights.manage && words.length > 0 && device.canMeasure && !device.detached
+          ? [
+              {
+                icon: "check" as const,
+                label: text("cover"),
+                detail: device.name,
+                does: { to: coverAddress(device.id) },
+              },
+            ]
+          : []),
+      ]),
     },
     {
       name: text("jobs"),

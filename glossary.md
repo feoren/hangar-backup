@@ -95,3 +95,7 @@ One English term per German domain term. Code, comments and documentation use th
 | Notfallblatt | emergency sheet | one page to print: where the server is, what is backed up and what to do in which case |
 | Schutz-Check | protection check | the points on the overview that say what the protection of the backups still lacks |
 | Auftrag übertragen | transfer a job | make the same job on other computers; the original stays |
+| Vorschau (eines Backups) | size preview | how many files and how much data the chosen folders hold, and how long the first backup takes; counted by the agent |
+| Ausschluss-Gruppe | exclude group | patterns that are left out together with one tick, for example "Temporary files" |
+| Vor dem Löschen prüfen | cover check | whether everything in a folder is in backups, compared by size and time |
+| Einrichten | first steps | the way from the password to the first backup, at `/start` |

@@ -9,6 +9,7 @@ import { DevicePage } from "./DevicePage";
 import { templateCommand } from "./HookGuide";
 import { EditJob, NewJob } from "./JobForm";
 import { LargePage } from "./LargePage";
+import { linesOf, withUsual } from "./leaveOut";
 import { isPaused } from "./JobRow";
 import { largeAddress, newJobAddress, parseRoute } from "./router";
 import { JobPage } from "./Runs";
@@ -37,6 +38,7 @@ afterEach(() => {
 });
 
 const HOME = "C:/Users/Alex";
+const USUALLY = linesOf(withUsual("", "windows"));
 const CHROME = `${HOME}/AppData/Local/Google/Chrome/User Data`;
 
 const buttons = (label: string) =>
@@ -193,7 +195,8 @@ describe("a new job", () => {
     expect(made()).toMatchObject({
       name: text("place.several"),
       paths: [`${HOME}/Documents`, `${HOME}/Pictures`, `${HOME}/Desktop`],
-      excludes: [],
+      // What comes back by itself is left out from the start.
+      excludes: USUALLY,
       schedules: NEW_JOB.schedules,
     });
   });
@@ -209,7 +212,7 @@ describe("a new job", () => {
     await press(text("job.create"));
     expect(made()).toMatchObject({
       paths: [CHROME],
-      excludes: [`${CHROME}/**/Cache`, `${CHROME}/**/Code Cache`],
+      excludes: [...USUALLY, `${CHROME}/**/Cache`, `${CHROME}/**/Code Cache`],
     });
   });
 

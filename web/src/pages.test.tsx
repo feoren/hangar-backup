@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { AddDevice, browserSystem, installLine, SETUP_FILE } from "./AddDevice";
+import { linesOf, withUsual } from "./leaveOut";
 import { EditJob, NewJob } from "./JobForm";
 import { Overview } from "./Overview";
 import { bytes, share } from "./format";
@@ -324,7 +325,7 @@ it("makes a job of folders chosen on the device", async () => {
       enabled: true,
       method: "incremental",
       paths: ["C:/Users", "//nas/share"],
-      excludes: [],
+      excludes: linesOf(withUsual("", "windows")),
       schedules: [
         { kind: "incremental", weekdays: [0, 1, 2, 3, 4, 5], minute: 720 },
         { kind: "full", weekdays: [6], minute: 720 },

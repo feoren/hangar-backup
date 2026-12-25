@@ -96,7 +96,8 @@ describe("the overview", () => {
     expect(document.querySelectorAll(".welcome-steps li").length).toBe(3);
     // No statistics of nothing.
     expect(document.querySelector(".statistics")).toBeNull();
-    expect(document.querySelectorAll("button").length).toBe(1);
+    const steps = [...document.querySelectorAll("button, a.button")];
+    expect(steps.map((one) => one.getAttribute("href"))).toEqual(["/start"]);
   });
 
   it("leads from a computer without a job to its first one", async () => {

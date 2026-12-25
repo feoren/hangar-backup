@@ -17,7 +17,7 @@ export const SETTINGS_TABS = ["told", "safe", "people", "access"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 export type Route =
-  | { page: "overview" | "statistics" | "activity" | "emergency" | "missing" }
+  | { page: "overview" | "statistics" | "activity" | "emergency" | "start" | "missing" }
   /** A shared file, for whoever has its link; nobody is signed in there. */
   | { page: "share" }
   /** A search through all backups of every device. */
@@ -35,6 +35,10 @@ export type Route =
   | { page: "large"; id: number; path: string | null }
   /** With a partition it is a folder inside the image of a disk. */
   | { page: "snapshot"; id: number; path: string | null; partition: number | null }
+  /** Whether all of a folder is backed up, before somebody deletes it. */
+  | { page: "cover"; id: number; path: string | null }
+  /** The newest backup that has a folder, opened there. */
+  | { page: "at"; id: number; path: string }
   /** The earlier states of one file of a device. */
   | { page: "versions"; id: number; path: string }
   /** What is different in a backup from an older one, by default from the one before. */
@@ -55,6 +59,8 @@ const PATTERNS = [
   ["run", /^\/runs\/(\d{1,15})$/],
   ["restore", /^\/restores\/(\d{1,15})$/],
   ["snapshot", /^\/backups\/(\d{1,15})$/],
+  ["cover", /^\/devices\/(\d{1,15})\/cover$/],
+  ["at", /^\/devices\/(\d{1,15})\/at$/],
   ["versions", /^\/devices\/(\d{1,15})\/versions$/],
   ["changes", /^\/backups\/(\d{1,15})\/changes$/],
   ["search", /^\/devices\/(\d{1,15})\/search$/],
@@ -82,6 +88,7 @@ export function parseRoute(address: string): Route {
   if (pathname === "/runs") return { page: "runs", ...runFilter(search) };
   if (pathname === "/statistics") return { page: "statistics" };
   if (pathname === "/emergency") return { page: "emergency" };
+  if (pathname === "/start") return { page: "start" };
   const [, settings, tab] = /^\/(settings)(?:\/([a-z]+))?$/.exec(pathname) ?? [];
   if (settings !== undefined) {
     const card = new URLSearchParams(search).get("card");
@@ -107,8 +114,10 @@ export function parseRoute(address: string): Route {
       case "snapshot":
         return { page, id, path, partition: ids(values.get("partition"))[0] ?? null };
       case "large":
+      case "cover":
         return { page, id, path };
       case "versions":
+      case "at":
         return path === null ? { page: "missing" } : { page, id, path };
       case "changes":
         return { page, id, since: ids(values.get("since"))[0] ?? null };
@@ -157,6 +166,11 @@ export const newJobAddress = (device: number, paths: string[]) =>
   `/devices/${String(device)}/new-job?${new URLSearchParams(
     paths.map((path) => ["path", path]),
   ).toString()}`;
+
+export const coverAddress = (device: number, path: string | null = null) =>
+  `/devices/${String(device)}/cover${
+    path === null ? "" : `?${new URLSearchParams({ path }).toString()}`
+  }`;
 
 export const versionsAddress = (device: number, path: string) =>
   `/devices/${String(device)}/versions?${new URLSearchParams({ path }).toString()}`;

@@ -23,6 +23,12 @@ export interface BackendOptions {
   as?: string;
   /** Whether the first computer backs up a whole disk, too. */
   disks?: boolean;
+  /** A server that was just set up: no computer until the first invite, no job, no backup. */
+  fresh?: boolean;
+  /** Whether a long backup of the first job is on its way. */
+  live?: boolean;
+  /** How long a backup takes. */
+  runSeconds?: number;
   /** The lock period at the start; it is off without one. */
   lockDays?: number;
 }

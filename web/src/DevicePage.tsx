@@ -11,7 +11,7 @@ import { JobList, Presence, useEverything } from "./Overview";
 import { Paused, PauseMenu } from "./Pause";
 import { QuotaCard } from "./Quota";
 import { useRights } from "./rights";
-import { Link, navigate, rescueAddress } from "./router";
+import { coverAddress, Link, navigate, rescueAddress } from "./router";
 import { text } from "./text";
 import { Confirm, Dialog, ErrorText, Field, PageTitle, useSending, Waiting } from "./ui";
 import { Unprotected } from "./Unprotected";
@@ -66,6 +66,15 @@ export function DevicePage({ id }: { id: number }) {
         <section className="card" aria-labelledby="search">
           <h2 id="search">{text("search")}</h2>
           <SearchForm device={id} query="" />
+        </section>
+      )}
+      {manage && hasJobs && !detached && device.canMeasure && (
+        <section className="card image-backup" aria-labelledby="cover">
+          <h2 id="cover">{text("cover")}</h2>
+          <p>{text("cover.why")}</p>
+          <Link to={coverAddress(id)} className="button quiet">
+            {text("cover.choose")}
+          </Link>
         </section>
       )}
       {/* In an emergency somebody looks here first. */}

@@ -83,12 +83,14 @@ interface AddDeviceProps {
   known: Device[];
   /** Takes the new one instead of offering its first job. */
   take?: (device: Device) => void;
+  /** What comes next where it is taken; by default the move goes on. */
+  next?: string;
   close: () => void;
   reload: () => Promise<void>;
 }
 
 /** Shows the invite and waits for the device that uses it. */
-export function AddDevice({ known, take, close, reload }: AddDeviceProps) {
+export function AddDevice({ known, take, next, close, reload }: AddDeviceProps) {
   const enrollment = useLoaded(invite, null);
   const downloads = useLoaded(fetchDownloads, null);
   const devices = useLoaded(fetchDevices, 2000);
@@ -122,7 +124,9 @@ export function AddDevice({ known, take, close, reload }: AddDeviceProps) {
             </svg>
             <p>
               <strong>{text("device.added", { name: added.name })}</strong>
-              <span className="muted">{text(take ? "move.added" : "device.added.next")}</span>
+              <span className="muted">
+                {next ?? text(take ? "move.added" : "device.added.next")}
+              </span>
             </p>
           </div>
           <div className="actions">

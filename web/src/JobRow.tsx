@@ -16,6 +16,7 @@ import {
 } from "./api";
 import { ago, bytes, count } from "./format";
 import { Icon } from "./Icon";
+import { LiveProgress } from "./LiveProgress";
 import type { Everything } from "./Overview";
 import { plain, shownPath } from "./paths";
 import { AskToResume, Waits } from "./Pause";
@@ -79,7 +80,20 @@ export function JobRow({ job, device, all, reload, alone }: JobRowProps) {
             {text(job.image ? "restore" : "job.files")}
           </Link>
         )}
-        {running ? (
+        {!running && manage && !device.detached && (
+          <StartButton
+            job={job}
+            device={device}
+            waiting={waiting ?? null}
+            busy={busy}
+            hasBackup={latest !== undefined}
+            reload={reload}
+          />
+        )}
+      </div>
+      {/* Below, with the room of the whole row: how far it is wants to be read. */}
+      {running && (
+        <div className="job-running">
           <Progress
             run={running}
             platform={device.platform}
@@ -87,20 +101,8 @@ export function JobRow({ job, device, all, reload, alone }: JobRowProps) {
             nowMs={nowMs}
             reload={reload}
           />
-        ) : (
-          manage &&
-          !device.detached && (
-            <StartButton
-              job={job}
-              device={device}
-              waiting={waiting ?? null}
-              busy={busy}
-              hasBackup={latest !== undefined}
-              reload={reload}
-            />
-          )
-        )}
-      </div>
+        </div>
+      )}
     </li>
   );
 }
@@ -126,7 +128,15 @@ interface ProgressProps {
 }
 
 /** What a run did so far: files, or for an image how much of its source it has read. */
-function progressText({ image, stats }: Run) {
+function progressText({ image, stats, expected }: Run) {
+  if (expected && !image) {
+    return text("live.of", {
+      done: count(stats.files),
+      total: count(Math.max(stats.files, expected.files)),
+      size: bytes(stats.bytes),
+      all: bytes(Math.max(stats.bytes, expected.bytes)),
+    });
+  }
   return image
     ? text("progress.image", { read: bytes(stats.bytesRead), size: bytes(stats.bytes) })
     : text("progress", { files: count(stats.files), size: bytes(stats.bytes) });
@@ -144,11 +154,7 @@ export function Progress({ run, platform, pause, nowMs, reload }: ProgressProps)
   return (
     <div className="progress">
       {/* Nothing moves while it waits. */}
-      {run.held ? (
-        <Waits pause={pause} nowMs={nowMs} />
-      ) : (
-        <progress aria-label={text("state.running")} />
-      )}
+      {run.held ? <Waits pause={pause} nowMs={nowMs} /> : <LiveProgress run={run} nowMs={nowMs} />}
       <small>{progressText(run)}</small>
       <small className="path">
         {run.currentPath === null ? "" : shownPath(run.currentPath, platform)}
@@ -174,13 +180,15 @@ interface StartButtonProps {
   reload: () => Promise<void>;
   /** Where it is not the usual button beside a job: what it says there, and it stands alone. */
   label?: string;
+  /** It is what the page is there for. */
+  main?: boolean;
 }
 
 const ASK_AGAIN_MS = 1500;
 
 /** Orders a backup and says what it waits for until it begins. */
 export function StartButton(props: StartButtonProps) {
-  const { job, device, waiting, busy, hasBackup, reload, label } = props;
+  const { job, device, waiting, busy, hasBackup, reload, label, main = false } = props;
   const { sending, error, send } = useSending();
   const [order, setOrder] = useState<number | null>(null);
   const [refused, setRefused] = useState(false);
@@ -250,7 +258,7 @@ export function StartButton(props: StartButtonProps) {
               one before there is any backup to build on. An image is always read whole. */}
           <button
             type="button"
-            className="quiet"
+            className={main ? undefined : "quiet"}
             disabled={sending}
             onClick={() => void ask(hasBackup && !job.image ? job.method : "full")}
           >

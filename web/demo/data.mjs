@@ -530,6 +530,7 @@ export function makeData({ now = NOW, offsetMinutes = 0, version = "0.2.0", disk
     can_wake: true,
     can_no_links: true,
     can_disks: true,
+    can_measure: true,
   };
 
   const devices = [

@@ -17,15 +17,22 @@ import { Icon } from "./Icon";
 import { Link } from "./router";
 import { text } from "./text";
 
+interface PageTitleProps {
+  title: string;
+  /** What the tab of the browser says before the title, such as how far a backup is. */
+  tab?: string | null;
+  children?: ReactNode;
+}
+
 /** The heading of a page. Takes the focus, so a screen reader starts here and not at the top. */
-export function PageTitle({ title, children }: { title: string; children?: ReactNode }) {
+export function PageTitle({ title, tab = null, children }: PageTitleProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus();
   }, []);
   useEffect(() => {
-    document.title = `${title} | Hangar Backup`;
-  }, [title]);
+    document.title = `${tab === null ? "" : `${tab} | `}${title} | Hangar Backup`;
+  }, [title, tab]);
   return (
     <header className="page-title">
       <h1 ref={heading} tabIndex={-1}>
