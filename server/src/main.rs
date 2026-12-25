@@ -40,6 +40,7 @@ async fn open_store(config: &Config) -> anyhow::Result<Store> {
 #[tokio::main]
 async fn run() -> anyhow::Result<()> {
     let config = Config::from_env()?;
+    let heartbeat = Config::heartbeat()?;
     let mut store = open_store(&config).await?;
     store.set_ballast(BALLAST_BYTES);
     store.keep_ballast().await;
@@ -55,6 +56,7 @@ async fn run() -> anyhow::Result<()> {
         .with_context(|| format!("cannot listen on {}", config.address))?;
     let mut app = App::new(store, &config, identity.as_ref()).await?;
     app.copy = SecondCopy::new(&app.store, copy);
+    app.heartbeat = heartbeat;
     let app = Arc::new(app);
     let scheme = if config.tls { "https" } else { "http" };
     println!(
@@ -70,6 +72,14 @@ async fn run() -> anyhow::Result<()> {
             "without encryption of its own: only the reverse proxy may reach this port, and it \
              must append the client's address to X-Forwarded-For"
         ),
+    }
+    if let Some(heartbeat) = &app.heartbeat {
+        println!(
+            "a heartbeat goes to the monitoring service every {} seconds while the store works, the \
+             first one in {} seconds",
+            heartbeat.every.as_secs(),
+            heartbeat.rest.as_secs()
+        );
     }
     if config.trusts_the_whole_network() {
         eprintln!(

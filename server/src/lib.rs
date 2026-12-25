@@ -17,6 +17,7 @@ pub mod config;
 pub mod confirmed;
 pub mod copy;
 pub mod devices;
+pub mod heartbeat;
 pub mod http;
 pub mod image_files;
 pub mod jobs;

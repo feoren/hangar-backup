@@ -61,6 +61,8 @@ All settings go into `.env` (in Portainer: the environment variables of the stac
 | `HANGAR_BACKUP_TLS`             | `on`                            | `off` only behind a reverse proxy with a certificate of its own                 |
 | `HANGAR_BACKUP_TRUSTED_PROXIES` | loopback and private networks   | whose `X-Forwarded-For` counts with `HANGAR_BACKUP_TLS=off`; see below          |
 | `HANGAR_BACKUP_COPY`            | none                            | folder in the container for the [second copy](#a-second-copy), such as `/copy`  |
+| `HANGAR_BACKUP_HEARTBEAT_URL`   | none                            | [monitoring service](#when-the-server-itself-is-down) that warns about an outage |
+| `HANGAR_BACKUP_HEARTBEAT_SECONDS` | `300`                           | time between two heartbeats, 60 to 86400                                        |
 
 On a rented server "every address" is the whole internet, and Docker usually goes past a firewall
 like ufw. Either bind the port to `127.0.0.1` and put a reverse proxy in front, or make sure the
@@ -508,6 +510,61 @@ environment:
 ```
 
 The file replaces the public authorities: put those you also need into it.
+
+## When the server itself is down
+
+A server that is down sends no notice. A monitoring service can notice it instead: the server sends it
+a heartbeat every 5 minutes, and the service warns you when they stop coming. Any service works that
+gives you an address to be called regularly. **Let it run on another machine**, or it goes down
+together with the server.
+
+A heartbeat goes out only while the server could take a backup: the database takes a write, the data
+folder takes a small file, which is deleted again at once, and the disk has the 1 GiB left that backups
+leave free. So a warning can also mean a full or broken disk; `docker compose logs server` then says why.
+The heartbeat does not say whether devices reach the server or whether backups succeed: the
+[notices](#notices-and-a-certificate-of-your-own) tell about backups.
+
+**Healthchecks** ([healthchecks.io](https://healthchecks.io) or your own):
+
+1. Add a check with a simple schedule: period **5 minutes**, grace time **10 minutes**.
+2. Copy its ping address into `.env`, then run `docker compose up -d`:
+
+   ```sh
+   HANGAR_BACKUP_HEARTBEAT_URL=https://hc-ping.com/<id>
+   ```
+
+3. After a minute the check must turn green. Look at it: Healthchecks also answers an unknown address
+   with success, so the server cannot tell a typing error.
+
+**Uptime Kuma:**
+
+1. Add a monitor of the type **Push** with a heartbeat interval of **600 seconds**. The interval is all
+   the time it waits, so it must be longer than that of the server.
+2. Copy its push address as it is, `?status=up&msg=OK&ping=` included, into `.env`, then run
+   `docker compose up -d`:
+
+   ```sh
+   HANGAR_BACKUP_HEARTBEAT_URL=http://192.168.1.20:3001/api/push/<token>?status=up&msg=OK&ping=
+   ```
+
+3. After a minute the monitor must be up.
+
+Now try it: stop the server until the warning arrives, then start it again.
+
+- With another `HANGAR_BACKUP_HEARTBEAT_SECONDS` set the period to the same time, and let the service
+  wait at least twice as long altogether, and never less than 5 minutes more than the period: an update
+  or a restart takes a moment, the first heartbeat comes a minute after the start, and one that failed is
+  tried again after a minute.
+- **The address is a secret.** Whoever knows it can send heartbeats for a server that is down. The server
+  never logs it, but `docker inspect` shows it, as every setting. A heartbeat holds nothing about computers,
+  jobs or the version; the service sees your IP address and that a Hangar Backup server calls.
+- With `http://` the server reaches only addresses of your own network, for an Uptime Kuma without a
+  certificate; there others in that network could read the address along the way. Over the internet it must
+  be `https://` with a valid certificate. For an authority of your own see `SSL_CERT_FILE`
+  [above](#notices-and-a-certificate-of-your-own).
+- Redirects are not followed: enter the final address. One with a user name and password in it is refused.
+- A wrong setting keeps the server from starting and the log names it. A heartbeat that fails holds nothing
+  up; the log names the trouble once and says when it is over.
 
 ## Updating
 

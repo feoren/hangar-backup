@@ -21,6 +21,7 @@ use crate::commands::{self, Browsing, Commands};
 use crate::config::Config;
 use crate::copy::SecondCopy;
 use crate::devices::{DeviceError, Devices};
+use crate::heartbeat::Heartbeat;
 use crate::image_files::Places;
 use crate::jobs::{Jobs, JobsError};
 pub use crate::limits::Paces;
@@ -110,6 +111,8 @@ pub struct App {
     pub copy: SecondCopy,
     /// How the server reaches others.
     pub outgoing: Outgoing,
+    /// `None` until whoever starts the server gives it one.
+    pub heartbeat: Option<Heartbeat>,
     /// How long a device may take to list a folder.
     pub browse_wait: Duration,
     stored: Mutex<Stored>,
@@ -324,6 +327,7 @@ impl App {
             check: Check::new(store.pool()),
             copy: SecondCopy::new(&store, None),
             outgoing: Outgoing::default(),
+            heartbeat: None,
             store,
             attempts: Attempts::default(),
             rescue_attempts: Attempts::default(),

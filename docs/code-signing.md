@@ -35,7 +35,8 @@ send nothing to the project: no telemetry, no usage statistics, no crash reports
   (WebView2 on Windows, WKWebView on macOS), and opens your server in your browser. The web view is
   Microsoft's or Apple's and follows the settings of your system.
 - **Server:** keeps the backups. It sends data elsewhere only where the administrator sets that up:
-  the second copy to an S3 bucket, and notices by mail, ntfy or a webhook.
+  the second copy to an S3 bucket, notices by mail, ntfy or a webhook, and a heartbeat without any
+  data to a monitoring service.
 - **Downloading** the software from GitHub, or the server image from GitHub's registry, is covered by
   GitHub's privacy statement.
 

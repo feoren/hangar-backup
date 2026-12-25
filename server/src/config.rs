@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use hangar_backup_protocol::{validate_address, InviteError};
 
+use crate::heartbeat::{Heartbeat, HeartbeatError};
 use crate::proxies::{ProxiesError, TrustedProxies};
 use crate::store::copying::{CopyFolder, Inside};
 
@@ -26,6 +27,8 @@ pub enum ConfigError {
     PublicUrl(#[from] InviteError),
     #[error(transparent)]
     TrustedProxies(#[from] ProxiesError),
+    #[error(transparent)]
+    Heartbeat(#[from] HeartbeatError),
 }
 
 #[derive(Debug, Clone)]
@@ -48,6 +51,12 @@ pub struct Config {
 impl Config {
     pub fn from_env() -> Result<Self, ConfigError> {
         Self::read(from_env)
+    }
+
+    /// The sign of life for a monitoring service. Only the environment names its address: from the
+    /// web interface nobody makes the server talk to one, or silences it.
+    pub fn heartbeat() -> Result<Option<Heartbeat>, ConfigError> {
+        Ok(Heartbeat::read(from_env)?)
     }
 
     /// The folder for the second copy, such as a USB disk or a NAS. Only the environment names it:
