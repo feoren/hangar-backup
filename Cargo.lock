@@ -1382,7 +1382,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-backup-agent"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
@@ -1417,7 +1417,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-backup-disk"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "hangar-backup-disk",
  "thiserror 2.0.21",
@@ -1425,7 +1425,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-backup-export"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -1436,7 +1436,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-backup-protocol"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "aws-lc-rs",
  "serde",
@@ -1448,7 +1448,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-backup-server"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -1491,7 +1491,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-backup-tls"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "hangar-backup-protocol",
  "rustls",
@@ -1500,7 +1500,7 @@ dependencies = [
 
 [[package]]
 name = "hangar-backup-tray"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "hangar-backup-agent",

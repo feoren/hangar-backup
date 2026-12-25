@@ -109,6 +109,10 @@ computer is in the [agent guide](docs/agent.md).
 - **Honest results.** A file that could not be read is a warning with its path, never a silent gap.
 - **Tried out by itself.** Once a week every computer restores a few files it still has, compares them
   and deletes them again. The job says whether it worked.
+- **You know what you get.** Before the first backup a job says how much it takes and about how long,
+  and leaves out temporary files, caches and the like with one tick.
+- **Safe to delete?** Before you delete a folder from a computer, one page tells you whether everything
+  in it is in your backups.
 - **At the right moment.** A job can start when its drive is plugged in, wake the computer, and wait
   while it runs on battery or a metered connection. Pause a job or a whole computer whenever you
   like.
@@ -121,8 +125,14 @@ computer is in the [agent guide](docs/agent.md).
   pictures, PDF files and text, and download a file or a whole folder as a ZIP.
 - **Find what was deleted long ago.** One search goes through all backups of all computers, every file
   has a page with its earlier versions, and two backups can be compared.
-- **Share a file by link.** Whoever has the link downloads that one file without an account. It
-  expires after the days you choose, works once if you like, and you can end it at any time.
+- **See what changed.** Move through all backups of a folder with a slider, and compare two versions
+  of a text or a picture side by side.
+- **Earlier versions with a right-click.** On Windows a file or folder in the Explorer leads straight
+  to them.
+- **Share by link.** Whoever has the link downloads that one file or folder without an account, with
+  a password if you like. It expires after the days you choose, and you can end it at any time.
+- **Take a backup along.** A backup or a folder becomes one [encrypted file](docs/export-format.md)
+  that the agent opens without the server.
 - **A computer that no longer starts.** Start it from a [rescue stick](docs/rescue-stick.md) with a
   code from the web interface and write its disk back from the server. Single files come out of the
   image without it.
@@ -146,11 +156,15 @@ computer is in the [agent guide](docs/agent.md).
   not even with your password.
 - **A second copy.** The server checks its backups and copies them to another disk, a NAS or online
   storage.
-- **At a glance.** What needs a look comes first, then every computer with its last 30 days, and
-  charts of the new data, the results and the space saved. A short check says what your protection
-  still lacks.
-- **An emergency sheet.** One page to print: where the server is, what is backed up, and what to do
-  when a computer or the server fails.
+- **Silent gaps are found.** The server says so when a folder is suddenly empty or a job has brought
+  nothing new for weeks.
+- **At a glance.** What needs a look comes first, then every computer with its last 30 days, in groups
+  if you like. A running backup shows its speed and the time left, and a map shows what takes the
+  most space.
+- **Ready for the bad day.** An emergency sheet to print says what to do when a computer or the server
+  fails, and a drill in five steps shows twice a year whether it would work.
+- **Sign in with a passkey.** Finger, face or PIN instead of the password, when the server has a name
+  and a valid certificate.
 - **The same job on several computers.** Transfer a job, and you see beforehand which of its folders
   exist there.
 - **Connected with one invite.** The agent calls the server, never the other way round, so no port
@@ -158,7 +172,8 @@ computer is in the [agent guide](docs/agent.md).
 - **No domain needed.** The server makes its own certificate, and the invite tells the agent which
   one to trust.
 - **Up to date with one click.** The web interface updates the agents, one or several at once; they
-  take only signed versions.
+  take only signed versions. For the server itself it shows the command, and looks for new versions
+  only if you turn that on.
 - **Runs in the background.** The agent is a service on Windows, Linux (systemd) and macOS (launchd).
   On Windows and macOS an icon beside the clock shows how the backups stand and starts one on a
   click.
@@ -358,6 +373,7 @@ Computer
 |  hangar-backup-tls           TLS client that accepts exactly the server's own certificate
 |  hangar-backup-protocol      wire types shared by server and agent
 |  hangar-backup-disk          partition table of a disk, shared by server and agent
+|  hangar-backup-export        encrypted export file, shared by server and agent
 |
 |  HTTPS, always started by the agent
 v

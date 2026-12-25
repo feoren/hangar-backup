@@ -203,7 +203,17 @@ Thin slices, in this order:
     It needs no password again, as the same session can download the file anyway; a new password of
     the admin, turning on the second factor and `reset-password` end all links.
     Left for later: a notice when a link is made, and a limit of the pixels of a tile, as a small file
-    can unfold to a huge picture in the browser.
+    can unfold to a huge picture in the browser. Not published on its own; its features come with 0.4.0.
+14. **0.4.0 (owner, 2026-12-25):** seventeen more ideas, built together. Setting up: first steps, groups
+    of excludes, a size preview, a check before deleting. Looking: live progress, a timeline,
+    comparing versions, a storage map, groups of computers, an overview to arrange. Trust: passkeys,
+    links to folders with a password, encrypted exports (`docs/export-format.md`). Upkeep, with the
+    decisions in [[0009-upkeep]]: the emergency drill, silent gaps, news of the server version.
+    **The check before deleting never promises too much:** only the newest undamaged backup of a job
+    counts, by exact path, kind, size and time; every doubt counts as not backed up.
+    **A passkey replaces only the sign-in.** Where the server asks for the password again, it still does.
+    Left out: an entry in the file managers of Linux and macOS (the agent's folder is readable by root
+    only, and Nautilus and Automator would need extensions of their own).
 
 ## Consequences
 Server, agent and web can be worked on in parallel once the wire types are fixed for a slice. A
