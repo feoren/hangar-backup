@@ -25,7 +25,7 @@ pub(super) async fn overview(
     let mut overview = app.jobs.overview(who, now_ms()).await?;
     overview.waiting = app.commands.waiting(who).await?;
     for run in &mut overview.running {
-        run.current_path = app.path(run);
+        app.live(run);
     }
     // The rest is about the whole server.
     if who != Person::Admin {

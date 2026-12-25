@@ -23,6 +23,7 @@ pub mod http;
 pub mod image_files;
 pub mod jobs;
 mod limits;
+pub mod measure;
 pub mod members;
 mod names;
 pub mod notices;

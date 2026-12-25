@@ -844,6 +844,7 @@ pub fn fast() -> Timing {
         final_limit: Duration::from_secs(2),
         settle: Duration::from_secs(3),
         listing_limit: Duration::from_millis(500),
+        measure_limit: Duration::from_secs(10),
         owed_limit: Duration::from_secs(30),
         hold_limit: Duration::from_secs(60),
         unreachable_after: Duration::from_secs(3600),

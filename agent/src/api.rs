@@ -9,9 +9,9 @@ use std::time::{Duration, Instant};
 use bytes::Bytes;
 use hangar_backup_protocol::admin::ErrorBody;
 use hangar_backup_protocol::agent::{
-    ChunkQuery, CommandResult, DevicePause, DeviceToken, EnrollRequest, EnrollResponse, EntryPage,
-    EntryPageResponse, FinishRun, MissingChunks, PollResponse, Progress, ProgressResponse,
-    RestoreCount, StartRun, StartedRun, AGENT_FEATURES, MAX_PAGE_BYTES,
+    ChunkQuery, CommandResult, CoverPage, DevicePause, DeviceToken, EnrollRequest, EnrollResponse,
+    EntryPage, EntryPageResponse, FinishRun, MissingChunks, PollResponse, Progress,
+    ProgressResponse, RestoreCount, StartRun, StartedRun, AGENT_FEATURES, MAX_PAGE_BYTES,
 };
 #[cfg(any(target_os = "linux", test))]
 use hangar_backup_protocol::disk::{
@@ -128,6 +128,7 @@ struct Inner {
     pace: Pace,
     /// Whether the server's config says it takes the code beside a message.
     reasons: AtomicBool,
+    expected: AtomicBool,
     /// What the poll names; [`AGENT_FEATURES`] until told otherwise.
     features: OnceLock<String>,
     /// How far the clock of the server is ahead of this one, in ms; [`UNKNOWN`] before the first
@@ -226,6 +227,7 @@ impl Api {
                 timing,
                 pace: Pace::default(),
                 reasons: AtomicBool::new(false),
+                expected: AtomicBool::new(false),
                 features: OnceLock::new(),
                 ahead: AtomicI64::new(UNKNOWN),
             }),
@@ -281,6 +283,15 @@ impl Api {
         };
         let tries = Tries::Once(self.timing().attempt_timeout);
         self.exchange(&spec, tries, control).await.map(drop)
+    }
+
+    /// Whether the server takes what a run counted ahead.
+    pub fn send_expected(&self, takes: bool) {
+        self.inner.expected.store(takes, Ordering::Relaxed);
+    }
+
+    pub fn takes_expected(&self) -> bool {
+        self.inner.expected.load(Ordering::Relaxed)
     }
 
     pub fn send_reasons(&self, takes: bool) {
@@ -446,6 +457,25 @@ impl Api {
     }
 
     /// Tells the server how far a restore is. 409 when the order is answered or withdrawn.
+    /// Some of what a check before deleting found. One try: the server waits no longer than the
+    /// check lasts.
+    pub async fn listing(
+        &self,
+        command: i64,
+        page: &CoverPage,
+        control: &Control,
+    ) -> Result<(), ApiError> {
+        let path = format!("/commands/{command}/listing");
+        self.post(
+            path,
+            page,
+            Tries::Once(self.timing().measure_limit),
+            control,
+        )
+        .await
+        .map(drop)
+    }
+
     pub async fn restore_progress(
         &self,
         command: i64,

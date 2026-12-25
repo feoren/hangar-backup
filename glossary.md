@@ -106,7 +106,9 @@ One English term per German domain term. Code, comments and documentation use th
 | Ansicht (der Übersicht) | view | size, order and hidden cards, remembered by one browser |
 | Vorschau (eines Backups) | size preview | how many files and how much data the chosen folders hold, and how long the first backup takes; counted by the agent |
 | Ausschluss-Gruppe | exclude group | patterns that are left out together with one tick, for example "Temporary files" |
-| Vor dem Löschen prüfen | cover check | whether everything in a folder is in backups, compared by size and time |
 | Einrichten | first steps | the way from the password to the first backup, at `/start` |
 | Passkey | passkey | signs in with the finger, the face or the PIN of a device instead of the password |
 | Export zum Mitnehmen | export | a backup or a folder of it as one encrypted file that opens without the server |
+| Messen | measure | counts what folders of a device would take in a backup, without reading a file |
+| Prüfen vor dem Löschen | cover | whether everything in a folder is in the newest backups just as it is there now; `covered` / `uncovered` |
+| Vorausgezählt | expected | how many files and bytes a running backup will go through |

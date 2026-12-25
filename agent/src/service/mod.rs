@@ -172,6 +172,7 @@ pub async fn run(
         listing: Default::default(),
         browsing: Default::default(),
         disk_listing: Default::default(),
+        measuring: Default::default(),
         status_dir: settings.status_dir.clone(),
         state: Mutex::new(State {
             jobs: Vec::new(),

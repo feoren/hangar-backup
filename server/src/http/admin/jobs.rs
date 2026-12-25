@@ -241,7 +241,7 @@ pub(super) async fn runs(
     };
     let mut runs = app.jobs.runs_of(session.person(), filter).await?;
     for run in &mut runs {
-        run.current_path = app.path(run);
+        app.live(run);
     }
     Ok(Json(runs))
 }
@@ -255,7 +255,7 @@ pub(super) async fn run(
     let mut run = app.jobs.run_of(who, path?.0).await?;
     let report = app.store.report(run.id).await?;
     let report = app.jobs.told(who, run.job_id, report).await?;
-    run.current_path = app.path(&run);
+    app.live(&mut run);
     run.message = report.message;
     Ok(Json(RunDetails {
         run,

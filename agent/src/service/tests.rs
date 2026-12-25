@@ -89,6 +89,7 @@ fn late(dir: &TempDir) -> Shared {
         listing: Default::default(),
         browsing: Default::default(),
         disk_listing: Default::default(),
+        measuring: Default::default(),
         status_dir: dir.path().to_owned(),
         state: Mutex::new(State {
             jobs: Vec::new(),

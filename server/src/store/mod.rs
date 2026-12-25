@@ -18,6 +18,7 @@ mod check;
 mod compare;
 mod concerns;
 pub mod copying;
+mod cover;
 mod db;
 mod earlier;
 mod error;

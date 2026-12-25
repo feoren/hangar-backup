@@ -5,6 +5,7 @@ mod cookies;
 mod devices;
 mod image_files;
 mod jobs;
+mod measure;
 mod members;
 mod overview;
 mod rescue;
@@ -209,6 +210,16 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .merge(closed)
         .layer(from_fn(require_header))
         // Before anything is written, signing in above all.
+        .layer(from_fn_with_state(app.clone(), free_room))
+}
+
+/// What waits for a device to look through folders; it has a longer deadline than the rest.
+pub(super) fn asking(app: &Arc<App>) -> Router<Arc<App>> {
+    Router::new()
+        .route("/devices/{id}/measure", post(measure::measure))
+        .route("/devices/{id}/cover", post(measure::cover))
+        .route_layer(from_fn_with_state(app.clone(), require_admin))
+        .layer(from_fn(require_header))
         .layer(from_fn_with_state(app.clone(), free_room))
 }
 

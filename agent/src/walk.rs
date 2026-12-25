@@ -41,6 +41,9 @@ pub trait Sink {
     /// A chunk the walk has not handed over before in this run, sent before the entry that names
     /// it.
     fn chunk(&mut self, id: ChunkId, data: Vec<u8>) -> Result<(), Stopped>;
+    /// Something that is there is not handed over, with the code of why. A backup says so in its
+    /// warnings and needs nothing from this.
+    fn left_out(&mut self, _path: &str, _code: &str) {}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,6 +141,8 @@ pub struct Walker<'a, S: Sink> {
     shadow: Shadow,
     /// What is left out without a word.
     private: Option<&'a Private>,
+    /// No file is opened: its entry has the size the folder says, and no chunks.
+    look_only: bool,
 }
 
 impl<'a, S: Sink> Walker<'a, S> {
@@ -165,7 +170,14 @@ impl<'a, S: Sink> Walker<'a, S> {
             lost: false,
             shadow: Shadow::new(&[]),
             private: None,
+            look_only: false,
         }
+    }
+
+    /// Walks by the same rules and reads nothing but folders and metadata.
+    pub fn looking_only(mut self) -> Self {
+        self.look_only = true;
+        self
     }
 
     /// Leaves out the agent's own folders and files.
@@ -250,7 +262,8 @@ impl<'a, S: Sink> Walker<'a, S> {
             .map_or(Numbers::Lasting, |within| within.numbers_at(system, meta))
     }
 
-    fn warn(&self, path: &str, said: Said) {
+    fn warn(&mut self, path: &str, said: Said) {
+        self.sink.left_out(path, &said.reason.code);
         self.shared.warn(path, said, true);
     }
 
@@ -390,11 +403,19 @@ impl<'a, S: Sink> Walker<'a, S> {
                         ),
                     );
                 }
+                if !meta.is_dir() {
+                    self.sink.left_out(path, reason::NAME_RESERVED);
+                }
                 Ok(())
             }
-            Ok(meta) if own && meta.is_dir() && own_folder(name) => Ok(()),
-            Ok(meta) if own && !meta.is_dir() && own_file(name) => Ok(()),
-            Ok(meta) if self.is_private(system, &meta) => Ok(()),
+            Ok(meta)
+                if (own && meta.is_dir() && own_folder(name))
+                    || (own && !meta.is_dir() && own_file(name))
+                    || self.is_private(system, &meta) =>
+            {
+                self.sink.left_out(path, reason::OWN_FOLDER);
+                Ok(())
+            }
             Ok(meta) => self.visit(path, system, &meta).map(drop),
             Err(Failure::Gone) => {
                 self.gone(path);
@@ -584,6 +605,16 @@ impl<'a, S: Sink> Walker<'a, S> {
             }
             (owner, mode)
         };
+        if self.look_only {
+            let kind = EntryKind::File {
+                size: meta.len(),
+                chunks: Vec::new(),
+            };
+            self.entry(path, kind, read::modified_ns(meta), None, Attrs::of(meta))?;
+            Shared::add(&self.shared.files, 1);
+            Shared::add(&self.shared.bytes, meta.len());
+            return Ok(Seen::Read);
+        }
         let within = self.within.as_ref();
         let same = |entry: &Entry| {
             unchanged(entry, system, meta)

@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use hangar_backup_protocol::admin::{
-    DayFigures, Overview, PastRun, Run, HISTORY_DAYS, MAX_STATISTICS_DAYS,
+    DayFigures, Expected, Overview, PastRun, Run, HISTORY_DAYS, MAX_STATISTICS_DAYS,
 };
 use hangar_backup_protocol::agent::{
     AgentConfig, Command, FEATURE_DISKS, FEATURE_DRIVES, FEATURE_HOOKS, FEATURE_IMAGE, FEATURE_WAKE,
@@ -14,7 +14,8 @@ use hangar_backup_protocol::ease::HeldJob;
 use hangar_backup_protocol::people::Deed;
 use hangar_backup_protocol::watch::{JobStorage, StorageDay, StorageFigures};
 use hangar_backup_protocol::{
-    is_below, reason, BackupKind, Job, JobError, JobSettings, Reason, Retention, Schedule, Trigger,
+    is_below, reason, BackupKind, Job, JobError, JobSettings, Reason, Retention, RunStats,
+    Schedule, Trigger,
 };
 use serde::{Deserialize, Serialize};
 use sqlx::SqlitePool;
@@ -52,7 +53,12 @@ macro_rules! run_columns {
             " AS postponed, started_ms, finished_ms, stats, has_snapshot, kept,
             has_snapshot AND runs.id IN (SELECT run_id FROM damaged_snapshots) AS damaged,
             json_type(settings, '$.image') IS NOT NULL AS image,
-            (SELECT until_ms FROM snapshot_locks WHERE run_id = runs.id) AS locked_until_ms
+            (SELECT until_ms FROM snapshot_locks WHERE run_id = runs.id) AS locked_until_ms,
+            CASE WHEN state = 'running' THEN
+                (SELECT stats FROM runs AS earlier
+                 WHERE earlier.job_id = runs.job_id AND earlier.has_snapshot = 1
+                 ORDER BY earlier.id DESC LIMIT 1)
+            END AS earlier_stats
      FROM runs JOIN jobs ON jobs.id = job_id JOIN devices ON devices.id = runs.device_id"
         )
     };
@@ -203,6 +209,8 @@ struct RunRow {
     image: bool,
     /// By the clock of the lock period.
     locked_until_ms: Option<i64>,
+    /// Of the backup before, while this run goes on.
+    earlier_stats: Option<String>,
 }
 
 /// What a device is told beside its jobs.
@@ -572,6 +580,7 @@ impl Jobs {
                 limits: limits_of(&row.limits)?,
                 takes_reasons: true,
                 takes_pause: true,
+                takes_expected: true,
                 pause: row.pause.pause(now_ms())?,
                 wake: row.wake && has_feature(features, FEATURE_WAKE),
             })
@@ -1030,6 +1039,37 @@ fn job((id, device_id, settings): (i64, i64, String)) -> Result<Job, JobsError> 
     })
 }
 
+/// What a running backup will be about: an image has its size from the start, anything else is
+/// about as large as the backup before. [`crate::app::App::live`] knows better.
+fn expected(
+    state: &str,
+    stats: &str,
+    earlier: Option<&str>,
+    image: bool,
+    started_ms: i64,
+) -> Result<Option<Expected>, JobsError> {
+    if state != "running" {
+        return Ok(None);
+    }
+    let read = |text: &str| -> Result<RunStats, JobsError> {
+        match text {
+            "{}" => Ok(RunStats::default()),
+            text => Ok(from_json(text)?),
+        }
+    };
+    let own = read(stats)?;
+    let stats = match earlier {
+        _ if image && own.bytes > 0 => own,
+        Some(earlier) => read(earlier)?,
+        None => return Ok(None),
+    };
+    Ok(Some(Expected {
+        files: stats.files,
+        bytes: stats.bytes,
+        heard_ms: started_ms,
+    }))
+}
+
 impl RunRow {
     fn run(self, lock_clock: &LockClock) -> Result<Run, JobsError> {
         Ok(Run {
@@ -1053,7 +1093,13 @@ impl RunRow {
                 text => from_json(text)?,
             },
             current_path: None,
-            expected: None,
+            expected: expected(
+                &self.state,
+                &self.stats,
+                self.earlier_stats.as_deref(),
+                self.image,
+                self.started_ms,
+            )?,
             held: self.held,
             postponed: self.postponed,
             message: None,

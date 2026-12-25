@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use hangar_backup_protocol::agent::CommandResult;
+use hangar_backup_protocol::agent::{CommandResult, Counted};
 use hangar_backup_protocol::{reason, Reason, RunStats, Warning, MAX_WARNINGS};
 
 /// Whether the reason says that a whole path of the job is not in the backup. The server keeps the
@@ -27,6 +27,7 @@ pub struct Shared {
     warned: AtomicBool,
     current: Mutex<Option<String>>,
     warnings: Mutex<Vec<Warning>>,
+    expected: Mutex<Option<Counted>>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -122,6 +123,15 @@ impl Shared {
 
     pub fn current(&self) -> Option<String> {
         lock(&self.current).clone()
+    }
+
+    /// What the run will go through, as counted ahead.
+    pub fn expect(&self, counted: Counted) {
+        *lock(&self.expected) = Some(counted);
+    }
+
+    pub fn expected(&self) -> Option<Counted> {
+        *lock(&self.expected)
     }
 
     pub fn stats(&self) -> RunStats {

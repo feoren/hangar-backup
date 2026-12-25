@@ -318,7 +318,9 @@ export type CommandResult =
   | { result: "failed"; message: string; reason?: Reason; warnings: Warning[] }
   | { result: "cancelled" }
   | { result: "folders"; folders: KnownFolder[]; drives: Drive[] }
-  | { result: "disks"; disks: DiskInfo[] };
+  | { result: "disks"; disks: DiskInfo[] }
+  | { result: "measured"; answer: MeasureAnswer }
+  | { result: "covered"; unreadable: number; partial: boolean };
 
 export interface BrowseEntry {
   path: string;

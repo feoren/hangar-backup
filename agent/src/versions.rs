@@ -1,5 +1,5 @@
-//! The page of the web interface that shows the earlier versions of one file of this device
-//! (ADR 0006). The agent hands out no old files itself; the browser asks, behind the admin's sign-in.
+//! The page of the web interface that shows the earlier versions of one file or folder of this
+//! device (ADR 0006). The agent hands out no old files itself; the browser asks, behind the admin's sign-in.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -17,15 +17,18 @@ pub enum VersionsError {
     Path(#[from] NameError),
 }
 
-/// The address of that page. The name of the file is not to be trusted: every byte of it that could
-/// mean something in an address is encoded. Only `https`, and `http` to this computer itself.
-pub fn address(server: &Server, file: &Path) -> Result<String, VersionsError> {
+/// The address of that page. The name is not to be trusted: every byte of it that could mean
+/// something in an address is encoded. Only `https`, and `http` to this computer itself. The server
+/// comes from what the agent has stored, never from whoever asks.
+pub fn address(server: &Server, path: &Path, folder: bool) -> Result<String, VersionsError> {
     validate_address(&server.address)?;
+    // A folder is shown in the newest backup that has it.
+    let page = if folder { "at" } else { "versions" };
     let mut address = format!(
-        "{}/devices/{}/versions?path=",
+        "{}/devices/{}/{page}?path=",
         server.address, server.device_id
     );
-    for byte in paths::to_protocol(file)?.bytes() {
+    for byte in paths::to_protocol(path)?.bytes() {
         if byte.is_ascii_alphanumeric() || b"-._~/:".contains(&byte) {
             address.push(char::from(byte));
         } else {
@@ -56,20 +59,27 @@ mod tests {
             "/home/me"
         };
         assert_eq!(
-            address(&server("https://nas.local:8480"), file).unwrap(),
+            address(&server("https://nas.local:8480"), file, false).unwrap(),
             format!(
                 "https://nas.local:8480/devices/7/versions?path={start}/a%20b%26c%3Dd%23%25/%C3%BC.txt"
             )
         );
-        assert!(address(&server("http://127.0.0.1:8480"), file).is_ok());
+        assert!(address(&server("http://127.0.0.1:8480"), file, false).is_ok());
         for bad in [
             "http://nas.local",
             "file:///c:/x",
             "https://a/b",
             "https://a b",
         ] {
-            assert!(address(&server(bad), file).is_err(), "{bad}");
+            assert!(address(&server(bad), file, false).is_err(), "{bad}");
         }
-        assert!(address(&server("https://a"), Path::new("relative")).is_err());
+        assert!(address(&server("https://a"), Path::new("relative"), false).is_err());
+        // Nothing that looks like a switch is a path.
+        assert!(address(&server("https://a"), Path::new("--versions"), true).is_err());
+        let folder = address(&server("https://a"), file, true).unwrap();
+        assert!(
+            folder.starts_with("https://a/devices/7/at?path="),
+            "{folder}"
+        );
     }
 }
