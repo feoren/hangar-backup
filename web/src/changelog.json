@@ -548,6 +548,20 @@
         "ru": "Если откажет сам сервер, вас может предупредить служба вроде Healthchecks или Uptime Kuma: сервер регулярно посылает ей сигнал, пока может принимать резервные копии. Это настраивается на сервере, инструкция есть в документации.",
         "tr": "Sunucunun kendisi çökerse Healthchecks veya Uptime Kuma gibi bir hizmet seni uyarabilir: Sunucu, yedek kabul edebildiği sürece ona düzenli olarak yaşam belirtisi gönderir. Bu, sunucuda ayarlanır; kılavuz belgelerdedir.",
         "zh": "如果服务器本身停止运行，Healthchecks 或 Uptime Kuma 等服务可以提醒你：只要服务器还能接收备份，就会定期向该服务发送存活信号。此功能在服务器上设置，说明见文档。"
+      },
+      {
+        "de": "Viele kleine Dateien werden jetzt deutlich schneller gesichert und zurückgeholt.",
+        "en": "Many small files are now backed up and restored much faster.",
+        "el": "Τα πολλά μικρά αρχεία αποθηκεύονται και επαναφέρονται τώρα πολύ πιο γρήγορα.",
+        "es": "Muchos archivos pequeños se copian y se restauran ahora mucho más rápido.",
+        "fr": "De nombreux petits fichiers sont maintenant sauvegardés et restaurés bien plus vite.",
+        "it": "Molti file piccoli vengono ora salvati e ripristinati molto più velocemente.",
+        "ja": "たくさんの小さなファイルのバックアップと復元が、大幅に速くなりました。",
+        "pl": "Wiele małych plików zapisuje się i przywraca teraz znacznie szybciej.",
+        "pt": "Muitos ficheiros pequenos são agora copiados e restaurados muito mais depressa.",
+        "ru": "Множество мелких файлов теперь копируется и восстанавливается гораздо быстрее.",
+        "tr": "Çok sayıda küçük dosya artık çok daha hızlı yedekleniyor ve geri yükleniyor.",
+        "zh": "大量小文件的备份和恢复速度现在快了很多。"
       }
     ]
   },
