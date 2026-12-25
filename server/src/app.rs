@@ -34,6 +34,7 @@ use crate::rescue::Rescue;
 use crate::restores::{RestoreError, Restores};
 use crate::room::Room;
 use crate::store::{RunOf, Store, StoreError, Sweep};
+use crate::tickets::Tickets;
 use crate::tls::Identity;
 
 /// Memory for the bodies of chunks and pages, received or sent, altogether and for each device, in
@@ -75,6 +76,8 @@ pub struct App {
     pub attempts: Attempts,
     /// Wrong codes of boot sticks alone, so guessing them keeps nobody from signing in.
     pub rescue_attempts: Attempts,
+    /// For what the browser loads without the secret of the page.
+    pub(crate) tickets: Tickets,
     pub tls: bool,
     pub public_url: Option<String>,
     /// Whose `X-Forwarded-For` counts when the server has no TLS of its own.
@@ -327,6 +330,7 @@ impl App {
             store,
             attempts: Attempts::default(),
             rescue_attempts: Attempts::default(),
+            tickets: Tickets::default(),
             tls: config.tls,
             public_url: config.public_url.clone(),
             trusted_proxies: config.trusted_proxies.clone(),

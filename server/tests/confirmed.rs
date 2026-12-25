@@ -113,7 +113,7 @@ async fn a_known_password_buys_few_guesses_at_the_code_from_all_addresses_togeth
     // which nobody can guess.
     let good = json!({ "password": PASSWORD, "code": app_code(&secret, now_ms()) });
     assert_eq!(from(&server, 100, "", &good).await.status, 429);
-    assert_eq!(from(&server, 101, &known, &good).await.status, 204);
+    assert_eq!(from(&server, 101, &known, &good).await.status, 200);
     assert_eq!(from(&server, 102, "", &wrong(1)).await.status, 429, "still");
 
     // The admin hears of it once, and the entry says how many there were.
@@ -131,7 +131,7 @@ async fn a_known_password_buys_few_guesses_at_the_code_from_all_addresses_togeth
     let server = Server::start_in(&folder, false, hold).await;
     assert_eq!(from(&server, 200, "", &wrong(1)).await.status, 429);
     let recovery = json!({ "password": PASSWORD, "code": codes[1] });
-    assert_eq!(from(&server, 201, "", &recovery).await.status, 204);
+    assert_eq!(from(&server, 201, "", &recovery).await.status, 200);
     server.stop().await;
 }
 
@@ -143,7 +143,7 @@ async fn a_right_password_that_no_code_follows_is_noted() {
     let (secret, _) = server.turn_on(&admin, PASSWORD).await;
     assert_eq!(server.log_in(PASSWORD).await.code(), "code_needed");
     let code = json!({ "password": PASSWORD, "code": app_code(&secret, now_ms()) });
-    assert_eq!(server.post("/login", "", code).await.status, 204);
+    assert_eq!(server.post("/login", "", code).await.status, 200);
     server.app.notify(now_ms() + HOUR).await;
     assert!(deeds(&server, &admin, "code_missing").await.is_empty());
 
@@ -785,7 +785,7 @@ async fn passwords_everybody_tries_first_are_refused() {
         "her name"
     );
     let joined = server.join(&invite, MEMBER_PASSWORD).await;
-    assert_eq!(joined.status, 204, "the invite still works");
+    assert_eq!(joined.status, 200, "the invite still works");
     for (cookie, old, new) in [
         (&admin, PASSWORD, "iloveyou123"),
         (&joined.cookie(), MEMBER_PASSWORD, "Annemarie!!"),

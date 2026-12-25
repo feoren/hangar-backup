@@ -70,14 +70,45 @@ pub enum AdminError {
     Stopping,
 }
 
-/// Somebody who is signed in. Only [`Admin`] makes one.
+/// What opens a new session. Neither of the two is enough alone, see [`Admin::session_of_page`].
+pub struct SignedIn {
+    /// Goes into the cookie, which the browser sends to every port of the host.
+    pub token: Zeroizing<String>,
+    /// Goes to the page alone, which sends it in a header.
+    pub secret: Zeroizing<String>,
+}
+
+/// Somebody who is signed in, in one tab. Only [`Admin`] makes one.
 #[derive(Debug, Clone, Copy)]
 pub struct Session {
+    /// The hash of the tab's secret, which names the session.
+    id: [u8; 32],
+    /// The hash of the token that all tabs of the browser share.
     token_hash: [u8; 32],
     person: Person,
 }
 
 impl Session {
+    #[cfg(test)]
+    pub(crate) fn invented(id: u8) -> Self {
+        Self {
+            id: [id; 32],
+            token_hash: [0; 32],
+            person: Person::Admin,
+        }
+    }
+
+    pub(crate) fn is_same(self, other: Self) -> bool {
+        self.id == other.id
+    }
+
+    /// Whether one of these is the token of its cookie.
+    fn has_token(self, tokens: &[&str]) -> bool {
+        tokens
+            .iter()
+            .any(|token| secret::is_same(&secret::hash(token), &self.token_hash))
+    }
+
     pub fn person(self) -> Person {
         self.person
     }
@@ -105,6 +136,8 @@ pub struct Claim {
     line: LineKey,
     /// See [`Admin::known_browser`].
     from_known: bool,
+    /// See [`Claim::beside`].
+    tokens: Vec<Zeroizing<String>>,
 }
 
 /// The hash of what somebody calls themselves, so that a long name takes no memory. Of the name and
@@ -115,6 +148,16 @@ impl Claim {
     /// `None` when nobody has the name.
     pub fn who(&self) -> Option<Person> {
         self.who
+    }
+
+    /// The tokens in the cookies the browser has already. A new tab of somebody who is signed in
+    /// takes over theirs: the browser keeps one cookie, and another token in it would sign their
+    /// other tabs out.
+    pub fn beside(&mut self, tokens: &[&str]) {
+        self.tokens = tokens
+            .iter()
+            .map(|token| Zeroizing::new((*token).to_owned()))
+            .collect();
     }
 }
 
@@ -177,6 +220,7 @@ impl Admin {
             password_hash: password_hash.flatten(),
             line,
             from_known: false,
+            tokens: Vec::new(),
         })
     }
 
@@ -199,6 +243,7 @@ impl Admin {
                 .await?,
             line: secret::hash(&format!("{who:?}")),
             from_known: false,
+            tokens: Vec::new(),
         })
     }
 
@@ -213,7 +258,7 @@ impl Admin {
         code: &str,
         password: Zeroizing<String>,
         now_ms: i64,
-    ) -> Result<Zeroizing<String>, AdminError> {
+    ) -> Result<SignedIn, AdminError> {
         let Some(expected) = self.setup_code() else {
             return Err(AdminError::AlreadySetUp);
         };
@@ -235,7 +280,7 @@ impl Admin {
             return Err(AdminError::AlreadySetUp);
         }
         *self.code() = None;
-        self.sign_in(Person::Admin, &hash, false, now_ms).await
+        self.sign_in(Person::Admin, &hash, false, &[], now_ms).await
     }
 
     /// Sets the password of the member the code was made for, once, and signs them in.
@@ -244,7 +289,7 @@ impl Admin {
         code: &str,
         password: Zeroizing<String>,
         now_ms: i64,
-    ) -> Result<(Zeroizing<String>, Person), AdminError> {
+    ) -> Result<(SignedIn, Person), AdminError> {
         check_length(&password)?;
         let code_hash = secret::hash(code.trim());
         // Asked first, so a wrong code costs no hashing.
@@ -269,22 +314,23 @@ impl Admin {
         .fetch_optional(&mut *tx)
         .await?;
         let who = Person::Member(id.ok_or(AdminError::Invite)?);
-        let token = start_session(&mut tx, who, &hash, false, now_ms).await?;
+        let signed_in = start_session(&mut tx, who, &hash, false, &[], now_ms).await?;
         tx.commit().await?;
-        Ok((token, who))
+        Ok((signed_in, who))
     }
 
-    /// The new session's token. Without `code` this fails with [`FactorError::CodeNeeded`] once
+    /// Without `code` this fails with [`FactorError::CodeNeeded`] once
     /// the password is right and the second factor is on.
     pub async fn log_in(
         &self,
-        claim: Claim,
+        mut claim: Claim,
         password: Zeroizing<String>,
         code: Option<&str>,
         now_ms: i64,
-    ) -> Result<Zeroizing<String>, AdminError> {
+    ) -> Result<SignedIn, AdminError> {
+        let tokens = std::mem::take(&mut claim.tokens);
         let (who, hash, proven) = self.prove(claim, password, code, now_ms).await?;
-        self.sign_in(who, &hash, proven, now_ms).await
+        self.sign_in(who, &hash, proven, &tokens, now_ms).await
     }
 
     /// The password and, while the second factor is on, a code, which is used up. The answer is
@@ -318,7 +364,7 @@ impl Admin {
         let (who, password_hash, proven) = self.prove(claim, password, code, now_ms).await?;
         Ok(Confirmed {
             who,
-            session: session.token_hash,
+            session: session.id,
             password_hash,
             proven,
         })
@@ -375,7 +421,7 @@ impl Admin {
     ) -> Result<RecoveryCodes, AdminError> {
         let confirmed = self
             .factors
-            .confirm(session.person, code, &session.token_hash, now_ms);
+            .confirm(session.person, code, &session.id, now_ms);
         let codes = confirmed.await?;
         Ok(RecoveryCodes {
             codes: codes.iter().map(|code| code.to_string()).collect(),
@@ -406,42 +452,80 @@ impl Admin {
         who: Person,
         password_hash: &[u8],
         proven: bool,
+        tokens: &[Zeroizing<String>],
         now_ms: i64,
-    ) -> Result<Zeroizing<String>, AdminError> {
+    ) -> Result<SignedIn, AdminError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-        let token = start_session(&mut tx, who, password_hash, proven, now_ms).await?;
+        let signed_in = start_session(&mut tx, who, password_hash, proven, tokens, now_ms).await?;
         tx.commit().await?;
-        Ok(token)
+        Ok(signed_in)
     }
 
-    pub async fn session(&self, token: &str, now_ms: i64) -> Result<Session, AdminError> {
-        self.session_of(secret::hash(token), now_ms).await
+    /// The session of the page that sent this secret, from a browser with the session's token in
+    /// one of its cookies. The secret is looked for by its hash, so the time that takes tells
+    /// nothing about it, and the token is compared in constant time.
+    pub async fn session_of_page(
+        &self,
+        tokens: &[&str],
+        secret: &str,
+        now_ms: i64,
+    ) -> Result<Session, AdminError> {
+        self.good(secret::hash(secret), tokens, now_ms).await
+    }
+
+    /// The session somebody has just opened.
+    pub async fn session(&self, opened: &SignedIn, now_ms: i64) -> Result<Session, AdminError> {
+        self.session_of_page(&[&opened.token], &opened.secret, now_ms)
+            .await
+    }
+
+    /// The session a ticket was made for, from a browser with the session's token.
+    pub async fn ticketed(
+        &self,
+        session: Session,
+        tokens: &[&str],
+        now_ms: i64,
+    ) -> Result<Session, AdminError> {
+        self.good(session.id, tokens, now_ms).await
+    }
+
+    async fn good(
+        &self,
+        id: [u8; 32],
+        tokens: &[&str],
+        now_ms: i64,
+    ) -> Result<Session, AdminError> {
+        let session = self.session_of(id, now_ms).await?;
+        let session = session.has_token(tokens).then_some(session);
+        session.ok_or(AdminError::SignedOut)
     }
 
     /// Whether a session is still good, for an answer that takes long.
     pub async fn still(&self, session: Session, now_ms: i64) -> Result<(), AdminError> {
-        self.session_of(session.token_hash, now_ms).await.map(drop)
+        self.session_of(session.id, now_ms).await.map(drop)
     }
 
-    async fn session_of(&self, token_hash: [u8; 32], now_ms: i64) -> Result<Session, AdminError> {
+    async fn session_of(&self, id: [u8; 32], now_ms: i64) -> Result<Session, AdminError> {
         // Whoever locks a member or takes the password away ends the sessions as well; this holds
         // even if one was left.
-        let row: Option<(i64, Option<i64>)> = sqlx::query_as(
-            "SELECT last_used_ms, member_id FROM sessions
-             WHERE token_hash = ? AND created_ms > ? AND last_used_ms > ?
+        let row: Option<(Vec<u8>, i64, Option<i64>)> = sqlx::query_as(
+            "SELECT token_hash, last_used_ms, member_id FROM sessions
+             WHERE secret_hash = ? AND created_ms > ? AND last_used_ms > ?
                AND (member_id IS NULL OR member_id IN
                     (SELECT id FROM members WHERE locked = 0 AND password IS NOT NULL))",
         )
-        .bind(token_hash.as_slice())
+        .bind(id.as_slice())
         .bind(now_ms - SESSION_LIFE_MS)
         .bind(now_ms - SESSION_IDLE_MS)
         .fetch_optional(&self.pool)
         .await?;
-        let (last_used_ms, member) = row.ok_or(AdminError::SignedOut)?;
+        let (token_hash, last_used_ms, member) = row.ok_or(AdminError::SignedOut)?;
+        // The table holds nothing of another length.
+        let token_hash = token_hash.try_into().map_err(|_| AdminError::SignedOut)?;
         if now_ms - last_used_ms > TOUCH_MS {
-            sqlx::query("UPDATE sessions SET last_used_ms = ? WHERE token_hash = ?")
+            sqlx::query("UPDATE sessions SET last_used_ms = ? WHERE secret_hash = ?")
                 .bind(now_ms)
-                .bind(token_hash.as_slice())
+                .bind(id.as_slice())
                 .execute(&self.pool)
                 .await?;
             if member.is_some() {
@@ -453,11 +537,13 @@ impl Admin {
             }
         }
         Ok(Session {
+            id,
             token_hash,
             person: Person::from_member_id(member),
         })
     }
 
+    /// Every tab of the browser: they have one cookie.
     pub async fn log_out(&self, session: Session) -> Result<(), AdminError> {
         sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
             .bind(session.token_hash.as_slice())
@@ -506,7 +592,7 @@ impl Admin {
             return Err(AdminError::WrongPassword);
         }
         self.factors
-            .end_others(&mut tx, who, &session.token_hash, now_ms)
+            .end_others(&mut tx, who, &session.id, now_ms)
             .await?;
         wrong_codes::forget(&mut tx, who).await?;
         note(&mut tx, who, Deed::PasswordChanged, None, None, now_ms).await?;
@@ -668,9 +754,6 @@ fn check_new(password: &str, name: Option<&str>) -> Result<(), AdminError> {
     }
 }
 
-/// Starts a session, unless the password changed since `password_hash` was read, the member was
-/// locked or the second factor was turned on without having been asked for. One transaction, so
-/// whoever takes the right to sign in away finds every session there is.
 async fn require(
     confirmed: &Confirmed,
     connection: &mut SqliteConnection,
@@ -679,37 +762,65 @@ async fn require(
     holds.then_some(()).ok_or(AdminError::WrongPassword)
 }
 
+/// Starts a session, unless the password changed since `password_hash` was read, the member was
+/// locked or the second factor was turned on without having been asked for. One transaction, so
+/// whoever takes the right to sign in away finds every session there is.
+///
+/// `tokens`: see [`Claim::beside`]. One of them is taken only while it is in a session of the same
+/// person; whoever else knows it can do nothing with it.
 async fn start_session(
     tx: &mut SqliteConnection,
     who: Person,
     password_hash: &[u8],
     proven: bool,
+    tokens: &[Zeroizing<String>],
     now_ms: i64,
-) -> Result<Zeroizing<String>, AdminError> {
-    let token = secret::token()?;
+) -> Result<SignedIn, AdminError> {
     sqlx::query("DELETE FROM sessions WHERE created_ms <= ? OR last_used_ms <= ?")
         .bind(now_ms - SESSION_LIFE_MS)
         .bind(now_ms - SESSION_IDLE_MS)
         .execute(&mut *tx)
         .await?;
+    let mut own = None;
+    for token in tokens {
+        let is_own: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM sessions WHERE token_hash = ? AND member_id IS ?)",
+        )
+        .bind(secret::hash(token).as_slice())
+        .bind(who.member_id())
+        .fetch_one(&mut *tx)
+        .await?;
+        if is_own {
+            own = Some(token.clone());
+            break;
+        }
+    }
+    let signed_in = SignedIn {
+        token: match own {
+            Some(token) => token,
+            None => secret::token()?,
+        },
+        secret: secret::token()?,
+    };
     let insert = match who {
         Person::Admin => sqlx::query(
-            "INSERT INTO sessions (token_hash, created_ms, last_used_ms, member_id)
-             SELECT ?1, ?2, ?2, ?5 FROM meta WHERE key = 'admin_password' AND value = ?3
+            "INSERT INTO sessions (secret_hash, token_hash, created_ms, last_used_ms, member_id)
+             SELECT ?1, ?6, ?2, ?2, ?5 FROM meta WHERE key = 'admin_password' AND value = ?3
                AND (?4 OR NOT EXISTS (SELECT 1 FROM second_factors WHERE member_id IS NULL))",
         ),
         Person::Member(_) => sqlx::query(
-            "INSERT INTO sessions (token_hash, created_ms, last_used_ms, member_id)
-             SELECT ?1, ?2, ?2, id FROM members WHERE id = ?5 AND password = ?3 AND locked = 0
+            "INSERT INTO sessions (secret_hash, token_hash, created_ms, last_used_ms, member_id)
+             SELECT ?1, ?6, ?2, ?2, id FROM members WHERE id = ?5 AND password = ?3 AND locked = 0
                AND (?4 OR NOT EXISTS (SELECT 1 FROM second_factors WHERE member_id = ?5))",
         ),
     };
     let inserted = insert
-        .bind(secret::hash(&token).as_slice())
+        .bind(secret::hash(&signed_in.secret).as_slice())
         .bind(now_ms)
         .bind(password_hash)
         .bind(proven)
         .bind(who.member_id())
+        .bind(secret::hash(&signed_in.token).as_slice())
         .execute(&mut *tx)
         .await?
         .rows_affected();
@@ -722,7 +833,7 @@ async fn start_session(
         .execute(&mut *tx)
         .await?;
     note(tx, who, Deed::SignedIn, None, None, now_ms).await?;
-    Ok(token)
+    Ok(signed_in)
 }
 
 #[cfg(test)]

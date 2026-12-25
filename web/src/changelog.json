@@ -506,6 +506,20 @@
         "ru": "Прежде чем ослабить защиту или дать кому-то доступ, сервер ещё раз запрашивает пароль и код.",
         "tr": "Koruma azaltılmadan ya da birine erişim verilmeden önce sunucu parolayı ve kodu yeniden ister.",
         "zh": "在减少保护或授予他人访问权限之前，服务器会再次要求输入密码和验证码。"
+      },
+      {
+        "de": "Der Browser schickt das Cookie der Anmeldung auch an andere Dienste unter demselben Namen. Allein öffnet es jetzt nichts mehr. Dafür braucht jeder neue Tab eine eigene Anmeldung.",
+        "en": "The browser also sends the sign-in cookie to other services under the same name. On its own it no longer opens anything. In return, every new tab needs its own sign-in.",
+        "el": "Το πρόγραμμα περιήγησης στέλνει το cookie της σύνδεσης και σε άλλες υπηρεσίες με το ίδιο όνομα. Μόνο του πλέον δεν ανοίγει τίποτα. Γι’ αυτό κάθε νέα καρτέλα χρειάζεται δική της σύνδεση.",
+        "es": "El navegador envía la cookie de la sesión también a otros servicios con el mismo nombre. Por sí sola ya no abre nada. A cambio, cada pestaña nueva necesita su propio inicio de sesión.",
+        "fr": "Le navigateur envoie aussi le cookie de connexion aux autres services du même nom. À lui seul, il n’ouvre plus rien. En contrepartie, chaque nouvel onglet demande sa propre connexion.",
+        "it": "Il browser invia il cookie di accesso anche ad altri servizi con lo stesso nome. Da solo ora non apre più nulla. In cambio, ogni nuova scheda richiede un proprio accesso.",
+        "ja": "ブラウザーはサインインの Cookie を同じ名前の別のサービスにも送ります。今後は Cookie だけでは何も開けません。その代わり、新しいタブごとにサインインが必要です。",
+        "pl": "Przeglądarka wysyła plik cookie logowania także do innych usług o tej samej nazwie. Sam w sobie niczego już nie otwiera. W zamian każda nowa karta wymaga osobnego logowania.",
+        "pt": "O navegador também envia o cookie da sessão a outros serviços com o mesmo nome. Sozinho, já não abre nada. Em contrapartida, cada novo separador precisa do seu próprio início de sessão.",
+        "ru": "Браузер отправляет cookie входа и другим службам с тем же именем. Сам по себе он больше ничего не открывает. Зато для каждой новой вкладки нужен отдельный вход.",
+        "tr": "Tarayıcı, oturum çerezini aynı addaki başka hizmetlere de gönderir. Çerez artık tek başına hiçbir şey açmaz. Buna karşılık her yeni sekme için ayrıca oturum açman gerekir.",
+        "zh": "浏览器也会把登录 Cookie 发送给同名的其他服务。现在仅凭 Cookie 无法打开任何内容。相应地，每个新标签页都需要单独登录。"
       }
     ]
   },

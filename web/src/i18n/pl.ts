@@ -1009,6 +1009,7 @@ export const pl: Messages = {
   admin: "Administrator",
   "login.name.hint": "Zostaw puste, jeśli jesteś administratorem.",
   "login.wrong": "Nazwa lub hasło jest nieprawidłowe.",
+  "login.tab": "Każda nowa karta wymaga osobnego logowania. Pozostałe karty pozostają zalogowane.",
   "join.title": "Ustaw swoje hasło",
   "join.text":
     "Masz zaproszenie do przeglądania kopii i odzyskiwania plików. Od teraz logujesz się swoją nazwą i tym hasłem.",

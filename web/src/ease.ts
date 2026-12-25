@@ -12,6 +12,8 @@ import {
   patiently,
   query,
   send,
+  ticketed,
+  type Answer,
   type SnapshotEntry,
 } from "./api";
 import { field, flag, list, number, oneOf, optional, text, type Check, WrongAnswer } from "./check";
@@ -135,17 +137,16 @@ export const fetchChanges = (snapshot: number, since: number, cursor: string | n
 // Previews
 
 export type Preview =
-  | { kind: "picture" | "pdf" }
+  /** `address` is good for loading it once. */
+  | { kind: "picture" | "pdf"; address: string }
   /** Only ever shown as text, whatever it is. */
   | { kind: "text"; text: string; cut: boolean };
 
 const previewPath = (snapshot: number, path: string) =>
   `/snapshots/${String(snapshot)}/preview${query({ path })}`;
 
-let source = (snapshot: number, path: string) => `/api/v1${previewPath(snapshot, path)}`;
-
 /** Where a picture or a PDF comes from. */
-export const previewAddress = (snapshot: number, path: string) => source(snapshot, path);
+let source = (snapshot: number, path: string) => ticketed(`/api/v1${previewPath(snapshot, path)}`);
 
 /** For a place without a server to load them from, such as the demo. */
 export function setPreviewSource(other: typeof source) {
@@ -153,10 +154,18 @@ export function setPreviewSource(other: typeof source) {
 }
 
 /** What kind of preview there is, and the text of one. Pictures and PDF the browser loads itself. */
-export const fetchPreview = (snapshot: number, path: string) =>
-  patiently(() => ask(previewPath(snapshot, path), {}, readPreview));
+export async function fetchPreview(snapshot: number, path: string): Promise<Answer<Preview>> {
+  const answer = await patiently(() => ask(previewPath(snapshot, path), {}, readPreview));
+  if (!answer.ok) return answer;
+  const seen = answer.value;
+  if (seen.kind === "text") return { ok: true, value: seen };
+  const address = await source(snapshot, path);
+  return address.ok ? { ok: true, value: { kind: seen.kind, address: address.value } } : address;
+}
 
-async function readPreview(response: Response): Promise<Preview> {
+type Seen = Extract<Preview, { kind: "text" }> | { kind: "picture" | "pdf" };
+
+async function readPreview(response: Response): Promise<Seen> {
   const type = response.headers.get("content-type")?.split(";")[0]?.trim() ?? "";
   if (type === "text/plain") {
     const cut = response.headers.get("hangar-backup-cut") === "1";

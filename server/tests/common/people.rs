@@ -72,7 +72,7 @@ impl Server {
     pub async fn member(&self, admin: &str, name: &str, devices: &[i64]) -> (i64, String) {
         let (id, code) = self.add_member(admin, name, devices).await;
         let joined = self.join(&code, MEMBER_PASSWORD).await;
-        assert_eq!(joined.status, 204, "{}", joined.text);
+        assert_eq!(joined.status, 200, "{}", joined.text);
         (id, joined.cookie())
     }
 

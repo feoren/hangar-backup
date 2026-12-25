@@ -1007,6 +1007,8 @@ export const pt: Messages = {
   admin: "Administrador",
   "login.name.hint": "Deixa em branco se fores o administrador.",
   "login.wrong": "O nome ou a palavra-passe está errado.",
+  "login.tab":
+    "Cada novo separador precisa do seu próprio início de sessão. Os teus outros separadores mantêm a sessão iniciada.",
   "join.title": "Define a tua palavra-passe",
   "join.text":
     "Recebeste um convite para ver cópias de segurança e recuperar ficheiros. A partir de agora inicias sessão com o teu nome e esta palavra-passe.",

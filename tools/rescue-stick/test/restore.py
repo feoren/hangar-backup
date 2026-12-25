@@ -78,7 +78,7 @@ class Server:
         self.environment = dict(os.environ, HANGAR_BACKUP_DATA=str(folder / "data"),
                                 HANGAR_BACKUP_CONFIG=str(folder / "config"), HANGAR_BACKUP_BIND="0.0.0.0",
                                 HANGAR_BACKUP_PORT=str(PORT))
-        self.log, self.token = log, None
+        self.log, self.token, self.secret = log, None, None
         context = ssl.create_default_context()
         context.check_hostname, context.verify_mode = False, ssl.CERT_NONE  # this test's own server
         self.web = urllib.request.build_opener(urllib.request.HTTPSHandler(context=context),
@@ -102,7 +102,10 @@ class Server:
         self.process.wait(30)
 
     def ask(self, method, path, body=None):
-        return self.send(method, f"/api/v1{path}", body, {"x-hangar-backup": "1"})
+        headers = {"x-hangar-backup": "1"}
+        if self.secret:
+            headers["x-hangar-backup-session"] = self.secret
+        return self.send(method, f"/api/v1{path}", body, headers)
 
     def agent(self, method, path, body=None, raw=None):
         headers = {"hangar-backup-protocol": str(self.protocol)}
@@ -141,7 +144,7 @@ def back_up(server, source):
     """Sets the server up and sends it the source as the image of a whole disk, over the routes of
     an agent: there is no disk here that the agent itself would back up."""
     code = until("the setup code", 30, lambda: re.search(r"setup code: (\S+)", server.log.read_text()))[1]
-    server.ask("POST", "/setup", {"setup_code": code, "password": PASSWORD})
+    server.secret = server.ask("POST", "/setup", {"setup_code": code, "password": PASSWORD})["secret"]
     invite = server.ask("POST", "/enrollments")["invite"]
     server.version = server.ask("GET", "/session")["server_version"]
     enrolled = server.agent("POST", "/enroll", {"code": invite.rsplit("#", 1)[1].split(".")[0],

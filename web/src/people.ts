@@ -1,7 +1,7 @@
 // Several users and the lock period (ADR 0007, crates/hangar-backup-protocol/src/people.rs). Names
 // are the server's.
 
-import { get, nothing, query, send, withIdentity, type Identity } from "./api";
+import { get, nothing, query, send, signIn, withIdentity, type Identity } from "./api";
 import { field, flag, list, number, oneOf, optional, text, type Check } from "./check";
 
 // Members
@@ -76,8 +76,7 @@ export const endSecondFactor = (id: number, identity: Identity) =>
   send("POST", `${of(id)}/second-factor/disable`, withIdentity(identity), nothing);
 
 /** Sets the password of whoever the code was made for, and signs them in. */
-export const join = (code: string, password: string) =>
-  send("POST", "/join", { code, password }, nothing);
+export const join = (code: string, password: string) => signIn("/join", { code, password });
 
 // What was done
 

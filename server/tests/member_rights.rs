@@ -26,8 +26,9 @@ const PUBLIC: [&str; 5] = [
 ];
 
 /// Open to members without naming anything.
-const OPEN: [&str; 11] = [
+const OPEN: [&str; 12] = [
     "POST /logout",
+    "POST /tickets",
     "POST /password",
     "GET /overview",
     "GET /devices",
@@ -177,6 +178,129 @@ fn routes() -> Vec<String> {
         assert!(found.len() > before, "no method known in {handlers}");
     }
     found
+}
+
+/// Every other service on the host gets the cookie too, as cookies know no ports.
+#[tokio::test]
+async fn no_route_opens_with_the_cookie_alone() {
+    let setup = Setup::new("cookie-alone").await;
+    let server = &setup.server;
+    let cookie = cookie_alone(&setup.admin);
+    let token_of_another = cookie_alone(&setup.anna);
+    let ways = [
+        cookie.to_owned(),
+        // The secret alone, and the two of different sessions.
+        with_secret("none=1", secret_of(&setup.admin)),
+        with_secret(cookie, secret_of(&setup.anna)),
+        with_secret(token_of_another, secret_of(&setup.admin)),
+        with_secret(cookie, ""),
+        with_secret(cookie, "nonsense"),
+        with_secret(cookie, token_of(&setup.admin)),
+    ];
+    let closed: Vec<String> = routes()
+        .into_iter()
+        .filter(|route| !PUBLIC.contains(&route.as_str()))
+        .collect();
+    assert_eq!(closed.len(), OPEN.len() + OPEN_WITH_ID.len() + CLOSED.len());
+    for route in closed {
+        let (method, path) = route.split_once(' ').unwrap();
+        let path = path.replace("{id}", "1").replace("{target}", "1");
+        for way in &ways {
+            for path in [&path, &format!("{path}?ticket=nonsense")] {
+                let refused = server.web(method, path, way, Value::Null).await;
+                let answer = (refused.status, refused.code());
+                assert_eq!(answer, (401, "signed_out"), "{route}");
+                if method == "GET" {
+                    let head = server.web("HEAD", path, way, Value::Null).await;
+                    let answer = (head.status, head.header("x-error-code"));
+                    assert_eq!(answer, (401, Some("signed_out")), "HEAD {route}");
+                }
+            }
+        }
+    }
+    for way in &ways {
+        let session = server.get("/session", way).await.body;
+        assert_eq!(session["state"], "signed_out");
+        assert_eq!(session["server_version"], Value::Null);
+    }
+    assert_eq!(server.session_state(&setup.admin).await, "signed_in");
+    setup.server.stop().await;
+}
+
+/// The browser loads downloads, pictures and PDFs without the header of the page.
+#[tokio::test]
+async fn a_ticket_opens_one_address_once_for_the_browser_with_the_cookie() {
+    let setup = Setup::new("tickets").await;
+    let server = &setup.server;
+    let own = setup.own_backups[1];
+    let anna = cookie_alone(&setup.anna);
+    let issue = async |who: &str, address: &str| {
+        let body = json!({ "address": address });
+        server.post("/tickets", who, body).await
+    };
+    let ticketed = async |who: &str, address: &str| {
+        let answer = issue(who, address).await;
+        assert_eq!(answer.status, 200, "{}", answer.text);
+        let ticket = answer.body["ticket"].as_str().unwrap();
+        let sign = if address.contains('?') { '&' } else { '?' };
+        format!("{address}{sign}ticket={ticket}")
+    };
+    let file = format!("/snapshots/{own}/file?path=/home/me/00001.txt");
+    let zip = format!("/snapshots/{own}/zip");
+    let preview = format!("/snapshots/{own}/preview?path=/home/me/00001.txt");
+    for address in [&file, &preview, &zip] {
+        let there = ticketed(&setup.anna, address).await;
+        let headers = format!("Cookie: other=1; {anna}\r\nRange: bytes=1-\r\n");
+        // Looking first takes the header of the page, and uses nothing up.
+        let path = format!("/api/v1{there}");
+        assert_eq!(server.raw("HEAD", &path, &headers, "").await.status, 401);
+        let loaded = server.raw("GET", &path, &headers, "").await;
+        assert_eq!(loaded.status, 200, "{address}: {}", loaded.text);
+        assert_eq!(loaded.header("referrer-policy"), Some("no-referrer"));
+        assert_eq!(loaded.header("cache-control"), Some("no-store"));
+        if address == &file {
+            assert_eq!(loaded.text, "two");
+        }
+        let again = server.raw("GET", &path, &headers, "").await;
+        assert_eq!((again.status, again.code()), (401, "signed_out"));
+    }
+
+    // Not without the cookie, with that of somebody else, or for anything else.
+    for who in ["none=1", cookie_alone(&setup.admin)] {
+        let there = ticketed(&setup.anna, &file).await;
+        assert_eq!(server.get(&there, who).await.status, 401, "{who}");
+    }
+    let there = ticketed(&setup.anna, &file).await;
+    let elsewhere = there.replace("00001", "00000");
+    assert_eq!(server.get(&elsewhere, anna).await.status, 401);
+    let there = ticketed(&setup.anna, &file).await;
+    assert_eq!(server.get(&format!("{there}&a=1"), anna).await.status, 401);
+    for address in ["", "/devices", "/snapshots/1/entries", "/recovery-key"] {
+        let refused = issue(&setup.admin, address).await;
+        assert_eq!(
+            (refused.status, refused.code()),
+            (422, "query"),
+            "{address}"
+        );
+    }
+
+    // It gives nobody more than the session does.
+    let foreign = format!("/snapshots/{}/zip", setup.other_backups[0]);
+    let there = ticketed(&setup.anna, &foreign).await;
+    assert_eq!(server.get(&there, anna).await.code(), "not_found");
+    for what in ["file?partition=1&path=/a", "zip?partition=1"] {
+        let image = format!("/snapshots/{own}/image/{what}");
+        let there = ticketed(&setup.anna, &image).await;
+        assert_eq!(server.get(&there, anna).await.code(), "admin_only");
+        let there = ticketed(&setup.admin, &image).await;
+        let answer = server.get(&there, cookie_alone(&setup.admin)).await;
+        assert_eq!(answer.code(), "not_image");
+    }
+    let there = ticketed(&setup.anna, &file).await;
+    let out = server.post("/logout", &setup.anna, Value::Null).await;
+    assert_eq!(out.status, 204);
+    assert_eq!(server.get(&there, anna).await.status, 401);
+    setup.server.stop().await;
 }
 
 struct Device {

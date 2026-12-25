@@ -43,7 +43,7 @@ use overview::{overview, resume_retention, statistics, storage};
 use rescue::{disks, end_rescue, make_rescue_code};
 use sign_in::{
     begin_second_factor, change_password, confirm_second_factor, disable_second_factor, log_in,
-    log_out, recovery_key, recovery_key_saved, second_factor, session, set_up,
+    log_out, recovery_key, recovery_key_saved, second_factor, session, set_up, ticket,
 };
 use snapshots::{
     changes, device_search, file, folder, in_turn, keep, preview, release, remove_snapshot,
@@ -53,7 +53,7 @@ use watch::{
     check, copy, dismiss_alarm, lock, notices, prepare_copy, save_check, save_copy, save_notices,
     set_lock, start_check, start_copy, test_notices, test_weekly, withdraw_lowering,
 };
-use who::{require_admin, require_session};
+use who::{require_admin, require_admin_or_ticket, require_session, require_session_or_ticket};
 
 /// Another website cannot send this header without the server's consent, which it never gives.
 const REQUEST_HEADER: &str = "x-hangar-backup";
@@ -79,9 +79,20 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/snapshots/{id}/search", get(search))
         .route("/snapshots/{id}/changes", get(changes))
         .route_layer(from_fn_with_state(app.clone(), in_turn));
+    // What the browser loads by itself, without the secret of the page; `tickets` lists the same.
+    let loaded = Router::new()
+        .route("/snapshots/{id}/file", get(file))
+        .route("/snapshots/{id}/preview", get(preview))
+        .route("/snapshots/{id}/zip", get(zip))
+        .route_layer(from_fn_with_state(app.clone(), require_session_or_ticket));
+    let loaded_closed = Router::new()
+        .route("/snapshots/{id}/image/file", get(image_files::file))
+        .route("/snapshots/{id}/image/zip", get(image_files::zip))
+        .route_layer(from_fn_with_state(app.clone(), require_admin_or_ticket));
     let shared = Router::new()
         .merge(lists)
         .route("/logout", post(log_out))
+        .route("/tickets", post(ticket))
         .route("/password", post(change_password))
         .route("/overview", get(overview))
         .route("/devices", get(devices))
@@ -92,9 +103,6 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/second-factor/begin", post(begin_second_factor))
         .route("/second-factor/confirm", post(confirm_second_factor))
         .route("/second-factor/disable", post(disable_second_factor))
-        .route("/snapshots/{id}/file", get(file))
-        .route("/snapshots/{id}/preview", get(preview))
-        .route("/snapshots/{id}/zip", get(zip))
         .route("/snapshots/{id}/restore", post(restore))
         .route("/restores", get(restores))
         .route("/restores/{id}", get(restore_status))
@@ -160,8 +168,6 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
             get(image_files::partitions),
         )
         .route("/snapshots/{id}/image/entries", get(image_files::entries))
-        .route("/snapshots/{id}/image/file", get(image_files::file))
-        .route("/snapshots/{id}/image/zip", get(image_files::zip))
         .route("/members", get(members).post(add_member))
         .route("/members/{id}", put(change_member).delete(remove_member))
         .route("/members/{id}/invite", post(invite_member))
@@ -178,6 +184,8 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/setup", post(set_up))
         .route("/login", post(log_in))
         .route("/join", post(join))
+        .merge(loaded)
+        .merge(loaded_closed)
         .merge(shared)
         .merge(closed)
         .layer(from_fn(require_header))

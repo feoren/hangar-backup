@@ -4,6 +4,7 @@
 import { noteServerDate } from "./calendar";
 import { reasonOf, type Reason } from "./reason";
 import { field, flag, list, number, oneOf, optional, text, type Check, WrongAnswer } from "./check";
+import { forgetSecret, keepSecret, withSecret } from "./secret";
 
 /** The error codes this interface has a text for; every other one is `other`. */
 export const ERROR_CODES = [
@@ -107,6 +108,8 @@ function untilOf(body: unknown): { until?: number } {
   return typeof body.until === "number" ? { until: body.until } : {};
 }
 
+const API = "/api/v1";
+
 let signedOut: () => void = () => undefined;
 
 /** What happens when an answer says that the session is over. */
@@ -134,7 +137,7 @@ export async function ask<T>(
   let response: Response;
   const sentMs = Date.now();
   try {
-    response = await fetch(`/api/v1${path}`, init);
+    response = await fetch(`${API}${path}`, { ...init, headers: withSecret(init.headers) });
   } catch {
     return { ok: false, error: "unreachable" };
   }
@@ -188,7 +191,7 @@ export const getPatiently = <T>(path: string, check: Check<T>) => patiently(() =
 export const tryDownload = (address: string, signal?: AbortSignal) =>
   patiently(
     () =>
-      ask(address.replace("/api/v1", ""), { method: "HEAD", ...(signal && { signal }) }, () =>
+      ask(address.replace(API, ""), { method: "HEAD", ...(signal && { signal }) }, () =>
         Promise.resolve(null),
       ),
     signal,
@@ -206,6 +209,21 @@ const changing = (method: Verb, body: object): RequestInit => ({
 /** A request that changes something. */
 export const send = <T>(method: Verb, path: string, body: object, check: Check<T>) =>
   ask(path, changing(method, body), json(check));
+
+/** `address` as the browser may load it by itself, which it does without the secret of this page:
+ * once, and within a minute. */
+export async function ticketed(address: string, signal?: AbortSignal): Promise<Answer<string>> {
+  const order = changing("POST", { address: address.replace(API, "") });
+  const answer = await ask(
+    "/tickets",
+    { ...order, ...(signal && { signal }) },
+    json((value) => field(value, "ticket", text)),
+  );
+  if (!answer.ok) return answer;
+  // The last parameter: the server takes everything before it for the address.
+  const sign = address.includes("?") ? "&" : "?";
+  return { ok: true, value: `${address}${sign}ticket=${answer.value}` };
+}
 
 export const query = (values: Record<string, string | number | null>) => {
   const search = new URLSearchParams();
@@ -245,8 +263,16 @@ const session: Check<SessionInfo> = (value) => ({
 
 export const fetchSession = () => get("/session", session);
 
+/** Everything that signs in: from then on this tab has the secret of the session. */
+export async function signIn(path: string, body: object): Promise<Answer<null>> {
+  const answer = await send("POST", path, body, (value) => field(value, "secret", text));
+  if (!answer.ok) return answer;
+  keepSecret(answer.value);
+  return { ok: true, value: null };
+}
+
 export const setUp = (setupCode: string, password: string) =>
-  send("POST", "/setup", { setup_code: setupCode, password }, nothing);
+  signIn("/setup", { setup_code: setupCode, password });
 
 /** The one of the second factor or a recovery code; the server asks for it when needed. */
 export const withCode = (code: string | undefined) =>
@@ -263,14 +289,17 @@ export const withIdentity = (identity: Identity | undefined) =>
 
 /** Without a name it is the admin. */
 export const logIn = (name: string, password: string, code?: string) =>
-  send(
-    "POST",
-    "/login",
-    { ...(name.trim() !== "" && { name: name.trim() }), password, ...withCode(code) },
-    nothing,
-  );
+  signIn("/login", {
+    ...(name.trim() !== "" && { name: name.trim() }),
+    password,
+    ...withCode(code),
+  });
 
-export const logOut = () => send("POST", "/logout", {}, nothing);
+export async function logOut() {
+  const answer = await send("POST", "/logout", {}, nothing);
+  if (answer.ok) forgetSecret();
+  return answer;
+}
 
 export const changePassword = (old: string, password: string, code?: string) =>
   send("POST", "/password", { old, new: password, ...withCode(code) }, nothing);

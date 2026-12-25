@@ -1009,6 +1009,8 @@ export const es: Messages = {
   admin: "Administrador",
   "login.name.hint": "Déjalo vacío si eres el administrador.",
   "login.wrong": "El nombre o la contraseña es incorrecto.",
+  "login.tab":
+    "Cada pestaña nueva necesita su propio inicio de sesión. Tus otras pestañas siguen con la sesión iniciada.",
   "join.title": "Elige tu contraseña",
   "join.text":
     "Te han invitado a ver copias de seguridad y recuperar archivos. A partir de ahora inicias sesión con tu nombre y esta contraseña.",

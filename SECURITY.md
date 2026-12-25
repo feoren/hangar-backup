@@ -118,9 +118,12 @@ the sign-in and paths that leave the chosen restore folder.
 
 ## What it expects of the host
 
-Browsers send a cookie to every port of a host name. Run the web interface under a host name of its
-own, not beside other web services on the same name: any of them receives the admin's session
-cookie and could act as the admin
+Browsers send a cookie to every port of a host name. The session cookie alone therefore opens
+nothing: every request also needs a secret that only the tab has that signed in, and what a browser
+loads without it needs a ticket for this one address, which works once, within a minute and only
+together with the cookie. A way to use a session with the cookie alone is in scope. Another service
+under the same name can still replace the cookie and so sign you out; that is out of scope, so run the
+web interface under a host name of its own
 ([self-hosting guide](docs/self-hosting.md#a-host-name-of-its-own)). The `__Host-` prefix of the
-cookie keeps other hosts and unencrypted pages from setting it, but not other ports of the same
-host name from reading, setting or replacing it; such reports are out of scope while the guide's advice is not followed.
+cookie keeps other hosts and unencrypted pages from setting it. The secret does not help against a
+script that runs in the web interface itself; against that stands its `Content-Security-Policy`.

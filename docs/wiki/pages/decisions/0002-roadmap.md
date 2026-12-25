@@ -161,10 +161,14 @@ Thin slices, in this order:
     ends every earlier session, and the self-hosting guide and `SECURITY.md` ask for a host name of
     its own. Binding the session to the address was rejected: a service on the same host replays
     from a trusted proxy's address and may name any client in `X-Forwarded-For`, and changing
-    addresses would sign the admin out. Still open: a second secret the web interface holds in
-    memory (`sessionStorage`, which is kept per port) and sends as a header, so the cookie alone
-    opens nothing; needs a change of the wire types, `docs/http-api.md` and `web/src/api.ts`
-    together, and costs the session on a new tab.
+    addresses would sign the admin out. **Second secret built 2026-12-25:** a session is one tab;
+    signing in also gives a secret the page keeps in `sessionStorage` (per port and tab) and sends as
+    a header, so the cookie alone opens nothing (migration 0023 ends every earlier session). The
+    price, accepted by the owner: a new tab signs in anew. Downloads and previews, which a browser
+    loads without a header, use a ticket for one address, once, within a minute, with the cookie.
+    Rejected: loading them with `fetch` into a blob (a ZIP of many GB would have to fit into the
+    browser) and a service worker that adds the header (needs a trusted certificate, which a
+    server with its own certificate does not have).
     **0.1.0 published 2026-12-23** (`v0.1.0`, build 82): programs for Windows and macOS and the image
     for amd64 and arm64. The arm64 half took most of an hour under QEMU.
 11. **Image of a whole disk (owner, 2026-12-15):** a full backup as an image, later ones with the

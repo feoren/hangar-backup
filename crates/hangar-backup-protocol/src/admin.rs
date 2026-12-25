@@ -48,6 +48,28 @@ pub struct SessionInfo {
     pub has_members: bool,
 }
 
+/// The answer to `POST /api/v1/setup`, `/login` and `/join`. Without `Debug`, for the secret.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct SignedIn {
+    /// Goes along with every request as `x-hangar-backup-session`: the cookie alone opens nothing.
+    pub secret: String,
+}
+
+/// `POST /api/v1/tickets`: for what the browser loads by itself, without that header.
+#[derive(Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TicketRequest {
+    /// Path and query below `/api/v1`, exactly as they will be asked for.
+    pub address: String,
+}
+
+/// The answer. It goes at the end of the address, as the last parameter `ticket`: for one GET
+/// within a minute. Without `Debug`, for the ticket.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Ticket {
+    pub ticket: String,
+}
+
 #[derive(Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SetupRequest {

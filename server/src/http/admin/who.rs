@@ -10,7 +10,7 @@ use axum::http::StatusCode;
 use axum::middleware::Next;
 use axum::response::Response;
 
-use super::cookies::current_session;
+use super::cookies::{current_session, session_or_ticket};
 use crate::admin::{AdminError, AdminSession, Session};
 use crate::app::App;
 use crate::http::error::{ApiError, ApiResult};
@@ -27,6 +27,31 @@ pub(super) async fn require_session(
     next: Next,
 ) -> ApiResult<Response> {
     let session = current_session(&app, request.headers()).await?;
+    request.extensions_mut().insert(session);
+    Ok(next.run(request).await)
+}
+
+/// [`require_session`] for what the browser loads by itself: a ticket does as well.
+pub(super) async fn require_session_or_ticket(
+    State(app): State<Arc<App>>,
+    mut request: Request,
+    next: Next,
+) -> ApiResult<Response> {
+    let session =
+        session_or_ticket(&app, request.method(), request.uri(), request.headers()).await?;
+    request.extensions_mut().insert(session);
+    Ok(next.run(request).await)
+}
+
+/// The same for the admin alone.
+pub(super) async fn require_admin_or_ticket(
+    State(app): State<Arc<App>>,
+    mut request: Request,
+    next: Next,
+) -> ApiResult<Response> {
+    let session =
+        session_or_ticket(&app, request.method(), request.uri(), request.headers()).await?;
+    session.of_admin().ok_or_else(admin_only)?;
     request.extensions_mut().insert(session);
     Ok(next.run(request).await)
 }

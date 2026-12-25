@@ -217,7 +217,7 @@ impl SecondFactors {
         let sealed = self.seal.seal(&context(who), &secret)?;
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         let signed_in: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM sessions WHERE token_hash = ? AND member_id IS ?)",
+            "SELECT EXISTS (SELECT 1 FROM sessions WHERE secret_hash = ? AND member_id IS ?)",
         )
         .bind(keep.as_slice())
         .bind(who.member_id())
@@ -283,7 +283,7 @@ impl SecondFactors {
         keep: &[u8; 32],
         now_ms: i64,
     ) -> Result<(), FactorError> {
-        sqlx::query("DELETE FROM sessions WHERE member_id IS ? AND token_hash <> ?")
+        sqlx::query("DELETE FROM sessions WHERE member_id IS ? AND secret_hash <> ?")
             .bind(who.member_id())
             .bind(keep.as_slice())
             .execute(&mut *tx)

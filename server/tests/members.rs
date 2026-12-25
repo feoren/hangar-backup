@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hangar_backup_protocol::people::{Deed, ACTIVITY_DAYS};
-use hangar_backup_server::admin::AdminError;
+use hangar_backup_server::admin::{AdminError, SignedIn};
 use hangar_backup_server::confirmed::Asked;
 use hangar_backup_server::person::Person;
 use hangar_backup_server::store::KEY_FILE;
@@ -33,12 +33,16 @@ async fn log_in_past_limits(
     server: &Server,
     name: Option<&str>,
     password: &str,
-) -> Result<String, AdminError> {
+) -> Result<SignedIn, AdminError> {
     let admin = &server.app.admin;
     let claim = admin.claim(name).await?;
     let password = password.to_owned().into();
-    let token = admin.log_in(claim, password, None, now_ms()).await?;
-    Ok(token.to_string())
+    admin.log_in(claim, password, None, now_ms()).await
+}
+
+async fn is_over(server: &Server, session: &SignedIn) -> bool {
+    let found = server.app.admin.session(session, now_ms()).await;
+    found.is_err()
 }
 
 async fn deeds(server: &Server, admin: &str) -> Vec<Value> {
@@ -66,7 +70,7 @@ async fn an_invite_lets_a_member_in_once() {
     let short = server.join(&code, "short").await;
     assert_eq!((short.status, short.code()), (422, "password_length"));
     let joined = server.join(&code, MEMBER_PASSWORD).await;
-    assert_eq!(joined.status, 204);
+    assert_eq!(joined.status, 200);
     known_browser(&joined);
     let again = server.join(&code, MEMBER_PASSWORD).await;
     assert_eq!((again.status, again.code()), (403, "invite"));
@@ -85,7 +89,7 @@ async fn an_invite_lets_a_member_in_once() {
         (&json!("admin"), &Value::Null)
     );
 
-    assert_eq!(server.sign_in(" ANNA ", MEMBER_PASSWORD).await.status, 204);
+    assert_eq!(server.sign_in(" ANNA ", MEMBER_PASSWORD).await.status, 200);
     for (name, password) in [
         ("Anna", PASSWORD),
         ("admin", MEMBER_PASSWORD),
@@ -99,7 +103,7 @@ async fn an_invite_lets_a_member_in_once() {
         );
     }
     for name in ["", "admin", " Admin "] {
-        assert_eq!(server.sign_in(name, PASSWORD).await.status, 204, "{name}");
+        assert_eq!(server.sign_in(name, PASSWORD).await.status, 200, "{name}");
     }
     let listed = server.get("/members", &admin).await.body;
     assert_eq!(
@@ -194,7 +198,7 @@ async fn a_member_cannot_buy_guesses_at_the_admins_password() {
         assert_eq!(guess().await.status, 403);
         // Neither clears the count nor uses it up.
         let own = server.sign_in("Anna", MEMBER_PASSWORD).await;
-        assert_eq!(own.status, 204);
+        assert_eq!(own.status, 200);
     }
     assert_eq!(guess().await.status, 403);
     assert_eq!(guess().await.status, 429);
@@ -232,7 +236,7 @@ async fn a_known_browser_is_known_for_one_person() {
         let body = json!({ "name": name, "password": password });
         server.post("/login", &browser, body)
     };
-    assert_eq!(with_cookie("Anna", MEMBER_PASSWORD).await.status, 204);
+    assert_eq!(with_cookie("Anna", MEMBER_PASSWORD).await.status, 200);
     assert_eq!(with_cookie("Bert", MEMBER_PASSWORD).await.status, 429);
     assert_eq!(with_cookie("", PASSWORD).await.status, 429);
     server.stop().await;
@@ -292,7 +296,7 @@ async fn locking_removing_and_a_new_invite_end_every_session_at_once() {
     assert_eq!(lock(false).await.status, 204);
     let joined = server.join(code.as_str().unwrap(), new).await;
     assert_eq!(
-        joined.status, 204,
+        joined.status, 200,
         "the second factor went with the password"
     );
     let fourth = joined.cookie();
@@ -333,8 +337,8 @@ async fn signing_in_at_the_same_time_leaves_no_session() {
             let log_in = || log_in_past_limits(&server, Some(&name), MEMBER_PASSWORD);
             let (one, two, ()) = tokio::join!(log_in(), log_in(), end);
             assert_eq!(sessions_of(&server, id).await, 0, "{name}");
-            for token in [one, two].into_iter().flatten() {
-                assert!(server.app.admin.session(&token, now_ms()).await.is_err());
+            for session in [one, two].into_iter().flatten() {
+                assert!(is_over(&server, &session).await);
             }
         }
     }
@@ -352,7 +356,7 @@ async fn an_invite_used_twice_at_once_works_once() {
     );
     let mut answers = [one.status, two.status];
     answers.sort_unstable();
-    assert_eq!(answers, [204, 403]);
+    assert_eq!(answers, [200, 403]);
     assert_eq!(sessions_of(&server, id).await, 1);
     server.stop().await;
 }
@@ -374,8 +378,8 @@ async fn a_member_changes_only_their_own_password() {
     let late = log_in_past_limits(&server, Some("Anna"), MEMBER_PASSWORD);
     let (changed, late) = tokio::join!(change(MEMBER_PASSWORD), late);
     assert_eq!(changed.status, 204);
-    if let Ok(token) = late {
-        assert!(server.app.admin.session(&token, now_ms()).await.is_err());
+    if let Ok(session) = late {
+        assert!(is_over(&server, &session).await);
     }
     assert_eq!(sessions_of(&server, id).await, 1);
     for (cookie, state) in [
@@ -387,9 +391,9 @@ async fn a_member_changes_only_their_own_password() {
         assert_eq!(server.session_state(cookie).await, state);
     }
     assert_eq!(server.sign_in("Anna", MEMBER_PASSWORD).await.status, 403);
-    assert_eq!(server.sign_in("Anna", new).await.status, 204);
-    assert_eq!(server.sign_in("Bert", MEMBER_PASSWORD).await.status, 204);
-    assert_eq!(server.log_in(PASSWORD).await.status, 204);
+    assert_eq!(server.sign_in("Anna", new).await.status, 200);
+    assert_eq!(server.sign_in("Bert", MEMBER_PASSWORD).await.status, 200);
+    assert_eq!(server.log_in(PASSWORD).await.status, 200);
     // The invites for devices are the admin's.
     let enrolled = server.agent("POST", "/enroll", "", enrollment(&invite.code));
     assert_eq!(enrolled.await.status, 200);
@@ -414,7 +418,7 @@ async fn everybody_has_a_second_factor_of_their_own() {
     assert_eq!(server.session_state(&admin).await, "signed_in");
     let factor = server.get("/second-factor", &admin).await.body;
     assert_eq!(factor["enabled"], false);
-    assert_eq!(server.log_in(PASSWORD).await.status, 204);
+    assert_eq!(server.log_in(PASSWORD).await.status, 200);
     let (admin_secret, admin_codes) = server.turn_on(&admin, PASSWORD).await;
     assert_eq!(server.session_state(&anna).await, "signed_in");
 
@@ -431,9 +435,9 @@ async fn everybody_has_a_second_factor_of_their_own() {
     }
     assert_eq!(log_in("", PASSWORD, &codes[0]).await.code(), "code");
     let code = app_code(&secret, now_ms());
-    assert_eq!(log_in("Anna", MEMBER_PASSWORD, &code).await.status, 204);
-    assert_eq!(log_in("Anna", MEMBER_PASSWORD, &codes[0]).await.status, 204);
-    assert_eq!(log_in("", PASSWORD, &admin_codes[0]).await.status, 204);
+    assert_eq!(log_in("Anna", MEMBER_PASSWORD, &code).await.status, 200);
+    assert_eq!(log_in("Anna", MEMBER_PASSWORD, &codes[0]).await.status, 200);
+    assert_eq!(log_in("", PASSWORD, &admin_codes[0]).await.status, 200);
 
     let listed = server.get("/members", &admin).await.body;
     assert_eq!(listed[0]["second_factor"], true);
@@ -441,7 +445,7 @@ async fn everybody_has_a_second_factor_of_their_own() {
     let removed = json!({ "password": PASSWORD, "code": admin_codes[1] });
     let removed = server.post(&path, &admin, removed).await;
     assert_eq!(removed.status, 204);
-    assert_eq!(server.sign_in("Anna", MEMBER_PASSWORD).await.status, 204);
+    assert_eq!(server.sign_in("Anna", MEMBER_PASSWORD).await.status, 200);
     assert_eq!(server.log_in(PASSWORD).await.code(), "code_needed");
     server.stop().await;
 }
@@ -467,7 +471,7 @@ async fn a_member_locks_only_themselves_out_with_their_browsers() {
         }
         assert_eq!(sign_in(browser, MEMBER_PASSWORD).await, 429);
     }
-    assert_eq!(server.log_in(PASSWORD).await.status, 204, "a new browser");
+    assert_eq!(server.log_in(PASSWORD).await.status, 200, "a new browser");
     // More browsers are not more guesses.
     assert_eq!(sign_in(&browsers[20], MEMBER_PASSWORD).await, 429);
     server.stop().await;
@@ -531,7 +535,7 @@ async fn a_new_start_for_the_admin_ends_the_open_invites_of_members() {
         .await
         .unwrap();
     let joined = server.join(&invite.code, MEMBER_PASSWORD).await;
-    assert_eq!(joined.status, 204, "a new one works");
+    assert_eq!(joined.status, 200, "a new one works");
     server.stop().await;
 }
 
@@ -547,7 +551,7 @@ async fn whoever_resets_the_admins_password_leaves_the_members_alone() {
     assert_eq!(server.session_state(&anna).await, "signed_in");
     let code = app_code(&secret, now_ms());
     let body = json!({ "name": "Anna", "password": MEMBER_PASSWORD, "code": code });
-    assert_eq!(server.post("/login", "", body).await.status, 204);
+    assert_eq!(server.post("/login", "", body).await.status, 200);
     let admins = server.app.admin.second_factor(Person::Admin).await.unwrap();
     assert!(!admins.enabled);
     server.stop().await;
@@ -786,7 +790,7 @@ async fn as_before(root: &Path) {
 }
 
 #[tokio::test]
-async fn the_admin_stays_signed_in_through_the_update() {
+async fn everything_but_the_session_stays_through_the_update() {
     let server = Server::start("update-to-members").await;
     let admin = server.set_up().await;
     let (secret, codes) = server.turn_on(&admin, PASSWORD).await;
@@ -796,6 +800,11 @@ async fn the_admin_stays_signed_in_through_the_update() {
     as_before(&root).await;
 
     let server = Server::start_in(&root, true, Duration::from_millis(50)).await;
+    // It was opened by the cookie alone.
+    assert_eq!(server.session_state(&admin).await, "signed_out");
+    assert_eq!(server.log_in(PASSWORD).await.code(), "code_needed");
+    let body = json!({ "password": PASSWORD, "code": codes[5] });
+    let admin = server.post("/login", "", body).await.cookie();
     let session = server.get("/session", &admin).await.body;
     assert_eq!(
         (&session["state"], &session["role"]),
@@ -808,12 +817,11 @@ async fn the_admin_stays_signed_in_through_the_update() {
             .status,
         200
     );
-    assert_eq!(server.log_in(PASSWORD).await.code(), "code_needed");
     let left = server.get("/second-factor", &admin).await.body;
-    assert_eq!(left, json!({ "enabled": true, "recovery_codes_left": 10 }));
+    assert_eq!(left, json!({ "enabled": true, "recovery_codes_left": 9 }));
     for code in [&app_code(&secret, now_ms()), &codes[3]] {
         let body = json!({ "password": PASSWORD, "code": code });
-        assert_eq!(server.post("/login", "", body).await.status, 204);
+        assert_eq!(server.post("/login", "", body).await.status, 200);
     }
     let anna = json!({ "name": "Anna", "devices": [], "password": PASSWORD, "code": codes[4] });
     let added = server.post("/members", &admin, anna).await;

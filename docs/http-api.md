@@ -122,16 +122,33 @@ Session cookie `__Host-hangar_backup_session` over HTTPS (`Path=/`, `Secure`, no
 `hangar_backup_session` only over plain HTTP on loopback; `HttpOnly`, `SameSite=Strict`. Over HTTPS
 the session cookie without the prefix is not read, and signing in takes away the ones of earlier
 versions. Of several session cookies the first 4 are looked at, and the first valid one counts.
-Cookies do not tell ports apart: the web interface needs a host name of its own
-([self-hosting guide](self-hosting.md#a-host-name-of-its-own)). Every request that changes
-something also needs the header `x-hangar-backup: 1`, which another website cannot send. Without a
-session the answer is 401. A session ends 24 hours after its last use and 30 days after signing in.
+
+Cookies do not tell ports apart, so the cookie alone opens nothing. A session is one tab: signing in
+answers with its secret as well (`SignedIn`), and every request sends it in the header
+`x-hangar-backup-session`. The web interface keeps it in `sessionStorage`, which belongs to one port
+and one tab, so a new tab signs in anew. All tabs of a browser share the cookie: signing in again as
+the same person keeps it, as somebody else replaces it and so ends the others. `POST /logout` ends
+every tab of the browser. The server keeps hashes of both only.
+
+Every request that changes something also needs the header `x-hangar-backup: 1`, which another
+website cannot send. Without a session, thus also without one of its two halves, the answer is 401
+`signed_out`. A session ends 24 hours after its last use and 30 days after signing in.
+
+**Tickets.** A browser that loads a download, a picture or a PDF by itself cannot send a header. For
+that, `POST /tickets` takes a `TicketRequest`: the path and the query below `/api/v1`, exactly as they
+are asked for later. The `Ticket` goes behind them as the last parameter, `ticket=`. It counts for one
+`GET` of that address within 60 seconds, for this session and only together with its cookie. Rights
+are checked when it is used, as with the header. There are tickets only for `/file`, `/preview`, `/zip`,
+`/image/file` and `/image/zip` of `/snapshots/{id}`, 422 `query` for anything else. A session has 32
+unused ones at most, the oldest gives way, and a restart of the server forgets them all. A `HEAD`
+takes the header and no ticket. `Range` is not supported, so nothing goes on with a used ticket.
 
 | Route | Body, answer |
 | --- | --- |
 | ✓ `GET /health` | the protocol, no sign-in |
 | ✓ `GET /session` | `SessionInfo`, no sign-in; the server's version, `role` and `name` only with one; `recovery_key_saved` is always false for a member |
-| ✓ `POST /setup`, `POST /login`, `POST /logout` | `SetupRequest`, `SignInRequest`, none; signing in is 401 `code_needed` or `code`, and 429 `code_paused`, with the second factor on, see below. 422 `password_length`, and `password_common` for one that everybody tries first, that is little more than the name of the program or, for a member, their own |
+| ✓ `POST /setup`, `POST /login`, `POST /logout` | `SetupRequest` and `SignInRequest`, both `SignedIn`, 200; none; signing in is 401 `code_needed` or `code`, and 429 `code_paused`, with the second factor on, see below. 422 `password_length`, and `password_common` for one that everybody tries first, that is little more than the name of the program or, for a member, their own |
+| ✓ `POST /tickets` | `TicketRequest`, `Ticket`, see above |
 | ✓ `POST /password` | `PasswordChange`; ends the other sessions of the same person, and with the admin's the open invites for devices and members, and every rescue code and boot stick. 401 `code_needed` or `code` with the second factor on; 422 as for `/setup`, before the old one is looked at |
 | ✓ `POST /recovery-key`, `POST /recovery-key/saved` | `LoginRequest`, `RecoveryKey`, 401 `code_needed` or `code` with the second factor on; none |
 | ✓ `GET /overview` | `Overview`; what the store takes on the disk is measured in the background; `sweep_blocked` is set while the server cannot delete anything, with the damaged snapshot when deleting that one helps; `retention_held` while old backups stay until `POST /retention/resume` |
@@ -197,7 +214,7 @@ session the answer is 401. A session ends 24 hours after its last use and 30 day
 | ✓ `POST /members/{id}/invite` | `LoginRequest` (`password`, `code`), 401 and 403 as below, `MemberInvite`: a new password; the old one, the second factor and all sessions end at once; one that is locked stays so, and joins only once unlocked |
 | ✓ `PUT /members/{id}/locked` | `MemberLock`; locking ends the sessions and withdraws the restores no device has begun, unlocking takes the password |
 | ✓ `POST /members/{id}/second-factor/disable` | `LoginRequest` with the password of the admin and the code; 204, also when the member has none; 404 for an unknown member. The password of the member stays |
-| ✓ `POST /join` | `JoinRequest`, no session needed; signs in. 403 `invite` for a code that is unknown, used or too old, 422 `password_length` and `password_common`; counts like a sign-in |
+| ✓ `POST /join` | `JoinRequest`, `SignedIn`, 200, no session needed; signs in. 403 `invite` for a code that is unknown, used or too old, 422 `password_length` and `password_common`; counts like a sign-in |
 | ✓ `GET /activity?before=&limit=` | `Activity`, newest first, 50 by default and 200 at most; `role` is `admin`, `member` or `stick`; `member` without a `member` is a sign-in with a name nobody has; failed sign-ins, and downloads from the backups of one device, once an hour for each person; what else a member does again within an hour is counted in `count` of the one entry; of the admin and of the boot sticks at most the newest 5000 entries of each deed |
 | ✓ `POST /devices/{id}/hooks` | `{}`, `HookList`; 409 `unsupported`, 504 `silent`. The agent answers the command `list_hooks` with `browsed`: first the folder, then the programs that may start now; names that are none are left out |
 
@@ -236,7 +253,7 @@ Out of an image it shares the one place of `/image/entries` and may wait for it.
 
 **Members.** `POST /login` takes `SignInRequest`. The session says who is signed in (`SessionInfo.role`, `name`). Every route
 is closed to members with 403 `admin_only`, before anything of the request is looked at, unless it is opened here:
-`/logout`, `/password`, `/second-factor` with all below it, `GET /overview`, `GET /devices`, `GET /jobs`, `GET /runs`,
+`/logout`, `/tickets`, `/password`, `/second-factor` with all below it, `GET /overview`, `GET /devices`, `GET /jobs`, `GET /runs`,
 `GET /runs/{id}`, `GET /snapshots/{id}/entries`, `/search`, `/file`, `/changes`, `/preview` and `/zip`,
 `POST /snapshots/{id}/restore`, `GET /devices/{id}/search`, `GET /devices/{id}/versions`, `GET /restores`,
 `GET /restores/{id}`, `GET /commands/{id}` and `POST /commands/{id}/cancel`. A device that is not given to the member, and all that belongs to it,

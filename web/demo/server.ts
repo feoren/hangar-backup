@@ -21,9 +21,10 @@ export function installServer(version: string) {
   });
 
   // Without a server there is no address for a picture of a backup: these stand in for all.
-  setPreviewSource((_, path) =>
-    path.endsWith(".pdf") ? paper : path.length % 2 === 0 ? day : evening,
-  );
+  setPreviewSource((_, path) => {
+    const value = path.endsWith(".pdf") ? paper : path.length % 2 === 0 ? day : evening;
+    return Promise.resolve({ ok: true, value });
+  });
 
   globalThis.fetch = async (input, init) => {
     // A moment, so that waiting looks as it does with a server.

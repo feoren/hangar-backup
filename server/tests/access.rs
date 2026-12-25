@@ -42,7 +42,7 @@ async fn setting_up_signs_in_and_works_once() {
         server.log_in("another password").await.code(),
         "wrong_password"
     );
-    assert_eq!(server.log_in(PASSWORD).await.status, 204);
+    assert_eq!(server.log_in(PASSWORD).await.status, 200);
 }
 
 #[tokio::test]
@@ -56,7 +56,7 @@ async fn two_setups_at_once_leave_one_password() {
     let (one, two) = tokio::join!(set_up("first password"), set_up("second password"));
     let mut status = [one.status, two.status];
     status.sort();
-    assert_eq!(status, [204, 409]);
+    assert_eq!(status, [200, 409]);
 }
 
 #[tokio::test]
@@ -147,8 +147,8 @@ async fn over_https_only_the_host_cookie_holds_the_session() {
     assert_eq!(server.session_state(&behind(3)).await, "signed_in");
     assert_eq!(server.session_state(&behind(4)).await, "signed_out");
     // The same token without the prefix may have come from a page that was not encrypted.
-    let token = cookie.split_once('=').unwrap().1;
-    let plain = format!("hangar_backup_session={token}");
+    let plain = format!("hangar_backup_session={}", token_of(&cookie));
+    let plain = with_secret(&plain, secret_of(&cookie));
     assert_eq!(server.session_state(&plain).await, "signed_out");
     let answer = server.web("GET", "/devices", &plain, Value::Null).await;
     assert_eq!((answer.status, answer.code()), (401, "signed_out"));
@@ -164,7 +164,6 @@ async fn over_https_only_the_host_cookie_holds_the_session() {
 async fn a_session_ends_by_signing_out_and_by_time() {
     let server = Server::start("sessions").await;
     let cookie = server.set_up().await;
-    let token = cookie.split_once('=').unwrap().1;
     let answer = server.web("POST", "/logout", &cookie, Value::Null).await;
     assert!(answer.header("set-cookie").unwrap().contains("Max-Age=0"));
     assert_eq!(server.session_state(&cookie).await, "signed_out");
@@ -176,16 +175,28 @@ async fn a_session_ends_by_signing_out_and_by_time() {
             .log_in(claim, PASSWORD.to_owned().into(), None, 0)
             .await
     };
-    assert!(admin.session(token, 0).await.is_err());
+    let session =
+        async |token: &str, secret: &str, now| admin.session_of_page(&[token], secret, now).await;
+    assert!(session(token_of(&cookie), secret_of(&cookie), 0)
+        .await
+        .is_err());
     let idle = sign_in().await.unwrap();
-    assert!(admin.session(&idle, SESSION_IDLE_MS).await.is_err());
+    assert!(session(&idle.token, &idle.secret, 0).await.is_ok());
+    assert!(session(&idle.token, &idle.secret, SESSION_IDLE_MS)
+        .await
+        .is_err());
     let used = sign_in().await.unwrap();
     let mut now = 0;
     while now + SESSION_IDLE_MS / 2 < SESSION_LIFE_MS {
         now += SESSION_IDLE_MS / 2;
-        assert!(admin.session(&used, now).await.is_ok(), "{now}");
+        assert!(
+            session(&used.token, &used.secret, now).await.is_ok(),
+            "{now}"
+        );
     }
-    assert!(admin.session(&used, SESSION_LIFE_MS).await.is_err());
+    assert!(session(&used.token, &used.secret, SESSION_LIFE_MS)
+        .await
+        .is_err());
 }
 
 #[tokio::test]
@@ -204,7 +215,51 @@ async fn a_new_password_ends_the_other_sessions() {
     assert_eq!(server.session_state(&cookie).await, "signed_in");
     assert_eq!(server.session_state(&other).await, "signed_out");
     assert_eq!(server.log_in(PASSWORD).await.code(), "wrong_password");
-    assert_eq!(server.log_in(new).await.status, 204);
+    assert_eq!(server.log_in(new).await.status, 200);
+}
+
+/// The tabs of a browser share its one cookie, and each has a secret of its own.
+#[tokio::test]
+async fn a_new_tab_signs_in_beside_the_others() {
+    let server = Server::start("tabs").await;
+    let first = server.set_up().await;
+    let password = |word: &str| json!({ "password": word });
+    let sign_in = async |cookie: &str| {
+        let answer = server.web("POST", "/login", cookie, password(PASSWORD));
+        answer.await.cookie()
+    };
+    let second = sign_in(cookie_alone(&first)).await;
+    assert_eq!(token_of(&first), token_of(&second));
+    assert_ne!(secret_of(&first), secret_of(&second));
+    let states = async |first: &str, second: &str| {
+        [
+            server.session_state(first).await,
+            server.session_state(second).await,
+        ]
+    };
+    assert_eq!(states(&first, &second).await, ["signed_in", "signed_in"]);
+    // A token that opens nothing, whoever set it, is not taken over.
+    let planted = "__Host-hangar_backup_session=abc";
+    let third = sign_in(planted).await;
+    assert!(token_of(&third).len() == 64 && token_of(&third) != token_of(&first));
+    // Neither is that of somebody else.
+    let (_, anna) = server.member(&first, "Anna", &[]).await;
+    let fourth = sign_in(cookie_alone(&anna)).await;
+    assert_ne!(token_of(&fourth), token_of(&anna));
+
+    // A new password ends every tab but the one it was set in.
+    let new = "a whole new password";
+    let body = json!({ "old": PASSWORD, "new": new });
+    let changed = server.web("POST", "/password", &second, body).await;
+    assert_eq!(changed.status, 204);
+    assert_eq!(states(&first, &second).await, ["signed_out", "signed_in"]);
+    // Signing out ends all of them: the cookie is gone.
+    let again = server.web("POST", "/login", cookie_alone(&second), password(new));
+    let again = again.await.cookie();
+    assert_eq!(states(&again, &second).await, ["signed_in", "signed_in"]);
+    let out = server.web("POST", "/logout", &again, Value::Null).await;
+    assert_eq!(out.status, 204);
+    assert_eq!(states(&again, &second).await, ["signed_out", "signed_out"]);
 }
 
 #[tokio::test]
@@ -406,10 +461,7 @@ async fn an_invite_connects_one_device_which_stays_until_it_is_removed() {
     let as_cookie = format!("__Host-hangar_backup_session={token}");
     let answer = server.web("GET", "/devices", &as_cookie, Value::Null).await;
     assert_eq!(answer.status, 401);
-    assert_eq!(
-        poll(cookie.split_once('=').unwrap().1, 0).await.code(),
-        "token"
-    );
+    assert_eq!(poll(token_of(&cookie), 0).await.code(), "token");
 
     let remove = || server.web("DELETE", &path, &cookie, Value::Null);
     assert_eq!(remove().await.status, 204);
@@ -648,7 +700,7 @@ async fn behind_a_proxy_the_clients_address_counts() {
         assert_eq!(guess("1.1.1.1", "wrong password").await.status, 403);
     }
     assert_eq!(guess("1.1.1.1", PASSWORD).await.status, 429);
-    assert_eq!(guess("2.2.2.2", PASSWORD).await.status, 204);
+    assert_eq!(guess("2.2.2.2", PASSWORD).await.status, 200);
 }
 
 /// Somebody who reaches the port without going through the proxy names any address he likes.
@@ -667,7 +719,7 @@ async fn only_a_trusted_proxy_names_the_clients_address() {
             .raw("POST", "/api/v1/setup", headers, &body)
             .await
             .status,
-        204
+        200
     );
     let guess = |from: &str, password: &str| {
         let headers = format!("{headers}X-Forwarded-For: {from}\r\n");

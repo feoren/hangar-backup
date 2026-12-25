@@ -1,9 +1,12 @@
-//! The cookies of the web interface: the session's and the known browser's.
+//! What a browser shows of a session: its cookie together with the secret of the page, or with a
+//! ticket for what it loads by itself. And the cookie of a known browser.
 
-use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
+use axum::Json;
+use hangar_backup_protocol::admin as wire;
 
-use crate::admin::{AdminError, Session, SESSION_LIFE_MS};
+use crate::admin::{AdminError, Session, SignedIn, SESSION_LIFE_MS};
 use crate::app::App;
 use crate::browsers;
 use crate::clock::now_ms;
@@ -15,9 +18,15 @@ pub(super) const COOKIE: &str = "hangar_backup_session";
 /// Over HTTPS the browser keeps a cookie of this name only from an encrypted page, with `Secure`,
 /// `Path=/` and no `Domain` (RFC 6265bis, cookie prefixes): neither a plain HTTP page nor another
 /// host under the same domain can set or replace it. Cookies do not tell ports apart, so any
-/// other HTTPS service on the same host name still receives it and can set or replace it;
-/// `docs/self-hosting.md` therefore asks for a host name of its own.
+/// other HTTPS service on the same host name still receives it and can set or replace it. That is
+/// why the cookie alone opens nothing: see [`SECRET_HEADER`].
 const HOST_COOKIE: &str = "__Host-hangar_backup_session";
+/// The secret the answer to signing in gave to the page. The page keeps it in `sessionStorage`,
+/// which belongs to one origin with its port and to one tab, and no other service on the host ever
+/// gets it.
+const SECRET_HEADER: &str = "x-hangar-backup-session";
+/// Before a ticket at the end of an address, see [`crate::tickets`].
+const TICKET: &str = "ticket=";
 /// The known browser's cookie over HTTPS: kept only with `Secure`, so no plain HTTP page on the
 /// host can plant cookies of this name that come first and hide the real one.
 const SECURE_BROWSER_COOKIE: &str = "__Secure-hangar_backup_browser";
@@ -57,16 +66,42 @@ pub(super) fn browser_cookie(app: &App) -> &'static str {
     }
 }
 
+/// Without the prefix, over HTTP on loopback, one of the same name set for a longer path comes
+/// first; it must not hide the real one, so every one counts.
+pub(super) fn session_tokens<'a>(app: &App, headers: &'a HeaderMap) -> Vec<&'a str> {
+    cookie_values(headers, session_cookie(app)).collect()
+}
+
 pub(super) async fn current_session(app: &App, headers: &HeaderMap) -> Result<Session, AdminError> {
-    // Without the prefix, over HTTP on loopback, one of the same name set for a longer path comes
-    // first; it must not hide the real one.
-    for token in cookie_values(headers, session_cookie(app)) {
-        match app.admin.session(token, now_ms()).await {
-            Err(AdminError::SignedOut) => {}
-            found => return found,
-        }
-    }
-    Err(AdminError::SignedOut)
+    let secret = headers
+        .get(SECRET_HEADER)
+        .and_then(|value| value.to_str().ok());
+    let secret = secret.ok_or(AdminError::SignedOut)?;
+    let tokens = session_tokens(app, headers);
+    app.admin.session_of_page(&tokens, secret, now_ms()).await
+}
+
+/// [`current_session`], or for a GET a ticket at the end of its address.
+pub(super) async fn session_or_ticket(
+    app: &App,
+    method: &Method,
+    uri: &Uri,
+    headers: &HeaderMap,
+) -> Result<Session, AdminError> {
+    let address = uri.path_and_query().map_or("", |all| all.as_str());
+    let ticketed = address
+        .rsplit_once(TICKET)
+        .and_then(|(before, ticket)| Some((before.strip_suffix(['?', '&'])?, ticket)));
+    let Some((address, ticket)) =
+        ticketed.filter(|_| method == Method::GET && !headers.contains_key(SECRET_HEADER))
+    else {
+        return current_session(app, headers).await;
+    };
+    let now_ms = now_ms();
+    let session = app.tickets.redeem(ticket, address, now_ms);
+    let session = session.ok_or(AdminError::SignedOut)?;
+    let tokens = session_tokens(app, headers);
+    app.admin.ticketed(session, &tokens, now_ms).await
 }
 
 pub(super) fn cookie(app: &App, token: &str, seconds: i64) -> ApiResult<HeaderValue> {
@@ -104,20 +139,23 @@ pub(super) async fn known_browser(app: &App, who: Person) -> ApiResult<Option<He
     }
 }
 
-/// No content, with the session's cookie when there is one, and the browser's for this person.
-pub(super) async fn with_cookies(
-    app: &App,
-    session: Option<&str>,
-    who: Person,
-) -> ApiResult<Response> {
-    let mut response = StatusCode::NO_CONTENT.into_response();
+/// The answer to signing in: the secret for the page, the cookies for the browser.
+pub(super) async fn signed_in(app: &App, session: &SignedIn, who: Person) -> ApiResult<Response> {
+    let secret = session.secret.to_string();
+    let mut response = Json(wire::SignedIn { secret }).into_response();
+    let cookie = cookie(app, &session.token, SESSION_LIFE_MS / 1000)?;
+    response.headers_mut().append(header::SET_COOKIE, cookie);
+    with_browser(app, response, who).await
+}
+
+/// No content, for somebody who is signed in and stays so with the same session.
+pub(super) async fn still_signed_in(app: &App, who: Person) -> ApiResult<Response> {
+    with_browser(app, StatusCode::NO_CONTENT.into_response(), who).await
+}
+
+/// With the cookie of the browser for this person.
+async fn with_browser(app: &App, mut response: Response, who: Person) -> ApiResult<Response> {
     let headers = response.headers_mut();
-    if let Some(token) = session {
-        headers.append(
-            header::SET_COOKIE,
-            cookie(app, token, SESSION_LIFE_MS / 1000)?,
-        );
-    }
     if let Some(browser) = known_browser(app, who).await? {
         headers.append(header::SET_COOKIE, browser);
     }

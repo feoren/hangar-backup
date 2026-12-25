@@ -1261,11 +1261,14 @@ async fn the_update_to_prefixed_cookies_ends_every_session() {
     let folders = Folders::new("sessions-ended");
     let store = folders.open().await.unwrap();
     let pool = store.pool();
-    sqlx::query("INSERT INTO sessions (token_hash, created_ms, last_used_ms) VALUES (?, 1, 1)")
-        .bind([7u8; 32].as_slice())
-        .execute(&pool)
-        .await
-        .unwrap();
+    sqlx::query(
+        "INSERT INTO sessions (secret_hash, token_hash, created_ms, last_used_ms)
+         VALUES (?1, ?1, 1, 1)",
+    )
+    .bind([7u8; 32].as_slice())
+    .execute(&pool)
+    .await
+    .unwrap();
     // As before the update: the migration is still due.
     sqlx::query("DELETE FROM _sqlx_migrations WHERE version = 9")
         .execute(&pool)

@@ -1,9 +1,9 @@
 // Downloads. A browser only says that one failed, so the server is asked first: what it refuses is
-// said with its reason, everything else goes to the browser.
+// said with its reason, everything else goes to the browser, with a ticket in the address.
 
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 
-import { tryDownload, type Answer } from "./api";
+import { ticketed, tryDownload, type Answer } from "./api";
 import { inSeconds } from "./format";
 import { text } from "./text";
 
@@ -25,7 +25,6 @@ export function useDownload(href: string) {
     setCancel(null);
   }
   const question = useRef<AbortController>(undefined);
-  const passed = useRef(false);
   // Whoever left the page or went on to another file no longer wants it.
   useEffect(
     () => () => {
@@ -49,7 +48,8 @@ export function useDownload(href: string) {
     own.signal.addEventListener("abort", () => {
       clearTimeout(long);
     });
-    const answer = await tryDownload(href, own.signal);
+    const there = await tryDownload(href, own.signal);
+    const answer = there.ok ? await ticketed(href, own.signal) : there;
     clearTimeout(long);
     if (own.signal.aborted) return;
     question.current = undefined;
@@ -58,15 +58,10 @@ export function useDownload(href: string) {
       setRefused(answer);
       return;
     }
-    passed.current = true;
-    link.click();
+    load(answer.value, link);
   };
   const start = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.isDefaultPrevented()) return;
-    if (passed.current) {
-      passed.current = false;
-      return;
-    }
     event.preventDefault();
     if (!question.current) void ask(event.currentTarget);
   };
@@ -83,6 +78,17 @@ export function useDownload(href: string) {
     )
   );
   return { start, said };
+}
+
+/** Has the browser load `address` as `link` would. It is good once, so it never stands in the page. */
+function load(address: string, link: HTMLAnchorElement) {
+  const own = document.createElement("a");
+  own.href = address;
+  own.download = link.download;
+  // Beside it: what lies outside of an open dialog may take no click.
+  link.after(own);
+  own.click();
+  own.remove();
 }
 
 function DownloadError({ refused: { error, retryAfter } }: { refused: Refused }) {

@@ -110,7 +110,8 @@ it("leaves nothing of it for somebody else who signs in in the same tab", async 
   expect(readDraft(draftOfJob(3))?.name).toBe("Photos");
   member = "Mara";
   await signIn();
-  expect(sessionStorage.length).toBe(0);
+  // Only what the new session needs.
+  expect(Object.keys(sessionStorage)).toEqual(["hangar-backup-session"]);
 });
 
 it("leaves nothing for somebody else after the page was loaded again either", async () => {
@@ -123,7 +124,8 @@ it("leaves nothing for somebody else after the page was loaded again either", as
   await openForm();
   expect(readDraft(draftOfJob(3))?.name).toBe("Photos");
   await signIn();
-  expect(sessionStorage.length).toBe(0);
+  // Only what the new session needs.
+  expect(Object.keys(sessionStorage)).toEqual(["hangar-backup-session"]);
   // The one who typed it finds it, though.
   clear();
   member = null;

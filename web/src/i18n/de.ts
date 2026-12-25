@@ -1030,6 +1030,8 @@ export const de: Messages = {
   admin: "Admin",
   "login.name.hint": "Leer lassen, wenn du der Admin bist.",
   "login.wrong": "Der Name oder das Passwort ist falsch.",
+  "login.tab":
+    "Jeder neue Tab braucht eine eigene Anmeldung. Deine anderen Tabs bleiben angemeldet.",
   "join.title": "Lege dein Passwort fest",
   "join.text":
     "Du bist eingeladen, Backups durchzusehen und Dateien zurückzuholen. Ab jetzt meldest du dich mit deinem Namen und diesem Passwort an.",

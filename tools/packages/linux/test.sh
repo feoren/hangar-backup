@@ -44,8 +44,8 @@ start_server() {
     in_test "
         api() { curl -fsSk -c /root/jar -b /root/jar -H 'x-hangar-backup: 1' -H 'content-type: application/json' \"\$@\"; }
         for _ in \$(seq 1 30); do api -o /dev/null https://hb-e-pkg-server:8080/api/v1/health && break; sleep 1; done
-        api -o /dev/null -d '{\"setup_code\":\"$code\",\"password\":\"test-password-only-123\"}' https://hb-e-pkg-server:8080/api/v1/setup
-        api -X POST https://hb-e-pkg-server:8080/api/v1/enrollments | grep -o 'https://[^\"]*' | head -n 1"
+        secret=\$(api -d '{\"setup_code\":\"$code\",\"password\":\"test-password-only-123\"}' https://hb-e-pkg-server:8080/api/v1/setup | sed -n 's/.*\"secret\":\"\([^\"]*\)\".*/\1/p')
+        api -H \"x-hangar-backup-session: \$secret\" -X POST https://hb-e-pkg-server:8080/api/v1/enrollments | grep -o 'https://[^\"]*' | head -n 1"
 }
 
 for distro in $distros; do

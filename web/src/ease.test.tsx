@@ -294,19 +294,22 @@ describe("previews", () => {
     preview(() => new Response("x", { headers: { "content-type": "image/webp" } }));
     await show(<SnapshotPage id={348} path={folder} />);
     await click("Budget 2027.xlsx");
-    const picture = dialog()?.querySelector("img");
-    expect(picture?.getAttribute("src")).toBe(
-      "/api/v1/snapshots/348/preview?path=D%3A%2FOffice%2FBudget+2027.xlsx",
-    );
+    const picture = () => dialog()?.querySelector("img");
+    const address =
+      /^\/api\/v1\/snapshots\/348\/preview\?path=D%3A%2FOffice%2FBudget\+2027\.xlsx&ticket=(.+)$/;
+    const ticket = () => address.exec(picture()?.getAttribute("src") ?? "")?.[1];
+    const first = ticket();
+    expect(first).toBeDefined();
     const fail = async () => {
       act(() => {
-        dialog()?.querySelector("img")?.dispatchEvent(new Event("error"));
+        picture()?.dispatchEvent(new Event("error"));
       });
       await settle();
     };
-    // The server may just have had no room for it: it is asked once more.
+    // The server may just have had no room for it: it is asked once more, with a new ticket.
     await fail();
-    expect(dialog()?.querySelector("img")).not.toBeNull();
+    expect(ticket()).toBeDefined();
+    expect(ticket()).not.toBe(first);
     expect(shown()).not.toContain(text("preview.broken"));
     await fail();
     expect(shown()).toContain(text("preview.broken"));

@@ -38,6 +38,8 @@ async function headOf(answer: Response): Promise<Response> {
   return new Response(null, { status, headers });
 }
 
+const SIGNS_IN = ["/setup", "/login", "/join"];
+
 /** Without an answer it is a 204 for a change and a 404 for a question. */
 export function serve(answer: Answering) {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -50,10 +52,15 @@ export function serve(answer: Answering) {
       header: new Headers(init?.headers).get("x-hangar-backup"),
       body,
     };
-    const changes = request.method !== "GET" && request.method !== "HEAD";
+    // A ticket changes nothing, though it is asked for with a POST.
+    const isTicket = request.path === "/tickets";
+    const changes = request.method !== "GET" && request.method !== "HEAD" && !isTicket;
     if (changes) sent.push(request);
-    const fallback = () =>
-      changes ? new Response(null, { status: 204 }) : problem(404, "not_found");
+    const fallback = () => {
+      if (isTicket) return Response.json({ ticket: "one" });
+      if (SIGNS_IN.includes(request.path)) return Response.json({ secret: "of this tab" });
+      return changes ? new Response(null, { status: 204 }) : problem(404, "not_found");
+    };
     const answered = answer(request) ?? fallback();
     return request.method === "HEAD" ? headOf(answered) : Promise.resolve(answered);
   });

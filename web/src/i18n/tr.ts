@@ -993,6 +993,8 @@ export const tr: Messages = {
   admin: "Yönetici",
   "login.name.hint": "Yöneticiysen boş bırak.",
   "login.wrong": "Ad veya parola yanlış.",
+  "login.tab":
+    "Her yeni sekme için ayrıca oturum açman gerekir. Diğer sekmelerinde oturumun açık kalır.",
   "join.title": "Parolanı belirle",
   "join.text":
     "Yedeklere bakman ve dosyaları geri alman için davet edildin. Bundan sonra adın ve bu parolayla oturum açarsın.",
