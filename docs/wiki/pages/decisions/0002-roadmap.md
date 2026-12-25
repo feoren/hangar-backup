@@ -189,6 +189,10 @@ Thin slices, in this order:
     and of the computer, cut-off downloads, vfat and sshfs; `tools/hardening`).
     **Security audit 2026-12-24 (owner's wish):** four reviews of the whole tool, fixes, and reviews of
     the fixes. The lessons are in [[security-audit-0.2.0]].
+    **Built 2026-12-25:** small files on several threads ([[source-measurements-small-files]]), the
+    service of the agent in modules, `web/src/wire.ts` made from the protocol, the image for ARM
+    built on its own runner, a check of the macOS code with every push, and telling of a standstill
+    ([[0006-watching-over-backups]]). Not checked: real devices, and both workflows on GitHub.
 
 ## Consequences
 Server, agent and web can be worked on in parallel once the wire types are fixed for a slice. A
