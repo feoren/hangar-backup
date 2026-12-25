@@ -72,6 +72,7 @@ One English term per German domain term. Code, comments and documentation use th
 | Festgehaltenes Backup | kept backup | has a label and is never deleted by a rule |
 | Zweiter Faktor | second factor | code of an app beside the password |
 | Notfallcode | recovery code | stands in for the second factor once; not the recovery key |
+| Passkey | passkey | key a device or a password manager holds; signs in instead of password and code, and nothing else |
 | Programm vor oder nach dem Backup | hook | lies in the hook folder of the device, only named in the job |
 | Rücksicht | limits | upload rate, waiting on battery or a metered connection |
 | Frühere Version | version | one state of a file over all backups of a device |
@@ -89,7 +90,8 @@ One English term per German domain term. Code, comments and documentation use th
 | Admin | admin | the one person who may do everything |
 | Mitglied | member | signs in with a name; sees, restores and downloads only from the devices given to them |
 | Freigabe (eines Computers) | given device | the admin gave it to a member |
-| Geteilter Link | share | a link that gives one file of a backup to somebody without an account, for a time and a number of downloads |
+| Geteilter Link | share | a link that gives one file or folder of a backup to somebody without an account, for a time and a number of downloads, with a password if wanted |
+| Export | export | a folder or a whole backup as one file, encrypted with a password of its own, to take along; the agent opens it with `open-export` |
 | Gast | guest | whoever has such a link; not a member |
 | Einladung (eines Mitglieds) | member invite | link with a code that works once, to set the own password; not the invite of a device |
 | Protokoll | activity | who did what, for the admin; never names a file |

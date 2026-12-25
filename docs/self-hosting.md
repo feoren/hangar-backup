@@ -57,7 +57,7 @@ All settings go into `.env` (in Portainer: the environment variables of the stac
 | `HANGAR_BACKUP_VERSION`         | the one in `docker-compose.yml` | version of the published image                                                  |
 | `HANGAR_BACKUP_HOST_PORT`       | `8480`                          | port of the web interface on the machine                                        |
 | `HANGAR_BACKUP_HOST_BIND`       | `0.0.0.0`                       | address of the machine the port is open on; `127.0.0.1` keeps it to the machine |
-| `HANGAR_BACKUP_PUBLIC_URL`      | none                            | address the devices reach the server under, for invites                         |
+| `HANGAR_BACKUP_PUBLIC_URL`      | none                            | address the devices reach the server under, for invites; also the only one [passkeys](#passkeys) work under |
 | `HANGAR_BACKUP_TLS`             | `on`                            | `off` only behind a reverse proxy with a certificate of its own                 |
 | `HANGAR_BACKUP_TRUSTED_PROXIES` | loopback and private networks   | whose `X-Forwarded-For` counts with `HANGAR_BACKUP_TLS=off`; see below          |
 | `HANGAR_BACKUP_COPY`            | none                            | folder in the container for the [second copy](#a-second-copy), such as `/copy`  |
@@ -640,6 +640,13 @@ With its own certificate the server puts the start of the fingerprint into the c
 knows that it talks to the right one. Behind a reverse proxy it needs a certificate the stick trusts,
 from a public authority.
 
+## Passkeys
+
+Signing in with a passkey needs `HANGAR_BACKUP_PUBLIC_URL` with a host name, `https` and a certificate the
+browser trusts, because browsers offer passkeys nowhere else; an IP address does not do. Open the web interface
+under exactly this address. A passkey belongs to the name: under another one it signs nobody in, and after the
+server got a new name everybody signs in with the password and makes a new one.
+
 ## Lost the password
 
 Only access to the server itself helps:
@@ -650,7 +657,7 @@ docker compose run --rm server reset-password
 docker compose up -d
 ```
 
-This also switches the admin's second factor off and ends the open invites, for computers and for
+This also switches the admin's second factor off, deletes the admin's passkeys and ends the open invites, for computers and for
 members, as well as every rescue code and the access of every boot stick. Stop the server first, as shown: while it runs,
 a stick that is just reading is only cut off after about 30 seconds. Members keep their passwords and stay signed in. A member who forgot the password gets a new
 invite from the admin.

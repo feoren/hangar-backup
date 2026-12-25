@@ -18,6 +18,7 @@ pub mod confirmed;
 pub mod copy;
 pub mod devices;
 pub mod drill;
+pub mod exports;
 pub mod heartbeat;
 pub mod http;
 pub mod image_files;
@@ -29,6 +30,7 @@ mod names;
 pub mod notices;
 pub mod outgoing;
 mod pace;
+pub mod passkeys;
 mod passwords;
 pub mod person;
 mod pixels;
@@ -46,6 +48,7 @@ pub mod store;
 mod tickets;
 pub mod tls;
 mod web;
+mod webauthn;
 
 #[cfg(test)]
 #[path = "../tests/common/place.rs"]

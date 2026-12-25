@@ -73,6 +73,38 @@ pub async fn note(
     Ok(())
 }
 
+/// The same, with an entry of its own for each of the first `most` in [`REPEAT_MS`]: the notices go by
+/// new entries, and somebody else may be the one who does it again.
+pub async fn note_each(
+    connection: &mut SqliteConnection,
+    who: Person,
+    deed: Deed,
+    most: i64,
+    now_ms: i64,
+) -> Result<(), sqlx::Error> {
+    let (role, deed_name) = (name(who.role())?, name(deed)?);
+    let noted = sqlx::query(
+        "INSERT INTO activity (at_ms, role, member_id, member, deed)
+         SELECT ?1, ?2, ?3, (SELECT name FROM members WHERE id = ?3), ?4
+         WHERE ?5 > (SELECT COUNT(*) FROM activity
+           WHERE role = ?2 AND member_id IS ?3 AND deed = ?4 AND at_ms > ?6 AND at_ms <= ?7)",
+    )
+    .bind(now_ms)
+    .bind(role)
+    .bind(who.member_id())
+    .bind(deed_name)
+    .bind(most)
+    .bind(now_ms - REPEAT_MS)
+    .bind(now_ms + DISORDER_MS)
+    .execute(&mut *connection)
+    .await?;
+    match noted.rows_affected() {
+        0 => note(connection, who, deed, None, None, now_ms).await,
+        _ if who == Person::Admin => drop_oldest(connection, Actor::Admin, deed).await,
+        _ => Ok(()),
+    }
+}
+
 /// Somebody showed the password of `who` and not the code, `wrong` codes after it. An entry of its
 /// own each time, whose id it returns: the notices go by new ones.
 pub async fn note_missing_code(

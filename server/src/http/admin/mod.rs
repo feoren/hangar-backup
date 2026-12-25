@@ -3,11 +3,13 @@
 mod confirming;
 mod cookies;
 mod devices;
+mod exports;
 mod image_files;
 mod jobs;
 mod measure;
 mod members;
 mod overview;
+mod passkeys;
 mod rescue;
 mod shares;
 mod sign_in;
@@ -109,6 +111,9 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/second-factor/begin", post(begin_second_factor))
         .route("/second-factor/confirm", post(confirm_second_factor))
         .route("/second-factor/disable", post(disable_second_factor))
+        .route("/passkeys", get(passkeys::list).post(passkeys::save))
+        .route("/passkeys/begin", post(passkeys::begin))
+        .route("/passkeys/{id}", delete(passkeys::remove))
         .route("/snapshots/{id}/restore", post(restore))
         .route("/restores", get(restores))
         .route("/restores/{id}", get(restore_status))
@@ -178,6 +183,10 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
             "/snapshots/{id}/shares",
             post(shares::create).route_layer(from_fn_with_state(app.clone(), in_turn)),
         )
+        .route(
+            "/snapshots/{id}/exports",
+            post(exports::prepare).route_layer(from_fn_with_state(app.clone(), in_turn)),
+        )
         .route("/shares", get(shares::list))
         .route("/shares/{id}", delete(shares::end))
         .route("/members", get(members).post(add_member))
@@ -202,8 +211,12 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
         .route("/setup", post(set_up))
         .route("/login", post(log_in))
         .route("/join", post(join))
+        .route("/passkeys/challenge", post(passkeys::challenge))
+        .route("/passkeys/login", post(passkeys::log_in))
         // Asks for the secret of the page itself: it works without the session's cookie.
         .route("/logout", post(log_out))
+        // Asks for its ticket and the cookie itself.
+        .route("/exports/{ticket}", get(exports::load))
         .merge(loaded)
         .merge(loaded_closed)
         .merge(shared)

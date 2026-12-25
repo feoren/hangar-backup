@@ -10,15 +10,16 @@ use std::task::{ready, Context, Poll};
 use axum::body::{Body, Bytes, HttpBody};
 use axum::http::{header, HeaderValue, StatusCode, Version};
 use axum::response::Response;
+use hangar_backup_export::{SealError, Sealer};
 use hangar_backup_protocol::{fold_case, Entry, EntryKind};
 use hyper::body::Frame;
 use tokio::sync::mpsc;
 
 use super::download::{attachment, next_of, piece, BUSY_SECONDS};
 use super::error::{ApiError, ApiResult};
-use super::reading::{Continues as _, Reading};
+use super::reading::{Continues, Reading};
 use crate::app::App;
-use crate::archive::{self, Item};
+use crate::archive::{self, Item, Order};
 use crate::clock::now_ms;
 use crate::person::Person;
 use crate::room::{bytes_with, Place};
@@ -35,14 +36,6 @@ const MAX_NOTES_BYTES: usize = 4 * 1024 * 1024;
 const MAX_COMPARED: usize = 1_000_000;
 /// No clock is further from UTC.
 pub(super) const MAX_OFFSET_MINUTES: i32 = 14 * 60;
-
-pub struct Order {
-    pub reading: Reading,
-    /// Everything without it.
-    pub folder: Option<String>,
-    /// Of the reader's clock, for programs that only know local time.
-    pub offset_minutes: i32,
-}
 
 /// An answer without a length is whole only with its last chunk, which HTTP/1.0 does not have:
 /// there the end of the connection is the end of the answer, so a download the server breaks off
@@ -64,17 +57,31 @@ pub fn needs_chunks(version: Version) -> ApiResult<()> {
 }
 
 /// Damage at the beginning is an error, further on the download breaks off.
-pub async fn answer(app: Arc<App>, order: Order) -> ApiResult<Response> {
-    let place = place(&app, order.reading.session.person())?;
+pub async fn answer(app: Arc<App>, reading: Reading, order: Order) -> ApiResult<Response> {
+    let place = place(&app, reading.session.person())?;
+    reading.go_on(&app).await?;
     let name = check(&app, &order).await?;
+    Ok(begin(app, reading, order, &name, place, None))
+}
+
+/// The archive called `name`, after [`check`]. With a `sealer` the pieces are encrypted.
+pub(super) fn begin(
+    app: Arc<App>,
+    reading: impl Continues,
+    order: Order,
+    name: &str,
+    place: Place,
+    sealer: Option<Sealer>,
+) -> Response {
     let (pieces, received) = mpsc::channel(AHEAD);
-    tokio::spawn(send(app, order, pieces, place));
-    Ok(response(&name, received))
+    tokio::spawn(send(app, reading, order, pieces, place, sealer));
+    response(name, received)
 }
 
 /// What [`answer`] would say before the archive, with the same reasons to refuse it. Takes no place.
-pub async fn head(app: &App, order: &Order) -> ApiResult<Response> {
-    has_place(app, order.reading.session.person())?;
+pub async fn head(app: &App, reading: Reading, order: &Order) -> ApiResult<Response> {
+    has_place(app, reading.session.person())?;
+    reading.go_on(app).await?;
     Ok(head_of(&check(app, order).await?))
 }
 
@@ -98,13 +105,12 @@ pub(super) fn head_of(name: &str) -> Response {
 }
 
 /// The name of the archive, when it can be made.
-async fn check(app: &App, order: &Order) -> ApiResult<String> {
-    order.reading.go_on(app).await?;
-    if app.store.is_image(order.reading.snapshot).await? {
-        return Err(StoreError::NoFiles.into());
+pub(super) async fn check(app: &App, order: &Order) -> Result<String, StoreError> {
+    if app.store.is_image(order.snapshot).await? {
+        return Err(StoreError::NoFiles);
     }
     app.store
-        .walk(order.reading.snapshot, order.folder.as_deref())
+        .walk(order.snapshot, order.folder.as_deref())
         .await?;
     let name = match order.folder.as_deref() {
         Some(folder) if folder != "/" => {
@@ -113,7 +119,7 @@ async fn check(app: &App, order: &Order) -> ApiResult<String> {
         }
         _ => None,
     };
-    Ok(name.unwrap_or_else(|| format!("backup-{}", order.reading.snapshot)))
+    Ok(name.unwrap_or_else(|| format!("backup-{}", order.snapshot)))
 }
 
 pub(super) fn response(name: &str, pieces: mpsc::Receiver<Piece>) -> Response {
@@ -180,12 +186,26 @@ impl From<StoreError> for Stop {
     }
 }
 
-async fn send(app: Arc<App>, order: Order, pieces: mpsc::Sender<Piece>, place: Place) {
+impl From<SealError> for Stop {
+    fn from(error: SealError) -> Self {
+        Self::Broken(StoreError::Export(error))
+    }
+}
+
+async fn send(
+    app: Arc<App>,
+    reading: impl Continues,
+    order: Order,
+    pieces: mpsc::Sender<Piece>,
+    place: Place,
+    sealer: Option<Sealer>,
+) {
     let mut out = Out {
         app: &app,
         place: Arc::new(place),
-        reading: order.reading,
+        reading,
         pieces: &pieces,
+        sealer,
         waiting: Vec::new(),
         sent: 0,
     };
@@ -200,18 +220,19 @@ async fn send(app: Arc<App>, order: Order, pieces: mpsc::Sender<Piece>, place: P
     let _ = pieces.send(last).await;
 }
 
-struct Out<'a> {
+struct Out<'a, R> {
     app: &'a App,
     /// Goes along with every piece until the client has it.
     place: Arc<Place>,
-    reading: Reading,
+    reading: R,
     pieces: &'a mpsc::Sender<Piece>,
+    sealer: Option<Sealer>,
     waiting: Vec<u8>,
     /// Where the archive is, with what waits.
     sent: u64,
 }
 
-impl Out<'_> {
+impl<R: Continues> Out<'_, R> {
     async fn write(&mut self, bytes: &[u8]) -> Result<(), Stop> {
         self.waiting.extend(bytes);
         self.sent += bytes.len() as u64;
@@ -223,6 +244,23 @@ impl Out<'_> {
 
     async fn flush(&mut self) -> Result<(), Stop> {
         let bytes = std::mem::take(&mut self.waiting);
+        let bytes = match &mut self.sealer {
+            Some(sealer) => sealer.seal(&bytes)?,
+            None => bytes,
+        };
+        self.pass(bytes).await
+    }
+
+    /// What is left, and the end of an encrypted one.
+    async fn finish(&mut self) -> Result<(), Stop> {
+        self.flush().await?;
+        match self.sealer.take() {
+            Some(sealer) => self.pass(sealer.finish()?).await,
+            None => Ok(()),
+        }
+    }
+
+    async fn pass(&mut self, bytes: Vec<u8>) -> Result<(), Stop> {
         if bytes.is_empty() {
             return Ok(());
         }
@@ -257,7 +295,7 @@ fn item(entry: &Entry, above: usize) -> Option<(Item, bool)> {
 
 /// The files, a text about what is missing, and the list of it all. The list is made from a second
 /// pass through the backup, so only the check values are kept meanwhile.
-async fn write(app: &App, order: &Order, out: &mut Out<'_>) -> Result<(), Stop> {
+async fn write<R: Continues>(app: &App, order: &Order, out: &mut Out<'_, R>) -> Result<(), Stop> {
     let offset = order
         .offset_minutes
         .clamp(-MAX_OFFSET_MINUTES, MAX_OFFSET_MINUTES);
@@ -266,7 +304,7 @@ async fn write(app: &App, order: &Order, out: &mut Out<'_>) -> Result<(), Stop> 
     let mut checks = Vec::new();
     let mut notes = Notes::default();
     let mut names = Names::default();
-    let mut walk = app.store.walk(order.reading.snapshot, folder).await?;
+    let mut walk = app.store.walk(order.snapshot, folder).await?;
     while let Some(entry) = walk.next().await? {
         let Some((item, changed)) = item(&entry, above) else {
             // The root has no name of its own.
@@ -275,13 +313,13 @@ async fn write(app: &App, order: &Order, out: &mut Out<'_>) -> Result<(), Stop> 
                     EntryKind::Symlink { .. } => "Left out, a link: ",
                     _ => "Left out, the path is too long: ",
                 };
-                notes.add(&[left_out, &entry.path]);
+                notes.add(&[left_out, order.told(&entry.path)]);
             }
             continue;
         };
         notes.twins |= names.has_twin(&item.name);
         if changed {
-            notes.add(&["Renamed: ", &entry.path, " -> ", &item.name]);
+            notes.add(&["Renamed: ", order.told(&entry.path), " -> ", &item.name]);
         }
         out.write(&archive::head(&item, offset)).await?;
         if let (EntryKind::File { chunks, .. }, false) = (entry.kind, item.is_empty()) {
@@ -314,7 +352,7 @@ async fn write(app: &App, order: &Order, out: &mut Out<'_>) -> Result<(), Stop> 
     let begin = out.sent;
     let (mut count, mut place) = (0, 0);
     let mut checks = checks.into_iter();
-    let mut walk = app.store.walk(order.reading.snapshot, folder).await?;
+    let mut walk = app.store.walk(order.snapshot, folder).await?;
     while let Some(entry) = walk.next().await? {
         let Some((item, _)) = item(&entry, above) else {
             continue;
@@ -339,7 +377,7 @@ async fn write(app: &App, order: &Order, out: &mut Out<'_>) -> Result<(), Stop> 
     debug_assert_eq!(place, begin);
     let len = out.sent - begin;
     out.write(&archive::end(count, begin, len)).await?;
-    out.flush().await
+    out.finish().await
 }
 
 /// How much of the archive a file takes.

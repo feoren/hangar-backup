@@ -34,7 +34,12 @@ use crate::second_factor::FactorError;
 use crate::{browsers, VERSION};
 
 /// Who an attempt counts for: a browser this very person signed in with before, or else the address.
-fn guesser(app: &App, claim: &mut Claim, headers: &HeaderMap, client: Client) -> Guesser {
+pub(super) fn guesser(
+    app: &App,
+    claim: &mut Claim,
+    headers: &HeaderMap,
+    client: Client,
+) -> Guesser {
     // A cookie set with a longer path comes first, whoever set it: every one is looked at.
     let mut values: Vec<&str> = cookie_values(headers, browser_cookie(app)).collect();
     // Before the first sign-in after the update the browser has only the one without the prefix.
@@ -106,6 +111,7 @@ pub(super) async fn guarded<T>(
             AdminError::WrongPassword
             | AdminError::WrongCode
             | AdminError::Invite
+            | AdminError::Passkey
             | AdminError::Factor(
                 FactorError::CodeNeeded | FactorError::Code | FactorError::Paused(_),
             ),
@@ -162,7 +168,7 @@ pub(super) async fn log_in(
 
 /// The list of what happened hears of a failure after the answer has gone: how long that takes
 /// depends on whether somebody has the name.
-fn note_failure(app: &Arc<App>, who: Option<Person>) {
+pub(super) fn note_failure(app: &Arc<App>, who: Option<Person>) {
     let app = app.clone();
     tokio::spawn(async move { app.activity.sign_in_failed(who, now_ms()).await });
 }
@@ -292,12 +298,24 @@ pub(super) async fn confirm_again(
     password: Zeroizing<String>,
     code: Option<&str>,
 ) -> ApiResult<Confirmed> {
-    let who = Person::Admin;
+    confirm_person(app, session.session(), client, headers, password, code).await
+}
+
+/// [`confirm_again`] for whoever is signed in.
+pub(super) async fn confirm_person(
+    app: &App,
+    session: Session,
+    client: Client,
+    headers: &HeaderMap,
+    password: Zeroizing<String>,
+    code: Option<&str>,
+) -> ApiResult<Confirmed> {
+    let who = session.person();
     let mut claim = app.admin.claim_of(who).await?;
     let guesser = guesser(app, &mut claim, headers, client);
     let check = app
         .admin
-        .confirm_again(session.session(), claim, password, code, now_ms());
+        .confirm_again(session, claim, password, code, now_ms());
     guarded_for(app, guesser, who, check).await
 }
 

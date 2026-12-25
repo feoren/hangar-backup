@@ -106,6 +106,9 @@ export const ERROR_CODES = [
   "drill",
   "too_many_shares",
   "look",
+  "share_large",
+  "passkey",
+  "too_many_passkeys",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number] | "unreachable" | "other";
 

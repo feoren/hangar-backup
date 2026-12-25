@@ -268,6 +268,10 @@ export const fr: Messages = {
     "Ce lien ne fonctionne plus. Demandes-en un nouveau à la personne qui te l'a envoyé.",
   "error.too_many_shares":
     "Il y a déjà 100 liens ouverts. Mets fin à un lien dont tu n'as plus besoin.",
+  "error.share_large": "Ce dossier est trop grand pour un lien. Choisis-en un plus petit.",
+  "error.passkey":
+    "La clé d'accès n'a pas fonctionné. Réessaie ou connecte-toi avec ton mot de passe.",
+  "error.too_many_passkeys": "Tu as déjà 10 clés d'accès. Retire celle dont tu n'as plus besoin.",
   "error.not_found": "Cela n'existe pas, ou plus.",
   "error.job": "Une indication de la tâche n'est pas valide.",
   "error.paths": "Le chemin n'est pas valide sur cet ordinateur.",
@@ -1798,9 +1802,12 @@ export const fr: Messages = {
   "deed.backup_released": "Sauvegarde conservée libérée",
   "deed.device_invited": "Invitation pour un ordinateur créée",
   "deed.device_added": "Ordinateur connecté",
-  "deed.share_created": "Fichier partagé par lien",
-  "deed.share_ended": "Fin du lien vers un fichier",
-  "deed.share_used": "Fichier partagé téléchargé",
+  "deed.share_created": "Fichier ou dossier partagé par lien",
+  "deed.share_ended": "Fin du lien vers un fichier ou un dossier",
+  "deed.share_used": "Fichier ou dossier partagé téléchargé",
+  "deed.passkey_added": "Clé d'accès ajoutée",
+  "deed.passkey_removed": "Clé d'accès retirée",
+  "deed.exported": "Sauvegarde téléchargée en export chiffré",
   "deed.trials_off": "Essais de récupération réguliers désactivés",
   "deed.trials_changed": "Essais de récupération réguliers modifiés",
   "deed.retention_resumed": "Suppression des anciennes sauvegardes de nouveau autorisée",
@@ -1921,4 +1928,5 @@ export const fr: Messages = {
   "at.none": "Aucune sauvegarde de ce dossier",
   "at.none.text": "Aucune des dernières sauvegardes de {device} ne contient ce dossier.",
   "at.device": "Vers l'ordinateur",
+  "notices.event.passkey_added": "Une clé d'accès a été ajoutée",
 };

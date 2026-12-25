@@ -21,6 +21,7 @@ use serde::Deserialize;
 
 use crate::admin::{AdminSession, Session};
 use crate::app::App;
+use crate::archive::{Order, Told};
 use crate::clock::now_ms;
 use crate::http::error::{ApiError, ApiResult};
 use crate::http::reading::Reading;
@@ -307,15 +308,16 @@ pub(super) async fn zip(
     let reading = Reading { session, snapshot };
     // Said here: further on a backup that is not theirs would be one that is no longer theirs.
     app.store.visible(session.person(), snapshot).await?;
-    let order = archive::Order {
-        reading,
+    let order = Order {
+        snapshot,
         folder: query.path,
         offset_minutes: query.offset_minutes,
+        told: Told::Whole,
     };
     if method == Method::HEAD {
-        return archive::head(&app, &order).await;
+        return archive::head(&app, reading, &order).await;
     }
-    let response = archive::answer(app.clone(), order).await?;
+    let response = archive::answer(app.clone(), reading, order).await?;
     note_download(&app, reading).await;
     Ok(response)
 }

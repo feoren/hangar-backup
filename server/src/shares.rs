@@ -1,11 +1,19 @@
-//! Links to one file of a backup for somebody without an account. Whoever has the token may have the
-//! file, until it expires, is used up or taken back, or the backup is gone. The database keeps only
-//! a hash of the token, and path and size sealed, as the names of files stand nowhere else in it.
+//! Links to one file or folder of a backup for somebody without an account. Whoever has the token, and
+//! the password if there is one, may have it, until it expires, is used up or taken back, or the
+//! backup is gone. The database keeps only a hash of the token, and the rest sealed, as the names of
+//! files stand nowhere else in it.
+
+use std::time::Duration;
+
+use argon2::password_hash::phc::PasswordHash;
+use argon2::password_hash::{Error as HashError, PasswordHasher as _, PasswordVerifier as _};
+use argon2::Argon2;
 
 use base64::prelude::{Engine as _, BASE64_URL_SAFE_NO_PAD};
 use hangar_backup_protocol::people::Deed;
 use hangar_backup_protocol::share::{
-    NewShare, Share, ShareRequest, SharedFile, MAX_SHARES, MAX_SHARE_DOWNLOADS, MAX_SHARE_HOURS,
+    NewShare, Share, ShareRequest, SharedFile, MAX_SHARES, MAX_SHARE_DOWNLOADS, MAX_SHARE_GUESSES,
+    MAX_SHARE_HOURS,
 };
 use hangar_backup_protocol::EntryKind;
 use serde::{Deserialize, Serialize};
@@ -14,6 +22,7 @@ use zeroize::Zeroizing;
 
 use crate::activity::{device_name, note};
 use crate::person::Person;
+use crate::room::{Place, Room};
 use crate::secret::{self, NoRandomness};
 use crate::store::{Seal, SealError, Store, StoreError};
 
@@ -21,6 +30,18 @@ const PURPOSE: &str = "share";
 const HOUR_MS: i64 = 60 * 60 * 1000;
 /// Of a path and a size as they are sealed, far above the longest path.
 const MAX_FILE_BYTES: usize = 1024 * 1024;
+/// Of a password beside a link. Shorter than anybody's own: it opens one thing for some days, and only
+/// for whoever has the link, who gets [`MAX_SHARE_GUESSES`].
+const PASSWORD_CHARS: std::ops::RangeInclusive<usize> = 6..=200;
+/// Files and folders in one folder behind a link, and what they have together: the server reads that
+/// much for a stranger each time. A backup never changes, so asking once is enough.
+const MAX_FOLDER_ENTRIES: usize = 100_000;
+const MAX_FOLDER_BYTES: u64 = 100 * 1024 * 1024 * 1024;
+/// Passwords checked at once, one for each link: every one takes 19 MiB and a processor. Apart from
+/// those of whoever signs in, so strangers with a link hold nobody up.
+const MAX_CHECKS: usize = 2;
+/// So long a check waits for others before it.
+const PATIENCE: Duration = Duration::from_secs(3);
 
 #[derive(Debug, thiserror::Error)]
 pub enum ShareError {
@@ -32,8 +53,21 @@ pub enum ShareError {
     Unknown,
     #[error("a share is valid for 1 to 720 hours and for 1 to 100 downloads or any number")]
     Limits,
-    #[error("only an ordinary file of a backup of files can be shared")]
+    #[error("only an ordinary file or a folder of a backup of files can be shared")]
     NotAFile,
+    #[error("a folder behind a link has at most 100000 files and folders and 100 GiB")]
+    TooLarge,
+    #[error("the password of a share has 6 to 200 characters")]
+    PasswordLength,
+    /// The same for none and for a wrong one, and nothing about what the link is for.
+    #[error("this link needs its password")]
+    Password,
+    #[error("too many passwords are being checked, try again in a moment")]
+    Busy,
+    #[error("hashing the password: {0}")]
+    Hash(HashError),
+    #[error("the server is stopping")]
+    Stopping,
     #[error("at most 100 shares are open at once")]
     TooMany,
     #[error("what share {0} is for cannot be read")]
@@ -51,7 +85,14 @@ pub enum ShareError {
 #[derive(Serialize, Deserialize)]
 struct SealedFile {
     path: String,
+    /// Of a folder that of its files.
     size: u64,
+    /// Links from before 0.4.0 know neither of these.
+    #[serde(default)]
+    folder: bool,
+    /// Argon2id. In here so that nobody who only writes to the database can take it off.
+    #[serde(default)]
+    password: Option<String>,
 }
 
 /// A share a right token opened. Only [`Shares::open`] makes one. Without `Debug`, for the path.
@@ -59,6 +100,7 @@ pub struct OpenShare {
     pub id: i64,
     pub snapshot: i64,
     pub path: String,
+    pub folder: bool,
     size: u64,
     expires_ms: i64,
     downloads_left: Option<u32>,
@@ -68,9 +110,13 @@ impl OpenShare {
     /// Nothing of where the file was.
     pub fn told(&self) -> SharedFile {
         SharedFile {
-            name: name_of(&self.path).to_owned(),
+            name: match name_of(&self.path) {
+                // The whole backup.
+                "" => "backup".to_owned(),
+                name => name.to_owned(),
+            },
             size: self.size,
-            folder: false,
+            folder: self.folder,
             expires_ms: self.expires_ms,
             downloads_left: self.downloads_left,
         }
@@ -86,9 +132,11 @@ fn name_of(path: &str) -> &str {
 macro_rules! is_open {
     () => {
         "(shares.expires_ms > ?1
-          AND (shares.max_downloads IS NULL OR shares.downloads < shares.max_downloads))"
+          AND (shares.max_downloads IS NULL OR shares.downloads < shares.max_downloads)
+          AND shares.guesses < 20)"
     };
 }
+const _: () = assert!(MAX_SHARE_GUESSES == 20);
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -113,6 +161,7 @@ struct ListedRow {
 pub struct Shares {
     pool: SqlitePool,
     seal: Seal,
+    checks: Room,
 }
 
 impl Shares {
@@ -120,6 +169,7 @@ impl Shares {
         Self {
             pool: store.pool(),
             seal: store.seal(PURPOSE),
+            checks: Room::new(MAX_CHECKS, MAX_CHECKS, 1),
         }
     }
 
@@ -149,20 +199,39 @@ impl Shares {
         {
             return Err(ShareError::Limits);
         }
-        let entry = match store.entry(Person::Admin, snapshot, &request.path).await {
-            Err(StoreError::ImageSnapshot(_)) => return Err(ShareError::NotAFile),
-            entry => entry?,
+        let password = request.password.map(Zeroizing::new);
+        let is_short = |password: &Zeroizing<String>| {
+            let has = password.chars().count();
+            !PASSWORD_CHARS.contains(&has)
         };
-        let EntryKind::File { size, .. } = entry.kind else {
+        if password.as_ref().is_some_and(is_short) {
+            return Err(ShareError::PasswordLength);
+        }
+        if store.is_image(snapshot).await? {
             return Err(ShareError::NotAFile);
+        }
+        let entry = store.entry(Person::Admin, snapshot, &request.path).await?;
+        let (folder, size) = match entry.kind {
+            EntryKind::File { size, .. } => (false, size),
+            EntryKind::Directory => (true, folder_size(store, snapshot, &entry.path).await?),
+            EntryKind::Symlink { .. } => return Err(ShareError::NotAFile),
+        };
+        let password = match password {
+            Some(password) => Some(self.hash(password).await?),
+            None => None,
         };
         let mut random = Zeroizing::new([0; 32]);
         getrandom::fill(random.as_mut()).map_err(|_| NoRandomness)?;
         let token = BASE64_URL_SAFE_NO_PAD.encode(random.as_ref());
         let hash = secret::hash(&token);
         let path = entry.path;
-        let file = serde_json::to_vec(&SealedFile { path, size })
-            .map_err(|error| sqlx::Error::Encode(error.into()))?;
+        let file = serde_json::to_vec(&SealedFile {
+            path,
+            size,
+            folder,
+            password,
+        })
+        .map_err(|error| sqlx::Error::Encode(error.into()))?;
         let file = self.seal.seal(&Self::context(&hash), &file)?;
         let expires_ms = now_ms + i64::from(request.valid_hours) * HOUR_MS;
 
@@ -223,7 +292,7 @@ impl Shares {
         .fetch_all(&self.pool)
         .await?;
         let shares = rows.into_iter().filter_map(|listed| {
-            let SealedFile { path, size } = self
+            let file = self
                 .unseal(&listed.row)
                 .inspect_err(|error| eprintln!("error: {error}"))
                 .ok()?;
@@ -232,10 +301,10 @@ impl Shares {
                 snapshot_id: listed.row.run_id,
                 device_name: listed.device_name,
                 job_name: listed.job_name,
-                path,
-                size,
-                folder: false,
-                has_password: false,
+                path: file.path,
+                size: file.size,
+                folder: file.folder,
+                has_password: file.password.is_some(),
                 created_ms: listed.created_ms,
                 expires_ms: listed.row.expires_ms,
                 downloads: listed.row.downloads,
@@ -265,8 +334,13 @@ impl Shares {
         Ok(())
     }
 
-    /// What a token opens. Uses nothing up and writes nothing.
-    pub async fn open(&self, token: &str, now_ms: i64) -> Result<OpenShare, ShareError> {
+    /// What a token opens, with its password if it has one. Uses no download up.
+    pub async fn open(
+        &self,
+        token: &str,
+        password: Option<Zeroizing<String>>,
+        now_ms: i64,
+    ) -> Result<OpenShare, ShareError> {
         let row: Option<Row> = sqlx::query_as(concat!(
             "SELECT id, run_id, token_hash, file, expires_ms, downloads, max_downloads
              FROM shares WHERE token_hash = ?2 AND ",
@@ -277,17 +351,84 @@ impl Shares {
         .fetch_optional(&self.pool)
         .await?;
         let row = row.ok_or(ShareError::Gone)?;
-        let SealedFile { path, size } = self.unseal(&row)?;
+        let file = self.unseal(&row)?;
+        if let Some(hash) = file.password {
+            let is_possible =
+                |password: &Zeroizing<String>| PASSWORD_CHARS.contains(&password.chars().count());
+            // One that no link can have is not worth the work, nor a guess.
+            let password = password.filter(is_possible).ok_or(ShareError::Password)?;
+            self.check(row.id, hash, password, now_ms).await?;
+        }
         Ok(OpenShare {
             id: row.id,
             snapshot: row.run_id,
-            path,
-            size,
+            path: file.path,
+            folder: file.folder,
+            size: file.size,
             expires_ms: row.expires_ms,
             downloads_left: row
                 .max_downloads
                 .map(|max| max.saturating_sub(row.downloads)),
         })
+    }
+
+    /// Whether the password is that of the share. It counts as a wrong one until it was right, so of many
+    /// at the same moment no more are checked than are left, and one that nobody waits for is not free.
+    async fn check(
+        &self,
+        id: i64,
+        hash: String,
+        password: Zeroizing<String>,
+        now_ms: i64,
+    ) -> Result<(), ShareError> {
+        // One at a time for each share, or right ones could use up the guesses for a moment.
+        let place = self.place(Person::Member(id)).await?;
+        let counted = sqlx::query(concat!(
+            "UPDATE shares SET guesses = guesses + 1 WHERE id = ?2 AND ",
+            is_open!()
+        ))
+        .bind(now_ms)
+        .bind(id)
+        .execute(&self.pool)
+        .await?
+        .rows_affected();
+        if counted == 0 {
+            return Err(ShareError::Gone);
+        }
+        let (fits, _place) = hashing(place, move || {
+            let hash = PasswordHash::new(&hash).map_err(|error| ShareError::Hash(error.into()))?;
+            match Argon2::default().verify_password(password.as_bytes(), &hash) {
+                Ok(()) => Ok(true),
+                Err(HashError::PasswordInvalid) => Ok(false),
+                Err(error) => Err(ShareError::Hash(error)),
+            }
+        })
+        .await?;
+        if !fits {
+            return Err(ShareError::Password);
+        }
+        sqlx::query("UPDATE shares SET guesses = guesses - 1 WHERE id = ? AND guesses > 0")
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
+    }
+
+    async fn place(&self, who: Person) -> Result<Place, ShareError> {
+        let place = self.checks.take(who, 1, PATIENCE).await;
+        place.ok_or(ShareError::Busy)
+    }
+
+    async fn hash(&self, password: Zeroizing<String>) -> Result<String, ShareError> {
+        let place = self.place(Person::Admin).await?;
+        let (hash, _) = hashing(place, move || {
+            let hash: PasswordHash = Argon2::default()
+                .hash_password(password.as_bytes())
+                .map_err(ShareError::Hash)?;
+            Ok(hash.to_string())
+        })
+        .await?;
+        Ok(hash)
     }
 
     /// Counts one download, in one statement: of any number at the same moment only as many get
@@ -325,4 +466,33 @@ impl Shares {
             .await?;
         Ok(())
     }
+}
+
+/// Off the threads that answer requests. The place goes along: the work goes on when its request is
+/// dropped.
+async fn hashing<T: Send + 'static>(
+    place: Place,
+    work: impl FnOnce() -> Result<T, ShareError> + Send + 'static,
+) -> Result<(T, Place), ShareError> {
+    match tokio::task::spawn_blocking(move || (work(), place)).await {
+        Ok((result, place)) => Ok((result?, place)),
+        Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+        Err(_) => Err(ShareError::Stopping),
+    }
+}
+
+/// What the files of a folder have together, unless it is too large for a link.
+async fn folder_size(store: &Store, snapshot: i64, folder: &str) -> Result<u64, ShareError> {
+    let mut walk = store.walk(snapshot, Some(folder)).await?;
+    let (mut entries, mut bytes) = (0, 0_u64);
+    while let Some(entry) = walk.next().await? {
+        entries += 1;
+        if let EntryKind::File { size, .. } = entry.kind {
+            bytes = bytes.saturating_add(size);
+        }
+        if entries > MAX_FOLDER_ENTRIES || bytes > MAX_FOLDER_BYTES {
+            return Err(ShareError::TooLarge);
+        }
+    }
+    Ok(bytes)
 }

@@ -1,10 +1,11 @@
-//! `/api/v1/share`: whoever has a link to a file. There is no cookie, only the token in the body, so
+//! `/api/v1/share`: whoever has a link to a file or folder. There is no cookie, only the token in the body, so
 //! another website can do nothing in anybody's name; and a form cannot send `x-hangar-backup`.
 
 use std::sync::Arc;
 
 use axum::extract::rejection::FormRejection;
 use axum::extract::{Form, State};
+use axum::http::Version;
 use axum::response::Response;
 use axum::routing::post;
 use axum::{Json, Router};
@@ -15,8 +16,9 @@ use zeroize::Zeroizing;
 use super::download::{self, BUSY_SECONDS, PATIENCE};
 use super::error::{ApiError, ApiResult};
 use super::reading::Continues;
-use super::{Body, Client};
+use super::{zip, Body, Client};
 use crate::app::App;
+use crate::archive::{Order, Told};
 use crate::attempts::Guesser;
 use crate::clock::now_ms;
 use crate::person::Person;
@@ -31,9 +33,11 @@ pub fn router() -> Router<Arc<App>> {
 
 /// A right token always gets through, whoever guesses from the same address. 256 random bits cannot be
 /// guessed at any pace; the count of the wrong ones tells a guesser to stop.
-async fn opened(app: &App, client: Client, token: String) -> ApiResult<OpenShare> {
-    let token = Zeroizing::new(token);
-    let opened = app.shares.open(&token, now_ms()).await;
+/// Wrong passwords count for the link instead, whoever they come from.
+async fn opened(app: &App, client: Client, request: ShareTokenRequest) -> ApiResult<OpenShare> {
+    let token = Zeroizing::new(request.token);
+    let password = request.password.map(Zeroizing::new);
+    let opened = app.shares.open(&token, password, now_ms()).await;
     if let Err(ShareError::Gone) = opened {
         app.share_attempts
             .begin(Guesser::Address(client.0), now_ms())
@@ -47,7 +51,7 @@ async fn look(
     client: Client,
     Body(request): Body<ShareTokenRequest>,
 ) -> ApiResult<Json<SharedFile>> {
-    Ok(Json(opened(&app, client, request.token).await?.told()))
+    Ok(Json(opened(&app, client, request).await?.told()))
 }
 
 /// A download through a share, asked before each piece.
@@ -77,14 +81,20 @@ fn gone(error: StoreError) -> ApiError {
     }
 }
 
-/// The file. It counts once its first piece is read, right before the answer begins: a refusal uses
-/// nothing up, and a browser that goes away in the middle has used its download.
+/// The file, or the folder as a ZIP. It counts right before the answer begins, a file once its first
+/// piece is read: a refusal uses nothing up, and a browser that goes away in the middle has used its
+/// download. Nobody but the browser knows how much of it arrived, so whoever broke off before the last
+/// byte would otherwise have the content as often as they like.
 async fn load(
     State(app): State<Arc<App>>,
     client: Client,
+    version: Version,
     form: Result<Form<ShareTokenRequest>, FormRejection>,
 ) -> ApiResult<Response> {
-    let share = opened(&app, client, form?.0.token).await?;
+    let share = opened(&app, client, form?.0).await?;
+    if share.folder {
+        return load_folder(app, share, version).await;
+    }
     // Room of their own, a part of it for each share, so one of them keeps no other out.
     let busy = || ApiError::busy(BUSY_SECONDS);
     let who = Person::Member(share.id);
@@ -112,4 +122,24 @@ async fn load(
         .await;
     download::set_headers(&mut response, &share.path);
     Ok(response)
+}
+
+async fn load_folder(app: Arc<App>, share: OpenShare, version: Version) -> ApiResult<Response> {
+    zip::needs_chunks(version)?;
+    let who = Person::Member(share.id);
+    let place = app.share_zips.take(who, 1, PATIENCE).await;
+    let place = place.ok_or_else(|| ApiError::busy(BUSY_SECONDS))?;
+    let order = Order {
+        snapshot: share.snapshot,
+        folder: Some(share.path),
+        offset_minutes: 0,
+        told: Told::FromFolder,
+    };
+    let name = zip::check(&app, &order).await.map_err(gone)?;
+    app.shares.count(share.id, now_ms()).await?;
+    app.activity
+        .share_used(share.id, share.snapshot, now_ms())
+        .await;
+    let through = ThroughShare(share.id);
+    Ok(zip::begin(app, through, order, &name, place, None))
 }

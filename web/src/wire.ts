@@ -876,6 +876,9 @@ export const Deed = [
   "share_created",
   "share_ended",
   "share_used",
+  "passkey_added",
+  "passkey_removed",
+  "exported",
 ] as const;
 export type Deed = (typeof Deed)[number];
 
@@ -1050,6 +1053,7 @@ export const NoticeEvent = [
   "member_access",
   "device_added",
   "trials_off",
+  "passkey_added",
   "notices_changed",
   "weekly",
 ] as const;

@@ -17,16 +17,21 @@ use common::*;
 const ROUTES: &str = include_str!("../src/http/admin/mod.rs");
 
 /// For whoever is not signed in.
-const PUBLIC: [&str; 5] = [
+const PUBLIC: [&str; 7] = [
     "GET /health",
     "GET /session",
     "POST /setup",
     "POST /login",
     "POST /join",
+    "POST /passkeys/challenge",
+    "POST /passkeys/login",
 ];
 
+/// Goes by a ticket of the admin and the cookie of that session: `tests/exports.rs`.
+const WITH_TICKET: [&str; 1] = ["GET /exports/{ticket}"];
+
 /// Open to members without naming anything.
-const OPEN: [&str; 12] = [
+const OPEN: [&str; 15] = [
     "POST /logout",
     "POST /tickets",
     "POST /password",
@@ -39,10 +44,13 @@ const OPEN: [&str; 12] = [
     "POST /second-factor/confirm",
     "POST /second-factor/disable",
     "GET /restores",
+    "GET /passkeys",
+    "POST /passkeys",
+    "POST /passkeys/begin",
 ];
 
 /// Open to members for what is theirs, with a query that is in order. What the id names comes first.
-const OPEN_WITH_ID: [(&str, Id, &str); 13] = [
+const OPEN_WITH_ID: [(&str, Id, &str); 14] = [
     ("GET /runs/{id}", Id::Run, ""),
     ("GET /snapshots/{id}/entries", Id::Run, ""),
     ("GET /snapshots/{id}/search", Id::Run, "?q=txt"),
@@ -68,10 +76,12 @@ const OPEN_WITH_ID: [(&str, Id, &str); 13] = [
     ("GET /restores/{id}", Id::Command, ""),
     ("GET /commands/{id}", Id::Command, ""),
     ("POST /commands/{id}/cancel", Id::Command, ""),
+    // Those of others: `tests/passkeys.rs`.
+    ("DELETE /passkeys/{id}", Id::Run, ""),
 ];
 
 /// Everything else, for the admin alone. A new route goes into one of these lists on purpose.
-const CLOSED: [&str; 80] = [
+const CLOSED: [&str; 81] = [
     "POST /recovery-key",
     "POST /recovery-key/saved",
     "GET /statistics",
@@ -130,6 +140,7 @@ const CLOSED: [&str; 80] = [
     "GET /snapshots/{id}/image/file",
     "GET /snapshots/{id}/image/zip",
     "POST /snapshots/{id}/shares",
+    "POST /snapshots/{id}/exports",
     "GET /shares",
     "DELETE /shares/{id}",
     "GET /members",
@@ -214,7 +225,8 @@ async fn no_route_opens_with_the_cookie_alone() {
         .into_iter()
         .filter(|route| !PUBLIC.contains(&route.as_str()))
         .collect();
-    assert_eq!(closed.len(), OPEN.len() + OPEN_WITH_ID.len() + CLOSED.len());
+    let known = OPEN.len() + OPEN_WITH_ID.len() + CLOSED.len() + WITH_TICKET.len();
+    assert_eq!(closed.len(), known);
     for route in closed {
         let (method, path) = route.split_once(' ').unwrap();
         let path = path.replace("{id}", "1").replace("{target}", "1");
@@ -471,6 +483,7 @@ async fn every_route_is_open_or_closed_to_members() {
         .iter()
         .chain(&OPEN)
         .chain(&CLOSED)
+        .chain(&WITH_TICKET)
         .map(|route| (*route).to_owned())
         .chain(OPEN_WITH_ID.iter().map(|(route, ..)| (*route).to_owned()))
         .collect();

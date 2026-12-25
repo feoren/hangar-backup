@@ -109,7 +109,7 @@ async fn reset_password() -> anyhow::Result<()> {
     let store = open_store(&Config::from_env()?).await?;
     Admin::open(&store).await?.forget_password().await?;
     store.close().await;
-    println!("the password is gone, and the second factor with it; the next start shows a new setup code");
+    println!("the password is gone, and the second factor and the passkeys with it; the next start shows a new setup code");
     Ok(())
 }
 

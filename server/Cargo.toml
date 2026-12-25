@@ -12,6 +12,8 @@ hangar-backup-protocol.workspace = true
 hangar-backup-tls.workspace = true
 # The partition table of a disk whose image is stored.
 hangar-backup-disk.workspace = true
+# The encrypted file a backup is taken along in.
+hangar-backup-export.workspace = true
 # Files out of the image of an NTFS volume: records, attribute lists and data runs. MIT/Apache-2.0,
 # Colin Finck, the only maintained NTFS reader in Rust; no unsafe code of its own. Version 0.4.0 is
 # of 2023 and the repository has fixes without a release: damaged folders make it panic (its pull

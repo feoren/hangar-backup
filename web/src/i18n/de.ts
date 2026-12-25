@@ -263,6 +263,11 @@ export const de: Messages = {
   "error.share_gone": "Dieser Link gilt nicht mehr. Bitte um einen neuen, wo du ihn herhast.",
   "error.too_many_shares":
     "Es gibt schon 100 offene Links. Beende einen, den du nicht mehr brauchst.",
+  "error.share_large": "Dieser Ordner ist zu groß für einen Link. Wähle einen kleineren.",
+  "error.passkey":
+    "Der Passkey hat nicht funktioniert. Versuch es noch einmal oder melde dich mit deinem Passwort an.",
+  "error.too_many_passkeys":
+    "Du hast schon 10 Passkeys. Entferne einen, den du nicht mehr brauchst.",
   "error.not_found": "Das gibt es nicht oder nicht mehr.",
   "error.job": "Eine Angabe im Auftrag ist ungültig.",
   "error.paths": "Der Pfad ist auf diesem Computer nicht gültig.",
@@ -1782,9 +1787,12 @@ export const de: Messages = {
   "deed.backup_released": "Aufbewahrtes Backup freigegeben",
   "deed.device_invited": "Einladung für einen Computer erstellt",
   "deed.device_added": "Computer verbunden",
-  "deed.share_created": "Datei per Link geteilt",
-  "deed.share_ended": "Link zu einer Datei beendet",
-  "deed.share_used": "Geteilte Datei heruntergeladen",
+  "deed.share_created": "Datei oder Ordner per Link geteilt",
+  "deed.share_ended": "Link zu Datei oder Ordner beendet",
+  "deed.share_used": "Geteilte Datei oder geteilten Ordner heruntergeladen",
+  "deed.passkey_added": "Passkey hinzugefügt",
+  "deed.passkey_removed": "Passkey entfernt",
+  "deed.exported": "Backup als verschlüsselten Export heruntergeladen",
   "deed.trials_off": "Regelmäßige Proben abgeschaltet",
   "deed.trials_changed": "Regelmäßige Proben geändert",
   "deed.retention_resumed": "Löschen alter Backups wieder erlaubt",
@@ -1903,4 +1911,5 @@ export const de: Messages = {
   "at.none": "Kein Backup von diesem Ordner",
   "at.none.text": "Keines der neuesten Backups von {device} enthält diesen Ordner.",
   "at.device": "Zum Computer",
+  "notices.event.passkey_added": "Ein Passkey wurde hinzugefügt",
 };

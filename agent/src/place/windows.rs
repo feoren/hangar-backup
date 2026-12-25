@@ -73,15 +73,7 @@ impl Placer {
     pub fn place(&self) -> io::Result<()> {
         #[cfg(feature = "test-hooks")]
         crate::testing::before_place(&self.to.file_name().unwrap_or_default().to_string_lossy())?;
-        let (from, to) = (wide(&self.from), wide(&self.to));
-        self.wait(|| {
-            // SAFETY: both are strings that end with a zero and outlive the call.
-            let moved = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) };
-            match moved {
-                0 => Err(io::Error::last_os_error()),
-                _ => Ok(()),
-            }
-        })
+        self.wait(|| rename_new(&self.from, &self.to))
     }
 
     /// Removes what was written and gets no name.
@@ -93,6 +85,28 @@ impl Placer {
     fn wait<T>(&self, work: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
         bounded_in(self.patience, self.budget, &self.spent, work)
     }
+}
+
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    let (from, to) = (wide(from), wide(to));
+    // SAFETY: both are strings that end with a zero and outlive the call.
+    let moved = unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) };
+    match moved {
+        0 => Err(io::Error::last_os_error()),
+        _ => Ok(()),
+    }
+}
+
+/// Gives a file another name in the same folder. Fails when there is anything.
+pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    let (Some(from), Some(name)) = (from.file_name(), to.file_name()) else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    // A name alone lies in the folder the program was started in.
+    let folder = to.parent().filter(|folder| !folder.as_os_str().is_empty());
+    // In the form that knows no limit of 260 characters.
+    let folder = fs::canonicalize(folder.unwrap_or(".".as_ref()))?;
+    rename_new(&folder.join(from), &folder.join(name))
 }
 
 pub struct Dir {

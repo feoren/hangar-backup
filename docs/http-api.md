@@ -191,6 +191,8 @@ takes the header and no ticket. `Range` is not supported, so nothing goes on wit
 | ✓ `GET /commands/{id}`, `POST /commands/{id}/cancel` | `CommandStatus`, kept for 7 days after the answer; withdraws the command, the device hears of it with its next request, and its result is `cancelled`. An `update_agent` order can only be withdrawn until a poll handed it out, 409 `handed_out` from then on: the agent would not hear of it |
 | ✓ `GET /second-factor`, `POST /second-factor/begin` | `SecondFactor`; `PasswordRequest`, `SecondFactorSecret`: nothing is on yet, 409 `already_on` |
 | ✓ `POST /second-factor/confirm`, `POST /second-factor/disable` | `SecondFactorCode`, `RecoveryCodes` (10, shown once), 401 `code`, 409 `not_begun` more than 15 minutes after `begin` or after a restart; other sessions end. `LoginRequest`: password and a code, 401 as for `/login` |
+| ✓ `GET /passkeys`, `POST /passkeys/begin`, `POST /passkeys`, `DELETE /passkeys/{id}` | those of whoever asks, see [below](#passkeys). `Passkeys`; `LoginRequest` with password and code, answers as for `/password`, `PasskeyCreation`; `NewPasskey`, `Passkey`, 422 `name`, 403 `passkey` when anything of it is not right, 409 `not_begun` without a `begin` of this session in the last 5 minutes; 204, 404 also for one of somebody else. 409 `address` when the server has no address a passkey can be for, 409 `too_many_passkeys` beyond 10 |
+| ✓ `POST /passkeys/challenge`, `POST /passkeys/login` | without a session: none, `PasskeyChallenge`; `PasskeyLogin`, `SignedIn` as at `/login`, 403 `passkey` for every reason against it, 429 `too_many_attempts` |
 | ✓ `GET /notices`, `PUT /notices`, `POST /notices/test` | `NoticeSettings`, secrets as `SECRET_KEPT`; `NoticeSettings`: `SECRET_KEPT` keeps the secret only for the same place and user, a webhook goes by its hidden address; `NoticeSettings`, `NoticeTest`: one trial notice per channel, nothing is saved; with the password when a channel is not among the saved ones. 422 `notices`. Saving with the password when a channel comes, goes or changes, or somebody hears of less than before. Saving may send a last word to the channels of before, 429 `notices_waiting` when too many of them wait, see below |
 | ✓ `GET /check`, `PUT /check`, `POST /check/start` | `CheckStatus`, `CheckSettings`, none; 422 `check` for days other than 1 to 365, 409 `running`. `last.damaged` and `last.snapshots` go down as soon as something came back or no backup needs it any more; while `running`, `total` is an estimate until the lists are read |
 | ✓ `GET /copy`, `PUT /copy` | `CopyStatus`, the secret as `SECRET_KEPT`; `CopySettings`: `SECRET_KEPT` only for the same endpoint, bucket and access key. 422 `copy_target`, also for `folder` without `HANGAR_BACKUP_COPY`. With the password for a first or other place, any change of it and another number of `keep_deleted_days`; the server talks to no place before. Fewer hold only once the days of before have passed, and `lowering` says how many still hold and up to when (`from`, seconds). A new place ends a copying that is going on; nothing is deleted at the old one. In `running`, `checked` and `total` are lists of files |
@@ -225,8 +227,10 @@ takes the header and no ticket. `Range` is not supported, so nothing goes on wit
 | ✓ `POST /notices/weekly/test` | none; sends the report of the last 7 days now to every saved channel; answers like `POST /notices/test`. The one of the week still comes |
 | ✓ `GET /lock`, `PUT /lock`, `DELETE /lock/lowering` | `LockStatus`; `LockRequest`, `LockStatus`; none: the lowering is withdrawn. 422 `lock` for days other than 1 to 365. A longer period than the one in force, also turning it on, needs `password`, and `code` with the second factor: 403 `wrong_password`, also without one, 401 `code_needed` or `code`, 429 as at the sign-in. See below |
 | ✓ `DELETE /devices/{id}/access` | none: the token of the device ends at once with what it asks for right now, its running backup is cancelled, its jobs are turned off, its backups stay; `Device.detached`. 204, also the second time. From then on 409 `detached` for a run, a job, a restore or a move to it, and 409 `unsupported` for what needs a feature of its agent; its backups can be restored on other devices |
-| ✓ `POST /snapshots/{id}/shares` | `ShareRequest` (`path` of an ordinary file, `valid_hours` 1 to 720, `max_downloads` 1 to 100 or `null`), `NewShare`: the token of a link, see [below](#links-to-a-file), told only here; 400 for other numbers and for what is no ordinary file of a backup of files, 404 for a backup or path that is not there, 409 `too_many_shares` beyond 100 open ones |
+| ✓ `POST /snapshots/{id}/shares` | `ShareRequest` (`path` of an ordinary file or a folder, `valid_hours` 1 to 720, `max_downloads` 1 to 100 or `null`, `password` of 6 to 200 characters or `null`), `NewShare`: the token of a link, see [below](#links-to-a-file), told only here; 400 for other numbers and for what is neither a file nor a folder of a backup of files, 422 `password_length`, 422 `share_large` for a folder with more than 100,000 entries or 100 GiB, 503 `busy`, 404 for a backup or path that is not there, 409 `too_many_shares` beyond 100 open ones |
 | ✓ `GET /shares`, `DELETE /shares/{id}` | `Share`, newest first, only those that still open something; 204, ends the link and what is being downloaded through it, 404 for an unknown one |
+| ✓ `POST /snapshots/{id}/exports` | `ExportRequest`, `ExportTicket`: a folder, or everything, as one encrypted file, see [below](#exports). 422 `password_length` for fewer than 10 characters or more than 1000 bytes, 422 `password_common`, 409 `content` for an image, 404 for what is no folder of the backup, 503 `busy` with `Retry-After` while others are prepared |
+| ✓ `GET /exports/{ticket}` | the file, loaded by the browser itself with the cookie alone; 401 `signed_out` for everything that is no ticket of this session, 505 `http_version` for HTTP/1.0, 503 `busy` |
 | ✓ `GET /members`, `POST /members` | `Member`; `MemberSettings` with the password, see [below](#asking-for-the-password-again), `MemberInvite`; 422 `member` for a name or device that is none, 409 `name` when somebody has it, 409 `too_many` |
 | ✓ `PUT /members/{id}`, `DELETE /members/{id}` | `MemberSettings`, with the password when a device is added, none; in force at once; removing ends the sessions and withdraws the restores that have not begun |
 | ✓ `POST /members/{id}/invite` | `LoginRequest` (`password`, `code`), 401 and 403 as below, `MemberInvite`: a new password; the old one, the second factor and all sessions end at once; one that is locked stays so, and joins only once unlocked |
@@ -258,24 +262,38 @@ The code holds the start of the fingerprint of the server's certificate when tha
 `rescue_session`, `rescue_read`, `rescue_restored`, `rescue_failed` and `rescue_ended`, those of the stick with the
 `role` `stick`, and `rescue_session` with the `address` it came from. The events `rescue_code` and `rescue_used` tell the admin of every code and of its use.
 
-<a id="links-to-a-file"></a>**Links to a file, `/api/v1/share`.** For somebody without an account. The web interface makes the link `/share#<token>`: what follows the `#` is
+<a id="links-to-a-file"></a>**Links to a file or folder, `/api/v1/share`.** For somebody without an account. The web interface makes the link `/share#<token>`: what follows the `#` is
 never sent to a server. There is no cookie, and neither route asks for `x-hangar-backup`. The token goes in the body, never in an address.
 
 | Route | Body, answer |
 | --- | --- |
-| ✓ `POST /share` | `ShareTokenRequest` as JSON, `SharedFile`: name, size, end and downloads left, nothing of the folder, the computer or the job. Uses nothing up |
-| ✓ `POST /share/download` | the same as a form (`application/x-www-form-urlencoded`, field `token`), so that a browser saves the file without holding it; the file as an attachment. 503 `busy` with `Retry-After` when no place is free |
+| ✓ `POST /share` | `ShareTokenRequest` as JSON (`token`, `password` when it has one), `SharedFile`: name, size, whether it is a folder, end and downloads left, nothing of where it was, the computer or the job. Uses nothing up. 403 `share_password`, see below |
+| ✓ `POST /share/download` | the same as a form (`application/x-www-form-urlencoded`, fields `token` and `password`), so that a browser saves the file without holding it; the file as an attachment, a folder as a ZIP. 403 `share_password`, 505 `http_version` for a folder over HTTP/1.0, 503 `busy` with `Retry-After` when no place is free |
 
 A wrong token, a link that expired, was used up or taken back, and a backup or file that is gone or damaged are all 404 `share_gone` with the same words. A right token always gets
-through. Only wrong ones are counted, apart from all other limits and with the same numbers: beyond them a wrong one is 429 `too_many_attempts` with `Retry-After`.
+through, with a password as far as the next paragraph says. Only wrong ones are counted, apart from all other limits and with the same numbers: beyond them a wrong one is 429 `too_many_attempts` with `Retry-After`.
 A download counts once its first piece is read, in one step with the look at how many are left; one that breaks off later has counted, a refused one has not. The last one
-runs to its end. It breaks off before the next piece once the link is taken back or expires or the backup is deleted. A link keeps no backup from being deleted.
-A new password of the admin, turning their second factor on, and `reset-password` end all links. The server keeps a hash of the token, and path and size
+runs to its end. A download that was broken off stays counted, also that of a link for one: the server does not know how much arrived, and whoever broke off just before the end would have the file and the download back. It breaks off before the next piece once the link is taken back or expires or the backup is deleted. A link keeps no backup from being deleted.
+A new password of the admin, turning their second factor on, and `reset-password` end all links. The server keeps a hash of the token, and path, size and the hash of the password
 encrypted. `GET /activity` lists `share_created`, `share_ended` and, once an hour for each link, `share_used` with the `role` `guest`, each with the name of the computer and never of the file.
 A rebuilt database has no links.
 
-Downloads through links have places and memory of their own: 16 at a time, 8 for one link, 50 MiB in all and 25 MiB for one link, and 2 file lists read at a time, one for each link.
+**A link with a password.** Without it, or with a wrong one, both routes answer 403 `share_password` with the same words and nothing of the file. That a link has one is told only to who has its token.
+A wrong one counts for the link, whatever address it comes from and also when many come at once; the 20th ends the link, for good. A right one does not count, and forgives none.
+One that is missing, or that no link can have by its length, is no attempt. Passwords are hashed with Argon2id, two at a time for all links and one for each link, apart from the sign-in; a request
+waits up to 3 seconds, then it is 503 `busy` with `Retry-After`. Links from before there were passwords and folders go on as they were.
+
+**A link to a folder** gives what `GET /snapshots/{id}/zip` gives of it, with the same rules for links, names and damage. The ZIP begins with the folder itself, and neither its names nor the notes
+in it say what lies above. A whole backup is called `backup`. Its size is that of the files in it.
+
+Downloads through links have places and memory of their own: 4 folders at a time, 2 for one link; of files 16 at a time, 8 for one link, 50 MiB in all and 25 MiB for one link, and 2 file lists read at a time, one for each link.
 So they keep nobody out who is signed in. A request waits up to 3 seconds for each.
+
+<a id="exports"></a>**A backup to take along.** `POST /snapshots/{id}/exports` takes the folder and a password for the file, checks both and answers with a ticket; `GET /exports/{ticket}` is the file,
+the ZIP of `/zip` encrypted as [export-format.md](export-format.md) says, ending in `.hbexport`. `hangar-backup-agent open-export` opens it on any computer, without the server. The
+server keeps neither the password nor the file: the key made from it lies in memory until the ticket is used, for 60 seconds, 8 at most, of which the oldest gives way. A ticket is for one `GET`, for the session that
+asked and only together with its cookie; one shown with another cookie is used up. The rights are looked at again then, and the file ends when the session does. Damage ends it without its end, so
+that the browser calls the download failed, and `open-export` refuses it. `GET /activity` lists `exported` once it begins, with the computer and never with the folder. It takes the same places as a ZIP of the admin.
 
 **Room for downloads.** What `/snapshots/{id}/file` and `/preview` have in memory is limited to 75 MiB in all, 50 MiB for all members
 together and 25 MiB for one person: room for 6 downloads of large files by one person at the same time, and for many more of small ones. A
@@ -290,7 +308,7 @@ Out of an image it shares the one place of `/image/entries` and may wait for it.
 
 **Members.** `POST /login` takes `SignInRequest`. The session says who is signed in (`SessionInfo.role`, `name`). Every route
 is closed to members with 403 `admin_only`, before anything of the request is looked at, unless it is opened here:
-`/logout`, `/tickets`, `/password`, `/second-factor` with all below it, `GET /overview`, `GET /devices`, `GET /jobs`, `GET /runs`,
+`/logout`, `/tickets`, `/password`, `/second-factor` and `/passkeys` with all below them, `GET /overview`, `GET /devices`, `GET /jobs`, `GET /runs`,
 `GET /runs/{id}`, `GET /snapshots/{id}/entries`, `/search`, `/file`, `/changes`, `/preview` and `/zip`,
 `POST /snapshots/{id}/restore`, `GET /devices/{id}/search`, `GET /devices/{id}/versions`, `GET /restores`,
 `GET /restores/{id}`, `GET /commands/{id}` and `POST /commands/{id}/cancel`. A device that is not given to the member, and all that belongs to it,
@@ -338,7 +356,7 @@ Answers: 403 `wrong_password`, 401 `code_needed` and `code`, 429 `too_many_attem
 at most; `member_name` is the member or `admin`. `member_added`: a member was added or invited again. `backups_deleted`: backups,
 a job or a computer were deleted in the web interface, with `device_name` or `job_name`. `copy_weakened`: the second copy got
 another place or none, or keeps what was deleted for fewer days. `backups_weakened`: with `job_name`, a job keeps fewer backups, backs up
-less or much more rarely than before, lost or changed a program that runs with it, or was turned off; with `device_name`, the access of a computer was ended. `member_access`: a member was unlocked, or the admin removed
+less or much more rarely than before, lost or changed a program that runs with it, or was turned off; with `device_name`, the access of a computer was ended. `passkey_added`: somebody made a passkey; `member_name` is the member or `admin`. `member_access`: a member was unlocked, or the admin removed
 their second factor; `member_name` is the member. `device_added`: a computer was connected, with `device_name`. `trials_off`: `PUT /trials` turned
 the regular restore tests off. They have no end, are told within a minute, and the same
 several times in one minute is told once. Settings saved before there were these events have all of them turned on.
@@ -349,7 +367,7 @@ within ten minutes), `copy_changed`, `copy_weakened`, `retention_shortened`, `jo
 
 **The last word to a channel.** <a id="the-last-word"></a>Nobody makes the server silent without a word. A channel that `PUT /notices` takes out or changes, also only its
 password, still gets the event `notices_changed` with its old settings, and before it what waits for it about the lock period, rescue codes and access. When
-`lock_lowering`, `lock_raised`, `rescue_code`, `rescue_used`, `password_known`, `member_added`, `backups_deleted`, `copy_weakened`, `backups_weakened`, `member_access`, `device_added` or `trials_off` is turned off, every channel gets `notices_changed`. It cannot be chosen: in `events` it is 422 `notices`.
+`lock_lowering`, `lock_raised`, `rescue_code`, `rescue_used`, `password_known`, `member_added`, `backups_deleted`, `copy_weakened`, `backups_weakened`, `member_access`, `device_added`, `passkey_added` or `trials_off` is turned off, every channel gets `notices_changed`. It cannot be chosen: in `events` it is 422 `notices`.
 Such a channel is kept sealed until that is sent, or for 3 days when it takes nothing; other notices that wait for it go. At most 20 are
 kept: a `PUT /notices` that would add one more is 429 `notices_waiting` and changes nothing, until one of them has its notice or is given up.
 At most 8 channels are sent to at the same time, those of the settings first. `GET /activity` lists
@@ -362,6 +380,16 @@ neither clears the count of wrong attempts nor gives the browser its cookie. Wro
 passwords, and only a right one clears the count, never the password alone. Behind a right password they are also counted for each person, whatever address
 they come from, and across restarts: from the fifth wrong code of the app on, the next one is looked at only after a minute, then two, up to an
 hour, else 429 `code_paused` with `Retry-After`; a day without a wrong one ends the count. Browsers the person signed in with before have a count of their own, and a recovery code is never held up. A code works once, a recovery code too.
+
+<a id="passkeys"></a>**Passkeys** (WebAuthn, level 3). The admin and every member have up to 10 of their own. One stands for password and code at the sign-in, because the authenticator has to check the person itself; everything
+that asks for the password again still asks for the password. They work only under the host name of `HANGAR_BACKUP_PUBLIC_URL`, with `https` (or `http` for `localhost`), never with an IP address: `Passkeys.host` is
+`null` otherwise. The address is never taken from a request. The browser is to ask for a discoverable credential (`residentKey: required`), for `userVerification: required`, for no attestation, and for the algorithms -7 (ES256), -8 (Ed25519) and -257 (RS256 with 2048 to 4096 bits).
+The server checks the type, the challenge, the origin to the letter, that nothing was embedded in a page of another origin, the hash of the host, that the person was there and was verified, the backup bits, the counter and the signature.
+A challenge has 256 random bits, holds for 5 minutes, counts once whatever comes of it, and is either for making one, and then for the session that began, or for signing in. A restart of the server forgets them all.
+A sign-in that fails is 403 `passkey` with the same words for every reason, also for one nobody has, for a member that is locked, and without a hint at the address. It counts like a wrong password.
+A counter that did not go up, although one of both is not zero, is refused, because the passkey may have been copied, and the activity lists it as `sign_in_failed` like the others.
+A new password, a new invite, `reset-password` and removing a member delete the passkeys of the person. Removing one needs the session alone and leaves the sessions open that it began. `GET /activity` lists `passkey_added` and `passkey_removed`;
+the notice `passkey_added` tells the admin of a new one, with `member_name` as above.
 
 **Check of the store.** Reads every list and chunk the backups name, at most half of the time, and less than a twentieth
 while a backup or restore runs. It goes on after a restart. What is damaged or gone comes back from the second copy if that
