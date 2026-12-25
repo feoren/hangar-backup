@@ -7,7 +7,7 @@ use hangar_backup_protocol::admin::MAX_STATISTICS_DAYS;
 
 use super::error::StoreError;
 use super::reading::read_listing;
-use super::runs::{object_name, use_holds};
+use super::runs::{object_name, use_holds, Counted};
 use super::turns::blocking;
 use super::{ObjectError, Store};
 
@@ -54,8 +54,8 @@ impl Store {
     /// not change. A list that is damaged or went meanwhile counts for nothing. `false` once `stop`
     /// says so.
     ///
-    /// What runs that broke off had sent and a new backup names now counts with the backup from here
-    /// on, so it no longer counts for them. What no backup names still does.
+    /// What another run had sent and a backup names now counts with the backup from here on, so it no
+    /// longer counts for that run. What no backup names still does.
     pub async fn measure_device(
         &self,
         of: &Unmeasured,
@@ -69,16 +69,10 @@ impl Store {
         .bind(of.device)
         .fetch_all(&self.db.pool)
         .await?;
-        let measured: Option<i64> =
-            sqlx::query_scalar("SELECT used_until FROM devices WHERE id = ?")
-                .bind(of.device)
-                .fetch_optional(&self.db.pool)
-                .await?
-                .flatten();
+        let mut charged_to = self.db.charged_chunks(of.device, of.newest).await?;
+        let mut counted = Vec::new();
         let mut seen: HashSet<u128> = HashSet::new();
-        // `named`: what only backups name that were not measured yet, with their pages. Those that
-        // were come first.
-        let (mut used, mut named) = (0, 0);
+        let mut used = 0;
         for (snapshot, page) in pages {
             if stop() {
                 return Ok(false);
@@ -86,34 +80,42 @@ impl Store {
             let page = object_name(page)?;
             let (lists, chunks) = (self.pages.clone(), self.chunks.clone());
             let mut known = std::mem::take(&mut seen);
-            let (known, bytes, page_bytes) = self
+            let mut runs = std::mem::take(&mut charged_to);
+            // One that ended since is for the next time.
+            let is_measured = snapshot <= of.newest;
+            let (known, runs, found, bytes) = self
                 .work(move || {
                     let refs = match read_listing(&lists, snapshot, page) {
                         Ok(listing) => listing.refs(),
                         Err(error) if error.is_damage() => Vec::new(),
                         Err(error) => return Err(error),
                     };
-                    let mut bytes = 0;
+                    let (mut found, mut bytes) = (Vec::new(), 0);
                     for chunk in refs {
                         let name = chunks.name_of(&chunk.id);
-                        if known.insert(name.short()) {
-                            bytes += charged(chunks.stored_len(&name).map_err(ObjectError::Io)?);
+                        if !known.insert(name.short()) {
+                            continue;
+                        }
+                        let own = charged(chunks.stored_len(&name).map_err(ObjectError::Io)?);
+                        bytes += own;
+                        if let Some(run) = runs.remove(&name.short()).filter(|_| is_measured) {
+                            found.push(Counted {
+                                chunk: name.short(),
+                                run,
+                                bytes: own,
+                            });
                         }
                     }
                     if !lists.is_there() || !chunks.is_there() {
                         // Everything looks missing then, and would count for nothing.
                         return Err(ObjectError::Io(io::ErrorKind::NotFound.into()).into());
                     }
-                    let page_bytes = lists.stored_len(&page).map_err(ObjectError::Io)?;
-                    Ok((known, bytes, charged(page_bytes)))
+                    Ok((known, runs, found, bytes))
                 })
                 .await?;
-            seen = known;
+            (seen, charged_to) = (known, runs);
+            counted.extend(found);
             used += bytes;
-            // One that ended since is for the next time, as are the bytes of its run.
-            if measured.is_none_or(|until| snapshot > until) && snapshot <= of.newest {
-                named += bytes + page_bytes;
-            }
         }
         let mut tx = self.db.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query(
@@ -128,38 +130,20 @@ impl Store {
         .execute(&mut *tx)
         .await?;
         // Counted with the backups now.
-        let own: Vec<i64> = sqlx::query_scalar(
+        sqlx::query(
             "DELETE FROM fresh_bytes WHERE device_id = ?1 AND run_id <= ?2
-               AND run_id IN (SELECT id FROM runs WHERE device_id = ?1 AND has_snapshot = 1)
-             RETURNING bytes",
+               AND run_id IN (SELECT id FROM runs WHERE device_id = ?1 AND has_snapshot = 1)",
         )
         .bind(of.device)
         .bind(of.newest)
-        .fetch_all(&mut *tx)
+        .execute(&mut *tx)
         .await?;
-        // The backups name more than their runs wrote: the rest came from others.
-        let mut from_others = i64::try_from(named).unwrap_or(i64::MAX) - own.iter().sum::<i64>();
-        let broken: Vec<(i64, i64)> = sqlx::query_as(
-            "SELECT run_id, bytes FROM fresh_bytes JOIN runs ON runs.id = run_id
-             WHERE fresh_bytes.device_id = ? AND state <> 'running' AND has_snapshot = 0
-             ORDER BY run_id",
-        )
-        .bind(of.device)
-        .fetch_all(&mut *tx)
-        .await?;
-        for (run, bytes) in broken {
-            let counted = bytes.min(from_others);
-            if counted <= 0 {
-                break;
-            }
-            from_others -= counted;
-            sqlx::query("UPDATE fresh_bytes SET bytes = bytes - ? WHERE run_id = ?")
-                .bind(counted)
-                .bind(run)
-                .execute(&mut *tx)
-                .await?;
-        }
         tx.commit().await?;
+        // After that: until then these count twice, never not at all. What is left when the server
+        // stops here is found the next time.
+        for some in counted.chunks(1000) {
+            self.db.uncharge(of.device, some).await?;
+        }
         Ok(true)
     }
 

@@ -18,6 +18,7 @@ pub mod people;
 pub mod proof;
 pub mod reason;
 mod setup;
+pub mod share;
 mod text;
 pub mod watch;
 

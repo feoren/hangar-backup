@@ -157,6 +157,19 @@ impl StoreError {
         )
     }
 
+    /// The same, and content that is not what its name or its list says.
+    pub fn is_unreadable(&self) -> bool {
+        self.is_damage()
+            || matches!(
+                self,
+                Self::Object(ObjectError::Mismatch)
+                    | Self::FileList {
+                        source: ObjectError::Mismatch,
+                        ..
+                    }
+            )
+    }
+
     /// The snapshot that keeps the sweep from deleting anything, if the admin can see and delete it.
     pub fn blocking_snapshot(&self) -> Option<i64> {
         match self {

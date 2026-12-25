@@ -9,6 +9,7 @@ mod preview;
 mod reading;
 mod rescue;
 mod setup;
+mod share;
 mod zip;
 
 use std::net::IpAddr;
@@ -42,6 +43,7 @@ pub fn router(app: Arc<App>) -> Router {
     let api = Router::new()
         .nest("/api/v1", admin::router(&app))
         .nest("/api/v1/rescue", rescue::router(&app))
+        .nest("/api/v1/share", share::router())
         .nest("/agent/v1", agent::router(&app))
         .layer(from_fn(|request, next| {
             deadline(REQUEST_TIMEOUT, request, next)

@@ -2,12 +2,13 @@
 
 use std::time::{Duration, Instant};
 
-use hangar_backup_protocol::ChunkId;
+use hangar_backup_protocol::{ChunkId, RunStats};
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 
 mod common;
+use common::backups::add_job;
 use common::*;
 
 fn settings(name: &str) -> Value {
@@ -802,4 +803,93 @@ async fn the_overview_tells_how_every_job_stands() {
     }
     // Each one is cut to what SQLite and browsers keep exact.
     assert_eq!(overview().await["source_bytes"], 3_u64 << 53);
+}
+
+/// As the web interface shows them: what is a problem there is one here.
+#[tokio::test]
+async fn the_history_can_be_asked_for_trouble_alone_and_for_what_is_whole() {
+    let server = Server::start("runs-by-result").await;
+    let cookie = server.set_up().await;
+    let store = &server.app.store;
+    let (one, two) = (add_job(store, 1).await, add_job(store, 2).await);
+    let pool = store.pool();
+    // What a run ended as, and in which lists it is.
+    let mut kinds = Vec::new();
+    let stats = serde_json::to_string(&RunStats::default()).unwrap();
+    for (state, skipped, snapshot, stopped_for, damaged, result) in [
+        ("succeeded", 0, 1, None, false, "complete"),
+        ("warnings", 0, 1, None, false, "complete"),
+        ("warnings", 3, 1, None, false, "trouble"),
+        ("succeeded", 0, 1, None, true, "trouble"),
+        ("warnings", 0, 1, None, true, "trouble"),
+        ("failed", 0, 0, None, false, "trouble"),
+        // Made again after the pause.
+        ("failed", 0, 0, Some("paused"), false, "neither"),
+        ("cancelled", 0, 0, None, false, "neither"),
+        // Deleted since.
+        ("succeeded", 0, 0, None, false, "neither"),
+        ("warnings", 3, 0, None, false, "neither"),
+        ("running", 0, 0, None, false, "neither"),
+    ] {
+        for of in [one, two] {
+            let id: i64 = sqlx::query_scalar(
+                "INSERT INTO runs (device_id, job_id, kind, started_by, state, started_ms,
+                   sign_ms, finished_ms, stats, has_snapshot, pages, stopped_for)
+                 VALUES (?1, ?2, 'full', 'manual', ?3, 1, 1, iif(?3 = 'running', NULL, 2),
+                   json_set(?7, '$.files_skipped', ?4), ?5, 1, ?6) RETURNING id",
+            )
+            .bind(of.device)
+            .bind(of.job)
+            .bind(state)
+            .bind(skipped)
+            .bind(snapshot)
+            .bind(stopped_for)
+            .bind(&stats)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            if damaged {
+                sqlx::query("INSERT INTO damaged_snapshots (run_id) VALUES (?)")
+                    .bind(id)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            kinds.push((id, of.job, result));
+        }
+    }
+    let ids = async |query: &str| -> Vec<i64> {
+        let answer = server.get(&format!("/runs?{query}"), &cookie).await;
+        assert_eq!(answer.status, 200, "{query}: {}", answer.text);
+        let runs = answer.body.as_array().unwrap().clone();
+        runs.iter().map(|run| run["id"].as_i64().unwrap()).collect()
+    };
+    for wanted in ["trouble", "complete"] {
+        let of = |job: Option<i64>| -> Vec<i64> {
+            let mut found: Vec<i64> = kinds
+                .iter()
+                .filter(|(_, of, result)| *result == wanted && job.is_none_or(|job| job == *of))
+                .map(|(id, ..)| *id)
+                .collect();
+            found.reverse();
+            found
+        };
+        let all = ids(&format!("result={wanted}")).await;
+        assert_eq!(all, of(None), "{wanted}");
+        let of_one = format!("result={wanted}&job_id={}", one.job);
+        assert_eq!(ids(&of_one).await, of(Some(one.job)));
+        let of_two = format!("device_id={}&result={wanted}", two.device);
+        assert_eq!(ids(&of_two).await, of(Some(two.job)));
+        // Pages are full, whatever lies between.
+        let page = ids(&format!("result={wanted}&limit=2")).await;
+        assert_eq!(page, all[..2]);
+        let next = format!("result={wanted}&limit=2&before={}", page[1]);
+        assert_eq!(ids(&next).await, all[2..4]);
+    }
+    for odd in ["result=other", "result=", "device_id=x", "job_id=x"] {
+        let refused = server.get(&format!("/runs?{odd}"), &cookie).await;
+        let answer = (refused.status, refused.code());
+        assert_eq!(answer, (400, "bad_request"), "{odd}");
+    }
+    server.stop().await;
 }

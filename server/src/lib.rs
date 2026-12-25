@@ -37,6 +37,7 @@ pub mod room;
 pub mod second_factor;
 mod secret;
 pub mod serve;
+pub mod shares;
 pub mod store;
 mod tickets;
 pub mod tls;

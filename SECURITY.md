@@ -65,6 +65,16 @@ Custom → Releases** and **Security alerts**).
   password, turning the second factor on or off, the web interface or deleting the computer ends the
   session at once. The limit: whoever has the code
   first, or the running stick, can read these images in full, with every file in them.
+- A link to a file gives this one file of one backup to whoever has it, without signing in, and tells
+  nothing but its name and size. Only the admin can make one. It holds for 30 days at most and for as
+  many downloads as the admin set, also when many ask at once, and ends with its backup, when the
+  admin takes it back, and with a new password of the admin; a download that is running then breaks
+  off. The secret in it has 256 random bits; it stands behind the `#`, which browsers do not send, and
+  neither in the database, where a hash of it is, nor in the log. The activity lists links and their
+  use, without the name of the file. Downloads through links have places and memory of their own, so
+  strangers do not keep anybody out who is signed in. The limits: whoever the link is passed on to has
+  the file as well, whoever has it can use its downloads up, and many at once can keep each other
+  waiting. A session of the admin alone can make a link, and it outlasts that session.
 - The admin, and anyone who takes over the running server, can write files to every connected device
   through a restore, with the rights of the agent. That can be enough to run a program there. Only
   the agent's own folders are closed to restores.
@@ -104,7 +114,8 @@ Custom → Releases** and **Security alerts**).
 File contents, file lists, orders and what devices answered are encrypted. The database is not, as a
 whole: whoever has the disk without the key can read the names of computers, jobs, members and
 channels, the paths, excludes and schedules of the jobs, when backups ran, how many files and bytes
-they had, how large each stored chunk is, and which backup of which computer uses which of them. Put
+they had, how large each stored chunk is, which backup of which computer uses which of them, and to
+which backup a link was made, until when and how often it was used, but not to which file. Put
 nothing into such a name or path that nobody may know, or keep the volume on an encrypted disk.
 
 ## The key cannot be changed

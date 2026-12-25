@@ -34,6 +34,7 @@ use crate::proxies::TrustedProxies;
 use crate::rescue::Rescue;
 use crate::restores::{RestoreError, Restores};
 use crate::room::Room;
+use crate::shares::Shares;
 use crate::store::{RunOf, Store, StoreError, Sweep};
 use crate::tickets::Tickets;
 use crate::tls::Identity;
@@ -58,6 +59,14 @@ const DOWNLOAD_ROOM_EACH: usize = 25 * 1024;
 const MAX_LISTS: usize = 4;
 const MAX_LISTS_OF_MEMBERS: usize = 3;
 const MAX_LISTS_EACH: usize = 2;
+/// Downloads through links at the same time and in KiB what they have in memory, each with the part of
+/// one link. Apart from all others: strangers keep nobody out who is signed in.
+const MAX_SHARE_DOWNLOADS: usize = 16;
+const MAX_SHARE_DOWNLOADS_EACH: usize = 8;
+const SHARE_ROOM: usize = 2 * SHARE_ROOM_EACH;
+const SHARE_ROOM_EACH: usize = 25 * 1024;
+/// File lists read for them at the same time.
+const MAX_SHARE_LISTS: usize = 2;
 /// What a run that broke off has sent is kept this long for the next one to go on with.
 const BROKEN_LIFE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// A run that sends nothing of its files for so long stands still. More than a run may wait for the
@@ -74,9 +83,12 @@ pub struct App {
     pub commands: Commands,
     pub restores: Restores,
     pub rescue: Rescue,
+    pub shares: Shares,
     pub attempts: Attempts,
     /// Wrong codes of boot sticks alone, so guessing them keeps nobody from signing in.
     pub rescue_attempts: Attempts,
+    /// Wrong links to files, for the same reason.
+    pub share_attempts: Attempts,
     /// For what the browser loads without the secret of the page.
     pub(crate) tickets: Tickets,
     pub tls: bool,
@@ -97,6 +109,10 @@ pub struct App {
     pub downloads: Room,
     /// One place per request that reads file lists, until its answer is made.
     pub lists: Room,
+    /// The same three for downloads through links; the part of a member is that of one link.
+    pub share_downloads: Room,
+    pub share_room: Room,
+    pub share_lists: Room,
     /// For reading files out of the images of disks.
     pub image_files: Places,
     /// How long a poll is held open without anything to say.
@@ -326,6 +342,7 @@ impl App {
             commands: Commands::new(store.pool(), store.seal(commands::PURPOSE)),
             restores: Restores::default(),
             rescue: Rescue::new(store.pool()),
+            shares: Shares::of(&store),
             notices: Notices::of(&store),
             check: Check::new(store.pool()),
             copy: SecondCopy::new(&store, None),
@@ -334,6 +351,7 @@ impl App {
             store,
             attempts: Attempts::default(),
             rescue_attempts: Attempts::default(),
+            share_attempts: Attempts::default(),
             tickets: Tickets::default(),
             tls: config.tls,
             public_url: config.public_url.clone(),
@@ -345,6 +363,13 @@ impl App {
             zips: Room::new(MAX_ZIPS, MAX_ZIPS - 1, 1),
             downloads: Room::new(DOWNLOAD_ROOM, DOWNLOAD_ROOM_OF_MEMBERS, DOWNLOAD_ROOM_EACH),
             lists: Room::new(MAX_LISTS, MAX_LISTS_OF_MEMBERS, MAX_LISTS_EACH),
+            share_downloads: Room::new(
+                MAX_SHARE_DOWNLOADS,
+                MAX_SHARE_DOWNLOADS,
+                MAX_SHARE_DOWNLOADS_EACH,
+            ),
+            share_room: Room::new(SHARE_ROOM, SHARE_ROOM, SHARE_ROOM_EACH),
+            share_lists: Room::new(MAX_SHARE_LISTS, MAX_SHARE_LISTS, 1),
             image_files: Places::default(),
             poll_hold: Duration::from_secs(25),
             stopping: watch::Sender::new(false),
@@ -740,6 +765,9 @@ impl App {
         }
         if let Err(error) = self.rescue.tidy(&self.commands, now_ms).await {
             eprintln!("error: ending the access of boot sticks: {error}");
+        }
+        if let Err(error) = self.shares.tidy(now_ms).await {
+            eprintln!("error: forgetting the links to files that expired: {error}");
         }
         if let Err(error) = self.activity.tidy(now_ms).await {
             eprintln!("error: forgetting what happened long ago: {error}");

@@ -17,7 +17,7 @@ use hangar_backup_protocol::{agent, disk, ease, people, watch, Target};
 use typescript::Module;
 
 /// Everything in these is spoken with the web interface.
-const MODULES: [&str; 4] = ["admin", "people", "watch", "ease"];
+const MODULES: [&str; 5] = ["admin", "people", "watch", "ease", "share"];
 /// But not these: what a webhook gets, and what the server says to an agent about its update.
 const NOT_FOR_THE_WEB: [&str; 2] = ["WebhookNotice", "SignedProgram"];
 /// What it uses of the other modules, beside what the types above lead to.

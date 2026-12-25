@@ -549,11 +549,21 @@ async fn a_disk_that_drops_out_loses_no_deleted_backup() {
     assert_eq!(gone, 3, "manifest, list and chunk of the first one");
 }
 
+/// So much more time passed between two looks at the copy.
+async fn waited(app: &App, ms: i64) {
+    sqlx::query("UPDATE copy_missing SET waited_ms = waited_ms + ?")
+        .bind(ms)
+        .execute(&app.store.pool())
+        .await
+        .unwrap();
+}
+
 /// The manifest of a backup that still waits is missing, seen by the cleaning or by the list of
 /// the week. The disk may be back only in part, so nothing goes at first. One that is really lost
-/// does not hold the cleaning up for good.
+/// does not hold the cleaning up for good, and counts as that only a day later: a disk that comes back
+/// in part is noticed within one. The time the server was off is no part of it.
 #[tokio::test]
-async fn a_missing_manifest_counts_as_lost_only_the_next_time() {
+async fn a_missing_manifest_counts_as_lost_only_a_day_later() {
     for (test, listed) in [("copy-lost-clean", false), ("copy-lost-list", true)] {
         let (folders, app) = with_folder(test).await;
         let [_, away, lost, _] = waiting_in_the_copy(&app).await;
@@ -572,7 +582,17 @@ async fn a_missing_manifest_counts_as_lost_only_the_next_time() {
         assert_eq!(copy(&app).await.error, Some(CopyError::Failed), "{test}");
         assert_eq!(copied_files(&folders), all, "{test}");
 
+        // Another look at once finds it missing too, and still nothing goes.
+        assert_eq!(copy(&app).await.error, Some(CopyError::Failed), "{test}");
+        assert_eq!(copied_files(&folders), all, "{test}");
+        waited(&app, DAY - 10 * 60 * 1000).await;
+        close(app).await;
+        let app = app_with_copy(&folders, Some(folders.copy())).await;
+        assert_eq!(copy(&app).await.error, Some(CopyError::Failed), "{test}");
+        assert_eq!(copied_files(&folders), all, "{test}");
+
         fs::write(&away, away_bytes).unwrap();
+        waited(&app, 10 * 60 * 1000).await;
         let status = copy(&app).await;
         assert_eq!((status.error, status.snapshots), (None, 2), "{test}");
         // Three of the first, list and chunk of the lost one; the other one came back.

@@ -16,7 +16,7 @@ use tokio::sync::mpsc;
 
 use super::download::{attachment, next_of, piece, BUSY_SECONDS};
 use super::error::{ApiError, ApiResult};
-use super::reading::Reading;
+use super::reading::{Continues as _, Reading};
 use crate::app::App;
 use crate::archive::{self, Item};
 use crate::clock::now_ms;

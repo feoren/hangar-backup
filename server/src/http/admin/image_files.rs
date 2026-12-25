@@ -22,7 +22,7 @@ use crate::app::App;
 use crate::archive::{self, Item};
 use crate::http::download::{head_of as head_of_file, set_headers, Download, BUSY_SECONDS};
 use crate::http::error::{ApiError, ApiResult};
-use crate::http::reading::Reading;
+use crate::http::reading::{Continues as _, Reading};
 use crate::http::zip::{
     has_place, head_of as head_of_zip, needs_chunks, place as place_of_zip,
     response as zip_response, Names, Notes, Piece, AHEAD, MAX_OFFSET_MINUTES, PIECE as SMALL,

@@ -13,18 +13,18 @@ use hyper::body::{Frame, SizeHint};
 use tokio::sync::{mpsc, Semaphore};
 
 use super::error::{ApiError, ApiResult};
-use super::reading::Reading;
+use super::reading::{Continues, Reading};
 use crate::app::App;
 use crate::archive::misleads;
 use crate::person::Person;
-use crate::room::{bytes_with, Place};
+use crate::room::{bytes_with, Place, Room};
 use crate::store::{ObjectError, StoreError};
 
 /// Asks a browser that finds every place taken to come again.
 pub(super) const BUSY_SECONDS: u64 = 30;
 /// So long a download waits for one before: somebody who saves many files at once, or looks through
 /// pictures, must not hear of the limit.
-const PATIENCE: Duration = Duration::from_secs(3);
+pub(super) const PATIENCE: Duration = Duration::from_secs(3);
 /// Chunks read ahead of the browser, as far as the room of the download holds them.
 const CHUNKS_AHEAD: usize = 8;
 /// Goes out at once, whatever the size of a chunk.
@@ -102,10 +102,10 @@ fn largest(chunks: &[ChunkRef]) -> usize {
 }
 
 /// In KiB, for one chunk in memory, the list of them all and `more` bytes. A list that is larger
-/// than the share of a member is cut to it, or nobody could ever read the file.
-fn room_of(app: &App, chunks: &[ChunkRef], more: usize) -> u32 {
+/// than what one person gets is cut to that, or nobody could ever read the file.
+pub(super) fn units(room: &Room, chunks: &[ChunkRef], more: usize) -> u32 {
     let bytes = largest(chunks) + size_of_val(chunks) + more;
-    let units = bytes.div_ceil(KIB).min(app.downloads.most());
+    let units = bytes.div_ceil(KIB).min(room.most());
     u32::try_from(units).unwrap_or(u32::MAX)
 }
 
@@ -116,7 +116,7 @@ pub(super) async fn room(
     chunks: &[ChunkRef],
     more: usize,
 ) -> ApiResult<Place> {
-    let units = room_of(app, chunks, more);
+    let units = units(&app.downloads, chunks, more);
     let place = app.downloads.take(person, units, PATIENCE).await;
     place.ok_or_else(|| ApiError::busy(BUSY_SECONDS))
 }
@@ -128,7 +128,8 @@ pub(super) fn has_room(
     chunks: &[ChunkRef],
     more: usize,
 ) -> ApiResult<()> {
-    match app.downloads.has(person, room_of(app, chunks, more)) {
+    let units = units(&app.downloads, chunks, more);
+    match app.downloads.has(person, units) {
         true => Ok(()),
         false => Err(ApiError::busy(BUSY_SECONDS)),
     }
@@ -195,7 +196,7 @@ pub(super) fn set_headers(response: &mut Response, path: &str) {
 /// its largest chunk has, which is what `place` stands for: the next one is read when it fits.
 pub(super) async fn stream(
     app: Arc<App>,
-    reading: Reading,
+    reading: impl Continues,
     size: u64,
     chunks: Vec<ChunkRef>,
     place: Place,

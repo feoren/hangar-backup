@@ -21,7 +21,7 @@ hangar-backup-disk.workspace = true
 # must not have, or a reader of our own for the rest as well.
 ntfs = "0.4"
 # HTTP routing and JSON. MIT, tokio-rs; the version Hangar Drive's server uses.
-axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json", "query"] }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "json", "query", "form"] }
 # Async runtime, files, timers and signals. MIT, tokio-rs; already in the tree through axum.
 tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "io-util"] }
 # The connection loop: axum's own has neither TLS nor a deadline for slow clients. MIT, both
