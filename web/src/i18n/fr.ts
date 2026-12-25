@@ -1042,6 +1042,8 @@ export const fr: Messages = {
   admin: "Admin",
   "login.name.hint": "Laisse ce champ vide si tu es l'admin.",
   "login.wrong": "Le nom ou le mot de passe est incorrect.",
+  "login.tab":
+    "Chaque nouvel onglet demande sa propre connexion. Tes autres onglets restent connectés.",
   "join.title": "Choisis ton mot de passe",
   "join.text":
     "Tu es invité à parcourir des sauvegardes et à récupérer des fichiers. Désormais, tu te connectes avec ton nom et ce mot de passe.",

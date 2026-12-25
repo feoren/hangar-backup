@@ -39,6 +39,9 @@ afterEach(() => {
   clear();
 });
 
+/** What the page puts behind an address that the browser loads. */
+const TICKET = /&ticket=demo-\d+$/;
+
 /** A refusal as the server sends it to a HEAD: no body, the code in a header. */
 const refusal = (status: number, code: string, more: Record<string, string> = {}) =>
   new Response(null, { status, headers: { "x-error-code": code, ...more } });
@@ -118,7 +121,10 @@ describe.each(PLACES)("$name", ({ page, open }) => {
     await open();
     const questions = asked.filter(({ path }) => DOWNLOAD.test(path));
     expect(questions).toEqual([{ method: "HEAD", path: anyPath, status: 200 }]);
-    expect(loaded).toEqual([`/api/v1${questions[0]?.path ?? ""}`]);
+    expect(loaded).toEqual([expect.stringMatching(TICKET)]);
+    expect(loaded[0]?.replace(TICKET, "")).toBe(`/api/v1${questions[0]?.path ?? ""}`);
+    // It is good for one time: the page does not keep it.
+    expect(document.body.innerHTML).not.toContain("ticket=");
     expect(alerts()).toBe("");
     // Looking whether it can be had changes nothing.
     expect(sent).toEqual([]);
@@ -185,6 +191,9 @@ it("says that it waits only when the answer takes long, and does not ask twice",
   await click(text("zip.this"));
   expect(questions).toBe(1);
   answer();
+  await settle();
+  // Whether it can be had, and the ticket.
+  expect(questions).toBe(2);
   await settle();
   expect(waiting()).toBeNull();
   expect(loaded).toHaveLength(1);

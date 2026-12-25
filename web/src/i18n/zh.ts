@@ -930,6 +930,7 @@ export const zh: Messages = {
   admin: "管理员",
   "login.name.hint": "如果你是管理员，请留空。",
   "login.wrong": "名称或密码错误。",
+  "login.tab": "每个新标签页都需要单独登录。其他标签页会保持登录状态。",
   "join.title": "设置你的密码",
   "join.text": "你受邀查看备份并取回文件。今后请用你的名称和此密码登录。",
   "join.submit": "保存并登录",

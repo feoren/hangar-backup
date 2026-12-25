@@ -8,7 +8,8 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use hangar_backup_protocol::admin::{
-    PasswordChange, PasswordRequest, RecoveryKey, SessionInfo, SessionState, SetupRequest,
+    PasswordChange, PasswordRequest, RecoveryKey, SessionInfo, SessionState, SetupRequest, Ticket,
+    TicketRequest,
 };
 use hangar_backup_protocol::people::SignInRequest;
 use hangar_backup_protocol::watch::{
@@ -17,7 +18,10 @@ use hangar_backup_protocol::watch::{
 use zeroize::Zeroizing;
 
 use super::confirming::Shown;
-use super::cookies::{browser_cookie, cookie, cookie_values, current_session, with_cookies};
+use super::cookies::{
+    browser_cookie, cookie, cookie_values, current_session, page_secret, session_tokens, signed_in,
+    still_signed_in,
+};
 use crate::admin::{AdminError, AdminSession, Claim, Session};
 use crate::app::App;
 use crate::attempts::Guesser;
@@ -128,8 +132,8 @@ pub(super) async fn set_up(
 ) -> ApiResult<Response> {
     let password = Zeroizing::new(request.password);
     let check = app.admin.set_up(&request.setup_code, password, now_ms());
-    let token = guarded_for(&app, Guesser::Address(client.0), Person::Admin, check).await?;
-    with_cookies(&app, Some(&token), Person::Admin).await
+    let session = guarded_for(&app, Guesser::Address(client.0), Person::Admin, check).await?;
+    signed_in(&app, &session, Person::Admin).await
 }
 
 pub(super) async fn log_in(
@@ -141,18 +145,19 @@ pub(super) async fn log_in(
     let mut claim = app.admin.claim(request.name.as_deref()).await?;
     let who = claim.who();
     let guesser = guesser(&app, &mut claim, &headers, client);
+    claim.beside(&session_tokens(&app, &headers));
     let password = Zeroizing::new(request.password);
     let check = async {
         let code = request.code.as_deref();
-        let token = app.admin.log_in(claim, password, code, now_ms()).await;
-        if let Err(AdminError::WrongPassword | AdminError::Factor(FactorError::Code)) = token {
+        let session = app.admin.log_in(claim, password, code, now_ms()).await;
+        if let Err(AdminError::WrongPassword | AdminError::Factor(FactorError::Code)) = session {
             note_failure(&app, who);
         }
         // Whoever has a session is somebody.
-        Ok((token?, who.ok_or(AdminError::WrongPassword)?))
+        Ok((session?, who.ok_or(AdminError::WrongPassword)?))
     };
-    let (token, who) = guarded(&app, guesser, check, |(_, who)| *who).await?;
-    with_cookies(&app, Some(&token), who).await
+    let (session, who) = guarded(&app, guesser, check, |(_, who)| *who).await?;
+    signed_in(&app, &session, who).await
 }
 
 /// The list of what happened hears of a failure after the answer has gone: how long that takes
@@ -229,10 +234,31 @@ pub(super) async fn disable_second_factor(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub(super) async fn log_out(session: Session, State(app): State<Arc<App>>) -> ApiResult<Response> {
-    app.admin.log_out(session).await?;
-    let cookie = cookie(&app, "", 0)?;
-    Ok((StatusCode::NO_CONTENT, [(header::SET_COOKIE, cookie)]).into_response())
+/// By the secret alone, see [`crate::admin::Admin::log_out`].
+pub(super) async fn log_out(
+    State(app): State<Arc<App>>,
+    headers: HeaderMap,
+) -> ApiResult<Response> {
+    let tokens = session_tokens(&app, &headers);
+    let is_its_cookie = app.admin.log_out(&tokens, page_secret(&headers)?).await?;
+    let mut response = StatusCode::NO_CONTENT.into_response();
+    if is_its_cookie {
+        let cookie = cookie(&app, "", 0)?;
+        response.headers_mut().append(header::SET_COOKIE, cookie);
+    }
+    Ok(response)
+}
+
+/// For what the browser loads by itself, without the secret of the page.
+pub(super) async fn ticket(
+    session: Session,
+    State(app): State<Arc<App>>,
+    Body(request): Body<TicketRequest>,
+) -> ApiResult<Json<Ticket>> {
+    let ticket = app.tickets.issue(session, &request.address, now_ms())?;
+    Ok(Json(Ticket {
+        ticket: ticket.to_string(),
+    }))
 }
 
 pub(super) async fn change_password(
@@ -253,7 +279,7 @@ pub(super) async fn change_password(
     guarded_for(&app, guesser, who, check).await?;
     cut_off_sticks(&app, who);
     // Every earlier cookie of a browser belonged to the old password.
-    with_cookies(&app, None, who).await
+    still_signed_in(&app, who).await
 }
 
 /// Before the admin does what a session alone is not enough for. The answer is asked again where it is

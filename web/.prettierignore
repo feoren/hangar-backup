@@ -2,3 +2,4 @@ node_modules
 dist
 dist-demo
 pnpm-lock.yaml
+src/wire.ts

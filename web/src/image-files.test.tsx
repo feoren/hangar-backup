@@ -99,7 +99,7 @@ describe("the partitions", () => {
     await vi.waitFor(() => {
       expect(loaded).toHaveLength(1);
     });
-    expect(loaded[0]).toMatch(/\/image\/file\?partition=0&path=a\.txt$/);
+    expect(loaded[0]).toMatch(/\/image\/file\?partition=0&path=a\.txt&ticket=demo-\d+$/);
   });
 
   it("say why one of them stays closed", async () => {
@@ -204,7 +204,7 @@ describe("a download", () => {
     });
     await settle();
     expect(loaded[0]).toMatch(
-      /^\/api\/v1\/snapshots\/\d+\/image\/zip\?partition=3&path=Windows%2FFonts&offset_minutes=330$/,
+      /^\/api\/v1\/snapshots\/\d+\/image\/zip\?partition=3&path=Windows%2FFonts&offset_minutes=330&ticket=demo-\d+$/,
     );
     // Asked once, loaded once, and nothing is left standing there.
     expect(asked.filter(({ path }) => path.includes("/image/zip"))).toHaveLength(1);

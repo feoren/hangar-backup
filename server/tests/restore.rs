@@ -440,7 +440,8 @@ async fn the_database_names_no_file_of_an_order_or_its_result() {
     setup.server.stop().await;
     let data = common::folder_of("secret-orders").join("data");
     let database = std::fs::read(data.join("hangar-backup.db")).unwrap();
-    assert!(!database.windows(6).any(|part| part == b"secret"));
+    // With the hyphen: a column of the sessions has the word too.
+    assert!(!database.windows(7).any(|part| part == b"secret-"));
 }
 
 #[tokio::test]

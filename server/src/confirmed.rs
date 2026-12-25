@@ -8,7 +8,7 @@ use crate::person::Person;
 /// [`crate::admin::Admin`] makes one. Without `Debug`, for the hash.
 pub struct Confirmed {
     pub(crate) who: Person,
-    /// The hash of the token of the session it was asked for in.
+    /// What names the session it was asked for in.
     pub(crate) session: [u8; 32],
     pub(crate) password_hash: Vec<u8>,
     /// Whether there was a code to ask for.
@@ -49,12 +49,12 @@ impl Confirmed {
     ) -> Result<bool, sqlx::Error> {
         let query = match self.who {
             Person::Admin => sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM sessions WHERE token_hash = ?1 AND member_id IS ?4)
+                "SELECT EXISTS (SELECT 1 FROM sessions WHERE secret_hash = ?1 AND member_id IS ?4)
                    AND EXISTS (SELECT 1 FROM meta WHERE key = 'admin_password' AND value = ?2)
                    AND (?3 OR NOT EXISTS (SELECT 1 FROM second_factors WHERE member_id IS ?4))",
             ),
             Person::Member(_) => sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM sessions WHERE token_hash = ?1 AND member_id IS ?4)
+                "SELECT EXISTS (SELECT 1 FROM sessions WHERE secret_hash = ?1 AND member_id IS ?4)
                    AND EXISTS (SELECT 1 FROM members WHERE id = ?4 AND password = ?2 AND locked = 0)
                    AND (?3 OR NOT EXISTS (SELECT 1 FROM second_factors WHERE member_id IS ?4))",
             ),

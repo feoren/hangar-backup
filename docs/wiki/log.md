@@ -201,3 +201,9 @@ Slice D of ADR 0007 is built, with two security reviews and a second look at the
 
 ## [2026-12-25] update | Slice E and the security audit
 Whole disks with the rescue stick, installation packages and hardening tests are built. The whole tool went through a security audit with fixes and reviews of the fixes. Not checked: the stick on real computers, a Windows system disk on its way back, packages for Windows and macOS outside CI. Added: `syntheses/security-audit-0.2.0.md`. Changed: `decisions/0002`, `0004`, `0005`.
+
+## [2026-12-25] update | Step 10: N3, second secret of the session
+The session cookie alone opens nothing any more: every request also needs the secret of the tab, and what a browser loads by itself a ticket. Not checked: how mobile browsers and their download managers take an address that works once. Changed: `decisions/0002-roadmap.md`.
+
+## [2026-12-25] update | Types of the web interface made from Rust
+`web/src/wire.ts` is made from the protocol crate by its test `web_types`, which reads the sources with `syn` and stops at every serde attribute it does not know. The checks of the answers are typed by it, so a field that is new, gone or may be missing does not compile. Still by hand: which route answers with which type, and what is not in the protocol crate (the codes of errors, which a test of the web interface compares). Changed: `CONTRIBUTING.md`, `docs/http-api.md`.

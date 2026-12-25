@@ -110,6 +110,7 @@ export function LoginForm({ done, hasMembers }: LoginFormProps) {
             autoComplete="current-password"
             autoFocus={!hasMembers}
           />
+          <p className="muted">{text("login.tab")}</p>
         </>
       )}
     </Form>

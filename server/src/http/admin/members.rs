@@ -15,7 +15,7 @@ use serde::Deserialize;
 use zeroize::Zeroizing;
 
 use super::confirming::Confirming;
-use super::cookies::with_cookies;
+use super::cookies::signed_in;
 use super::sign_in::{confirm_again, confirm_with, guarded};
 use crate::admin::AdminSession;
 use crate::app::App;
@@ -167,8 +167,8 @@ pub(super) async fn join(
     let code = Zeroizing::new(request.code);
     let check = app.admin.join(&code, password, now_ms());
     let whose = |(_, who): &(_, _)| *who;
-    let (token, who) = guarded(&app, Guesser::Address(client.0), check, whose).await?;
-    with_cookies(&app, Some(&token), who).await
+    let (session, who) = guarded(&app, Guesser::Address(client.0), check, whose).await?;
+    signed_in(&app, &session, who).await
 }
 
 #[derive(Deserialize)]

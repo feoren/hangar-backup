@@ -458,8 +458,11 @@ async fn what_was_confirmed_counts_only_while_password_factor_and_session_stay()
     let own = setup.own.id;
     let confirm = async |setup: &Setup, password: &str, code: Option<&str>| {
         let admin = &setup.server.app.admin;
-        let token = setup.cookie.split_once('=').unwrap().1;
-        let session = admin.session(token, now_ms()).await.unwrap();
+        let (token, secret) = (token_of(&setup.cookie), secret_of(&setup.cookie));
+        let session = admin
+            .session_of_page(&[token], secret, now_ms())
+            .await
+            .unwrap();
         let claim = admin.claim_of(Person::Admin).await.unwrap();
         let password = Zeroizing::new(password.to_owned());
         let confirmed = admin.confirm_again(session, claim, password, code, now_ms());

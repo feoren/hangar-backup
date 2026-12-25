@@ -181,7 +181,7 @@ async fn whoever_guesses_from_the_same_address_does_not_keep_a_known_browser_out
     let code = server.app.admin.setup_code().unwrap();
     let body = json!({ "setup_code": code.to_string(), "password": PASSWORD });
     let set_up = server.web("POST", "/setup", "", body).await;
-    assert_eq!(set_up.status, 204);
+    assert_eq!(set_up.status, 200);
     let first = browser_cookie(&set_up);
     let signed_in = log_in_from(&server, "", PASSWORD).await;
     let second = browser_cookie(&signed_in);
@@ -200,15 +200,15 @@ async fn whoever_guesses_from_the_same_address_does_not_keep_a_known_browser_out
     // A cookie of the same name that another site set with a longer path comes first; it must not
     // hide the real one.
     let planted = format!("__Secure-hangar_backup_browser=00.00; {forged}; {first}");
-    assert_eq!(log_in_from(&server, &planted, PASSWORD).await.status, 204);
+    assert_eq!(log_in_from(&server, &planted, PASSWORD).await.status, 200);
     // Before the first sign-in after the update the browser has only the cookie without prefix.
     let earlier = first.strip_prefix("__Secure-").unwrap();
-    assert_eq!(log_in_from(&server, earlier, PASSWORD).await.status, 204);
+    assert_eq!(log_in_from(&server, earlier, PASSWORD).await.status, 200);
     let forged_earlier = forged.strip_prefix("__Secure-").unwrap();
     let guess = log_in_from(&server, forged_earlier, PASSWORD).await;
     assert_eq!(guess.status, 429);
     let admin = log_in_from(&server, &first, PASSWORD).await;
-    assert_eq!(admin.status, 204);
+    assert_eq!(admin.status, 200);
     let session = admin.cookie();
     assert!(session.starts_with("__Host-hangar_backup_session="));
     assert_eq!(server.session_state(&session).await, "signed_in");
@@ -221,11 +221,11 @@ async fn whoever_guesses_from_the_same_address_does_not_keep_a_known_browser_out
         assert_eq!(guess.status, 403);
     }
     assert_eq!(log_in_from(&server, &second, PASSWORD).await.status, 429);
-    assert_eq!(log_in_from(&server, &first, PASSWORD).await.status, 204);
+    assert_eq!(log_in_from(&server, &first, PASSWORD).await.status, 200);
 
     // A new password makes every earlier cookie worthless; the browser that set it gets a new one.
     let body = json!({ "old": PASSWORD, "new": "another password" });
-    let cookies = format!("{session}; {first}");
+    let cookies = format!("{first}; {session}");
     let changed = server.web("POST", "/password", &cookies, body).await;
     assert_eq!(changed.status, 204);
     let renewed = browser_cookie(&changed);
@@ -236,6 +236,6 @@ async fn whoever_guesses_from_the_same_address_does_not_keep_a_known_browser_out
         429
     );
     let renewed_in = log_in_from(&server, &renewed, "another password").await;
-    assert_eq!(renewed_in.status, 204);
+    assert_eq!(renewed_in.status, 200);
     server.stop().await;
 }

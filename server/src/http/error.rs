@@ -19,6 +19,7 @@ use crate::rescue::RescueError;
 use crate::restores::RestoreError;
 use crate::second_factor::FactorError;
 use crate::store::{ObjectError, StoreError};
+use crate::tickets::TicketError;
 
 #[derive(Debug)]
 pub struct ApiError {
@@ -138,6 +139,17 @@ impl IntoResponse for ApiError {
                 .insert(header::RETRY_AFTER, seconds.into());
         }
         response
+    }
+}
+
+impl From<TicketError> for ApiError {
+    fn from(error: TicketError) -> Self {
+        match error {
+            TicketError::Address => {
+                Self::new(StatusCode::UNPROCESSABLE_ENTITY, "query", error.to_string())
+            }
+            TicketError::Random(cause) => Self::internal(&cause),
+        }
     }
 }
 

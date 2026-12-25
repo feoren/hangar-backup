@@ -1018,6 +1018,7 @@ export const it: Messages = {
   admin: "Amministratore",
   "login.name.hint": "Lascialo vuoto se sei l'amministratore.",
   "login.wrong": "Il nome o la password è errata.",
+  "login.tab": "Ogni nuova scheda richiede un proprio accesso. Le altre schede restano connesse.",
   "join.title": "Scegli la tua password",
   "join.text":
     "Hai ricevuto un invito per consultare i backup e recuperare file. D'ora in poi accedi con il tuo nome e questa password.",

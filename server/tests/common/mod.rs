@@ -53,10 +53,12 @@ impl Answer {
         self.body["code"].as_str().unwrap_or_default()
     }
 
-    /// The session cookie as the browser sends it back.
+    /// What the page and its browser send from now on: the session's cookie, and the secret in a
+    /// header of its own. It stands wherever a cookie does, as the last one.
     pub fn cookie(&self) -> String {
         let line = self.header("set-cookie").expect("a cookie");
-        line.split(';').next().unwrap().to_owned()
+        let cookie = line.split(';').next().unwrap();
+        with_secret(cookie, self.body["secret"].as_str().expect("a secret"))
     }
 
     pub fn header(&self, name: &str) -> Option<&str> {
@@ -65,6 +67,25 @@ impl Answer {
             key.eq_ignore_ascii_case(name).then_some(value)
         })
     }
+}
+
+const SECRET_HEADER: &str = "\r\nx-hangar-backup-session: ";
+
+pub fn with_secret(cookie: &str, secret: &str) -> String {
+    format!("{cookie}{SECRET_HEADER}{secret}")
+}
+
+/// The cookie as any other service on the host gets it.
+pub fn cookie_alone(cookie: &str) -> &str {
+    cookie.split_once(SECRET_HEADER).unwrap().0
+}
+
+pub fn token_of(cookie: &str) -> &str {
+    cookie_alone(cookie).split_once('=').unwrap().1
+}
+
+pub fn secret_of(cookie: &str) -> &str {
+    cookie.split_once(SECRET_HEADER).unwrap().1
 }
 
 /// Where the server of a test keeps everything.
@@ -216,12 +237,12 @@ impl Server {
         self.raw(method, &path, &headers, &body.to_string()).await
     }
 
-    /// Sets the server up and returns the session cookie.
+    /// Sets the server up and returns the session, see [`Answer::cookie`].
     pub async fn set_up(&self) -> String {
         let code = self.app.admin.setup_code().unwrap();
         let body = json!({ "setup_code": code.to_lowercase(), "password": PASSWORD });
         let answer = self.web("POST", "/setup", "", body).await;
-        assert_eq!(answer.status, 204);
+        assert_eq!(answer.status, 200);
         answer.cookie()
     }
 

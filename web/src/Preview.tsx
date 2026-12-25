@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { fileAddress, type Device } from "./api";
-import { fetchPreview, previewAddress } from "./ease";
+import { fetchPreview } from "./ease";
 import { useDownload } from "./download";
 import { FileIcon } from "./FileIcon";
 import { bytes, count, dateTime } from "./format";
@@ -156,23 +156,20 @@ function Content({ file, name }: { file: PreviewFile; name: string }) {
         <NoPreview why={text("preview.broken")} />
       ) : (
         <img
-          key={failed}
-          src={previewAddress(snapshot, path)}
+          src={value.address}
           alt={name}
           onError={() => {
-            // The server may just have had no room: asked again, it says so or has some now.
-            if (failed === null)
-              void reload().then(() => {
-                setFailed("once");
-              });
-            else setFailed("again");
+            // The server may just have had no room: asked again, it says so or has some now, at a
+            // new address.
+            setFailed(failed === null ? "once" : "again");
+            if (failed === null) void reload();
           }}
         />
       );
     case "pdf":
       // Phones and some browsers have nothing to show it with; they would leave the frame empty.
       return navigator.pdfViewerEnabled ? (
-        <iframe src={previewAddress(snapshot, path)} title={name} />
+        <iframe src={value.address} title={name} />
       ) : (
         <NoPreview why={text("preview.pdf")} />
       );

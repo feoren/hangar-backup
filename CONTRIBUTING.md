@@ -189,7 +189,9 @@ not updated by itself). `.pkg` uses `pkgbuild` of macOS.
   modules, `anyhow` only in the binaries; `unsafe` only with a `// SAFETY:` comment.
 - **TypeScript:** `strict`, no `any`, no unchecked casts.
 - **Wire types:** change `crates/hangar-backup-protocol`, `docs/http-api.md` and `web/src/api.ts`
-  together.
+  together. `web/src/wire.ts` is made from the crate and never changed by hand; a test fails until it
+  fits: `HANGAR_BACKUP_WRITE_WIRE=1 cargo test -p hangar-backup-protocol --test web_types`. The
+  checks in `web/src` read it and do not compile once they no longer fit.
 - **Dependencies:** only with a reason: purpose, maintenance, license (MIT, Apache-2.0, BSD), size.
 - **Texts:** every text of the interface goes into `web/src/i18n/`, in all 12 languages.
 

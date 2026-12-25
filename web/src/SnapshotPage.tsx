@@ -44,6 +44,7 @@ import { chooseAll, dropAll, isChosen, isCovered, summary, toggle, type Picked }
 import { text } from "./text";
 import { ErrorText, PageTitle, useLostFocus, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
+import { MAX_SEARCH_CHARS } from "./wire";
 
 interface Backup {
   run: RunDetails;
@@ -454,7 +455,7 @@ function Browse(props: BrowseProps) {
             aria-label={text("browse.search")}
             placeholder={text("browse.search")}
             value={typed}
-            maxLength={255}
+            maxLength={MAX_SEARCH_CHARS}
             onChange={(event) => {
               setTyped(event.target.value);
             }}

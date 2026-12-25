@@ -61,6 +61,7 @@ const OPEN_TO_MEMBERS = [
   "POST /login",
   "POST /join",
   "POST /logout",
+  "POST /tickets",
   "POST /password",
   "GET /second-factor",
   "POST /second-factor/begin",
@@ -85,6 +86,8 @@ const OPEN_TO_MEMBERS = [
   "GET /commands/#",
   "POST /commands/#/cancel",
 ];
+/** What the interface keeps for its tab; nothing here asks for it. */
+const SECRET = "demo";
 /** An invite counts that long, in seconds. */
 const INVITED_FOR = 86_400;
 /** What a HEAD may ask before a download, with the code of a refusal in a header. */
@@ -698,7 +701,7 @@ export function createBackend({
         signedIn = true;
         if (who) who.last_seen_at = clock();
         note("signed_in");
-        return ok();
+        return ok({ secret: SECRET });
       }
       case "POST /join": {
         const invited = members.find((one) => one.code === body.code);
@@ -709,8 +712,10 @@ export function createBackend({
         user = invited;
         signedIn = true;
         note("signed_in");
-        return ok();
+        return ok({ secret: SECRET });
       }
+      case "POST /tickets":
+        return ok({ ticket: `demo-${String((nextId += 1))}` });
       case "POST /logout":
         signedIn = false;
         user = null;

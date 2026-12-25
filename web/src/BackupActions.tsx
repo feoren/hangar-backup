@@ -18,6 +18,7 @@ import { changesAddress, navigate } from "./router";
 import { whatIsLeft, type Left } from "./remaining";
 import { text } from "./text";
 import { Confirm, Dialog, ErrorText, Field, MoreMenu, useSending } from "./ui";
+import { MAX_KEEP_CHARS } from "./wire";
 
 /** What a backup is after something was done with it. */
 export type Change = { id: number; deleted: true } | { id: number; kept: string | null };
@@ -185,7 +186,7 @@ function Keep({ run, close, done }: KeepProps) {
           hint={text("keep.name.hint")}
           value={label}
           change={setLabel}
-          maxLength={100}
+          maxLength={MAX_KEEP_CHARS}
           required
           autoFocus
         />

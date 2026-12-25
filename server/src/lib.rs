@@ -38,6 +38,7 @@ pub mod second_factor;
 mod secret;
 pub mod serve;
 pub mod store;
+mod tickets;
 pub mod tls;
 mod web;
 

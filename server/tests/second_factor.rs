@@ -46,7 +46,7 @@ async fn the_password_alone_no_longer_signs_in() {
         .unwrap()
         .starts_with("otpauth://totp/Hangar%20Backup:admin?secret="));
     assert_eq!(state().await.body, off, "not before a code was right");
-    assert_eq!(server.log_in(PASSWORD).await.status, 204);
+    assert_eq!(server.log_in(PASSWORD).await.status, 200);
     let wrong = json!({ "code": app_code(secret, now_ms() + 3_600_000) });
     let refused = post(&server, "/second-factor/confirm", &cookie, wrong).await;
     assert_eq!((refused.status, refused.code()), (401, "code"));
@@ -77,7 +77,7 @@ async fn the_password_alone_no_longer_signs_in() {
     };
     let code = app_code(&secret, now_ms());
     let spaced = format!("{} {}", &code[..3], &code[3..]);
-    assert_eq!(log_in(&spaced).await.status, 204);
+    assert_eq!(log_in(&spaced).await.status, 200);
     let again = log_in(&code).await;
     assert_eq!(
         (again.status, again.code()),
@@ -86,7 +86,7 @@ async fn the_password_alone_no_longer_signs_in() {
     );
     assert!(again.header("set-cookie").is_none());
 
-    assert_eq!(log_in(&codes[3].to_lowercase()).await.status, 204);
+    assert_eq!(log_in(&codes[3].to_lowercase()).await.status, 200);
     assert_eq!(log_in(&codes[3]).await.code(), "code");
     assert_eq!(state().await.body["recovery_codes_left"], 9);
 
@@ -96,7 +96,7 @@ async fn the_password_alone_no_longer_signs_in() {
     let right = json!({ "password": PASSWORD, "code": codes[0] });
     assert_eq!(disable(right).await.status, 204);
     assert_eq!(state().await.body, off);
-    assert_eq!(server.log_in(PASSWORD).await.status, 204);
+    assert_eq!(server.log_in(PASSWORD).await.status, 200);
 }
 
 #[tokio::test]
@@ -171,7 +171,7 @@ async fn the_key_and_a_new_password_take_a_code() {
     assert_eq!(ask("/password", with(short, &codes[1])).await.status, 422);
     assert_eq!(ask("/password", with(change, &codes[1])).await.status, 204);
     let body = json!({ "password": new, "code": codes[2] });
-    assert_eq!(post(&server, "/login", "", body).await.status, 204);
+    assert_eq!(post(&server, "/login", "", body).await.status, 200);
 }
 
 /// Somebody who only knew the password may have made one.

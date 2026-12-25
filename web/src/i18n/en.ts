@@ -1000,6 +1000,7 @@ export const en = {
   admin: "Admin",
   "login.name.hint": "Leave it empty if you are the admin.",
   "login.wrong": "The name or the password is wrong.",
+  "login.tab": "Every new tab needs its own sign-in. Your other tabs stay signed in.",
   "join.title": "Set your password",
   "join.text":
     "You were invited to look through backups and get files back. From now on you sign in with your name and this password.",

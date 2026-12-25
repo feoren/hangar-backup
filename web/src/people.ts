@@ -1,14 +1,15 @@
 // Several users and the lock period (ADR 0007, crates/hangar-backup-protocol/src/people.rs). Names
 // are the server's.
 
-import { get, nothing, query, send, withIdentity, type Identity } from "./api";
-import { field, flag, list, number, oneOf, optional, text, type Check } from "./check";
+import { get, nothing, query, send, signIn, withIdentity, type Identity, type Shown } from "./api";
+import { flag, list, number, object, oneOf, optional, text } from "./check";
+import * as wire from "./wire";
 
 // Members
 
-export const MAX_MEMBER_NAME_CHARS = 40;
+export const MAX_MEMBER_NAME_CHARS = wire.MAX_MEMBER_NAME_CHARS;
 
-const MEMBER_STATES = ["invited", "active", "locked"] as const;
+const MEMBER_STATES = wire.MemberState;
 
 export interface MemberSettings {
   name: string;
@@ -31,20 +32,20 @@ export interface MemberInvite {
   expiresAt: number;
 }
 
-const member: Check<Member> = (value) => ({
-  id: field(value, "id", number),
-  name: field(value, "name", text),
-  state: field(value, "state", oneOf(MEMBER_STATES)),
-  devices: field(value, "devices", list(number)),
-  secondFactor: field(value, "second_factor", flag),
-  lastSeenAt: field(value, "last_seen_at", optional(number)),
-  invitedUntil: field(value, "invited_until", optional(number)),
-});
+const member = object<wire.Member, Member>((value) => ({
+  id: value("id", number),
+  name: value("name", text),
+  state: value("state", oneOf(MEMBER_STATES)),
+  devices: value("devices", list(number)),
+  secondFactor: value("second_factor", flag),
+  lastSeenAt: value("last_seen_at", optional(number)),
+  invitedUntil: value("invited_until", optional(number)),
+}));
 
-const memberInvite: Check<MemberInvite> = (value) => ({
-  code: field(value, "code", text),
-  expiresAt: field(value, "expires_at", number),
-});
+const memberInvite = object<wire.MemberInvite, MemberInvite>((value) => ({
+  code: value("code", text),
+  expiresAt: value("expires_at", number),
+}));
 
 const of = (id: number) => `/members/${String(id)}`;
 
@@ -52,11 +53,21 @@ export const fetchMembers = () => get("/members", list(member));
 
 /** Gives access, so the server asks for the password again. */
 export const addMember = ({ name, devices }: MemberSettings, identity?: Identity) =>
-  send("POST", "/members", { name, devices, ...withIdentity(identity) }, memberInvite);
+  send(
+    "POST",
+    "/members",
+    { name, devices, ...withIdentity(identity) } satisfies wire.MemberSettings & Shown,
+    memberInvite,
+  );
 
 /** The password is asked for only when they see more devices than before. */
 export const changeMember = (id: number, { name, devices }: MemberSettings, identity?: Identity) =>
-  send("PUT", of(id), { name, devices, ...withIdentity(identity) }, nothing);
+  send(
+    "PUT",
+    of(id),
+    { name, devices, ...withIdentity(identity) } satisfies wire.MemberSettings & Shown,
+    nothing,
+  );
 
 export const removeMember = (id: number) => send("DELETE", of(id), {}, nothing);
 
@@ -65,11 +76,16 @@ export const inviteMember = (id: number, identity: Identity) =>
   send("POST", `${of(id)}/invite`, withIdentity(identity), memberInvite);
 
 export const lockMember = (id: number) =>
-  send("PUT", `${of(id)}/locked`, { locked: true }, nothing);
+  send("PUT", `${of(id)}/locked`, { locked: true } satisfies wire.MemberLock, nothing);
 
 /** Lets somebody in again. */
 export const unlockMember = (id: number, identity: Identity) =>
-  send("PUT", `${of(id)}/locked`, { locked: false, ...withIdentity(identity) }, nothing);
+  send(
+    "PUT",
+    `${of(id)}/locked`,
+    { locked: false, ...withIdentity(identity) } satisfies wire.MemberLock & Shown,
+    nothing,
+  );
 
 /** The password and the code are those of the admin; the password of the member stays. */
 export const endSecondFactor = (id: number, identity: Identity) =>
@@ -77,54 +93,15 @@ export const endSecondFactor = (id: number, identity: Identity) =>
 
 /** Sets the password of whoever the code was made for, and signs them in. */
 export const join = (code: string, password: string) =>
-  send("POST", "/join", { code, password }, nothing);
+  signIn("/join", { code, password } satisfies wire.JoinRequest);
 
 // What was done
 
-export const DEEDS = [
-  "signed_in",
-  "sign_in_failed",
-  "code_missing",
-  "password_changed",
-  "second_factor_on",
-  "second_factor_off",
-  "downloaded",
-  "restored",
-  "member_added",
-  "member_changed",
-  "member_invited",
-  "member_locked",
-  "member_unlocked",
-  "member_removed",
-  "backups_deleted",
-  "backup_released",
-  "alarm_dismissed",
-  "retention_shortened",
-  "job_narrowed",
-  "job_off",
-  "job_deleted",
-  "device_deleted",
-  "device_detached",
-  "device_paused",
-  "quota_set",
-  "notices_changed",
-  "copy_changed",
-  "copy_weakened",
-  "check_changed",
-  "lock_raised",
-  "lock_lowering",
-  "lock_lowering_withdrawn",
-  "rescue_code",
-  "rescue_session",
-  "rescue_read",
-  "rescue_restored",
-  "rescue_failed",
-  "rescue_ended",
-] as const;
+export const DEEDS = wire.Deed;
 export type Deed = (typeof DEEDS)[number];
 
 /** A boot stick is nobody who is signed in: somebody else than the admin may hold it. */
-export const ACTORS = ["admin", "member", "stick"] as const;
+export const ACTORS = wire.Actor;
 
 export interface Activity {
   id: number;
@@ -143,16 +120,16 @@ export interface Activity {
   address: string | null;
 }
 
-const activity: Check<Activity> = (value) => ({
-  id: field(value, "id", number),
-  at: field(value, "at", number),
-  role: field(value, "role", oneOf(ACTORS)),
-  member: field(value, "member", optional(text)),
-  deed: field(value, "deed", oneOf(DEEDS)),
-  about: field(value, "about", optional(text)),
-  count: field(value, "count", optional(number)),
-  address: field(value, "address", optional(text)),
-});
+const activity = object<wire.Activity, Activity>((value) => ({
+  id: value("id", number),
+  at: value("at", number),
+  role: value("role", oneOf(ACTORS)),
+  member: value("member", optional(text)),
+  deed: value("deed", oneOf(DEEDS)),
+  about: value("about", optional(text)),
+  count: value("count", optional(number)),
+  address: value("address", optional(text)),
+}));
 
 export const ACTIVITY_PER_PAGE = 50;
 
@@ -162,37 +139,44 @@ export const fetchActivity = (before: number | null) =>
 
 // Lock period
 
-export const MAX_LOCK_DAYS = 365;
+export const MAX_LOCK_DAYS = wire.MAX_LOCK_DAYS;
+
+export interface LockLowering {
+  days: number | null;
+  from: number;
+}
 
 export interface LockStatus {
   /** In force now; `null` when it is off. */
   days: number | null;
   /** What was asked for and waits until the present period has passed. */
-  lowering: { days: number | null; from: number } | null;
+  lowering: LockLowering | null;
   /** Backups that nobody can delete at the moment. */
   locked: number;
 }
 
-const lockStatus: Check<LockStatus> = (value) => ({
-  days: field(value, "days", optional(number)),
-  lowering: field(
-    value,
+const lockStatus = object<wire.LockStatus, LockStatus>((value) => ({
+  days: value("days", optional(number)),
+  lowering: value(
     "lowering",
-    optional((lowering) => ({
-      days: field(lowering, "days", optional(number)),
-      from: field(lowering, "from", number),
-    })),
+    optional(
+      object<wire.LockLowering, LockLowering>((lowering) => ({
+        days: lowering("days", optional(number)),
+        from: lowering("from", number),
+      })),
+    ),
   ),
-  locked: field(value, "locked", number),
-});
+  locked: value("locked", number),
+}));
 
 export const fetchLock = () => get("/lock", lockStatus);
 
 /** A longer period holds at once and cannot be taken back, so it asks for the password again. */
 export const raiseLock = (days: number, identity: Identity) =>
-  send("PUT", "/lock", { days, ...withIdentity(identity) }, lockStatus);
+  send("PUT", "/lock", { days, ...withIdentity(identity) } satisfies wire.LockRequest, lockStatus);
 
 /** Asks for a shorter period, or none. */
-export const lowerLock = (days: number | null) => send("PUT", "/lock", { days }, lockStatus);
+export const lowerLock = (days: number | null) =>
+  send("PUT", "/lock", { days } satisfies wire.LockRequest, lockStatus);
 
 export const withdrawLowering = () => send("DELETE", "/lock/lowering", {}, nothing);
