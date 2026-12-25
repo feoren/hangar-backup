@@ -53,6 +53,7 @@ mod templates;
 pub mod testing;
 mod timing;
 mod trial;
+mod undone;
 mod update;
 mod upkeep;
 mod upload;
@@ -78,8 +79,7 @@ pub use ask::{ask_for_backup, ask_for_pause, Asked, PauseFor};
 pub use backup::RunError;
 pub use connect::{connect, ConnectError, Connected};
 pub use device::platform;
-pub use hidden::ask as ask_hidden;
-pub use open_export::{open_export, OpenExportError};
+pub use open_export::{open_export, open_export_by_hand, OpenExportError};
 pub use rescue::rescue;
 pub use service::{run, run_for_system, ServiceError};
 pub use status::{

@@ -128,15 +128,18 @@ fn name_of(path: &str) -> &str {
 }
 
 /// Whether a row of `shares` opens anything at the time `?1`. The trigger in 0024 deletes those
-/// whose backup goes.
+/// whose backup goes. 20 guesses may be 19 and one that is being checked,
+/// which must not look like the end to others; the end is [`ENDED`].
 macro_rules! is_open {
     () => {
         "(shares.expires_ms > ?1
           AND (shares.max_downloads IS NULL OR shares.downloads < shares.max_downloads)
-          AND shares.guesses < 20)"
+          AND shares.guesses <= 20)"
     };
 }
 const _: () = assert!(MAX_SHARE_GUESSES == 20);
+/// Stands in `guesses` once the last one was wrong.
+const ENDED: u32 = MAX_SHARE_GUESSES + 1;
 
 #[derive(sqlx::FromRow)]
 struct Row {
@@ -373,7 +376,8 @@ impl Shares {
     }
 
     /// Whether the password is that of the share. It counts as a wrong one until it was right, so of many
-    /// at the same moment no more are checked than are left, and one that nobody waits for is not free.
+    /// at the same moment no more are checked than are left. Once it is counted it goes on to its end,
+    /// whether or not somebody still waits: a right one always comes back, a wrong one never.
     async fn check(
         &self,
         id: i64,
@@ -381,37 +385,22 @@ impl Shares {
         password: Zeroizing<String>,
         now_ms: i64,
     ) -> Result<(), ShareError> {
-        // One at a time for each share, or right ones could use up the guesses for a moment.
+        // One at a time for each share, so nobody else changes the count meanwhile.
         let place = self.place(Person::Member(id)).await?;
-        let counted = sqlx::query(concat!(
-            "UPDATE shares SET guesses = guesses + 1 WHERE id = ?2 AND ",
-            is_open!()
-        ))
-        .bind(now_ms)
-        .bind(id)
-        .execute(&self.pool)
-        .await?
-        .rows_affected();
-        if counted == 0 {
-            return Err(ShareError::Gone);
-        }
-        let (fits, _place) = hashing(place, move || {
-            let hash = PasswordHash::new(&hash).map_err(|error| ShareError::Hash(error.into()))?;
-            match Argon2::default().verify_password(password.as_bytes(), &hash) {
-                Ok(()) => Ok(true),
-                Err(HashError::PasswordInvalid) => Ok(false),
-                Err(error) => Err(ShareError::Hash(error)),
+        let pool = self.pool.clone();
+        let checking = async move {
+            let checked = check_counted(&pool, id, hash, password, now_ms, place).await;
+            // Unless somebody waits, nobody hears of it.
+            if let Err(error @ (ShareError::Database(_) | ShareError::Hash(_))) = &checked {
+                eprintln!("error: the password of share {id} could not be checked: {error}");
             }
-        })
-        .await?;
-        if !fits {
-            return Err(ShareError::Password);
+            checked
+        };
+        match tokio::spawn(checking).await {
+            Ok(checked) => checked,
+            Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+            Err(_) => Err(ShareError::Stopping),
         }
-        sqlx::query("UPDATE shares SET guesses = guesses - 1 WHERE id = ? AND guesses > 0")
-            .bind(id)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
     }
 
     async fn place(&self, who: Person) -> Result<Place, ShareError> {
@@ -466,6 +455,61 @@ impl Shares {
             .await?;
         Ok(())
     }
+}
+
+/// With the only place of the share.
+async fn check_counted(
+    pool: &SqlitePool,
+    id: i64,
+    hash: String,
+    password: Zeroizing<String>,
+    now_ms: i64,
+    place: Place,
+) -> Result<(), ShareError> {
+    let counted = sqlx::query(concat!(
+        "UPDATE shares SET guesses = guesses + 1 WHERE id = ?2 AND guesses < ?3 AND ",
+        is_open!()
+    ))
+    .bind(now_ms)
+    .bind(id)
+    .bind(MAX_SHARE_GUESSES)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    if counted == 0 {
+        // Also a last one that the server was stopped in.
+        end_guessed(pool, id).await?;
+        return Err(ShareError::Gone);
+    }
+    let (fits, _place) = hashing(place, move || {
+        let hash = PasswordHash::new(&hash).map_err(|error| ShareError::Hash(error.into()))?;
+        match Argon2::default().verify_password(password.as_bytes(), &hash) {
+            Ok(()) => Ok(true),
+            Err(HashError::PasswordInvalid) => Ok(false),
+            Err(error) => Err(ShareError::Hash(error)),
+        }
+    })
+    .await?;
+    if !fits {
+        end_guessed(pool, id).await?;
+        return Err(ShareError::Password);
+    }
+    sqlx::query("UPDATE shares SET guesses = guesses - 1 WHERE id = ? AND guesses > 0")
+        .bind(id)
+        .execute(pool)
+        .await?;
+    Ok(())
+}
+
+/// Ends the share if no guess is left. Only with its place: otherwise the last one may turn out right.
+async fn end_guessed(pool: &SqlitePool, id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE shares SET guesses = ? WHERE id = ? AND guesses = ?")
+        .bind(ENDED)
+        .bind(id)
+        .bind(MAX_SHARE_GUESSES)
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 /// Off the threads that answer requests. The place goes along: the work goes on when its request is

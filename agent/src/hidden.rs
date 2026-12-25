@@ -4,6 +4,8 @@ use std::io::{self, BufRead as _, IsTerminal as _, Write as _};
 
 use zeroize::Zeroizing;
 
+use crate::undone::undone;
+
 /// Asks on the terminal. Without one the password is the first line of the input, for scripts.
 pub fn ask(question: &str) -> io::Result<Zeroizing<String>> {
     let stdin = io::stdin();
@@ -13,9 +15,10 @@ pub fn ask(question: &str) -> io::Result<Zeroizing<String>> {
     eprint!("{question}");
     io::stderr().flush()?;
     // An error where the terminal cannot hide it: better no password than one on the screen.
-    let hidden = Hidden::start()?;
+    // Kept where Ctrl+C finds it.
+    undone().hidden = Some(Hidden::start()?);
     let typed = line();
-    drop(hidden);
+    undone().hidden = None;
     // The Enter was not shown either.
     eprintln!();
     typed
@@ -33,7 +36,7 @@ fn line() -> io::Result<Zeroizing<String>> {
 
 /// The terminal shows again what is typed once this is dropped.
 #[cfg(unix)]
-struct Hidden(rustix::termios::Termios);
+pub struct Hidden(rustix::termios::Termios);
 
 #[cfg(unix)]
 impl Hidden {
@@ -57,7 +60,7 @@ impl Drop for Hidden {
 }
 
 #[cfg(windows)]
-struct Hidden(windows_sys::Win32::System::Console::CONSOLE_MODE);
+pub struct Hidden(windows_sys::Win32::System::Console::CONSOLE_MODE);
 
 #[cfg(windows)]
 impl Hidden {

@@ -287,7 +287,7 @@ export const tr: Messages = {
   "error.copy_place":
     "İkinci kopyanın yerine ulaşılamıyor ya da erişim reddediliyor. Bağlı olduğunu ve erişim bilgilerinin doğru olduğunu kontrol et.",
   "error.name": "1 ile 100 karakter arasında bir ad gir.",
-  "error.password_length": "Parola çok kısa.",
+  "error.password_length": "Parola çok kısa veya çok uzun.",
   "error.disk_full": "Sunucunun diski dolu. Yer aç ve tekrar dene.",
   "error.timeout": "Sunucunun yanıtı çok uzun sürdü. Lütfen tekrar dene.",
   "error.internal": "Sunucuda bir sorun oluştu. Nedeni günlüğünde yazar.",
@@ -836,6 +836,7 @@ export const tr: Messages = {
   "passkeys.create": "Geçiş anahtarı oluştur",
   "passkeys.waits": "Cihazın soruyor …",
   "passkeys.again": "Geçiş anahtarı kaydedilmedi. Bunu kapat ve baştan başla.",
+  "passkeys.factor": "Geçiş anahtarların bundan sonra geçerli olmaz. Ardından onları yeniden ekle.",
   "passkey.login": "Geçiş anahtarıyla oturum aç",
   "passkey.refused": "Onunla oturum açılamadı. Başka bir geçiş anahtarı veya parolanı kullan.",
   "passkey.certificate":

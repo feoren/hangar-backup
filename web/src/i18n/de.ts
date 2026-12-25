@@ -297,7 +297,7 @@ export const de: Messages = {
   "error.copy_place":
     "Der Ort der zweiten Kopie ist nicht erreichbar oder lehnt den Zugriff ab. Prüfe, ob er verbunden ist und die Zugangsdaten stimmen.",
   "error.name": "Gib einen Namen mit 1 bis 100 Zeichen ein.",
-  "error.password_length": "Das Passwort ist zu kurz.",
+  "error.password_length": "Das Passwort ist zu kurz oder zu lang.",
   "error.disk_full":
     "Die Festplatte des Servers ist voll. Schaffe Platz und versuche es dann noch einmal.",
   "error.timeout": "Der Server hat zu lange gebraucht. Bitte versuche es noch einmal.",
@@ -870,6 +870,7 @@ export const de: Messages = {
   "passkeys.create": "Passkey anlegen",
   "passkeys.waits": "Dein Gerät fragt …",
   "passkeys.again": "Der Passkey ist nicht gespeichert. Schließe das und fang noch einmal an.",
+  "passkeys.factor": "Deine Passkeys gelten danach nicht mehr. Lege sie anschließend neu an.",
   "passkey.login": "Mit Passkey anmelden",
   "passkey.refused":
     "Damit ging die Anmeldung nicht. Nimm einen anderen Passkey oder dein Passwort.",

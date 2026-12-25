@@ -26,7 +26,7 @@ use crate::confirmed::Confirmed;
 use crate::person::Person;
 use crate::secret::NoRandomness;
 use crate::store::Store;
-use crate::webauthn::{self, Algorithm, Client, Purpose, Refused, Site};
+use crate::webauthn::{self, Algorithm, Client, Kept, Purpose, Refused, Site};
 
 const LIFE_MS: i64 = PASSKEY_SECONDS * 1000;
 const RANDOM_BYTES: usize = 32;
@@ -81,6 +81,7 @@ pub struct Known {
     member_id: Option<i64>,
     public_key: Vec<u8>,
     algorithm: i32,
+    backup_eligible: bool,
 }
 
 impl Known {
@@ -235,14 +236,16 @@ impl Passkeys {
         }
         let id: Option<i64> = sqlx::query_scalar(
             "INSERT INTO passkeys
-               (member_id, credential, public_key, algorithm, counter, name, created_ms)
-             VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id",
+               (member_id, credential, public_key, algorithm, counter, backup_eligible, name,
+                created_ms)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING RETURNING id",
         )
         .bind(who.member_id())
         .bind(credential)
         .bind(made.public_key)
         .bind(new.algorithm)
         .bind(made.counter)
+        .bind(made.backup_eligible)
         .bind(name)
         .bind(now_ms)
         .fetch_optional(&mut *tx)
@@ -318,7 +321,7 @@ impl Passkeys {
             return Ok(None);
         };
         let known = sqlx::query_as(
-            "SELECT id, member_id, public_key, algorithm FROM passkeys WHERE credential = ?",
+            "SELECT id, member_id, public_key, algorithm, backup_eligible FROM passkeys WHERE credential = ?",
         )
         .bind(credential)
         .fetch_optional(&self.pool)
@@ -342,8 +345,11 @@ impl Passkeys {
             &client,
             &login.authenticator_data,
             &login.signature,
-            &known.public_key,
-            Algorithm::of(known.algorithm).ok_or(AdminError::Passkey)?,
+            &Kept {
+                public_key: &known.public_key,
+                algorithm: Algorithm::of(known.algorithm).ok_or(AdminError::Passkey)?,
+                backup_eligible: known.backup_eligible,
+            },
             site,
         )?;
         let who = known.who();

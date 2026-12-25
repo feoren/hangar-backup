@@ -281,6 +281,8 @@ fn head(data: &[u8], site: &Site) -> Result<Head, Refused> {
 pub struct Made {
     pub public_key: Vec<u8>,
     pub counter: u32,
+    /// Whether it may be kept in more than one place, which never changes.
+    pub backup_eligible: bool,
 }
 
 /// The authenticator data and the key of a new passkey with this identifier.
@@ -315,7 +317,16 @@ pub fn check_new(
     Ok(Made {
         public_key,
         counter,
+        backup_eligible: flags & BACKUP_ELIGIBLE != 0,
     })
+}
+
+/// What was kept of a passkey when it was made.
+#[derive(Clone, Copy)]
+pub struct Kept<'a> {
+    pub public_key: &'a [u8],
+    pub algorithm: Algorithm,
+    pub backup_eligible: bool,
 }
 
 /// The counter after a sign-in with the key of a passkey.
@@ -323,8 +334,7 @@ pub fn check_use(
     client: &Client,
     authenticator_data: &str,
     signature: &str,
-    public_key: &[u8],
-    algorithm: Algorithm,
+    key: &Kept<'_>,
     site: &Site,
 ) -> Result<u32, Refused> {
     let data = decode(authenticator_data, MAX_AUTHENTICATOR_DATA)?;
@@ -333,11 +343,14 @@ pub fn check_use(
     if flags & ATTESTED != 0 || has_more != (flags & EXTENSIONS != 0) {
         return Err(Refused::AuthenticatorData);
     }
+    if (flags & BACKUP_ELIGIBLE != 0) != key.backup_eligible {
+        return Err(Refused::AuthenticatorData);
+    }
     let signature = decode(signature, MAX_SIGNATURE)?;
     let mut signed = data;
     signed.extend_from_slice(&client.hash);
-    algorithm
-        .key(public_key)?
+    key.algorithm
+        .key(key.public_key)?
         .verify_sig(&signed, &signature)
         .map_err(|_| Refused::Signature)?;
     Ok(counter)
@@ -616,16 +629,36 @@ mod tests {
         for key in Key::all() {
             let algorithm = Algorithm::of(key.algorithm()).unwrap();
             let public = key.public();
+            let kept = Kept {
+                public_key: &public,
+                algorithm,
+                backup_eligible: false,
+            };
             let client = Client::read(&said(|_| ()), Purpose::SignIn, &site).unwrap();
             let sign = |data: &[u8]| key.sign(&[data, &client.hash].concat());
             let check = |data: &[u8], signature: &[u8]| {
                 let (data, signature) = (encode(data), encode(signature));
-                check_use(&client, &data, &signature, &public, algorithm, &site)
+                check_use(&client, &data, &signature, &kept, &site)
             };
             let good = data(host, USER_PRESENT | USER_VERIFIED, 9, &[]);
             assert_eq!(check(&good, &sign(&good)), Ok(9));
             let more = data(host, USER_PRESENT | USER_VERIFIED | EXTENSIONS, 9, &[0xa0]);
             assert_eq!(check(&more, &sign(&more)), Ok(9));
+            // One that may be kept in more than one place says so every time, and the other never.
+            let synced = data(host, USER_PRESENT | USER_VERIFIED | BACKUP_ELIGIBLE, 9, &[]);
+            let of_synced = Kept {
+                backup_eligible: true,
+                ..kept
+            };
+            for (data, kept, expected) in [
+                (&synced, &of_synced, Ok(9)),
+                (&synced, &kept, Err(Refused::AuthenticatorData)),
+                (&good, &of_synced, Err(Refused::AuthenticatorData)),
+            ] {
+                let signature = encode(&sign(data));
+                let done = check_use(&client, &encode(data), &signature, kept, &site);
+                assert_eq!(done, expected);
+            }
 
             let other = data(host, USER_PRESENT | USER_VERIFIED, 10, &[]);
             assert_eq!(check(&other, &sign(&good)), Err(Refused::Signature));
@@ -638,9 +671,7 @@ mod tests {
             let changed = said(|said| said["challenge"] = json!(encode(b"other")));
             let elsewhere = Client::read(&changed, Purpose::SignIn, &site).unwrap();
             let (data_text, signature) = (encode(&good), encode(&sign(&good)));
-            let refused = check_use(
-                &elsewhere, &data_text, &signature, &public, algorithm, &site,
-            );
+            let refused = check_use(&elsewhere, &data_text, &signature, &kept, &site);
             assert_eq!(refused, Err(Refused::Signature));
             // Somebody else's key.
             let is_same = |one: &Key| one.algorithm() == key.algorithm();
@@ -649,8 +680,10 @@ mod tests {
                 &client,
                 &data_text,
                 &signature,
-                &stranger.public(),
-                algorithm,
+                &Kept {
+                    public_key: &stranger.public(),
+                    ..kept
+                },
                 &site,
             );
             assert_eq!(refused, Err(Refused::Signature));

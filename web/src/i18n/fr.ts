@@ -301,7 +301,7 @@ export const fr: Messages = {
   "error.copy_place":
     "L'emplacement de la deuxième copie est inaccessible ou refuse l'accès. Vérifie qu'il est connecté et que les identifiants sont corrects.",
   "error.name": "Donne un nom de 1 à 100 caractères.",
-  "error.password_length": "Le mot de passe est trop court.",
+  "error.password_length": "Le mot de passe est trop court ou trop long.",
   "error.disk_full": "Le disque du serveur est plein. Libère de la place, puis réessaie.",
   "error.timeout": "Le serveur a mis trop de temps à répondre. Réessaie.",
   "error.internal": "Un problème est survenu sur le serveur. Son journal en indique la raison.",
@@ -879,6 +879,8 @@ export const fr: Messages = {
   "passkeys.create": "Créer la clé d'accès",
   "passkeys.waits": "Ton appareil demande …",
   "passkeys.again": "La clé d'accès n'est pas enregistrée. Ferme cette fenêtre et recommence.",
+  "passkeys.factor":
+    "Tes clés d'accès ne seront plus valables ensuite. Ajoute-les de nouveau après.",
   "passkey.login": "Se connecter avec une clé d'accès",
   "passkey.refused":
     "La connexion n'a pas marché avec elle. Prends une autre clé d'accès ou ton mot de passe.",

@@ -11,6 +11,9 @@ CREATE TABLE passkeys (
     algorithm     INTEGER NOT NULL CHECK (algorithm IN (-7, -8, -257)),
     -- Stays 0 with those that do not count, as most synchronised ones.
     counter       INTEGER NOT NULL CHECK (counter BETWEEN 0 AND 4294967295),
+    -- Whether it may be kept in more than one place. Settled when it is made, so another word later is
+    -- not from the same passkey.
+    backup_eligible INTEGER NOT NULL CHECK (backup_eligible IN (0, 1)),
     name          TEXT    NOT NULL,
     created_ms    INTEGER NOT NULL,
     last_used_ms  INTEGER
@@ -18,6 +21,6 @@ CREATE TABLE passkeys (
 -- For the list of a person, and when a member goes.
 CREATE INDEX passkeys_by_member ON passkeys (member_id);
 
--- Wrong passwords for a link that has one, which is sealed in `file`. Counted before one is checked;
--- the last one ends the link.
+-- Wrong passwords for a link that has one, which is sealed in `file`. Counted before one is checked,
+-- and given back when it was right. 21 is a link that the twentieth wrong one ended.
 ALTER TABLE shares ADD COLUMN guesses INTEGER NOT NULL DEFAULT 0 CHECK (guesses >= 0);

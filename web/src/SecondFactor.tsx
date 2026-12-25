@@ -4,6 +4,7 @@ import type { Answer, ErrorCode } from "./api";
 import { count } from "./format";
 import { Icon } from "./Icon";
 import { QrCode } from "./QrCode";
+import { fetchPasskeys } from "./passkeys";
 import { text } from "./text";
 import { CopyButton, Dialog, ErrorText, Field, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
@@ -176,6 +177,7 @@ export function useCode(error: ErrorCode | null) {
 /** Password, then the app, then the recovery codes: three steps in one dialog. */
 function Enable({ close }: { close: () => void }) {
   const again = usePasswordAgain();
+  const { value: passkeys } = useLoaded(fetchPasskeys, null);
   const [secret, setSecret] = useState<SecondFactorSecret | null>(null);
   const [code, setCode] = useState("");
   const [codes, setCodes] = useState<string[] | null>(null);
@@ -247,6 +249,9 @@ function Enable({ close }: { close: () => void }) {
     <Dialog key="password" title={text("factor")} close={close}>
       <form onSubmit={(event) => void begin(event)}>
         <p>{text("factor.begin")}</p>
+        {passkeys && passkeys.keys.length > 0 && (
+          <p className="notice">{text("passkeys.factor")}</p>
+        )}
         <Field label={text("password.label")} {...again.input} autoFocus />
         {end(text("next"), again.password === "")}
       </form>

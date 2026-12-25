@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use hangar_backup_export::{Export, OpenError, EXTENSION};
 use zeroize::Zeroizing;
 
+use crate::hidden;
 use crate::place::move_new;
+use crate::undone::{undo, undone, Stop};
 
 #[derive(Debug, thiserror::Error)]
 pub enum OpenExportError {
@@ -24,6 +26,43 @@ pub enum OpenExportError {
     Write(PathBuf, io::Error),
     #[error("{0}; nothing was written")]
     Open(#[from] OpenError),
+    #[error("stopped; what was not finished is deleted")]
+    Stopped,
+    #[error("the system does not let this program start: {0}")]
+    Start(io::Error),
+}
+
+/// [`open_export`] at a terminal: asks for the password there, and Ctrl+C leaves neither a file that
+/// is not whole nor a terminal that hides what is typed. The program has to end after it.
+pub fn open_export_by_hand(
+    file: &Path,
+    folder: &Path,
+    question: &'static str,
+) -> Result<PathBuf, OpenExportError> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(OpenExportError::Start)?;
+    runtime.block_on(async {
+        let mut stop = Stop::listen().map_err(OpenExportError::Start)?;
+        let (done, ended) = tokio::sync::oneshot::channel();
+        let (file, folder) = (file.to_owned(), folder.to_owned());
+        // Not one of the runtime, which would wait for it at the end.
+        std::thread::Builder::new()
+            .spawn(move || {
+                let _ = done.send(open_export(&file, &folder, || hidden::ask(question)));
+            })
+            .map_err(OpenExportError::Start)?;
+        tokio::select! {
+            biased;
+            // It ends without a word only in a panic, which has said what is wrong.
+            ended = ended => ended.unwrap_or(Err(OpenExportError::Stopped)),
+            () = stop.asked() => {
+                undo();
+                Err(OpenExportError::Stopped)
+            }
+        }
+    })
 }
 
 /// Writes the ZIP into `folder` and tells where. It has its name only once all of it is genuine, and
@@ -91,8 +130,11 @@ impl Part {
         // It was encrypted for a reason.
         #[cfg(unix)]
         std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut undone = undone();
+        let file = options.open(&path)?;
+        undone.parts.push(path.clone());
         Ok(Self {
-            file: options.open(&path)?,
+            file,
             path,
             is_placed: false,
         })
@@ -101,8 +143,10 @@ impl Part {
     fn place(&mut self, target: &Path) -> io::Result<()> {
         self.file.flush()?;
         self.file.sync_all()?;
+        let mut undone = undone();
         move_new(&self.path, target)?;
         self.is_placed = true;
+        undone.parts.retain(|part| *part != self.path);
         Ok(())
     }
 }
@@ -112,6 +156,7 @@ impl Drop for Part {
         if !self.is_placed {
             // Opened with the sharing the standard library asks for, so Windows lets it go as well.
             let _ = std::fs::remove_file(&self.path);
+            undone().parts.retain(|part| *part != self.path);
         }
     }
 }

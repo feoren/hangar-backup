@@ -79,7 +79,8 @@ Custom → Releases** and **Security alerts**).
   waiting. A session of the admin alone can make a link, and it outlasts that session.
 - A passkey signs in without password and code, because the device that holds it checks the person. It is
   good for the server's own name only, so a copied web page gets nothing it could use. Making one needs the
-  password and the second factor, tells the admin in a notice, and a new password deletes all of that person.
+  password and the second factor, tells the admin in a notice, and a new password deletes all of that person,
+  as does turning the second factor on: whoever knew only the password may have made one.
   It opens nothing that asks for the password again. The limit: whoever can unlock the device or the account
   its passkeys are kept in can sign in.
 - An export is encrypted with a password of its own before it leaves the server, and one that was cut, damaged

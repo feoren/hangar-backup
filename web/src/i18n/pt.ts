@@ -297,7 +297,7 @@ export const pt: Messages = {
   "error.copy_place":
     "O local da segunda cópia está inacessível ou recusa o acesso. Verifica se está ligado e se os dados de acesso estão certos.",
   "error.name": "Escreve um nome com 1 a 100 caracteres.",
-  "error.password_length": "A palavra-passe é demasiado curta.",
+  "error.password_length": "A palavra-passe é demasiado curta ou demasiado longa.",
   "error.disk_full": "O disco do servidor está cheio. Liberta espaço e tenta novamente.",
   "error.timeout": "O servidor demorou demasiado a responder. Tenta novamente.",
   "error.internal": "Algo correu mal no servidor. O registo dele indica o motivo.",
@@ -855,6 +855,8 @@ export const pt: Messages = {
   "passkeys.create": "Criar chave de acesso",
   "passkeys.waits": "O teu dispositivo pergunta …",
   "passkeys.again": "A chave de acesso não foi guardada. Fecha isto e começa de novo.",
+  "passkeys.factor":
+    "As tuas chaves de acesso deixam depois de ser válidas. Adiciona-as de novo a seguir.",
   "passkey.login": "Entrar com chave de acesso",
   "passkey.refused":
     "Não foi possível entrar com ela. Usa outra chave de acesso ou a tua palavra-passe.",
