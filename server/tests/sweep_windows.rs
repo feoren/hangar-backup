@@ -3,9 +3,9 @@
 
 use std::sync::Arc;
 
-use hangar_backup_protocol::RunState;
+use hangar_backup_protocol::{ChunkId, RunState};
 use hangar_backup_server::store::faults::{hold_up, Point};
-use hangar_backup_server::store::{RunOf, Store};
+use hangar_backup_server::store::{RunOf, Store, StoreError, Stored};
 
 mod common;
 use common::backups::*;
@@ -128,4 +128,78 @@ async fn a_run_that_is_cancelled_beside_a_sweep_is_gone_or_whole() {
     for backup in backups(&store).await {
         assert_eq!(read_back(&store, backup).await, [b"content"]);
     }
+}
+
+/// A device is still noted as the sender of a chunk that no backup of it needs, only one of another
+/// device. Returns its next run, and the sweep that comes and goes before `ask` holds the chunk.
+async fn forgotten_beside<T: Send + 'static>(
+    folders: &Folders,
+    ask: impl AsyncFnOnce(Arc<Store>, RunOf) -> T,
+) -> (Arc<Store>, RunOf, T) {
+    let store = Arc::new(folders.open().await.unwrap());
+    let other = before_its_end(&store, 2).await;
+    store
+        .finish_run(other, end(RunState::Succeeded, 1))
+        .await
+        .unwrap();
+    let job = add_job(&store, 1).await;
+    let failed = start(&store, job).await;
+    put(&store, failed, b"content").await.unwrap();
+    store
+        .finish_run(failed, end(RunState::Failed, 0))
+        .await
+        .unwrap();
+    let run = start(&store, job).await;
+    let mut held = hold_up(&folders.data(), Point::Asked);
+    let sweep = async {
+        held.reached().await;
+        store.sweep().await.unwrap();
+        held.go_on(false);
+    };
+    let (answer, ()) = tokio::join!(ask(store.clone(), run), sweep);
+    (store, run, answer)
+}
+
+/// The run ends as a whole backup with the chunk in it.
+async fn is_whole(store: &Store, run: RunOf) {
+    let list = [home(), vec![file("/home/me/a", &[b"content"])]].concat();
+    store.put_page(run, 0, list).await.unwrap();
+    store
+        .finish_run(run, end(RunState::Succeeded, 1))
+        .await
+        .unwrap();
+    store.sweep().await.unwrap();
+    assert_eq!(read_back(store, run.run).await, [b"content"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_a_sweep_forgets_while_a_run_asks_is_sent_again() {
+    let folders = Folders::new("window-asked");
+    let id = ChunkId::of(b"content");
+    let ask = async |store: Arc<Store>, run| store.missing_chunks(run, vec![id]).await;
+    let (store, run, missing) = forgotten_beside(&folders, ask).await;
+    assert_eq!(missing.unwrap(), [id]);
+    put(&store, run, b"content").await.unwrap();
+    is_whole(&store, run).await;
+}
+
+/// Else how long it takes would tell that another device has it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_a_sweep_forgets_while_a_run_sends_it_is_written_like_any_new_one() {
+    let folders = Folders::new("window-sent");
+    let ask = async |store: Arc<Store>, run| put(&store, run, b"content").await;
+    let (store, run, stored) = forgotten_beside(&folders, ask).await;
+    assert_eq!(stored.unwrap(), Stored::New);
+    is_whole(&store, run).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn what_a_sweep_forgets_while_a_run_lists_it_is_not_taken() {
+    let folders = Folders::new("window-listed");
+    let list = [home(), vec![file("/home/me/a", &[b"content"])]].concat();
+    let ask = async |store: Arc<Store>, run| store.put_page(run, 0, list).await;
+    let (store, run, listed) = forgotten_beside(&folders, ask).await;
+    assert!(matches!(listed, Err(StoreError::ChunksMissing)));
+    put(&store, run, b"content").await.unwrap();
+    is_whole(&store, run).await;
 }

@@ -118,4 +118,32 @@ mod tests {
         assert!(is_room_for_files(1000, 11));
         assert!(!is_room_for_files(1000, 10));
     }
+
+    /// Two devices send the same chunk in the same moment, while a third reads it.
+    #[test]
+    fn many_write_and_read_the_same_file_at_once() {
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/.tmp")
+            .join(format!("same-file-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("file");
+        write_durably(&folder.join("first"), &path, b"content").unwrap();
+        std::thread::scope(|scope| {
+            for writer in 0..4 {
+                let (folder, path) = (&folder, &path);
+                scope.spawn(move || {
+                    for round in 0..100 {
+                        let temporary = folder.join(format!("{writer}-{round}"));
+                        write_durably(&temporary, path, b"content").unwrap();
+                    }
+                });
+                scope.spawn(move || {
+                    for _ in 0..500 {
+                        assert_eq!(fs::read(path).unwrap(), b"content");
+                    }
+                });
+            }
+        });
+        fs::remove_dir_all(&folder).unwrap();
+    }
 }
