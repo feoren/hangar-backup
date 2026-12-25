@@ -13,6 +13,7 @@ use super::download::{self, has_room, piece, room};
 use super::error::{ApiError, ApiResult};
 use super::reading::Reading;
 use crate::app::App;
+use crate::pixels::{pixels, Pixels, MAX_PIXELS};
 use crate::preview::{media_type, text, HEAD_BYTES, PDF};
 use crate::room::{bytes_with, Place};
 use crate::store::StoreError;
@@ -64,13 +65,19 @@ pub async fn answer(
     }
     let (mut response, media, cut) = match media_type(&begin[..begin.len().min(HEAD_BYTES)]) {
         Some(_) if size > MAX_PREVIEW_BYTES => {
-            return Err(ApiError::new(
-                StatusCode::PAYLOAD_TOO_LARGE,
-                "too_large",
-                "the file is too large to look at; download it",
-            ));
+            return Err(too_large());
         }
         Some(media) => {
+            // A photo may have a lot to say about itself before its size.
+            let mut count = pixels(media, &begin);
+            while count == Pixels::Unread && !enough(&begin, most) {
+                let Some(chunk) = chunks.next() else { break };
+                add(&mut begin, piece(&app, *chunk).await?);
+                count = pixels(media, &begin);
+            }
+            if matches!(count, Pixels::Of(count) if count > MAX_PIXELS) {
+                return Err(too_large());
+            }
             drop(begin);
             let response = download::stream(app, reading, size, all, place).await?;
             (response, media, false)
@@ -117,4 +124,12 @@ pub async fn answer(
         headers.insert(CUT, HeaderValue::from_static("1"));
     }
     Ok(response)
+}
+
+fn too_large() -> ApiError {
+    ApiError::new(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        "too_large",
+        "the file is too large to look at; download it",
+    )
 }

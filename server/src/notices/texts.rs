@@ -29,6 +29,13 @@ pub struct Texts {
     /// The same event when the device could not even try.
     untried: Words,
     quota: Words,
+    /// A folder without files.
+    emptied: Words,
+    /// Nothing new for weeks.
+    still: Words,
+    /// Of the server itself.
+    newer: Words,
+    drill: Words,
     lowering: Words,
     jumped: Words,
     raised: Words,
@@ -95,6 +102,10 @@ impl Texts {
             NoticeEvent::DiskLow => &self.disk,
             // The report has words of its own, see [`ReportWords`].
             NoticeEvent::QuotaNear | NoticeEvent::Weekly => &self.quota,
+            NoticeEvent::FolderEmpty => &self.emptied,
+            NoticeEvent::NothingNew => &self.still,
+            NoticeEvent::ServerUpdate => &self.newer,
+            NoticeEvent::DrillDue => &self.drill,
             NoticeEvent::LockLowering => &self.lowering,
             NoticeEvent::ClockJumped => &self.jumped,
             NoticeEvent::LockRaised => &self.raised,
@@ -190,6 +201,26 @@ const EN: Texts = Texts {
         wrong: "The backups of a computer need at least 80 % of its storage limit",
         over: "The backups of the computer are clearly below its storage limit again",
         hint: "At the limit no new backup of this computer begins. Raise the limit or delete backups you do not need.",
+    },
+    emptied: Words {
+        wrong: "A folder of a job is empty: it had files in the backup before and has none now",
+        over: "The folder has files again, or the warning was dismissed",
+        hint: "See whether its files were moved or a drive is missing. Older backups still have them until they are deleted by the retention.",
+    },
+    still: Words {
+        wrong: "A job has found nothing new for weeks, although there used to be something nearly every time",
+        over: "The job found something new again, or the warning was dismissed",
+        hint: "Check whether you save your files in another folder by now, and add it to the job.",
+    },
+    newer: Words {
+        wrong: "There is a newer version of the server",
+        over: "The server is up to date",
+        hint: "The web interface shows the version and the commands to update. Nothing is updated by itself.",
+    },
+    drill: Words {
+        wrong: "The emergency drill is due",
+        over: "The emergency drill is done",
+        hint: "Go through its five steps in the web interface. It takes a few minutes and shows whether everything is at hand when you need it.",
     },
     lowering: Words {
         wrong: "Somebody asked for a shorter lock period for the backups",
@@ -342,6 +373,26 @@ const DE: Texts = Texts {
         over: "Die Backups des Computers liegen wieder deutlich unter seiner Speichergrenze",
         hint: "Ist die Grenze erreicht, beginnt kein neues Backup dieses Computers. Erhöhe sie oder lösche Backups, die du nicht brauchst.",
     },
+    emptied: Words {
+        wrong: "Ein Ordner eines Auftrags ist leer: Im Backup davor hatte er Dateien, jetzt keine mehr",
+        over: "Der Ordner hat wieder Dateien, oder die Warnung wurde abgehakt",
+        hint: "Sieh nach, ob seine Dateien verschoben wurden oder ein Laufwerk fehlt. Ältere Backups haben sie noch, bis die Aufbewahrung sie löscht.",
+    },
+    still: Words {
+        wrong: "Ein Auftrag hat seit Wochen nichts Neues gefunden, obwohl es früher fast jedes Mal etwas gab",
+        over: "Der Auftrag hat wieder etwas Neues gefunden, oder die Warnung wurde abgehakt",
+        hint: "Prüfe, ob du deine Dateien inzwischen in einem anderen Ordner speicherst, und nimm ihn in den Auftrag auf.",
+    },
+    newer: Words {
+        wrong: "Es gibt eine neuere Version des Servers",
+        over: "Der Server ist auf dem neuesten Stand",
+        hint: "Die Weboberfläche zeigt die Version und die Befehle zum Aktualisieren. Von selbst wird nichts aktualisiert.",
+    },
+    drill: Words {
+        wrong: "Die Notfallübung ist fällig",
+        over: "Die Notfallübung ist erledigt",
+        hint: "Geh ihre fünf Schritte in der Weboberfläche durch. Das dauert ein paar Minuten und zeigt, ob im Ernstfall alles bereitliegt.",
+    },
     lowering: Words {
         wrong: "Jemand hat eine kürzere Schutzfrist für die Backups beantragt",
         over: "Die kürzere Schutzfrist gilt jetzt oder wurde zurückgenommen",
@@ -492,6 +543,26 @@ const EL: Texts = Texts {
         wrong: "Τα αντίγραφα ενός υπολογιστή χρειάζονται τουλάχιστον το 80 % του ορίου του",
         over: "Τα αντίγραφα του υπολογιστή είναι ξανά αρκετά κάτω από το όριό του",
         hint: "Όταν φτάσει το όριο, δεν ξεκινά νέο αντίγραφο αυτού του υπολογιστή. Αύξησε το όριο ή διάγραψε αντίγραφα που δεν χρειάζεσαι.",
+    },
+    emptied: Words {
+        wrong: "Ένας φάκελος μιας εργασίας είναι άδειος: στο προηγούμενο αντίγραφο είχε αρχεία και τώρα κανένα",
+        over: "Ο φάκελος έχει ξανά αρχεία ή η προειδοποίηση απορρίφθηκε",
+        hint: "Δες αν τα αρχεία του μετακινήθηκαν ή αν λείπει ένας δίσκος. Τα παλαιότερα αντίγραφα τα έχουν ακόμη, μέχρι να διαγραφούν από τη διατήρηση.",
+    },
+    still: Words {
+        wrong: "Μια εργασία δεν βρίσκει τίποτα νέο εδώ και εβδομάδες, ενώ παλιότερα υπήρχε κάτι σχεδόν κάθε φορά",
+        over: "Η εργασία βρήκε ξανά κάτι νέο ή η προειδοποίηση απορρίφθηκε",
+        hint: "Έλεγξε μήπως αποθηκεύεις πλέον τα αρχεία σου σε άλλον φάκελο και πρόσθεσέ τον στην εργασία.",
+    },
+    newer: Words {
+        wrong: "Υπάρχει νεότερη έκδοση του διακομιστή",
+        over: "Ο διακομιστής είναι ενημερωμένος",
+        hint: "Η διεπαφή ιστού δείχνει την έκδοση και τις εντολές για την ενημέρωση. Τίποτα δεν ενημερώνεται από μόνο του.",
+    },
+    drill: Words {
+        wrong: "Ήρθε η ώρα για την άσκηση έκτακτης ανάγκης",
+        over: "Η άσκηση έκτακτης ανάγκης ολοκληρώθηκε",
+        hint: "Ακολούθησε τα πέντε βήματά της στη διεπαφή ιστού. Διαρκεί λίγα λεπτά και δείχνει αν όλα είναι έτοιμα όταν τα χρειαστείς.",
     },
     lowering: Words {
         wrong: "Κάποιος ζήτησε μικρότερη περίοδο προστασίας για τα αντίγραφα",
@@ -644,6 +715,26 @@ const ES: Texts = Texts {
         over: "Las copias del equipo vuelven a estar claramente por debajo de su límite",
         hint: "Al llegar al límite no empieza ninguna copia nueva de este equipo. Aumenta el límite o elimina copias que no necesites.",
     },
+    emptied: Words {
+        wrong: "Una carpeta de una tarea está vacía: en la copia anterior tenía archivos y ahora ninguno",
+        over: "La carpeta vuelve a tener archivos o se ha descartado el aviso",
+        hint: "Mira si sus archivos se han movido o si falta una unidad. Las copias anteriores aún los tienen hasta que la retención las elimine.",
+    },
+    still: Words {
+        wrong: "Una tarea no encuentra nada nuevo desde hace semanas, aunque antes había algo casi siempre",
+        over: "La tarea ha vuelto a encontrar algo nuevo o se ha descartado el aviso",
+        hint: "Comprueba si ahora guardas tus archivos en otra carpeta y añádela a la tarea.",
+    },
+    newer: Words {
+        wrong: "Hay una versión más reciente del servidor",
+        over: "El servidor está actualizado",
+        hint: "La interfaz web muestra la versión y los comandos para actualizar. Nada se actualiza por sí solo.",
+    },
+    drill: Words {
+        wrong: "Toca hacer el simulacro de emergencia",
+        over: "El simulacro de emergencia está hecho",
+        hint: "Sigue sus cinco pasos en la interfaz web. Lleva unos minutos y muestra si todo está a mano cuando lo necesites.",
+    },
     lowering: Words {
         wrong: "Alguien ha pedido un periodo de bloqueo más corto para las copias",
         over: "El periodo de bloqueo más corto ya se aplica o se ha retirado",
@@ -794,6 +885,26 @@ const FR: Texts = Texts {
         wrong: "Les sauvegardes d'un ordinateur occupent au moins 80 % de sa limite",
         over: "Les sauvegardes de l'ordinateur sont de nouveau nettement sous sa limite",
         hint: "Une fois la limite atteinte, aucune nouvelle sauvegarde de cet ordinateur ne commence. Augmente la limite ou supprime les sauvegardes inutiles.",
+    },
+    emptied: Words {
+        wrong: "Un dossier d'une tâche est vide : il contenait des fichiers dans la sauvegarde précédente et n'en a plus aucun",
+        over: "Le dossier contient de nouveau des fichiers, ou l'avertissement a été écarté",
+        hint: "Regarde si ses fichiers ont été déplacés ou si un lecteur manque. Les sauvegardes plus anciennes les ont encore, jusqu'à ce que la conservation les supprime.",
+    },
+    still: Words {
+        wrong: "Une tâche ne trouve rien de nouveau depuis des semaines, alors qu'il y avait presque toujours quelque chose avant",
+        over: "La tâche a de nouveau trouvé quelque chose, ou l'avertissement a été écarté",
+        hint: "Vérifie si tu enregistres désormais tes fichiers dans un autre dossier et ajoute-le à la tâche.",
+    },
+    newer: Words {
+        wrong: "Une version plus récente du serveur est disponible",
+        over: "Le serveur est à jour",
+        hint: "L'interface web affiche la version et les commandes de mise à jour. Rien ne se met à jour tout seul.",
+    },
+    drill: Words {
+        wrong: "L'exercice d'urgence est à faire",
+        over: "L'exercice d'urgence est terminé",
+        hint: "Suis ses cinq étapes dans l'interface web. Cela prend quelques minutes et montre si tout est prêt le jour où tu en as besoin.",
     },
     lowering: Words {
         wrong: "Quelqu'un a demandé un délai de protection plus court pour les sauvegardes",
@@ -946,6 +1057,26 @@ const IT: Texts = Texts {
         over: "I backup del computer sono di nuovo ben sotto il suo limite",
         hint: "Raggiunto il limite, non inizia nessun nuovo backup di questo computer. Aumenta il limite o elimina i backup che non ti servono.",
     },
+    emptied: Words {
+        wrong: "Una cartella di un'attività è vuota: nel backup precedente aveva dei file e ora nessuno",
+        over: "La cartella ha di nuovo dei file, oppure l'avviso è stato ignorato",
+        hint: "Controlla se i suoi file sono stati spostati o se manca un'unità. I backup più vecchi li hanno ancora, finché la conservazione non li elimina.",
+    },
+    still: Words {
+        wrong: "Un'attività non trova nulla di nuovo da settimane, anche se prima c'era qualcosa quasi ogni volta",
+        over: "L'attività ha trovato di nuovo qualcosa, oppure l'avviso è stato ignorato",
+        hint: "Controlla se ormai salvi i tuoi file in un'altra cartella e aggiungila all'attività.",
+    },
+    newer: Words {
+        wrong: "C'è una versione più recente del server",
+        over: "Il server è aggiornato",
+        hint: "L'interfaccia web mostra la versione e i comandi per aggiornare. Nulla si aggiorna da solo.",
+    },
+    drill: Words {
+        wrong: "È ora dell'esercitazione di emergenza",
+        over: "L'esercitazione di emergenza è completata",
+        hint: "Segui i suoi cinque passi nell'interfaccia web. Bastano pochi minuti e mostra se tutto è a portata di mano quando serve.",
+    },
     lowering: Words {
         wrong: "Qualcuno ha chiesto un periodo di protezione più breve per i backup",
         over: "Il periodo di protezione più breve è in vigore o è stato ritirato",
@@ -1096,6 +1227,26 @@ const JA: Texts = Texts {
         wrong: "コンピューターのバックアップが上限の 80 % 以上を使っています",
         over: "コンピューターのバックアップは再び上限を十分に下回っています",
         hint: "上限に達すると、このコンピューターの新しいバックアップは始まりません。上限を上げるか、不要なバックアップを削除してください。",
+    },
+    emptied: Words {
+        wrong: "ジョブのフォルダーが空です。前回のバックアップにはファイルがありましたが、今はありません",
+        over: "フォルダーに再びファイルがあるか、警告が確認済みになりました",
+        hint: "ファイルが移動されていないか、ドライブが外れていないか確認してください。古いバックアップには、保持設定で削除されるまで残っています。",
+    },
+    still: Words {
+        wrong: "ジョブで数週間、新しいものが見つかっていません。以前はほぼ毎回ありました",
+        over: "ジョブで再び新しいものが見つかったか、警告が確認済みになりました",
+        hint: "ファイルを別のフォルダーに保存するようになっていないか確認し、そのフォルダーをジョブに追加してください。",
+    },
+    newer: Words {
+        wrong: "サーバーの新しいバージョンがあります",
+        over: "サーバーは最新です",
+        hint: "Web 画面にバージョンと更新用のコマンドが表示されます。自動では更新されません。",
+    },
+    drill: Words {
+        wrong: "緊急時の訓練の時期です",
+        over: "緊急時の訓練が終わりました",
+        hint: "Web 画面で 5 つの手順を進めてください。数分で終わり、いざというときに必要なものがそろっているか確認できます。",
     },
     lowering: Words {
         wrong: "バックアップの削除禁止期間の短縮が申請されました",
@@ -1248,6 +1399,26 @@ const PL: Texts = Texts {
         over: "Kopie komputera są znów wyraźnie poniżej jego limitu",
         hint: "Po osiągnięciu limitu nie zaczyna się żadna nowa kopia tego komputera. Zwiększ limit albo usuń niepotrzebne kopie.",
     },
+    emptied: Words {
+        wrong: "Folder zadania jest pusty: w poprzedniej kopii miał pliki, a teraz nie ma żadnego",
+        over: "Folder znów ma pliki albo ostrzeżenie zostało odrzucone",
+        hint: "Sprawdź, czy pliki nie zostały przeniesione i czy nie brakuje dysku. Starsze kopie nadal je mają, dopóki nie usunie ich retencja.",
+    },
+    still: Words {
+        wrong: "Zadanie od tygodni nie znajduje nic nowego, choć wcześniej prawie zawsze coś było",
+        over: "Zadanie znów znalazło coś nowego albo ostrzeżenie zostało odrzucone",
+        hint: "Sprawdź, czy nie zapisujesz teraz plików w innym folderze, i dodaj go do zadania.",
+    },
+    newer: Words {
+        wrong: "Jest nowsza wersja serwera",
+        over: "Serwer jest aktualny",
+        hint: "Interfejs WWW pokazuje wersję i polecenia do aktualizacji. Nic nie aktualizuje się samo.",
+    },
+    drill: Words {
+        wrong: "Czas na ćwiczenie awaryjne",
+        over: "Ćwiczenie awaryjne jest zakończone",
+        hint: "Przejdź jego pięć kroków w interfejsie WWW. Zajmuje to kilka minut i pokazuje, czy w razie potrzeby wszystko jest pod ręką.",
+    },
     lowering: Words {
         wrong: "Ktoś poprosił o krótszy okres ochronny kopii",
         over: "Krótszy okres ochronny już obowiązuje albo został wycofany",
@@ -1398,6 +1569,26 @@ const PT: Texts = Texts {
         wrong: "As cópias de um computador ocupam pelo menos 80 % do seu limite",
         over: "As cópias do computador estão de novo claramente abaixo do seu limite",
         hint: "Ao chegar ao limite, não começa nenhuma cópia nova deste computador. Aumenta o limite ou elimina cópias de que não precisas.",
+    },
+    emptied: Words {
+        wrong: "Uma pasta de uma tarefa está vazia: na cópia anterior tinha ficheiros e agora não tem nenhum",
+        over: "A pasta volta a ter ficheiros ou o aviso foi dispensado",
+        hint: "Vê se os ficheiros foram movidos ou se falta uma unidade. As cópias mais antigas ainda os têm, até a retenção as eliminar.",
+    },
+    still: Words {
+        wrong: "Uma tarefa não encontra nada de novo há semanas, embora antes houvesse algo quase sempre",
+        over: "A tarefa voltou a encontrar algo novo ou o aviso foi dispensado",
+        hint: "Verifica se agora guardas os teus ficheiros noutra pasta e adiciona-a à tarefa.",
+    },
+    newer: Words {
+        wrong: "Há uma versão mais recente do servidor",
+        over: "O servidor está atualizado",
+        hint: "A interface web mostra a versão e os comandos para atualizar. Nada se atualiza sozinho.",
+    },
+    drill: Words {
+        wrong: "Está na altura do exercício de emergência",
+        over: "O exercício de emergência está concluído",
+        hint: "Segue os cinco passos na interface web. Demora alguns minutos e mostra se tudo está à mão quando precisares.",
     },
     lowering: Words {
         wrong: "Alguém pediu um período de proteção mais curto para as cópias",
@@ -1550,6 +1741,26 @@ const RU: Texts = Texts {
         over: "Копии компьютера снова заметно ниже его предела места",
         hint: "Когда предел достигнут, новые копии этого компьютера не начинаются. Увеличь его или удали ненужные копии.",
     },
+    emptied: Words {
+        wrong: "Папка задания пуста: в предыдущей копии в ней были файлы, а теперь нет ни одного",
+        over: "В папке снова есть файлы, или предупреждение отклонено",
+        hint: "Проверь, не перемещены ли файлы и не отключён ли диск. В более старых копиях они ещё есть, пока их не удалит срок хранения.",
+    },
+    still: Words {
+        wrong: "Задание уже несколько недель не находит ничего нового, хотя раньше почти всегда что-то было",
+        over: "Задание снова нашло что-то новое, или предупреждение отклонено",
+        hint: "Проверь, не сохраняешь ли ты теперь файлы в другой папке, и добавь её в задание.",
+    },
+    newer: Words {
+        wrong: "Есть более новая версия сервера",
+        over: "Сервер обновлён",
+        hint: "Веб-интерфейс показывает версию и команды для обновления. Само ничего не обновляется.",
+    },
+    drill: Words {
+        wrong: "Пора провести аварийную тренировку",
+        over: "Аварийная тренировка завершена",
+        hint: "Пройди её пять шагов в веб-интерфейсе. Это займёт несколько минут и покажет, всё ли под рукой на случай беды.",
+    },
     lowering: Words {
         wrong: "Кто-то запросил более короткий срок защиты копий",
         over: "Более короткий срок защиты уже действует или отменён",
@@ -1700,6 +1911,26 @@ const TR: Texts = Texts {
         wrong: "Bir bilgisayarın yedekleri sınırının en az %80'ini kullanıyor",
         over: "Bilgisayarın yedekleri yeniden sınırının epey altında",
         hint: "Sınıra ulaşılınca bu bilgisayarın yeni yedeği başlamaz. Sınırı yükselt ya da gereksiz yedekleri sil.",
+    },
+    emptied: Words {
+        wrong: "Bir görevin klasörü boş: önceki yedekte dosyaları vardı, şimdi hiç yok",
+        over: "Klasörde yeniden dosya var ya da uyarı kapatıldı",
+        hint: "Dosyaların taşınıp taşınmadığına ya da bir sürücünün eksik olup olmadığına bak. Eski yedeklerde, saklama süresi onları silene kadar hâlâ duruyorlar.",
+    },
+    still: Words {
+        wrong: "Bir görev haftalardır yeni bir şey bulmuyor, oysa eskiden neredeyse her seferinde bir şey vardı",
+        over: "Görev yeniden yeni bir şey buldu ya da uyarı kapatıldı",
+        hint: "Dosyalarını artık başka bir klasöre kaydedip kaydetmediğini kontrol et ve o klasörü göreve ekle.",
+    },
+    newer: Words {
+        wrong: "Sunucunun daha yeni bir sürümü var",
+        over: "Sunucu güncel",
+        hint: "Web arayüzü sürümü ve güncelleme komutlarını gösterir. Hiçbir şey kendiliğinden güncellenmez.",
+    },
+    drill: Words {
+        wrong: "Acil durum tatbikatının zamanı geldi",
+        over: "Acil durum tatbikatı tamamlandı",
+        hint: "Web arayüzünde beş adımını uygula. Birkaç dakika sürer ve gerektiğinde her şeyin hazır olup olmadığını gösterir.",
     },
     lowering: Words {
         wrong: "Biri yedekler için daha kısa bir koruma süresi istedi",
@@ -1852,6 +2083,26 @@ const ZH: Texts = Texts {
         over: "电脑的备份又明显低于其上限了",
         hint: "达到上限后，这台电脑不会再开始新的备份。请提高上限或删除不需要的备份。",
     },
+    emptied: Words {
+        wrong: "任务中的一个文件夹是空的：上一次备份时有文件，现在一个也没有",
+        over: "该文件夹又有文件了，或警告已被忽略",
+        hint: "请检查文件是否被移动，或是否缺少驱动器。较早的备份中仍有这些文件，直到保留规则将其删除。",
+    },
+    still: Words {
+        wrong: "一个任务已有数周没有发现新内容，而以前几乎每次都有",
+        over: "该任务又发现了新内容，或警告已被忽略",
+        hint: "请检查你现在是否把文件保存到了别的文件夹，并将其加入任务。",
+    },
+    newer: Words {
+        wrong: "服务器有新版本",
+        over: "服务器已是最新版本",
+        hint: "网页界面会显示版本和更新命令。不会自动更新。",
+    },
+    drill: Words {
+        wrong: "该进行应急演练了",
+        over: "应急演练已完成",
+        hint: "请在网页界面中完成五个步骤。只需几分钟，即可确认需要时一切就绪。",
+    },
     lowering: Words {
         wrong: "有人申请缩短备份的锁定期",
         over: "较短的锁定期已生效或已撤回",
@@ -1962,6 +2213,10 @@ mod tests {
                 &texts.untried,
                 &texts.warned,
                 &texts.quota,
+                &texts.emptied,
+                &texts.still,
+                &texts.newer,
+                &texts.drill,
                 &texts.lowering,
                 &texts.jumped,
                 &texts.raised,

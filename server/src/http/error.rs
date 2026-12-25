@@ -12,6 +12,7 @@ use crate::app::UpdateError;
 use crate::check::CheckError;
 use crate::copy::CopyingError;
 use crate::devices::DeviceError;
+use crate::drill::DrillError;
 use crate::jobs::JobsError;
 use crate::members::MemberError;
 use crate::notices::NoticeError;
@@ -275,6 +276,7 @@ impl From<DeviceError> for ApiError {
             DeviceError::Limits => (StatusCode::UNPROCESSABLE_ENTITY, "limits"),
             DeviceError::Pause => (StatusCode::UNPROCESSABLE_ENTITY, "pause"),
             DeviceError::Quota => (StatusCode::UNPROCESSABLE_ENTITY, "quota"),
+            DeviceError::Look => (StatusCode::UNPROCESSABLE_ENTITY, "look"),
             DeviceError::Unsupported => (StatusCode::CONFLICT, "unsupported"),
             DeviceError::Restoring => (StatusCode::CONFLICT, "restoring"),
             DeviceError::Locked { until } => return Self::locked(*until, &error),
@@ -316,7 +318,7 @@ impl From<JobsError> for ApiError {
             JobsError::Never => (StatusCode::NOT_FOUND, "never"),
             JobsError::Hidden => (StatusCode::UNPROCESSABLE_ENTITY, "path"),
             JobsError::RequestUsed => (StatusCode::CONFLICT, "request_used"),
-            JobsError::Paths => (StatusCode::UNPROCESSABLE_ENTITY, "paths"),
+            JobsError::Paths | JobsError::Folder => (StatusCode::UNPROCESSABLE_ENTITY, "paths"),
             JobsError::Target => (StatusCode::UNPROCESSABLE_ENTITY, "target"),
             JobsError::Platform => (StatusCode::CONFLICT, "platform"),
             JobsError::Unsupported => (StatusCode::CONFLICT, "unsupported"),
@@ -387,6 +389,20 @@ impl From<RescueError> for ApiError {
     }
 }
 
+impl From<DrillError> for ApiError {
+    fn from(error: DrillError) -> Self {
+        let (status, code) = match error {
+            DrillError::Days | DrillError::KeyOnly => {
+                (StatusCode::UNPROCESSABLE_ENTITY, "bad_request")
+            }
+            DrillError::NotDone => (StatusCode::CONFLICT, "drill"),
+            DrillError::WrongKey => (StatusCode::FORBIDDEN, "wrong_key"),
+            DrillError::Database(_) => return Self::internal(&error),
+        };
+        Self::new(status, code, error.to_string())
+    }
+}
+
 /// Part of a backup is gone for good: asking again does not help, the log has to say so.
 fn damaged(error: &StoreError) -> ApiError {
     eprintln!("error: {error}");
@@ -418,7 +434,9 @@ impl From<StoreError> for ApiError {
             StoreError::Locked { until, .. } => return Self::locked(*until, &error),
             StoreError::LockDays => (StatusCode::UNPROCESSABLE_ENTITY, "lock"),
             StoreError::LockUnconfirmed => (StatusCode::FORBIDDEN, "wrong_password"),
-            StoreError::NoDevice(_) => (StatusCode::NOT_FOUND, "not_found"),
+            StoreError::NoDevice(_) | StoreError::NoConcern(_) => {
+                (StatusCode::NOT_FOUND, "not_found")
+            }
             StoreError::KeepLabel => (StatusCode::UNPROCESSABLE_ENTITY, "label"),
             StoreError::TooManyIds => (StatusCode::UNPROCESSABLE_ENTITY, "too_many"),
             StoreError::Order => (StatusCode::UNPROCESSABLE_ENTITY, "order"),

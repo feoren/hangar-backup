@@ -14,6 +14,7 @@ Catalog of all wiki pages. Updated on every ingest.
 - [[0006-watching-over-backups]]: notices, check, second copy, alarm, kept backups, second factor, hooks, limits, versions, telling of a standstill (sources: 0, updated: 2026-12-25)
 - [[0007-restoring-with-ease]]: trial restore, compare, preview, ZIP, search, move, templates, limits, update, lock period, users (sources: 0, updated: 2026-12-24)
 - [[0008-waking-and-self-update]]: one own wake alarm per system, when the agent suspends again, signed update with test run and way back (sources: 0, updated: 2026-12-24)
+- [[0009-upkeep]]: why the server only tells of its own newer version, silent gaps, emergency drill (sources: 0, updated: 2026-12-25)
 
 ## Syntheses
 - [[security-audit-0.2.0]]: what the audit found, what it teaches, the attack on a running server (sources: 0, updated: 2026-12-25)

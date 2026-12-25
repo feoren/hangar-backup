@@ -14,9 +14,11 @@ use super::send::is_urgent;
 use super::weekly::Figures;
 use super::{Disk, NoticeError, Notices, DAY_MS};
 use crate::commands::trials::UNTRIED_IS_WRONG;
+use crate::drill::{self, Due};
 use crate::jobs::{longest_wait_ms, runs_by_itself};
 use crate::names::{from_json, is_whole, name, parse};
-use crate::store::use_holds;
+use crate::server_update::{self, Newer};
+use crate::store::{still_stands, use_holds};
 
 /// A second copy that cannot be reached for a moment is no news.
 const COPY_GRACE_MS: i64 = 60 * 60 * 1000;
@@ -52,6 +54,11 @@ fn is_about_device(event: NoticeEvent) -> bool {
     )
 }
 
+/// Kept in the table `concerns`, under the same name.
+fn is_concern(event: NoticeEvent) -> bool {
+    matches!(event, NoticeEvent::FolderEmpty | NoticeEvent::NothingNew)
+}
+
 #[derive(sqlx::FromRow)]
 struct JobRow {
     id: i64,
@@ -66,6 +73,11 @@ struct JobRow {
     alarmed: bool,
     /// One of the open alarms was not told yet.
     alarmed_anew: bool,
+    /// The same of a folder that is suddenly empty and of nothing new for weeks.
+    emptied: bool,
+    emptied_anew: bool,
+    still: bool,
+    still_anew: bool,
     /// How the last trial went, and how often in a row it could not be made; without one nobody knows.
     trial: Option<String>,
     trial_untried_times: Option<i64>,
@@ -164,6 +176,22 @@ impl Notices {
                EXISTS (SELECT 1 FROM alarms JOIN runs ON runs.id = run_id
                        WHERE job_id = jobs.id AND dismissed_ms IS NULL AND told = 0)
                  AS alarmed_anew,
+               EXISTS (SELECT 1 FROM concerns WHERE job_id = jobs.id AND kind = 'folder_empty'
+                       AND dismissed_ms IS NULL AND ",
+            still_stands!(),
+            ") AS emptied,
+               EXISTS (SELECT 1 FROM concerns WHERE job_id = jobs.id AND kind = 'folder_empty'
+                       AND dismissed_ms IS NULL AND told = 0 AND ",
+            still_stands!(),
+            ") AS emptied_anew,
+               EXISTS (SELECT 1 FROM concerns WHERE job_id = jobs.id AND kind = 'nothing_new'
+                       AND dismissed_ms IS NULL AND ",
+            still_stands!(),
+            ") AS still,
+               EXISTS (SELECT 1 FROM concerns WHERE job_id = jobs.id AND kind = 'nothing_new'
+                       AND dismissed_ms IS NULL AND told = 0 AND ",
+            still_stands!(),
+            ") AS still_anew,
                trials.outcome AS trial, untried_times AS trial_untried_times
              FROM jobs JOIN devices ON devices.id = device_id
                LEFT JOIN trials ON trials.job_id = jobs.id"
@@ -246,6 +274,21 @@ impl Notices {
         .bind(DAY_MS)
         .fetch_one(&mut *tx)
         .await?;
+        let newer = match server_update::newer(&mut tx).await? {
+            Newer::None => State::Moot,
+            Newer::Untold => State::Again,
+            // Once for each version, whoever is told of later.
+            Newer::Told => State::Unknown,
+        };
+        found.push(((NoticeEvent::ServerUpdate, 0), newer));
+        let reminded_ms = known.get(&(NoticeEvent::DrillDue, 0)).map(|known| known.0);
+        let drill = match drill::due(&mut tx, now_ms).await? {
+            Due::Now => State::Wrong,
+            Due::Finished(at) if reminded_ms.is_some_and(|since| at >= since) => State::Fine,
+            // The admin allows more days, or wants none.
+            Due::Finished(_) | Due::NotYet => State::Moot,
+        };
+        found.push(((NoticeEvent::DrillDue, 0), drill));
         found.extend(about_lock(&lock).map(|(event, state)| ((event, 0), state)));
 
         for (key, state) in found {
@@ -264,6 +307,8 @@ impl Notices {
             let over = match (wanted, state, was_wrong) {
                 // Looked at again each round, so it is told late when it stays wrong.
                 (true, State::Wrong | State::Milder, false) if told.contains(&key) => continue,
+                // A device can empty a folder and fill it as often as it likes.
+                (true, State::Again, _) if is_concern(event) && told.contains(&key) => continue,
                 (true, State::Wrong | State::Milder, false) | (true, State::Again, _) => false,
                 (true, State::Fine, true) => true,
                 (true, State::Unknown | State::Wrong | State::Milder, _) | (_, _, false) => {
@@ -298,7 +343,18 @@ impl Notices {
                     .execute(&mut *tx)
                     .await?;
                 }
+                if is_concern(event) {
+                    sqlx::query(
+                        "UPDATE concerns SET told = 1
+                         WHERE dismissed_ms IS NULL AND job_id = ? AND kind = ?",
+                    )
+                    .bind(subject)
+                    .bind(name(event)?)
+                    .execute(&mut *tx)
+                    .await?;
+                }
                 let told_of = match event {
+                    NoticeEvent::ServerUpdate => Some("UPDATE server_update SET told = version"),
                     NoticeEvent::LockLowering => Some("UPDATE lock_state SET lowering_told = 1"),
                     NoticeEvent::ClockJumped => Some("UPDATE lock_state SET jump_told = 1"),
                     _ => None,
@@ -470,7 +526,7 @@ fn about_job(
     overdue_days: u32,
     overdue_since: Option<i64>,
     now_ms: i64,
-) -> Result<[(NoticeEvent, State); 5], sqlx::Error> {
+) -> Result<[(NoticeEvent, State); 7], sqlx::Error> {
     let last: Option<RunState> = row.last_state.as_deref().map(parse).transpose()?;
     let (failed, gaps) = match last {
         _ if !job.enabled => (State::Moot, State::Moot),
@@ -491,7 +547,8 @@ fn about_job(
         // The admin allows more days, or set the schedule anew.
         Some(_) => State::Moot,
     };
-    let alarm = match (row.alarmed, row.alarmed_anew) {
+    // Whether one is open, and whether one of them was not told yet.
+    let warning = |open: bool, anew: bool| match (open, anew) {
         (_, true) => State::Again,
         (true, false) => State::Wrong,
         (false, false) => State::Fine,
@@ -500,7 +557,15 @@ fn about_job(
         (NoticeEvent::BackupFailed, failed),
         (NoticeEvent::BackupGaps, gaps),
         (NoticeEvent::BackupOverdue, overdue),
-        (NoticeEvent::MassChange, alarm),
+        (
+            NoticeEvent::MassChange,
+            warning(row.alarmed, row.alarmed_anew),
+        ),
+        (
+            NoticeEvent::FolderEmpty,
+            warning(row.emptied, row.emptied_anew),
+        ),
+        (NoticeEvent::NothingNew, warning(row.still, row.still_anew)),
         // Also of a job that is off: its backups are still what somebody counts on.
         (
             NoticeEvent::TrialFailed,

@@ -153,6 +153,8 @@ pub enum Deed {
     QuotaSet,
     CheckChanged,
     AlarmDismissed,
+    /// An emergency drill was finished: every step done, or passed over because there is none.
+    DrillDone,
     /// A backup that was kept may be deleted by the retention again.
     BackupReleased,
     /// An invite for a new device was made.

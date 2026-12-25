@@ -11,6 +11,7 @@ mod rescue;
 mod shares;
 mod sign_in;
 mod snapshots;
+mod upkeep;
 mod watch;
 mod who;
 
@@ -49,6 +50,10 @@ use sign_in::{
 use snapshots::{
     changes, device_search, file, folder, in_turn, keep, preview, release, remove_snapshot,
     remove_snapshots, restore, restore_image, search, zip,
+};
+use upkeep::{
+    dismiss_concern, drill, drill_key, drill_step, save_drill, save_server_update, server_update,
+    set_look,
 };
 use watch::{
     check, copy, dismiss_alarm, lock, notices, prepare_copy, save_check, save_copy, save_notices,
@@ -183,6 +188,12 @@ pub fn router(app: &Arc<App>) -> Router<Arc<App>> {
             post(disable_member_factor),
         )
         .route("/activity", get(activity))
+        .route("/drill", get(drill).put(save_drill))
+        .route("/drill/steps", post(drill_step))
+        .route("/drill/key", post(drill_key))
+        .route("/concerns/{id}/dismiss", post(dismiss_concern))
+        .route("/server-update", get(server_update).put(save_server_update))
+        .route("/devices/{id}/look", put(set_look))
         .route_layer(from_fn_with_state(app.clone(), require_admin));
     Router::new()
         .route("/health", get(health))

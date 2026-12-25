@@ -21,6 +21,7 @@ use crate::commands::{self, Browsing, Commands};
 use crate::config::Config;
 use crate::copy::SecondCopy;
 use crate::devices::{DeviceError, Devices};
+use crate::drill::Drill;
 use crate::heartbeat::Heartbeat;
 use crate::image_files::Places;
 use crate::jobs::{Jobs, JobsError};
@@ -34,6 +35,7 @@ use crate::proxies::TrustedProxies;
 use crate::rescue::Rescue;
 use crate::restores::{RestoreError, Restores};
 use crate::room::Room;
+use crate::server_update::ServerUpdates;
 use crate::shares::Shares;
 use crate::store::{RunOf, Store, StoreError, Sweep};
 use crate::tickets::Tickets;
@@ -132,6 +134,8 @@ pub struct App {
     pub outgoing: Outgoing,
     /// `None` until whoever starts the server gives it one.
     pub heartbeat: Option<Heartbeat>,
+    pub drill: Drill,
+    pub server_update: ServerUpdates,
     /// How long a device may take to list a folder.
     pub browse_wait: Duration,
     stored: Mutex<Stored>,
@@ -348,6 +352,8 @@ impl App {
             copy: SecondCopy::new(&store, None),
             outgoing: Outgoing::default(),
             heartbeat: None,
+            drill: Drill::new(store.pool()),
+            server_update: ServerUpdates::new(store.pool()),
             store,
             attempts: Attempts::default(),
             rescue_attempts: Attempts::default(),
@@ -634,6 +640,27 @@ impl App {
             tokio::select! {
                 () = self.notify(now_ms()) => {}
                 _ = stopped.wait_for(|stop| *stop) => {}
+            }
+        }
+    }
+
+    /// Asks for a newer version of the server while the admin wants that, right away when it is
+    /// turned on.
+    pub async fn look_for_versions(&self) {
+        let mut stopping = self.stopping.subscribe();
+        loop {
+            tokio::select! {
+                looked = self.server_update.look(&self.outgoing, now_ms()) => {
+                    if let Err(error) = looked {
+                        eprintln!("error: {error}");
+                    }
+                }
+                _ = stopping.wait_for(|stop| *stop) => return,
+            }
+            tokio::select! {
+                () = tokio::time::sleep(self.housekeeping) => {}
+                () = self.server_update.turned_on.notified() => {}
+                _ = stopping.wait_for(|stop| *stop) => return,
             }
         }
     }

@@ -102,6 +102,9 @@ export const ERROR_CODES = [
   "image_unsupported",
   "share_gone",
   "too_many_shares",
+  "drill",
+  "wrong_key",
+  "look",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number] | "unreachable" | "other";
 

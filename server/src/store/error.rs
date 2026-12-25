@@ -48,6 +48,8 @@ pub enum StoreError {
     Paused,
     #[error("{0} is not a snapshot")]
     NoSnapshot(i64),
+    #[error("there is no such warning {0}")]
+    NoConcern(i64),
     #[error("a device restores from snapshot {0}")]
     Restoring(i64),
     #[error("the admin keeps snapshot {0}; it can go once that mark is taken off")]

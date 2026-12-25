@@ -106,6 +106,8 @@ pub enum JobsError {
     Move,
     #[error("a restore takes at most 1000 valid paths")]
     Paths,
+    #[error("the folder to look into is not an absolute path on that device")]
+    Folder,
     #[error("the folder to restore to is not an absolute path on that device")]
     Target,
     #[error("files go back to their original place only on the same platform")]

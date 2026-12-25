@@ -13,9 +13,11 @@ use hangar_backup_protocol::watch::Alarm;
 use hangar_backup_protocol::{compare_paths, Entry, EntryKind};
 use sqlx::SqliteConnection;
 
+use super::concerns::{self, Findings, Watched};
 use super::objects::{ObjectError, ObjectName};
 use super::runs::object_name;
 use super::{count_files, read_page, Store, StoreError};
+use crate::names::{from_json, parse};
 use crate::person::{in_scope, Person};
 
 /// An alarm takes at least this many files, and this part of all, in percent.
@@ -177,7 +179,7 @@ fn differs(before: &EntryKind, after: &EntryKind) -> bool {
     }
 }
 
-fn is_file(entry: &Entry) -> bool {
+pub(super) fn is_file(entry: &Entry) -> bool {
     matches!(entry.kind, EntryKind::File { .. })
 }
 
@@ -411,18 +413,29 @@ impl Store {
     /// itself is damaged, or no earlier backup is readable. A damaged list to compare with is
     /// replaced by another one.
     async fn compare_one(&self, run: i64) -> Result<(), StoreError> {
-        let job: Option<(i64, i64, i64, i64)> = sqlx::query_as(
-            "SELECT jobs.id, started_ms, chosen_ms,
+        let job: Option<Compared> = sqlx::query_as(
+            "SELECT jobs.id AS job, started_ms, chosen_ms,
                (SELECT COALESCE(MAX(run_id), 0) FROM alarms JOIN runs AS own ON own.id = run_id
-                WHERE own.job_id = jobs.id)
-             FROM runs JOIN jobs ON jobs.id = job_id WHERE runs.id = ?",
+                WHERE own.job_id = jobs.id) AS last_alarm,
+               platform, COALESCE(json_extract(settings, '$.paths'), '[]') AS paths
+             FROM runs JOIN jobs ON jobs.id = job_id JOIN devices ON devices.id = jobs.device_id
+             WHERE runs.id = ?",
         )
         .bind(run)
         .fetch_optional(&self.db.pool)
         .await?;
-        let Some((job, started_ms, chosen_ms, last_alarm)) = job else {
+        let Some(Compared {
+            job,
+            started_ms,
+            chosen_ms,
+            last_alarm,
+            platform,
+            paths,
+        }) = job
+        else {
             return Ok(());
         };
+        let unseen = Watched::new(parse(&platform)?, from_json(&paths)?);
         let earlier: Vec<(i64, i64)> = sqlx::query_as(
             "SELECT id, started_ms FROM runs
              WHERE job_id = ? AND id < ? AND has_snapshot = 1 ORDER BY id DESC",
@@ -439,17 +452,28 @@ impl Store {
         });
         let mut seen: HashMap<usize, Option<Raised>> = HashMap::new();
         let mut trouble = None;
+        // What the backup before it says about the job.
+        let mut findings = None;
         for candidates in [before, base.unwrap_or_default()] {
             for at in candidates {
                 let outcome = match seen.get(&at) {
                     // Readable, and nothing unusual.
                     Some(Some(_)) => break,
                     Some(None) => continue,
-                    None => self.touched(run, earlier[at], chosen_ms).await,
+                    None => {
+                        let mut watched = unseen.clone();
+                        let touched = self.touched(run, earlier[at], chosen_ms, &mut watched);
+                        let touched = touched.await;
+                        if touched.is_ok() && findings.is_none() {
+                            let chosen_anew = chosen_ms > earlier[at].1;
+                            findings = Some(self.found(run, watched, chosen_anew).await?);
+                        }
+                        touched
+                    }
                 };
                 match outcome {
                     Ok(raised) if is_alarm(&raised) => {
-                        return self.compared(run, Some(raised)).await;
+                        return self.compared(run, Some(raised), findings).await;
                     }
                     Ok(raised) => {
                         seen.insert(at, Some(raised));
@@ -458,7 +482,7 @@ impl Store {
                     Err(error) => match self.broken(run, &error).await? {
                         Broken::New => {
                             eprintln!("error: backup {run} cannot be compared: {error}");
-                            return self.compared(run, None).await;
+                            return self.compared(run, None, None).await;
                         }
                         Broken::Earlier => {
                             eprintln!("error: backup {run} is compared with another one: {error}");
@@ -475,7 +499,24 @@ impl Store {
         }
         match trouble {
             Some(error) => Err(error),
-            None => self.compared(run, None).await,
+            None => self.compared(run, None, findings).await,
+        }
+    }
+
+    /// See [`Store::findings`]. A page of the new list that both backups have was not read so far, and
+    /// one that is damaged says nothing about the folders.
+    async fn found(
+        &self,
+        run: i64,
+        watched: Watched,
+        chosen_anew: bool,
+    ) -> Result<Findings, StoreError> {
+        match self.findings(run, watched, chosen_anew).await {
+            Ok(findings) => Ok(findings),
+            Err(error) => match self.broken(run, &error).await? {
+                Broken::New | Broken::Earlier => Ok(Findings::default()),
+                Broken::Unknown => Err(error),
+            },
         }
     }
 
@@ -485,15 +526,19 @@ impl Store {
         run: i64,
         (before, before_ms): (i64, i64),
         chosen_ms: i64,
+        watched: &mut Watched,
     ) -> Result<Raised, StoreError> {
         let (mut changed, mut removed, mut added) = (0, 0, 0);
         // New files do not count: a job may grow as much as it likes.
         let total = self
-            .compare(before, run, |difference| match difference {
-                Difference::Changed { before, .. } if is_file(before) => changed += 1,
-                Difference::Removed(entry) if is_file(entry) => removed += 1,
-                Difference::Added(entry) if is_file(entry) => added += 1,
-                _ => {}
+            .compare(before, run, |difference| {
+                watched.tell(&difference);
+                match difference {
+                    Difference::Changed { before, .. } if is_file(before) => changed += 1,
+                    Difference::Removed(entry) if is_file(entry) => removed += 1,
+                    Difference::Added(entry) if is_file(entry) => added += 1,
+                    _ => {}
+                }
             })
             .await?;
         // What the admin no longer backs up is not lost.
@@ -536,12 +581,18 @@ impl Store {
         Ok(if shared { Broken::New } else { Broken::Earlier })
     }
 
-    async fn compared(&self, run: i64, alarm: Option<Raised>) -> Result<(), StoreError> {
+    async fn compared(
+        &self,
+        run: i64,
+        alarm: Option<Raised>,
+        findings: Option<Findings>,
+    ) -> Result<(), StoreError> {
         let mut tx = self.db.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("UPDATE runs SET to_compare = 0 WHERE id = ?")
             .bind(run)
             .execute(&mut *tx)
             .await?;
+        concerns::note(&mut tx, run, &findings.unwrap_or_default()).await?;
         if let Some(alarm) = alarm {
             // Nothing when the job is gone meanwhile, with its run.
             sqlx::query(
@@ -598,6 +649,18 @@ impl Store {
             .then_some(())
             .ok_or(StoreError::NoSnapshot(run))
     }
+}
+
+/// A backup to compare, with what counts of its job.
+#[derive(sqlx::FromRow)]
+struct Compared {
+    job: i64,
+    started_ms: i64,
+    chosen_ms: i64,
+    last_alarm: i64,
+    platform: String,
+    /// As JSON.
+    paths: String,
 }
 
 #[derive(sqlx::FromRow)]

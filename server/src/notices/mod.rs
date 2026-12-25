@@ -41,7 +41,7 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 const DEFAULT_OVERDUE_DAYS: u32 = 5;
 /// All that can be chosen: the weekly report has a setting of its own, and the last word to a channel
 /// is always sent.
-const EVENTS: [NoticeEvent; 22] = [
+const EVENTS: [NoticeEvent; 26] = [
     NoticeEvent::BackupFailed,
     NoticeEvent::BackupGaps,
     NoticeEvent::BackupOverdue,
@@ -51,6 +51,10 @@ const EVENTS: [NoticeEvent; 22] = [
     NoticeEvent::DiskLow,
     NoticeEvent::TrialFailed,
     NoticeEvent::QuotaNear,
+    NoticeEvent::FolderEmpty,
+    NoticeEvent::NothingNew,
+    NoticeEvent::ServerUpdate,
+    NoticeEvent::DrillDue,
     NoticeEvent::LockLowering,
     NoticeEvent::LockRaised,
     NoticeEvent::ClockJumped,
@@ -67,7 +71,16 @@ const EVENTS: [NoticeEvent; 22] = [
 ];
 /// Those that settings from before them cannot name. They are on until somebody saves the settings
 /// without them, which the key in `meta` tells.
-const NEWER: [(&str, &[NoticeEvent]); 5] = [
+const NEWER: [(&str, &[NoticeEvent]); 6] = [
+    (
+        "notices_know_upkeep",
+        &[
+            NoticeEvent::FolderEmpty,
+            NoticeEvent::NothingNew,
+            NoticeEvent::ServerUpdate,
+            NoticeEvent::DrillDue,
+        ],
+    ),
     (
         "notices_know_lock",
         &[

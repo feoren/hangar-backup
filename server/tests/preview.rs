@@ -169,3 +169,31 @@ async fn a_file_of_crumbs_is_shown_quickly() {
     assert_eq!(shown.header("hangar-backup-cut"), Some("1"));
     setup.server.stop().await;
 }
+
+/// A small file that unpacks to more than a browser has memory for.
+#[tokio::test]
+async fn a_picture_with_too_many_pixels_is_not_shown() {
+    let png = |width: u32, height: u32| {
+        let sides = [width.to_be_bytes(), height.to_be_bytes()].concat();
+        [b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR", &sides[..], &[0; 64]].concat()
+    };
+    let (most, more) = (png(10_000, 10_000), png(10_001, 10_000));
+    // The size of a photo stands after what the camera says, here in another chunk.
+    let words = [b"\xff\xd8\xff\xe1\xff\xff", &[7; 0xFFFD][..]].concat();
+    let frame = b"\xff\xc0\0\x11\x08\xff\xff\xff\xff\x03";
+    let files = vec![
+        file("/home/me/a", &[&most]),
+        file("/home/me/b", &[&more]),
+        file("/home/me/c", &[&words, frame]),
+        file("/home/me/d", &[&words]),
+    ];
+    let setup = Setup::new("preview-pixels", files, &[&most, &more, &words, frame]).await;
+    for (name, status) in [("a", 200), ("b", 413), ("c", 413), ("d", 200)] {
+        let shown = setup.show(name).await;
+        assert_eq!(shown.status, status, "{name}");
+        if status == 413 {
+            assert_eq!(shown.code(), "too_large", "{name}");
+        }
+    }
+    setup.server.stop().await;
+}
