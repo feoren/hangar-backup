@@ -2,6 +2,7 @@
 // keeps to docs/http-api.md, holds everything in memory and needs nothing but its clock: what is
 // started runs for a few seconds and ends well.
 import * as data from "./data.mjs";
+import { cover, measure } from "./measure.mjs";
 
 const MB = 1e6;
 const GB = 1e9;
@@ -136,7 +137,8 @@ const CODES = [
  * starts: a backup that looks wrong, a pause, a limit that is nearly reached and newer agents,
  * `damaged` the backups the last check found damaged, `members` whether there are users beside the
  * admin, `as` the name of the one who is signed in, `lockDays` the lock period,
- * `disks` whether a whole disk is backed up.
+ * `disks` whether a whole disk is backed up, `fresh` a server that was just set up: no computer until
+ * the first invite, `live` whether a long backup is on its way, `runSeconds` how long one takes.
  * `answer` returns `undefined` for a request this server does not know; `file` stands for bytes.
  */
 export function createBackend({
@@ -150,6 +152,9 @@ export function createBackend({
   lockDays = null,
   disks = false,
   groups = false,
+  fresh = false,
+  live = false,
+  runSeconds = TAKES.run,
 }) {
   const made = data.makeData({ now: clock(), offsetMinutes, version, disks });
   const { devices, jobs, opened } = made;
@@ -166,6 +171,14 @@ export function createBackend({
     ]),
   );
   let nextId = runs[0].id + 1000;
+  let keySaved = !fresh;
+  /** It connects as soon as somebody made an invite. */
+  const newcomer = fresh ? { ...devices[0], quota: { bytes: null } } : null;
+  if (fresh) {
+    devices.length = 0;
+    jobs.length = 0;
+    [runs, restores] = [[], []];
+  }
 
   let { members, deeds } = withMembers ? made.people : { members: [], deeds: [] };
   /** Who is signed in; `null` for the admin. */
@@ -345,7 +358,12 @@ export function createBackend({
   const active = (what) => going.find((one) => one.what === what);
 
   function begin(what, details) {
-    const entry = { what, from: clock(), until: clock() + TAKES[what], ...details };
+    const entry = {
+      what,
+      from: clock(),
+      until: clock() + (what === "run" ? runSeconds : TAKES[what]),
+      ...details,
+    };
     going.push(entry);
     return entry;
   }
@@ -378,6 +396,7 @@ export function createBackend({
     going.splice(going.indexOf(one), 1);
     const run = { ...one.run };
     delete run.held;
+    delete run.expected;
     runs = [
       {
         ...run,
@@ -440,6 +459,8 @@ export function createBackend({
       message: null,
       restorable: false,
       warnings: [],
+      // An image is read in full; of files the server knows what the last backup had.
+      expected: { files, bytes: job.image ? read : size, heard_ms: clock() * 1000 },
     };
     const amount = (part) => ({
       files: Math.round(files * part),
@@ -453,7 +474,10 @@ export function createBackend({
     const entry = begin("run", {
       job: job.id,
       run,
-      progress: () => Object.assign(run, { stats: amount(share(entry)) }),
+      progress: () => {
+        Object.assign(run, { stats: amount(share(entry)) });
+        run.expected.heard_ms = clock() * 1000;
+      },
       done: () => {
         Object.assign(run, {
           state: "succeeded",
@@ -462,6 +486,7 @@ export function createBackend({
           current_path: null,
           restorable: true,
         });
+        delete run.expected;
         runs = [run, ...runs];
         commands.set(entry.command, { result: "done" });
       },
@@ -736,6 +761,15 @@ export function createBackend({
     return ok(made);
   }
 
+  if (live) {
+    // A third of it is done already.
+    const entry = backUp(jobs[0], "full");
+    const before = Math.round(runSeconds / 3);
+    entry.from -= before;
+    entry.until -= before;
+    entry.run.started_at -= before;
+  }
+
   function answer(method, address, body) {
     if (method !== "HEAD") return reply(method, address, body);
     if (!DOWNLOADS.test(address.pathname)) return undefined;
@@ -779,7 +813,7 @@ export function createBackend({
         return ok({
           state: signedIn ? "signed_in" : "signed_out",
           server_version: signedIn ? version : null,
-          recovery_key_saved: true,
+          recovery_key_saved: keySaved,
           role: signedIn ? (user ? "member" : "admin") : null,
           name: signedIn ? (user?.name ?? null) : null,
           has_members: members.length > 0,
@@ -894,6 +928,8 @@ export function createBackend({
         note("lock_lowering_withdrawn");
         return ok();
       case "POST /recovery-key/saved":
+        keySaved = true;
+        return ok();
       case "POST /retention/resume":
         note("retention_resumed");
         return ok();
@@ -971,6 +1007,14 @@ export function createBackend({
         return data.browse(id, body.path)
           ? ok(data.browse(id, body.path))
           : refused(409, "not_listed");
+      case "POST /devices/#/measure":
+        if (!deviceOf(id).online) return refused(504, "silent");
+        return ok(measure(body, { bytesPerSecond: 11.4 * MB }));
+      case "POST /devices/#/cover": {
+        if (!deviceOf(id).online) return refused(504, "silent");
+        const own = jobs.filter((job) => job.device_id === id && !job.image);
+        return ok(cover(body.path, runs, own));
+      }
       case "POST /devices/#/disks":
         if (!deviceOf(id).online) return refused(504, "silent");
         return ok({ disks: data.DISKS[id] ?? [] });
@@ -1011,6 +1055,7 @@ export function createBackend({
         return ok();
       case "POST /enrollments":
         note("device_invited");
+        if (newcomer && devices.length === 0) devices.push(newcomer);
         return ok(data.enrollment(clock()));
       case "GET /downloads":
         return ok(data.downloads);

@@ -396,6 +396,8 @@ export interface Device {
   canWake: boolean;
   /** Whether its agent never writes through links, without which a member cannot restore there. */
   canNoLinks: boolean;
+  /** Whether its agent counts what lies in folders and tells what no backup has; known likewise. */
+  canMeasure: boolean;
   /** It may not connect any more; its backups are still there. */
   detached: boolean;
   limits: DeviceLimits;
@@ -514,6 +516,7 @@ const device = object<wire.Device, Device>((value) => ({
   canPause: value("can_pause", optional(flag)) ?? false,
   canWake: value("can_wake", optional(flag)) ?? false,
   canNoLinks: value("can_no_links", optional(flag)) ?? false,
+  canMeasure: value("can_measure", optional(flag)) ?? false,
   detached: value("detached", optional(flag)) ?? false,
   limits: value("limits", optional(deviceLimits)) ?? NO_LIMITS,
   pause: value("pause", optional(pause)),
@@ -954,6 +957,16 @@ export interface Run {
   kept?: string;
   /** Nobody can delete it before, because of the lock period. */
   lockedUntil?: number;
+  /** What it will go through while it runs, once the server can tell. */
+  expected?: Expected;
+}
+
+/** How much a running backup goes through, not how much of it is new. */
+export interface Expected {
+  files: number;
+  bytes: number;
+  /** When the server last heard how far it is. */
+  heardMs: number;
 }
 
 const stats = object<wire.RunStats, RunStats>((value) => ({
@@ -987,6 +1000,7 @@ const run = object<wire.Run, Run>((value) => ({
   ...value.all(damagedOf),
   ...value.all(keptOf),
   ...value.all(lockedOf),
+  ...value.all(expectedOf),
 }));
 
 const postponedOf = object<Pick<wire.Run, "postponed">, Pick<Run, "postponed">>((value) =>
@@ -1000,6 +1014,20 @@ const damagedOf = object<Pick<wire.Run, "damaged">, Pick<Run, "damaged">>((value
 const keptOf = object<Pick<wire.Run, "kept">, Pick<Run, "kept">>((value) => {
   const kept = value("kept", optional(text));
   return kept === null ? {} : { kept };
+});
+
+const expectedOf = object<Pick<wire.Run, "expected">, Pick<Run, "expected">>((value) => {
+  const expected = value(
+    "expected",
+    optional(
+      object<wire.Expected, Expected>((all) => ({
+        files: all("files", number),
+        bytes: all("bytes", number),
+        heardMs: all("heard_ms", number),
+      })),
+    ),
+  );
+  return expected === null ? {} : { expected };
 });
 
 const lockedOf = object<Pick<wire.Run, "locked_until">, Pick<Run, "lockedUntil">>((value) => {

@@ -7,6 +7,7 @@ import { vi } from "vitest";
 import { createBackend, type BackendOptions } from "../demo/backend.mjs";
 import { parseErrorCode } from "./api";
 import { forgetServerClock } from "./calendar";
+import { forgetRuns } from "./live";
 import { text } from "./text";
 
 export interface Request {
@@ -112,6 +113,7 @@ export async function show(page: ReactNode) {
 
 export function clear() {
   forgetServerClock();
+  forgetRuns();
   act(() => {
     root?.unmount();
   });

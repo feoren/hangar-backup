@@ -22,8 +22,10 @@ import { Health } from "./Health";
 import { Icon } from "./Icon";
 import { JobRow } from "./JobRow";
 import { rememberedView, rememberView, type Card } from "./overviewView";
+import { tabOf } from "./live";
 import { ProtectionCheck } from "./ProtectionCheck";
 import { useRights } from "./rights";
+import { isFirstTime } from "./start";
 import { Link } from "./router";
 import { cardAddress } from "./settingsCards";
 import { text } from "./text";
@@ -83,10 +85,12 @@ async function fetchEverything(): Promise<Answer<Everything>> {
   };
 }
 
+const isRunning = ({ overview }: Everything) => overview.running.length > 0;
+
 /** Everything whoever is signed in may see, asked again and again. */
 export function useEverything() {
   const { manage } = useRights();
-  return useLoaded(manage ? fetchEverything : fetchGiven, REFRESH_MS);
+  return useLoaded(manage ? fetchEverything : fetchGiven, REFRESH_MS, isRunning);
 }
 
 export const REFRESH_MS = 3000;
@@ -126,7 +130,7 @@ export function Overview({ keySaved }: OverviewProps) {
   };
   return (
     <>
-      <PageTitle title={text("nav.overview")}>
+      <PageTitle title={text("nav.overview")} tab={tabOf(overview.running)}>
         {devices.length > 0 && (
           <button
             type="button"
@@ -150,7 +154,7 @@ export function Overview({ keySaved }: OverviewProps) {
       {error && <Waiting error={error} />}
       {devices.length === 0 ? (
         manage ? (
-          <Welcome add={add} />
+          <Welcome />
         ) : (
           <NothingGiven />
         )
@@ -161,6 +165,7 @@ export function Overview({ keySaved }: OverviewProps) {
           <Health {...value} />
           {manage && (
             <>
+              {isFirstTime(value) && <GoOnStarting />}
               <Notices overview={overview} reload={reload} />
               <AgentUpdates devices={devices} reload={reload} />
             </>
@@ -251,7 +256,7 @@ function NothingGiven() {
 }
 
 /** The first visit: what happens, in three steps, and the one button that begins it. */
-function Welcome({ add }: { add: () => void }) {
+function Welcome() {
   return (
     <section className="welcome card" aria-labelledby="welcome">
       <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width={56} height={56} />
@@ -262,11 +267,23 @@ function Welcome({ add }: { add: () => void }) {
         <li>{text("welcome.choose")}</li>
         <li>{text("welcome.done")}</li>
       </ol>
-      <button type="button" onClick={add}>
-        <Icon name="plus" />
-        {text("device.add")}
-      </button>
+      <Link to="/start" className="button">
+        {text("start.begin")}
+      </Link>
     </section>
+  );
+}
+
+/** Computers are there, but nothing is backed up yet. */
+function GoOnStarting() {
+  return (
+    <div className="notice banner still">
+      <Icon name="check" />
+      <p>{text("start.unfinished")}</p>
+      <Link to="/start" className="button">
+        {text("start.go_on")}
+      </Link>
+    </div>
   );
 }
 

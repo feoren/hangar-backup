@@ -101,3 +101,7 @@ One English term per German domain term. Code, comments and documentation use th
 | Gruppe (von Computern) | group | a name computers share, under which they stand together on the overview |
 | Aussehen (eines Computers) | look | its group, symbol, color and position, the same for everyone |
 | Ansicht (der Übersicht) | view | size, order and hidden cards, remembered by one browser |
+| Vorschau (eines Backups) | size preview | how many files and how much data the chosen folders hold, and how long the first backup takes; counted by the agent |
+| Ausschluss-Gruppe | exclude group | patterns that are left out together with one tick, for example "Temporary files" |
+| Vor dem Löschen prüfen | cover check | whether everything in a folder is in backups, compared by size and time |
+| Einrichten | first steps | the way from the password to the first backup, at `/start` |

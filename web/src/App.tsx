@@ -2,7 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 
 import { fetchSession, logOut, onSignedOut, type SessionInfo } from "./api";
 import { ActivityPage } from "./ActivityPage";
+import { AtPage } from "./AtPage";
 import { ChangesPage } from "./ChangesPage";
+import { CoverPage } from "./CoverPage";
 import { DevicePage } from "./DevicePage";
 import { DeviceSearchPage } from "./DeviceSearchPage";
 import { draftsBelongTo, forgetDrafts, keepDrafts, releaseDrafts } from "./draft";
@@ -25,6 +27,7 @@ import { Settings } from "./Settings";
 import { SharedPage } from "./SharedPage";
 import { JoinForm, LoginForm, SetupForm } from "./SignIn";
 import { SnapshotPage } from "./SnapshotPage";
+import { StartPage } from "./StartPage";
 import { StatisticsPage } from "./StatisticsPage";
 import { remember, remembered } from "./stored";
 import { text } from "./text";
@@ -133,7 +136,13 @@ function Entrance({ session, refresh }: EntranceProps) {
     );
   }
   return session.state === "setup" ? (
-    <SetupForm done={refresh} />
+    <SetupForm
+      done={async () => {
+        // The first steps, from the recovery key to the first backup.
+        navigate("/start", "replace");
+        await refresh();
+      }}
+    />
   ) : (
     <LoginForm done={refresh} hasMembers={session.hasMembers} />
   );
@@ -156,6 +165,8 @@ const NAVIGATION: { to: string; icon: IconName; name: MessageKey; pages: Route["
       "move",
       "moved",
       "rescue",
+      "cover",
+      "start",
     ],
   },
   { to: "/search", icon: "file", name: "nav.files", pages: ["find"] },
@@ -163,7 +174,7 @@ const NAVIGATION: { to: string; icon: IconName; name: MessageKey; pages: Route["
     to: "/runs",
     icon: "runs",
     name: "nav.runs",
-    pages: ["runs", "run", "snapshot", "restore", "versions", "changes"],
+    pages: ["runs", "run", "snapshot", "restore", "versions", "changes", "at"],
   },
   { to: "/statistics", icon: "statistics", name: "statistics", pages: ["statistics"] },
   {
@@ -189,7 +200,7 @@ function SignedIn({ session, refresh }: SignedInProps) {
   }, []);
   useQuickKey(search);
   // There the card of the key says it itself.
-  const besideKey = route.page === "settings" && route.tab === "safe";
+  const besideKey = route.page === "start" || (route.page === "settings" && route.tab === "safe");
   const fold = text(folded ? "menu.unfold" : "menu.fold");
   // The names say it themselves while they are there.
   const hint = (name: string) => (folded ? name : undefined);
@@ -285,6 +296,8 @@ function Page({ route, session, refresh }: SignedInProps & { route: Route }) {
   switch (route.page) {
     case "overview":
       return <Overview keySaved={session.recoveryKeySaved} />;
+    case "start":
+      return <StartPage keySaved={session.recoveryKeySaved} refresh={refresh} />;
     case "runs":
       return <History filter={route} />;
     case "find":
@@ -322,6 +335,10 @@ function Page({ route, session, refresh }: SignedInProps & { route: Route }) {
     case "snapshot":
       // Without a key: from one backup of a job to the next the page stays.
       return <SnapshotPage id={route.id} path={route.path} partition={route.partition} />;
+    case "cover":
+      return <CoverPage key={route.id} id={route.id} path={route.path} />;
+    case "at":
+      return <AtPage key={`${String(route.id)} ${route.path}`} id={route.id} path={route.path} />;
     case "versions":
       return (
         <VersionsPage key={`${String(route.id)} ${route.path}`} id={route.id} path={route.path} />

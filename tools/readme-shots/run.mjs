@@ -77,6 +77,137 @@ const typeInDialog = (value) => `(() => {
   field.dispatchEvent(new Event("input", { bubbles: true }));
 })()`;
 
+/** A clock that goes ten times as fast, for a backup that is on its way. */
+const quick = () => NOW + Math.floor(performance.now() / 100);
+
+const button = (label) => shows("main button, main a.button", label);
+const press = (label) => click("main button, main a.button", label);
+const KEY_LATER = { run: press("Do this later"), ready: button("Add computer") };
+const FIRST_JOB = [
+  KEY_LATER,
+  { run: press("Add computer"), ready: shows("dialog .added") },
+  {
+    run: click("dialog .actions button:last-child"),
+    ready: `!document.querySelector("dialog") && ${shows(".measured strong", "About")}`,
+  },
+];
+
+/** From a new server to the first backup, and what helps on the way; each also on a phone. */
+const FIRST_STEPS = [
+  { name: "welcome", address: "/", state: { fresh: true }, ready: button("Start setting up") },
+  { name: "start-key", address: "/start", state: { fresh: true }, ready: button("Do this later") },
+  {
+    name: "start-computer",
+    address: "/start",
+    state: { fresh: true },
+    ready: button("Do this later"),
+    steps: [KEY_LATER],
+  },
+  {
+    name: "start-job",
+    address: "/start",
+    state: { fresh: true },
+    ready: button("Do this later"),
+    steps: FIRST_JOB,
+    height: 1000,
+  },
+  {
+    name: "start-backup",
+    address: "/start",
+    state: { fresh: true, clock: quick, runSeconds: 7_200 },
+    ready: button("Do this later"),
+    steps: [
+      ...FIRST_JOB,
+      { run: press("Save and back up"), ready: shows(".live span:last-child", "about") },
+    ],
+  },
+  {
+    name: "start-done",
+    address: "/start",
+    state: { fresh: true, clock: quick, runSeconds: 5 },
+    ready: button("Do this later"),
+    steps: [...FIRST_JOB, { run: press("Save and back up"), ready: button("Open backup") }],
+  },
+  {
+    name: "leave-out",
+    address: "/devices/1/new-job",
+    top: ".leave-out",
+    ready: shows(".measured strong", "About"),
+    height: 1100,
+    steps: [
+      { run: `document.querySelector("details.advanced > summary").click()` },
+      {
+        run: `document.querySelector(".leave-out li:nth-child(3) summary").click()`,
+        ready: shows(".leave-out .saves", "Saves"),
+      },
+    ],
+  },
+  {
+    name: "measured",
+    address: "/devices/1/new-job",
+    ready: shows(".measured strong", "About"),
+    height: 1000,
+  },
+  {
+    name: "cover",
+    address: `/devices/1/cover?${new URLSearchParams({ path: "D:/Office/Contracts" })}`,
+    ready: button("Keep these backups"),
+  },
+  {
+    name: "cover-missing",
+    address: `/devices/1/cover?${new URLSearchParams({ path: "D:/Office" })}`,
+    ready: button("Back up this folder"),
+  },
+  {
+    name: "cover-unsure",
+    address: `/devices/1/cover?${new URLSearchParams({ path: "D:" })}`,
+    ready: shows(".cover h2", "This cannot"),
+  },
+  {
+    name: "cover-start",
+    address: "/devices/1/cover",
+    ready: button("Choose folder"),
+  },
+  {
+    name: "at-none",
+    address: `/devices/1/at?${new URLSearchParams({ path: "D:/Elsewhere" })}`,
+    ready: button("To the computer"),
+  },
+  {
+    name: "cover-card",
+    address: "/devices/1",
+    ready: button("Choose folder"),
+    height: 1700,
+  },
+  {
+    name: "live-run",
+    address: "/runs",
+    state: { live: true, clock: quick, runSeconds: 7_200 },
+    ready: `Boolean(document.querySelector("main a[href^='/runs/']"))`,
+    steps: [
+      {
+        run: `document.querySelector("main a[href^='/runs/']").click()`,
+        ready: shows(".live span:last-child", "about"),
+      },
+    ],
+    height: 900,
+  },
+  {
+    name: "live",
+    address: "/",
+    state: { live: true, clock: quick, runSeconds: 7_200 },
+    ready: shows(".live span:last-child", "about"),
+    height: 900,
+  },
+].flatMap((scene) => {
+  const file = `hangar-backup-${scene.name}`;
+  const phone = { name: `${scene.name}-phone`, file: `${file}-phone`, width: 360, height: 1200 };
+  return [
+    { ...scene, file, extra: true },
+    { ...scene, ...phone, extra: true },
+  ];
+});
+
 /**
  * The scenes, in README order. `file`: the image name without scheme; `address`: the page;
  * `ready`: what must be true once it is there; `steps`: what to run then, each with what must be
@@ -404,6 +535,7 @@ const SCENES = [
     height: 664,
     scale: 2,
   },
+  ...FIRST_STEPS,
 ];
 
 /** What the icon does every two seconds. */
@@ -577,8 +709,9 @@ async function main() {
     page = await launchBrowser(browser, path.join(WORK, "profile"));
     await answerAs(page, () => server.url);
     for (const scene of scenes) {
-      server = await startServer(REPO, version, scene.state);
       for (const scheme of SCHEMES) {
+        // A new one each time: a scene may change what the server has.
+        server = await startServer(REPO, version, scene.state);
         try {
           save(await render(page, server.url, scene, scheme), scene, scheme, out);
         } catch (error) {
@@ -589,10 +722,10 @@ async function main() {
           );
           throw error;
         }
+        problems.push(...server.unknown.map((request) => `no answer for ${request}`));
+        await server.close();
+        server = null;
       }
-      problems.push(...server.unknown.map((request) => `no answer for ${request}`));
-      await server.close();
-      server = null;
     }
     problems.push(...page.logs.filter((line) => /^(error|exception)/i.test(line)));
     if (problems.length > 0) throw new Error(`The pages reported:\n  ${problems.join("\n  ")}`);

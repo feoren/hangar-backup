@@ -36,6 +36,7 @@ import { ALL_RUNS, HistoryFilter, isFiltered } from "./HistoryFilter";
 import { HooksText } from "./HookFields";
 import { Icon } from "./Icon";
 import { isPaused, JobRow, Progress } from "./JobRow";
+import { tabOf } from "./live";
 import { REFRESH_MS, useEverything, type Everything } from "./Overview";
 import { plain, shownPath } from "./paths";
 import { Paused } from "./Pause";
@@ -638,9 +639,11 @@ async function fetchRunAndDevice(id: number): Promise<Answer<RunAndDevice>> {
     : { ok: false, error: "not_found" };
 }
 
+const isRunning = ({ run }: { run: Run }) => run.state === "running";
+
 export function RunPage({ id }: { id: number }) {
   const load = useCallback(() => fetchRunAndDevice(id), [id]);
-  const { value, error, reload } = useLoaded(load, REFRESH_MS);
+  const { value, error, reload } = useLoaded(load, REFRESH_MS, isRunning);
   const { manage } = useRights();
   const [deleted, setDeleted] = useState(false);
   if (!value) return <Waiting error={error} />;
@@ -650,7 +653,10 @@ export function RunPage({ id }: { id: number }) {
   const unnamed = run.stats.filesSkipped - run.warnings.length;
   return (
     <>
-      <PageTitle title={text("run.title", { job: run.jobName })}>
+      <PageTitle
+        title={text("run.title", { job: run.jobName })}
+        tab={run.state === "running" ? tabOf([run]) : null}
+      >
         {run.restorable && (
           <>
             {(manage || !run.image) && (

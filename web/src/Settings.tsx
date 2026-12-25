@@ -290,7 +290,8 @@ interface RecoveryKeyProps {
   refresh: () => Promise<void>;
 }
 
-function RecoveryKey({ saved, refresh }: RecoveryKeyProps) {
+/** The recovery key, shown after the password, and whether it was put away. */
+export function RecoveryKey({ saved, refresh }: RecoveryKeyProps) {
   const again = usePasswordAgain();
   const [key, setKey] = useState<string | null>(null);
   // Once it is saved it is rarely needed: the question for the password waits behind a button.

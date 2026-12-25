@@ -6,6 +6,7 @@ import {
   fetchDevices,
   fetchJobs,
   NEW_JOB,
+  runJob,
   type Answer,
   type Device,
   type Job,
@@ -30,11 +31,21 @@ import { Icon } from "./Icon";
 import { useConfirming } from "./Identify";
 import { IMAGE_EXAMPLES, imageError, imageName, isDevicePath, isImagePath } from "./image";
 import { isPaused } from "./JobRow";
+import { withUsual } from "./leaveOut";
+import { LeaveOutGroups } from "./LeaveOutGroups";
+import { MeasuredSize } from "./MeasuredSize";
 import { shownPath } from "./paths";
 import { RetentionPreview } from "./RetentionPreview";
-import { navigate } from "./router";
+import { Link, navigate } from "./router";
 import { OnConnectFields } from "./OnConnect";
-import { fullOnly, MethodFields, PlanFields, RetentionFields, withMethod } from "./Schedule";
+import {
+  fullOnly,
+  MethodFields,
+  PlanFields,
+  RetentionFields,
+  ScheduleText,
+  withMethod,
+} from "./Schedule";
 import {
   excludesFor,
   hoursOf,
@@ -48,6 +59,7 @@ import { SuggestedFolders } from "./SuggestedFolders";
 import { text } from "./text";
 import { Choice, ErrorText, Field, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
+import { useMeasure } from "./useMeasure";
 import { useSuggestions } from "./useSuggestions";
 
 interface NewJobProps {
@@ -81,6 +93,35 @@ export function NewJob({ deviceId, paths = [] }: NewJobProps) {
       save={async (settings) => {
         const answer = await createJob(deviceId, settings);
         if (answer.ok) navigate(`/jobs/${String(answer.value.id)}`, "replace");
+        return answer;
+      }}
+    />
+  );
+}
+
+interface FirstJobProps {
+  device: Device;
+  /** It is there, and its first backup is ordered. */
+  done: () => Promise<void>;
+}
+
+/** The first job of the first computer: only what is backed up is asked for, the rest is as most
+ * people want it. Its first backup begins right away. */
+export function FirstJob({ device, done }: FirstJobProps) {
+  return (
+    <JobForm
+      title={null}
+      device={device}
+      settings={NEW_JOB}
+      place={draftOfNew(device.id)}
+      isNew
+      back={`/devices/${String(device.id)}`}
+      save={async (settings) => {
+        const answer = await createJob(device.id, settings);
+        if (!answer.ok) return answer;
+        // Where this fails, the next step has the button for it.
+        await runJob(answer.value.id, "full");
+        await done();
         return answer;
       }}
     />
@@ -133,7 +174,8 @@ export function EditJob({ id }: { id: number }) {
 }
 
 interface JobFormProps {
-  title: string;
+  /** `null` where the page around it has one: then it is the short form of the first steps. */
+  title: string | null;
   /** Of a job that exists. */
   id?: number;
   device: Device;
@@ -165,7 +207,8 @@ function startOf(
   // A computer that is off may have changed since: nothing is proposed for it.
   const paths = wanted.length > 0 ? wanted : online ? usualPaths(known, isResting) : [];
   const preset = presetOf(settings, paths, known, platform);
-  return draftOf(preset, preset.name);
+  const draft = draftOf(preset, preset.name);
+  return { ...draft, excludes: withUsual(draft.excludes, platform) };
 }
 
 /** Starts with what was typed before the session ended, if anything, and can throw that away. */
@@ -222,6 +265,8 @@ function JobFields(props: JobFieldsProps) {
   const [picking, setPicking] = useState(false);
   const { sending, error, send } = useSending();
   const { platform } = device;
+  const brief = title === null;
+  const measuring = useMeasure({ device, paths, excludes, eager: isNew === true });
 
   const current: JobDraft = {
     ...start,
@@ -355,8 +400,8 @@ function JobFields(props: JobFieldsProps) {
 
   return (
     <>
-      <PageTitle title={title} />
-      <p className="muted subtitle">
+      {!brief && <PageTitle title={title} />}
+      <p className={brief ? "muted with-sign" : "muted subtitle"}>
         <Icon name="computer" />
         {device.name}
       </p>
@@ -369,14 +414,16 @@ function JobFields(props: JobFieldsProps) {
         </div>
       )}
       <form className="job-form" onSubmit={(event) => void submit(event)}>
-        <section className="card step" aria-labelledby="step-what">
-          <h2 id="step-what">
-            <span className="step-number" aria-hidden="true">
-              1
-            </span>
-            {text(isNew ? "suggest.title" : "job.paths")}
-          </h2>
-          {canChoose && (
+        <section className="card step" aria-labelledby={brief ? "start-step" : "step-what"}>
+          {!brief && (
+            <h2 id="step-what">
+              <span className="step-number" aria-hidden="true">
+                1
+              </span>
+              {text(isNew ? "suggest.title" : "job.paths")}
+            </h2>
+          )}
+          {canChoose && !brief && (
             <div className="content-choices" role="radiogroup" aria-labelledby="step-what">
               <Choice
                 name="content"
@@ -490,112 +537,142 @@ function JobFields(props: JobFieldsProps) {
                       : "job.paths.change",
                 )}
               </button>
+              <MeasuredSize
+                measuring={measuring}
+                platform={platform}
+                excludes={excludes}
+                first={isNew === true}
+              />
             </>
           )}
-        </section>
-        <section className="card step" aria-labelledby="step-when">
-          <h2 id="step-when">
-            <span className="step-number" aria-hidden="true">
-              2
-            </span>
-            {text("schedule")}
-          </h2>
-          <PlanFields
-            key={isFiles ? "files" : "image"}
-            method={method}
-            fullOnly={!isFiles}
-            schedules={schedules}
-            change={setSchedules}
-          />
-          {isFiles && (
-            <OnConnectFields
-              device={device}
-              paths={paths}
-              known={known}
-              connect={connect}
-              change={setConnect}
-            />
-          )}
-          {paused && <p className="notice">{text("job.paused.text")}</p>}
-          {turnsOn && <p className="muted">{text("job.turns_on")}</p>}
-        </section>
-        <section className="card step" aria-labelledby="step-name">
-          <h2 id="step-name">
-            <span className="step-number" aria-hidden="true">
-              3
-            </span>
-            {text("job.name.title")}
-          </h2>
-          <Field
-            label={text("name")}
-            hint={text("job.name.hint")}
-            value={name}
-            change={(typed) => {
-              setName(typed);
-              setSuggested(null);
-            }}
-            maxLength={100}
-            autoComplete="off"
-            required
-          />
-        </section>
-        <details className="card advanced">
-          <summary>
-            <span>{text("job.more")}</span>
-            <small>{text(isFiles ? "job.more.hint" : "job.more.hint.image")}</small>
-          </summary>
-          <div className="advanced-parts">
-            {isFiles && (
-              <MethodFields
-                method={method}
-                fixed={!isNew}
-                change={(next) => {
-                  setMethod(next);
-                  setSchedules(
-                    schedules.map((old) => (old.kind === "full" ? old : { ...old, kind: next })),
-                  );
-                }}
-              />
-            )}
-            <div className="retention">
-              <RetentionFields retention={retention} change={setRetention} />
-              <RetentionPreview
-                job={props.id ?? null}
-                retention={retention}
-                schedules={schedules}
-                connects={isFiles && connect !== null}
-              />
+          {brief && (
+            <div className="first-plan">
+              <h3>{text("schedule")}</h3>
+              <ScheduleText job={{ ...settings, schedules }} />
+              <p className="muted">
+                {text("start.job.more")}{" "}
+                <Link to={`/devices/${String(device.id)}/new-job`}>{text("start.job.all")}</Link>
+              </p>
             </div>
-            {isFiles && (
-              <div className="field">
-                <label htmlFor="excludes">{text("job.excludes")}</label>
-                <textarea
-                  id="excludes"
-                  rows={4}
-                  spellCheck={false}
-                  aria-describedby="excludes-hint"
-                  value={excludes}
-                  onChange={(event) => {
-                    setExcludes(event.target.value);
-                  }}
-                />
-                <small id="excludes-hint">{text("job.excludes.hint")}</small>
-              </div>
-            )}
-            {(device.canHooks || hooks.before !== null || hooks.after !== null) && (
-              <HookFields
-                deviceId={device.id}
-                platform={platform}
-                paths={paths}
-                add={(path) => {
-                  choose([...paths, path]);
-                }}
-                hooks={hooks}
-                change={setHooks}
+          )}
+        </section>
+        {!brief && (
+          <>
+            <section className="card step" aria-labelledby="step-when">
+              <h2 id="step-when">
+                <span className="step-number" aria-hidden="true">
+                  2
+                </span>
+                {text("schedule")}
+              </h2>
+              <PlanFields
+                key={isFiles ? "files" : "image"}
+                method={method}
+                fullOnly={!isFiles}
+                schedules={schedules}
+                change={setSchedules}
               />
-            )}
-          </div>
-        </details>
+              {isFiles && (
+                <OnConnectFields
+                  device={device}
+                  paths={paths}
+                  known={known}
+                  connect={connect}
+                  change={setConnect}
+                />
+              )}
+              {paused && <p className="notice">{text("job.paused.text")}</p>}
+              {turnsOn && <p className="muted">{text("job.turns_on")}</p>}
+            </section>
+            <section className="card step" aria-labelledby="step-name">
+              <h2 id="step-name">
+                <span className="step-number" aria-hidden="true">
+                  3
+                </span>
+                {text("job.name.title")}
+              </h2>
+              <Field
+                label={text("name")}
+                hint={text("job.name.hint")}
+                value={name}
+                change={(typed) => {
+                  setName(typed);
+                  setSuggested(null);
+                }}
+                maxLength={100}
+                autoComplete="off"
+                required
+              />
+            </section>
+            <details className="card advanced">
+              <summary>
+                <span>{text("job.more")}</span>
+                <small>{text(isFiles ? "job.more.hint" : "job.more.hint.image")}</small>
+              </summary>
+              <div className="advanced-parts">
+                {isFiles && (
+                  <MethodFields
+                    method={method}
+                    fixed={!isNew}
+                    change={(next) => {
+                      setMethod(next);
+                      setSchedules(
+                        schedules.map((old) =>
+                          old.kind === "full" ? old : { ...old, kind: next },
+                        ),
+                      );
+                    }}
+                  />
+                )}
+                <div className="retention">
+                  <RetentionFields retention={retention} change={setRetention} />
+                  <RetentionPreview
+                    job={props.id ?? null}
+                    retention={retention}
+                    schedules={schedules}
+                    connects={isFiles && connect !== null}
+                  />
+                </div>
+                {isFiles && (
+                  <>
+                    <LeaveOutGroups
+                      platform={platform}
+                      excludes={excludes}
+                      change={setExcludes}
+                      measured={measuring.fits ? measuring.value : null}
+                    />
+                    <div className="field">
+                      <label htmlFor="excludes">{text("job.excludes")}</label>
+                      <textarea
+                        id="excludes"
+                        rows={4}
+                        spellCheck={false}
+                        aria-describedby="excludes-hint"
+                        value={excludes}
+                        onChange={(event) => {
+                          setExcludes(event.target.value);
+                        }}
+                      />
+                      <small id="excludes-hint">{text("job.excludes.hint")}</small>
+                    </div>
+                  </>
+                )}
+                {(device.canHooks || hooks.before !== null || hooks.after !== null) && (
+                  <HookFields
+                    deviceId={device.id}
+                    platform={platform}
+                    paths={paths}
+                    add={(path) => {
+                      choose([...paths, path]);
+                    }}
+                    hooks={hooks}
+                    change={setHooks}
+                  />
+                )}
+              </div>
+            </details>
+          </>
+        )}
         <div role="alert">
           {shownError ? <p className="error">{text(shownError)}</p> : <ErrorText error={error} />}
         </div>
@@ -605,18 +682,20 @@ function JobFields(props: JobFieldsProps) {
               {text(missing(content, contentReady, name, hoursReady))}
             </small>
           )}
-          <button
-            type="button"
-            className="quiet"
-            onClick={() => {
-              forgetDraft(place);
-              navigate(back, "replace");
-            }}
-          >
-            {text("cancel")}
-          </button>
+          {!brief && (
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => {
+                forgetDraft(place);
+                navigate(back, "replace");
+              }}
+            >
+              {text("cancel")}
+            </button>
+          )}
           <button type="submit" disabled={sending || !complete}>
-            {text(isNew ? "job.create" : "save")}
+            {text(brief ? "start.job.save" : isNew ? "job.create" : "save")}
           </button>
         </div>
       </form>

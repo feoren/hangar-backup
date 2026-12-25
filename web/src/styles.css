@@ -2438,10 +2438,6 @@ dialog[open] {
   flex-wrap: nowrap;
 }
 
-.job-actions .progress {
-  flex: 1 1 260px;
-}
-
 .job-actions .files .icon {
   color: var(--accent);
 }
@@ -6171,5 +6167,247 @@ aside:has(> .quick-open) {
     height: 1px;
     overflow: hidden;
     clip-path: inset(50%);
+  }
+}
+
+/* The first steps: where somebody is, then the one thing to do. */
+.first-steps,
+.first-steps > section {
+  display: grid;
+  gap: 16px;
+}
+
+.first-steps h2:focus {
+  outline: none;
+}
+
+.start-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.start-steps li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+}
+
+.start-steps [aria-current] {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.start-steps .step-number {
+  color: var(--muted);
+  background: var(--track);
+}
+
+.start-steps [aria-current] .step-number {
+  color: var(--on-accent);
+  background: var(--accent);
+}
+
+.start-steps [data-done="true"] .step-number {
+  color: var(--ok);
+}
+
+.start-steps [data-done="true"] .step-number::before {
+  width: 10px;
+  height: 5px;
+  margin-bottom: 4px;
+  border: solid currentcolor;
+  border-width: 0 0 2px 2px;
+  transform: rotate(-45deg);
+  content: "";
+}
+
+.first-plan,
+.first-steps .progress {
+  width: 100%;
+}
+
+.first-plan {
+  display: grid;
+  gap: 6px;
+  padding-top: 16px;
+  border-top: 1px dashed var(--border);
+}
+
+/* How much a job takes, as soon as the computer has said it. */
+.measured {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
+
+/* What is often left out: a box each, with its patterns to look at. */
+.leave-out {
+  min-width: 0;
+  border: 0;
+}
+
+.leave-out > ul,
+.patterns,
+.cover-backups {
+  display: grid;
+  list-style: none;
+}
+
+.leave-out > ul > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 16px;
+  padding: 10px 0;
+  border-top: 1px dashed var(--border);
+}
+
+.leave-out .choice small > span {
+  display: block;
+}
+
+.leave-out .saves {
+  color: var(--text);
+}
+
+.leave-out .risk {
+  color: var(--warn);
+}
+
+.leave-out details {
+  display: contents;
+}
+
+.leave-out summary {
+  align-self: start;
+  font-size: 13px;
+}
+
+.leave-out .patterns {
+  grid-column: 1 / -1;
+  gap: 2px;
+  margin-inline-start: 26px;
+  padding-top: 6px;
+}
+
+.leave-out details::details-content {
+  grid-column: 1 / -1;
+}
+
+.patterns code {
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.job-running {
+  grid-column: 1 / -1;
+}
+
+.job-actions:empty {
+  display: none;
+}
+
+/* How far a running backup is, in words. */
+.live {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.live strong {
+  color: var(--text);
+}
+
+/* The check before deleting. Green is only what is backed up to the last file. */
+.cover-folder {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  overflow-wrap: anywhere;
+}
+
+.cover-folder .icon {
+  flex: none;
+  color: var(--muted);
+}
+
+.cover > h2 .icon {
+  flex: none;
+  color: var(--warn);
+}
+
+.cover[data-verdict="all"] > h2 .icon {
+  color: var(--ok);
+}
+
+.cover[data-verdict="empty"] > h2 .icon {
+  color: var(--muted);
+}
+
+.cover-list,
+.cover-keep {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  width: 100%;
+}
+
+.cover-list .paths {
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+.cover-list .paths li {
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+
+.cover-list .paths code {
+  flex: 1 1 240px;
+  overflow-wrap: anywhere;
+}
+
+.cover-backups {
+  gap: 6px;
+}
+
+@media (max-width: 760px) {
+  /* Only the step somebody is at has room for its name. */
+  .start-steps {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+
+  .start-steps li:not([aria-current]) .step-name {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .leave-out > ul > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .leave-out summary {
+    margin-inline-start: 26px;
+  }
+}
+
+@media (pointer: coarse) {
+  .leave-out summary {
+    min-height: 44px;
+    align-content: center;
+  }
+
+  .leave-out .choice {
+    min-height: 44px;
   }
 }

@@ -31,6 +31,7 @@ const MEMBER_PAGES: readonly Route["page"][] = [
   "restore",
   "snapshot",
   "versions",
+  "at",
   "changes",
   "search",
   "find",

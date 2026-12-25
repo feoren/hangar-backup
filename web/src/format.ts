@@ -4,7 +4,7 @@ import { language } from "./text";
 
 const UNITS = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte", "petabyte"] as const;
 
-export function bytes(count: number): string {
+export function bytes(count: number, per = ""): string {
   let [value, unit] = [count, 0];
   while (value >= 1000 && unit < UNITS.length - 1) {
     value /= 1000;
@@ -12,12 +12,35 @@ export function bytes(count: number): string {
   }
   return new Intl.NumberFormat(language, {
     style: "unit",
-    unit: UNITS[unit] ?? "byte",
+    unit: `${UNITS[unit] ?? "byte"}${per}`,
     maximumFractionDigits: value < 10 && unit > 0 ? 1 : 0,
   }).format(value);
 }
 
+/** "12 MB/s". */
+export const speed = (perSecond: number) => bytes(perSecond, "-per-second");
+
 export const count = (value: number) => new Intl.NumberFormat(language).format(value);
+
+/** A number somebody shall not take for exact: its first two digits. */
+export function roughly(value: number): number {
+  const step = 10 ** Math.max(0, Math.floor(Math.log10(Math.max(1, value))) - 1);
+  return Math.round(value / step) * step;
+}
+
+/** How long something takes, as people say it: "5 minutes", "2 hours", "3 days". */
+export function roughTime(seconds: number): string {
+  const minutes = Math.max(1, Math.round(seconds / 60));
+  const [value, unit] =
+    minutes < 90
+      ? [minutes < 10 ? minutes : Math.round(minutes / 5) * 5, "minute"]
+      : minutes < 36 * 60
+        ? [Math.round(minutes / 60), "hour"]
+        : [Math.round(minutes / 1440), "day"];
+  return new Intl.NumberFormat(language, { style: "unit", unit, unitDisplay: "long" }).format(
+    value,
+  );
+}
 
 const moment = new Intl.DateTimeFormat(language, { dateStyle: "medium", timeStyle: "short" });
 const day = new Intl.DateTimeFormat(language, { dateStyle: "medium" });

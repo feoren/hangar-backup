@@ -459,6 +459,11 @@ it("knows the rights in one place", () => {
   for (const page of ["statistics", "activity", "new_job", "edit_job", "move", "large"] as const) {
     expect(member.opens(page), page).toBe(false);
   }
+  expect([member.opens("start"), member.opens("cover"), member.opens("at")]).toEqual([
+    false,
+    false,
+    true,
+  ]);
 });
 
 it("tells a member in plain words when the server refuses", async () => {
