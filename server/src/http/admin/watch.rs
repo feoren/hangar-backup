@@ -158,7 +158,7 @@ pub(super) async fn dismiss_alarm(
     app.store.dismiss_alarm(run).await?;
     if let Some(job) = job {
         let deed = Deed::AlarmDismissed;
-        app.activity.done(deed, &job, now_ms()).await;
+        app.activity.done(deed, Some(&job), now_ms()).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }

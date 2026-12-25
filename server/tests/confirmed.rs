@@ -374,6 +374,8 @@ async fn an_event_about_protection_is_not_turned_off_before_there_is_a_channel()
         "copy_weakened",
         "backups_weakened",
         "member_access",
+        "device_added",
+        "trials_off",
     ] {
         let fewer = notices(json!([]), without(&events, guarded));
         let refused = save(fewer).await;
@@ -648,6 +650,206 @@ async fn a_weaker_job_or_computer_is_told() {
         assert_eq!(ended.status, 204);
     }
     assert_eq!(heard().await, [(Value::Null, json!("d"))]);
+    server.stop().await;
+}
+
+/// The program before a backup makes what is backed up, such as the export of a database, and a job
+/// that rarely runs holds little of what is new.
+#[tokio::test]
+async fn a_job_without_its_program_or_much_rarer_is_told() {
+    let server = Server::start("confirmed-rarer").await;
+    let admin = server.set_up().await;
+    let web = Web::start().await;
+    let settings = notices(json!([hook(&web, "/a")]), json!(["backups_weakened"]));
+    let saved = server
+        .web("PUT", "/notices", &admin, proven(settings))
+        .await;
+    assert_eq!(saved.status, 204, "{}", saved.text);
+    let store = &server.app.store;
+    let job = backups::add_job(store, 1).await;
+    sqlx::query("UPDATE devices SET features = 'hooks,drives'")
+        .execute(&store.pool())
+        .await
+        .unwrap();
+    let every_day = json!([0, 1, 2, 3, 4, 5, 6]);
+    let settings = |days: &Value, before: Value, after: Value, on_connect: Value| {
+        json!({
+            "name": "Documents", "enabled": true, "method": "incremental", "paths": ["/"],
+            "excludes": [], "retention": { "keep_last": null, "keep_days": null },
+            "schedules": [{ "kind": "incremental", "weekdays": days, "minute": 60 }],
+            "hooks": { "before": before, "after": after }, "on_connect": on_connect
+        })
+    };
+    let drive = |volume: &str, hours: u16| json!({ "volume": volume, "every_hours": hours });
+    let none = Value::Null;
+    let export = json!("export-secret-name");
+    let path = format!("/jobs/{}", job.job);
+    for (step, settings, told) in [
+        (
+            "set up",
+            settings(&every_day, export.clone(), json!("tidy"), drive("a", 24)),
+            false,
+        ),
+        (
+            "nothing",
+            settings(&every_day, export.clone(), json!("tidy"), drive("a", 24)),
+            false,
+        ),
+        (
+            "another",
+            settings(&every_day, json!("other"), json!("tidy"), drive("a", 24)),
+            true,
+        ),
+        (
+            "gone",
+            settings(&every_day, none.clone(), json!("tidy"), drive("a", 24)),
+            true,
+        ),
+        (
+            "after",
+            settings(&every_day, none.clone(), none.clone(), drive("a", 24)),
+            true,
+        ),
+        (
+            "one more",
+            settings(&every_day, export, none.clone(), drive("a", 24)),
+            false,
+        ),
+        (
+            "away",
+            settings(&every_day, json!("other"), none.clone(), drive("a", 24)),
+            true,
+        ),
+        (
+            "a bit rarer",
+            settings(&every_day, json!("other"), none.clone(), drive("a", 47)),
+            false,
+        ),
+        (
+            "much rarer",
+            settings(&every_day, json!("other"), none.clone(), drive("a", 94)),
+            true,
+        ),
+        (
+            "another drive",
+            settings(&every_day, json!("other"), none.clone(), drive("b", 94)),
+            true,
+        ),
+        (
+            "no drive",
+            settings(&every_day, json!("other"), none.clone(), none.clone()),
+            true,
+        ),
+        (
+            "once a week",
+            settings(&json!([0]), json!("other"), none.clone(), none.clone()),
+            true,
+        ),
+        (
+            "more often",
+            settings(&json!([0, 3]), json!("other"), none.clone(), none.clone()),
+            false,
+        ),
+        (
+            "other days",
+            settings(&json!([1, 4]), json!("other"), none.clone(), none),
+            false,
+        ),
+    ] {
+        let before = deeds(&server, &admin, "job_narrowed").await.len();
+        let changed = server.web("PUT", &path, &admin, settings).await;
+        assert_eq!(changed.status, 204, "{step}: {}", changed.text);
+        let noted = deeds(&server, &admin, "job_narrowed").await;
+        assert_eq!(noted.len() - before, usize::from(told), "{step}");
+        server.app.notify(now_ms()).await;
+        let got = web.take();
+        assert_eq!(got.len(), usize::from(told), "{step}");
+        // Neither the notice nor the activity names a program.
+        let said = got.iter().map(|got| got.body.to_string());
+        let said = said.collect::<String>() + &json!(noted).to_string();
+        assert!(
+            !said.contains("secret-name") && !said.contains("tidy"),
+            "{said}"
+        );
+    }
+    server.stop().await;
+}
+
+/// With a session alone somebody connects a computer of theirs, turns off what would show that the
+/// backups are of no use, and has the old ones go.
+#[tokio::test]
+async fn a_new_computer_and_trials_turned_off_stand_in_the_activity() {
+    let server = Server::start("confirmed-quiet").await;
+    let admin = server.set_up().await;
+    let count = async |deed: &str| deeds(&server, &admin, deed).await.len();
+
+    let code = server.invite(&admin).await.code;
+    assert_eq!(count("device_invited").await, 1);
+    assert_eq!(count("device_added").await, 0);
+    let wrong = server
+        .agent("POST", "/enroll", "", enrollment("nothing"))
+        .await;
+    assert_eq!(wrong.status, 403);
+    assert_eq!(count("device_added").await, 0);
+    let added = server.agent("POST", "/enroll", "", enrollment(&code)).await;
+    assert_eq!(added.status, 200, "{}", added.text);
+    let entries = deeds(&server, &admin, "device_added").await;
+    assert_eq!(entries.len(), 1);
+    let name = server.get("/devices", &admin).await.body[0]["name"].clone();
+    assert_eq!(entries[0]["about"], name);
+
+    let trials = async |days: Value| {
+        let body = json!({ "every_days": days });
+        assert_eq!(server.web("PUT", "/trials", &admin, body).await.status, 204);
+        (count("trials_changed").await, count("trials_off").await)
+    };
+    assert_eq!(trials(json!(7)).await, (0, 0), "as it was");
+    assert_eq!(trials(json!(365)).await, (1, 0));
+    assert_eq!(trials(Value::Null).await, (1, 1));
+    assert_eq!(trials(Value::Null).await, (1, 1), "they are off already");
+    assert_eq!(trials(json!(7)).await, (2, 1));
+
+    let resume = async || {
+        let answer = server.post("/retention/resume", &admin, Value::Null).await;
+        assert_eq!(answer.status, 204, "{}", answer.text);
+        count("retention_resumed").await
+    };
+    assert_eq!(resume().await, 0, "nothing was held");
+    sqlx::query("INSERT INTO meta (key, value) VALUES ('retention_held', x'01')")
+        .execute(&server.app.store.pool())
+        .await
+        .unwrap();
+    assert_eq!(resume().await, 1);
+    assert_eq!(resume().await, 1);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_new_computer_and_trials_turned_off_are_told() {
+    let server = Server::start("confirmed-quiet-told").await;
+    let admin = server.set_up().await;
+    let web = Web::start().await;
+    let events = json!(["device_added", "trials_off"]);
+    let settings = proven(notices(json!([hook(&web, "/a")]), events));
+    let saved = server.web("PUT", "/notices", &admin, settings).await;
+    assert_eq!(saved.status, 204, "{}", saved.text);
+    let code = server.invite(&admin).await.code;
+    assert!(told(&server, &web, now_ms()).await.is_empty(), "only asked");
+    server.agent("POST", "/enroll", "", enrollment(&code)).await;
+    server.app.notify(now_ms()).await;
+    let got = web.take();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].body["event"], "device_added");
+    let name = server.get("/devices", &admin).await.body[0]["name"].clone();
+    assert_eq!(got[0].body["device_name"], name);
+
+    for days in [json!(30), Value::Null, Value::Null] {
+        let body = json!({ "every_days": days });
+        assert_eq!(server.web("PUT", "/trials", &admin, body).await.status, 204);
+    }
+    let off = [("trials_off".to_owned(), Value::Null)];
+    assert_eq!(told(&server, &web, now_ms()).await, off);
+    assert!(told(&server, &web, now_ms()).await.is_empty());
     server.stop().await;
 }
 

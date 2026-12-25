@@ -6,11 +6,14 @@ use hangar_backup_protocol::agent::{Action, CommandResult, FEATURE_TRIAL};
 use hangar_backup_protocol::ease::{
     TrialResult, TrialSettings, TrialStatus, MAX_TRIAL_BYTES, MAX_TRIAL_CANDIDATES,
 };
+use hangar_backup_protocol::people::Deed;
 use hangar_backup_protocol::{reason, Reason};
 use sqlx::SqliteConnection;
 
 use super::proofs::Shown;
 use super::{Commands, Part};
+use crate::activity::note;
+use crate::clock::now_ms;
 use crate::devices::{has_feature, is_paused, ONLINE_MS};
 use crate::jobs::{current, JobsError};
 use crate::names::{parse, to_json};
@@ -67,10 +70,21 @@ impl Commands {
         {
             return Err(JobsError::TrialDays);
         }
-        sqlx::query("UPDATE trial_state SET every_days = ?")
-            .bind(settings.every_days)
-            .execute(&self.pool)
-            .await?;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
+        let changed =
+            sqlx::query("UPDATE trial_state SET every_days = ?1 WHERE every_days IS NOT ?1")
+                .bind(settings.every_days)
+                .execute(&mut *tx)
+                .await?
+                .rows_affected();
+        if changed > 0 {
+            let deed = match settings.every_days {
+                None => Deed::TrialsOff,
+                Some(_) => Deed::TrialsChanged,
+            };
+            note(&mut tx, Person::Admin, deed, None, None, now_ms()).await?;
+        }
+        tx.commit().await?;
         Ok(())
     }
 

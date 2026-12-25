@@ -455,7 +455,7 @@ async fn both_events_are_told_at_once_also_with_settings_from_before() {
     let web = Web::start().await;
     let app = app(&folders).await;
     let hook = json!([{ "type": "webhook", "url": web.url("/hook") }]);
-    assert!(app.notices.settings().await.unwrap().events.len() == 20);
+    assert!(app.notices.settings().await.unwrap().events.len() == 22);
     let settings = json!({
         "channels": hook, "events": ["disk_low"], "overdue_days": 5, "language": "de"
     });
@@ -1012,6 +1012,8 @@ async fn the_list_of_what_happened_tells_of_the_period_and_of_access_taken_away(
     assert_eq!(
         found,
         [
+            ("device_invited", none),
+            ("device_added", device),
             ("backups_deleted", device),
             ("lock_raised", none),
             ("lock_lowering", none),

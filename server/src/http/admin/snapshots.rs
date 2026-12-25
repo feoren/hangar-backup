@@ -71,7 +71,7 @@ pub(super) async fn release(
     app.store.release_snapshot(snapshot).await?;
     if let Some(device) = device {
         let deed = Deed::BackupReleased;
-        app.activity.done(deed, &device, now_ms()).await;
+        app.activity.done(deed, Some(&device), now_ms()).await;
     }
     Ok(StatusCode::NO_CONTENT)
 }

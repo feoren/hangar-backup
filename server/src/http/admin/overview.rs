@@ -7,6 +7,7 @@ use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::Json;
 use hangar_backup_protocol::admin::{DayFigures, Overview};
+use hangar_backup_protocol::people::Deed;
 use hangar_backup_protocol::watch::StorageFigures;
 use serde::Deserialize;
 
@@ -48,7 +49,12 @@ pub(super) async fn resume_retention(
     _: AdminSession,
     State(app): State<Arc<App>>,
 ) -> ApiResult<StatusCode> {
+    let was_held = app.store.retention_held().await?;
     app.store.resume_retention().await?;
+    if was_held {
+        let deed = Deed::RetentionResumed;
+        app.activity.done(deed, None, now_ms()).await;
+    }
     Ok(StatusCode::NO_CONTENT)
 }
 

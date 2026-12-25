@@ -52,11 +52,15 @@ pub enum NoticeEvent {
     /// The second copy got another place or none, or keeps what was deleted for fewer days. It has no
     /// end.
     CopyWeakened,
-    /// A job keeps fewer backups, holds less or was turned off, or the access of a computer was ended.
-    /// It has no end.
+    /// A job keeps fewer backups, holds less, runs much more rarely, lost or changed a program that runs
+    /// with it or was turned off, or the access of a computer was ended. It has no end.
     BackupsWeakened,
     /// The admin let a locked member in again or removed their second factor. It has no end.
     MemberAccess,
+    /// A new device was connected. It has no end.
+    DeviceAdded,
+    /// The admin turned off the trials that are made by themselves. It has no end.
+    TrialsOff,
     /// The last word to a channel before it is taken out or changed, and to all when one of the
     /// events from [`NoticeEvent::LockLowering`] on is told of no more, but for the clock. Always sent and never one of [`NoticeSettings::events`].
     NoticesChanged,

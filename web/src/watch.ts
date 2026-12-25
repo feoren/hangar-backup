@@ -32,6 +32,8 @@ export const NOTICE_EVENTS = [
   "copy_weakened",
   "backups_weakened",
   "member_access",
+  "device_added",
+  "trials_off",
 ] as const;
 export type NoticeEvent = (typeof NOTICE_EVENTS)[number];
 /** The server sends these by itself and takes neither as a choice. */

@@ -41,6 +41,8 @@ const GUARDED = [
   "copy_weakened",
   "backups_weakened",
   "member_access",
+  "device_added",
+  "trials_off",
 ];
 /** Whether a rule for old backups keeps fewer than the one before; without any it keeps all. */
 const keepsFewer = (before, after) => {
@@ -49,11 +51,31 @@ const keepsFewer = (before, after) => {
   if (fields.every((name) => before[name] === null)) return true;
   return fields.some((name) => before[name] !== null && (after[name] ?? 0) < before[name]);
 };
-/** Whether a job lost a folder or its schedule, or leaves out more. */
+/** The longest time in minutes between two planned backups, Infinity without a schedule. */
+const longestWait = (schedules) => {
+  const times = schedules
+    .flatMap(({ weekdays, minute }) => weekdays.map((day) => day * 1440 + minute))
+    .sort((a, b) => a - b);
+  if (times.length === 0) return Infinity;
+  return Math.max(...times.map((time, at) => time - (times[at - 1] ?? times.at(-1) - 7 * 1440)));
+};
+/** Whether a job that is on backs up at most half as often, or no longer when its drive is there. */
+const isMuchRarer = (before, after) =>
+  before.enabled &&
+  after.enabled &&
+  ((before.schedules.length > 0 &&
+    longestWait(after.schedules) >= longestWait(before.schedules) * 2) ||
+    (Boolean(before.on_connect) &&
+      (before.on_connect.volume !== after.on_connect?.volume ||
+        after.on_connect.every_hours >= before.on_connect.every_hours * 2)));
+/** Whether a job lost a folder or one of its programs, has another one, leaves out more or runs much more rarely. */
 const coversLess = (before, after) =>
   before.paths.some((path) => !after.paths.includes(path)) ||
   after.excludes.some((pattern) => !before.excludes.includes(pattern)) ||
-  (before.schedules.length > 0 && after.schedules.length === 0);
+  ["before", "after"].some(
+    (when) => before.hooks?.[when] && before.hooks[when] !== after.hooks?.[when],
+  ) ||
+  isMuchRarer(before, after);
 const NOT_FOUND = refused(404, "not_found");
 /** What a member may ask for (docs/http-api.md, "Members"). Everything else is the admin's. */
 const OPEN_TO_MEMBERS = [
@@ -214,6 +236,8 @@ export function createBackend({
       "copy_weakened",
       "backups_weakened",
       "member_access",
+      "device_added",
+      "trials_off",
     ],
     overdue_days: 3,
     language: "en",
@@ -801,6 +825,7 @@ export function createBackend({
         return ok();
       case "POST /recovery-key/saved":
       case "POST /retention/resume":
+        note("retention_resumed");
         return ok();
       case "POST /recovery-key":
         if (codeMissing(body)) return codeMissing(body);
@@ -904,6 +929,7 @@ export function createBackend({
         ]);
         return ok();
       case "POST /enrollments":
+        note("device_invited");
         return ok(data.enrollment(clock()));
       case "GET /downloads":
         return ok(data.downloads);
@@ -954,6 +980,8 @@ export function createBackend({
       case "GET /trials":
         return ok(trials);
       case "PUT /trials":
+        if (body.every_days !== trials.settings.every_days)
+          note(body.every_days === null ? "trials_off" : "trials_changed");
         trials.settings = body;
         return ok();
       case "GET /commands/#":

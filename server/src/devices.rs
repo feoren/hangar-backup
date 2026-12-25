@@ -137,15 +137,19 @@ impl Devices {
     pub async fn invite(&self, now_ms: i64) -> Result<(Zeroizing<String>, i64), DeviceError> {
         let code = secret::token()?;
         let expires_ms = now_ms + INVITE_LIFE_MS;
+        let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("DELETE FROM invites WHERE expires_ms <= ?")
             .bind(now_ms)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
         sqlx::query("INSERT INTO invites (code_hash, expires_ms) VALUES (?, ?)")
             .bind(secret::hash(&code).as_slice())
             .bind(expires_ms)
-            .execute(&self.pool)
+            .execute(&mut *tx)
             .await?;
+        let deed = Deed::DeviceInvited;
+        note(&mut tx, Person::Admin, deed, None, None, now_ms).await?;
+        tx.commit().await?;
         Ok((code, expires_ms))
     }
 
@@ -183,6 +187,9 @@ impl Devices {
         .execute(&mut *tx)
         .await?
         .last_insert_rowid();
+        // The admin let it in with the invite, whoever used it.
+        let deed = Deed::DeviceAdded;
+        note(&mut tx, Person::Admin, deed, Some(name), None, now_ms).await?;
         tx.commit().await?;
         Ok(EnrollResponse {
             device_id,

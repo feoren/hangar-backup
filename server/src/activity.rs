@@ -234,18 +234,10 @@ impl ActivityLog {
 
     /// What the admin did, where the change itself does not write the entry. It is done already, so
     /// an entry that cannot be written is no error of the request.
-    pub async fn done(&self, deed: Deed, about: &str, now_ms: i64) {
+    pub async fn done(&self, deed: Deed, about: Option<&str>, now_ms: i64) {
         let noted = async {
             let mut connection = self.pool.acquire().await?;
-            note(
-                &mut connection,
-                Person::Admin,
-                deed,
-                Some(about),
-                None,
-                now_ms,
-            )
-            .await
+            note(&mut connection, Person::Admin, deed, about, None, now_ms).await
         };
         if let Err(error) = noted.await {
             eprintln!("error: noting what the admin did: {error}");

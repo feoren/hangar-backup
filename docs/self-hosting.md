@@ -507,10 +507,10 @@ the days you choose there, but one that is planned more rarely only after the lo
 its planned backups and one day more: a weekly job after 8 days. A new plan starts the
 count anew, and a job without a schedule is never overdue. A mail goes out as soon as the mail server
 takes one of its recipients; **Send test message** names those it refuses. A job that fails and succeeds in turn is told of at most every 6 hours; alarms about unusually
-many changed files, about damaged backups, about the lock period, about a new rescue code or its use, about a known password, new or unlocked members, deleted backups, jobs and computers that are backed up less, and a weaker second copy are always sent.
+many changed files, about damaged backups, about the lock period, about a new rescue code or its use, about a known password, new or unlocked members, deleted backups, jobs and computers that are backed up less, new computers, regular restore tests that were turned off, and a weaker second copy are always sent.
 
 A channel you take out or change gets one last message, and so does every channel when you turn off the
-messages about the lock period, rescue codes, a known password, new or unlocked members, deleted backups, weaker jobs or a weaker second copy. A new or changed channel, taking one or an event out, or a longer time until a job counts as overdue, needs the password again. If one arrives that you did not cause, somebody
+messages about the lock period, rescue codes, a known password, new or unlocked members, deleted backups, weaker jobs, new computers, regular restore tests that were turned off, or a weaker second copy. A new or changed channel, taking one or an event out, or a longer time until a job counts as overdue, needs the password again. If one arrives that you did not cause, somebody
 else has your session: change the password, then check the notices and the lock period. For that message the server
 keeps the old channel, encrypted, for up to 3 days.
 

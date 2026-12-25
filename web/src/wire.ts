@@ -751,6 +751,11 @@ export const Deed = [
   "check_changed",
   "alarm_dismissed",
   "backup_released",
+  "device_invited",
+  "device_added",
+  "trials_off",
+  "trials_changed",
+  "retention_resumed",
 ] as const;
 export type Deed = (typeof Deed)[number];
 
@@ -808,6 +813,8 @@ export const NoticeEvent = [
   "copy_weakened",
   "backups_weakened",
   "member_access",
+  "device_added",
+  "trials_off",
   "notices_changed",
   "weekly",
 ] as const;

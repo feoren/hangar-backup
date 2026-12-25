@@ -44,6 +44,9 @@ pub struct Texts {
     /// A job or a computer.
     less: Words,
     unlocked: Words,
+    /// A new computer.
+    connected: Words,
+    trials_off: Words,
     silenced: Words,
     /// Instead of the hint when a job is overdue because its device is paused.
     pub paused: &'static str,
@@ -103,6 +106,8 @@ impl Texts {
             NoticeEvent::CopyWeakened => &self.weakened,
             NoticeEvent::BackupsWeakened => &self.less,
             NoticeEvent::MemberAccess => &self.unlocked,
+            NoticeEvent::DeviceAdded => &self.connected,
+            NoticeEvent::TrialsOff => &self.trials_off,
             NoticeEvent::NoticesChanged => &self.silenced,
             NoticeEvent::TrialFailed if milder => &self.untried,
             NoticeEvent::TrialFailed => &self.tried,
@@ -234,12 +239,22 @@ const EN: Texts = Texts {
     less: Words {
         wrong: "A computer is backed up less well than before",
         over: "The computer is backed up as before",
-        hint: "A job keeps fewer backups, holds fewer files or was turned off, or the access of a computer was ended. If that was not you, set it back in the web interface and change your password.",
+        hint: "A job keeps fewer backups, holds fewer files, runs much less often, lost or changed a program that runs with it, or was turned off, or the access of a computer was ended. If that was not you, set it back in the web interface and change your password.",
     },
     unlocked: Words {
         wrong: "A user was unlocked or needs no code any more",
         over: "The user is locked again",
         hint: "Somebody signed in as the admin unlocked the user or removed the second step of their sign-in. If that was not you, lock the user under “Users” and change your password.",
+    },
+    connected: Words {
+        wrong: "A new computer was connected",
+        over: "The computer was removed",
+        hint: "Whoever holds it can back up to this server and fill its storage, but does not see the backups of other computers. If that was not you, delete the computer in the web interface and change your password.",
+    },
+    trials_off: Words {
+        wrong: "The regular restore tests were turned off",
+        over: "The regular restore tests are on again",
+        hint: "Whether the backups come back is no longer checked by itself. If that was not you, turn the tests on again in the settings of the web interface and change your password.",
     },
     silenced: Words {
         wrong: "The settings of the notices were changed",
@@ -375,12 +390,22 @@ const DE: Texts = Texts {
     less: Words {
         wrong: "Ein Computer wird schlechter gesichert als zuvor",
         over: "Der Computer wird gesichert wie zuvor",
-        hint: "Ein Auftrag behält weniger Backups, sichert weniger Dateien oder ist abgeschaltet, oder der Zugang eines Computers wurde beendet. Warst du das nicht, stelle es in der Weboberfläche zurück und ändere dein Passwort.",
+        hint: "Ein Auftrag behält weniger Backups, sichert weniger Dateien, läuft viel seltener, hat ein Programm verloren oder ein anderes bekommen oder ist abgeschaltet, oder der Zugang eines Computers wurde beendet. Warst du das nicht, stelle es in der Weboberfläche zurück und ändere dein Passwort.",
     },
     unlocked: Words {
         wrong: "Ein Benutzer wurde entsperrt oder braucht keinen Code mehr",
         over: "Der Benutzer ist wieder gesperrt",
         hint: "Jemand mit Admin-Zugang hat den Benutzer entsperrt oder den zweiten Schritt seiner Anmeldung entfernt. Warst du das nicht, sperre ihn unter „Benutzer“ und ändere dein Passwort.",
+    },
+    connected: Words {
+        wrong: "Ein neuer Computer wurde verbunden",
+        over: "Der Computer wurde entfernt",
+        hint: "Er kann auf diesem Server sichern und dessen Speicher füllen, sieht aber keine Backups anderer Computer. Warst du das nicht, lösche ihn in der Weboberfläche und ändere dein Passwort.",
+    },
+    trials_off: Words {
+        wrong: "Die regelmäßigen Proben zum Zurückholen wurden abgeschaltet",
+        over: "Die regelmäßigen Proben zum Zurückholen laufen wieder",
+        hint: "Ob die Backups zurückkommen, wird nicht mehr von selbst geprüft. Warst du das nicht, schalte die Proben in den Einstellungen der Weboberfläche wieder ein und ändere dein Passwort.",
     },
     silenced: Words {
         wrong: "Die Einstellungen der Benachrichtigungen wurden geändert",
@@ -516,12 +541,22 @@ const EL: Texts = Texts {
     less: Words {
         wrong: "Ένας υπολογιστής προστατεύεται λιγότερο από πριν",
         over: "Ο υπολογιστής προστατεύεται όπως πριν",
-        hint: "Μια εργασία κρατά λιγότερα αντίγραφα, περιέχει λιγότερα αρχεία ή απενεργοποιήθηκε, ή τερματίστηκε η πρόσβαση ενός υπολογιστή. Αν δεν ήσουν εσύ, επανάφερέ το στη διεπαφή ιστού και άλλαξε τον κωδικό πρόσβασής σου.",
+        hint: "Μια εργασία κρατά λιγότερα αντίγραφα, περιέχει λιγότερα αρχεία, εκτελείται πολύ πιο σπάνια, έχασε ή άλλαξε ένα πρόγραμμά της ή απενεργοποιήθηκε, ή τερματίστηκε η πρόσβαση ενός υπολογιστή. Αν δεν ήσουν εσύ, επανάφερέ το στη διεπαφή ιστού και άλλαξε τον κωδικό πρόσβασής σου.",
     },
     unlocked: Words {
         wrong: "Ένας χρήστης ξεκλειδώθηκε ή δεν χρειάζεται πια κωδικό δεύτερου βήματος",
         over: "Ο χρήστης είναι ξανά κλειδωμένος",
         hint: "Κάποιος με πρόσβαση διαχειριστή ξεκλείδωσε τον χρήστη ή αφαίρεσε το δεύτερο βήμα της σύνδεσής του. Αν δεν ήσουν εσύ, κλείδωσε τον χρήστη και άλλαξε τον κωδικό πρόσβασής σου.",
+    },
+    connected: Words {
+        wrong: "Συνδέθηκε ένας νέος υπολογιστής",
+        over: "Ο υπολογιστής αφαιρέθηκε",
+        hint: "Μπορεί να αποθηκεύει αντίγραφα σε αυτόν τον διακομιστή και να γεμίσει τον χώρο του, αλλά δεν βλέπει τα αντίγραφα άλλων υπολογιστών. Αν δεν ήσουν εσύ, διάγραψέ τον στη διεπαφή ιστού και άλλαξε τον κωδικό πρόσβασής σου.",
+    },
+    trials_off: Words {
+        wrong: "Οι τακτικές δοκιμές ανάκτησης απενεργοποιήθηκαν",
+        over: "Οι τακτικές δοκιμές ανάκτησης είναι ξανά ενεργές",
+        hint: "Δεν ελέγχεται πια αυτόματα αν τα αντίγραφα μπορούν να ανακτηθούν. Αν δεν ήσουν εσύ, ενεργοποίησέ τες ξανά στις ρυθμίσεις της διεπαφής ιστού και άλλαξε τον κωδικό πρόσβασής σου.",
     },
     silenced: Words {
         wrong: "Οι ρυθμίσεις των ειδοποιήσεων άλλαξαν",
@@ -657,12 +692,22 @@ const ES: Texts = Texts {
     less: Words {
         wrong: "Un equipo está peor protegido que antes",
         over: "El equipo está protegido como antes",
-        hint: "Una tarea conserva menos copias, incluye menos archivos o está desactivada, o se ha retirado el acceso de un equipo. Si no has sido tú, restáuralo en la interfaz web y cambia tu contraseña.",
+        hint: "Una tarea conserva menos copias, incluye menos archivos, se ejecuta con mucha menos frecuencia, ha perdido o cambiado un programa o está desactivada, o se ha retirado el acceso de un equipo. Si no has sido tú, restáuralo en la interfaz web y cambia tu contraseña.",
     },
     unlocked: Words {
         wrong: "Se ha desbloqueado a un usuario o ya no necesita código",
         over: "El usuario vuelve a estar bloqueado",
         hint: "Alguien con acceso de administrador ha desbloqueado al usuario o ha quitado el segundo paso de su inicio de sesión. Si no has sido tú, bloquea al usuario y cambia tu contraseña.",
+    },
+    connected: Words {
+        wrong: "Se ha conectado un equipo nuevo",
+        over: "El equipo se ha eliminado",
+        hint: "Puede guardar copias en este servidor y llenar su almacenamiento, pero no ve las copias de otros equipos. Si no has sido tú, elimínalo en la interfaz web y cambia tu contraseña.",
+    },
+    trials_off: Words {
+        wrong: "Se han desactivado las pruebas de recuperación periódicas",
+        over: "Las pruebas de recuperación periódicas vuelven a estar activas",
+        hint: "Ya no se comprueba automáticamente si las copias se pueden recuperar. Si no has sido tú, vuelve a activarlas en los ajustes de la interfaz web y cambia tu contraseña.",
     },
     silenced: Words {
         wrong: "Se han cambiado los ajustes de los avisos",
@@ -798,12 +843,22 @@ const FR: Texts = Texts {
     less: Words {
         wrong: "Un ordinateur est moins bien sauvegardé qu'avant",
         over: "L'ordinateur est sauvegardé comme avant",
-        hint: "Une tâche garde moins de sauvegardes, contient moins de fichiers ou est désactivée, ou l'accès d'un ordinateur a été retiré. Si ce n'était pas toi, rétablis-la dans l'interface web et change ton mot de passe.",
+        hint: "Une tâche garde moins de sauvegardes, contient moins de fichiers, s'exécute beaucoup moins souvent, a perdu ou changé un programme ou est désactivée, ou l'accès d'un ordinateur a été retiré. Si ce n'était pas toi, rétablis-la dans l'interface web et change ton mot de passe.",
     },
     unlocked: Words {
         wrong: "Un utilisateur a été débloqué ou n'a plus besoin de code",
         over: "L'utilisateur est de nouveau bloqué",
         hint: "Une personne avec l'accès administrateur a débloqué l'utilisateur ou retiré la deuxième étape de sa connexion. Si ce n'était pas toi, bloque l'utilisateur et change ton mot de passe.",
+    },
+    connected: Words {
+        wrong: "Un nouvel ordinateur a été connecté",
+        over: "L'ordinateur a été supprimé",
+        hint: "Il peut sauvegarder sur ce serveur et remplir son stockage, mais ne voit pas les sauvegardes des autres ordinateurs. Si ce n'était pas toi, supprime-le dans l'interface web et change ton mot de passe.",
+    },
+    trials_off: Words {
+        wrong: "Les essais de récupération réguliers ont été désactivés",
+        over: "Les essais de récupération réguliers sont de nouveau actifs",
+        hint: "Plus rien ne vérifie automatiquement si les sauvegardes peuvent être récupérées. Si ce n'était pas toi, réactive-les dans les paramètres de l'interface web et change ton mot de passe.",
     },
     silenced: Words {
         wrong: "Les réglages des notifications ont été modifiés",
@@ -939,12 +994,22 @@ const IT: Texts = Texts {
     less: Words {
         wrong: "Un computer è protetto meno di prima",
         over: "Il computer è protetto come prima",
-        hint: "Un'attività conserva meno backup, contiene meno file o è disattivata, oppure l'accesso di un computer è stato revocato. Se non sei stato tu, ripristina tutto nell'interfaccia web e cambia la password.",
+        hint: "Un'attività conserva meno backup, contiene meno file, viene eseguita molto più di rado, ha perso o cambiato un programma o è disattivata, oppure l'accesso di un computer è stato revocato. Se non sei stato tu, ripristina tutto nell'interfaccia web e cambia la password.",
     },
     unlocked: Words {
         wrong: "Un utente è stato sbloccato o non ha più bisogno del codice",
         over: "L'utente è di nuovo bloccato",
         hint: "Qualcuno con accesso di amministratore ha sbloccato l'utente o rimosso il secondo passaggio del suo accesso. Se non sei stato tu, blocca l'utente e cambia la password.",
+    },
+    connected: Words {
+        wrong: "Un nuovo computer è stato collegato",
+        over: "Il computer è stato rimosso",
+        hint: "Può salvare backup su questo server e riempirne lo spazio, ma non vede i backup di altri computer. Se non sei stato tu, eliminalo nell'interfaccia web e cambia la password.",
+    },
+    trials_off: Words {
+        wrong: "Le prove di recupero periodiche sono state disattivate",
+        over: "Le prove di recupero periodiche sono di nuovo attive",
+        hint: "Non si controlla più automaticamente se i backup si possono recuperare. Se non sei stato tu, riattivale nelle impostazioni dell'interfaccia web e cambia la password.",
     },
     silenced: Words {
         wrong: "Le impostazioni delle notifiche sono state modificate",
@@ -1080,12 +1145,22 @@ const JA: Texts = Texts {
     less: Words {
         wrong: "コンピューターのバックアップが以前より弱められました",
         over: "コンピューターは以前と同じようにバックアップされています",
-        hint: "ジョブが残すバックアップや対象のファイルが減ったか、ジョブがオフになったか、コンピューターのアクセスが取り消されました。心当たりがない場合は、Web 画面で元に戻し、パスワードを変更してください。",
+        hint: "ジョブが残すバックアップや対象のファイルが減ったか、実行の間隔が大幅に延びたか、一緒に動くプログラムが外されたか変更されたか、ジョブがオフになったか、コンピューターのアクセスが取り消されました。心当たりがない場合は、Web 画面で元に戻し、パスワードを変更してください。",
     },
     unlocked: Words {
         wrong: "ユーザーのロックが解除されたか、コードが不要になりました",
         over: "ユーザーは再びロックされています",
         hint: "管理者の権限で、ユーザーのロックが解除されたか、サインインの 2 段階目が削除されました。心当たりがない場合は、そのユーザーをロックし、パスワードを変更してください。",
+    },
+    connected: Words {
+        wrong: "新しいコンピューターが接続されました",
+        over: "コンピューターは削除されました",
+        hint: "このコンピューターはこのサーバーにバックアップでき、容量を使い切ることもできますが、ほかのコンピューターのバックアップは見られません。心当たりがない場合は、Web 画面で削除し、パスワードを変更してください。",
+    },
+    trials_off: Words {
+        wrong: "定期的な復元テストがオフになりました",
+        over: "定期的な復元テストは再びオンです",
+        hint: "バックアップを取り戻せるかどうかは、自動では確かめられなくなりました。心当たりがない場合は、Web 画面の設定でもう一度オンにし、パスワードを変更してください。",
     },
     silenced: Words {
         wrong: "通知の設定が変更されました",
@@ -1221,12 +1296,22 @@ const PL: Texts = Texts {
     less: Words {
         wrong: "Komputer jest chroniony słabiej niż wcześniej",
         over: "Komputer jest chroniony jak wcześniej",
-        hint: "Zadanie zachowuje mniej kopii, obejmuje mniej plików albo jest wyłączone, lub odebrano dostęp komputerowi. Jeśli to nie ty, przywróć to w interfejsie WWW i zmień hasło.",
+        hint: "Zadanie zachowuje mniej kopii, obejmuje mniej plików, działa znacznie rzadziej, straciło lub zmieniło program albo jest wyłączone, lub odebrano dostęp komputerowi. Jeśli to nie ty, przywróć to w interfejsie WWW i zmień hasło.",
     },
     unlocked: Words {
         wrong: "Odblokowano użytkownika lub nie potrzebuje on już kodu",
         over: "Użytkownik jest znowu zablokowany",
         hint: "Ktoś z dostępem administratora odblokował użytkownika albo usunął drugi krok jego logowania. Jeśli to nie ty, zablokuj użytkownika i zmień hasło.",
+    },
+    connected: Words {
+        wrong: "Połączono nowy komputer",
+        over: "Komputer został usunięty",
+        hint: "Może zapisywać kopie na tym serwerze i zapełnić jego miejsce, ale nie widzi kopii innych komputerów. Jeśli to nie ty, usuń go w interfejsie WWW i zmień hasło.",
+    },
+    trials_off: Words {
+        wrong: "Wyłączono regularne próby odzyskiwania",
+        over: "Regularne próby odzyskiwania są znowu włączone",
+        hint: "Nic już samo nie sprawdza, czy kopie da się odzyskać. Jeśli to nie ty, włącz próby ponownie w ustawieniach interfejsu WWW i zmień hasło.",
     },
     silenced: Words {
         wrong: "Zmieniono ustawienia powiadomień",
@@ -1362,12 +1447,22 @@ const PT: Texts = Texts {
     less: Words {
         wrong: "Um computador está menos protegido do que antes",
         over: "O computador está protegido como antes",
-        hint: "Uma tarefa guarda menos cópias, inclui menos ficheiros ou está desligada, ou o acesso de um computador foi retirado. Se não foste tu, repõe tudo na interface web e muda a tua palavra-passe.",
+        hint: "Uma tarefa guarda menos cópias, inclui menos ficheiros, é executada muito menos vezes, perdeu ou mudou um programa ou está desligada, ou o acesso de um computador foi retirado. Se não foste tu, repõe tudo na interface web e muda a tua palavra-passe.",
     },
     unlocked: Words {
         wrong: "Um utilizador foi desbloqueado ou já não precisa de código",
         over: "O utilizador está de novo bloqueado",
         hint: "Alguém com acesso de administrador desbloqueou o utilizador ou removeu o segundo passo do início de sessão dele. Se não foste tu, bloqueia o utilizador e muda a tua palavra-passe.",
+    },
+    connected: Words {
+        wrong: "Foi ligado um novo computador",
+        over: "O computador foi removido",
+        hint: "Pode guardar cópias neste servidor e encher o seu armazenamento, mas não vê as cópias de outros computadores. Se não foste tu, elimina-o na interface web e muda a tua palavra-passe.",
+    },
+    trials_off: Words {
+        wrong: "Os testes de recuperação regulares foram desligados",
+        over: "Os testes de recuperação regulares estão ligados de novo",
+        hint: "Já não se verifica automaticamente se as cópias podem ser recuperadas. Se não foste tu, volta a ligá-los nas definições da interface web e muda a tua palavra-passe.",
     },
     silenced: Words {
         wrong: "As definições das notificações foram alteradas",
@@ -1503,12 +1598,22 @@ const RU: Texts = Texts {
     less: Words {
         wrong: "Компьютер защищён хуже, чем раньше",
         over: "Компьютер защищён как раньше",
-        hint: "Задание хранит меньше копий, охватывает меньше файлов или выключено, либо у компьютера отозван доступ. Если это был не ты, верни всё в веб-интерфейсе и смени пароль.",
+        hint: "Задание хранит меньше копий, охватывает меньше файлов, выполняется намного реже, лишилось программы или получило другую либо выключено, либо у компьютера отозван доступ. Если это был не ты, верни всё в веб-интерфейсе и смени пароль.",
     },
     unlocked: Words {
         wrong: "Пользователь разблокирован или ему больше не нужен код",
         over: "Пользователь снова заблокирован",
         hint: "Кто-то с доступом администратора разблокировал пользователя или убрал второй шаг его входа. Если это был не ты, заблокируй пользователя и смени пароль.",
+    },
+    connected: Words {
+        wrong: "Подключён новый компьютер",
+        over: "Компьютер удалён",
+        hint: "Он может сохранять копии на этом сервере и заполнить его хранилище, но не видит копий других компьютеров. Если это был не ты, удали его в веб-интерфейсе и смени пароль.",
+    },
+    trials_off: Words {
+        wrong: "Регулярные проверки восстановления выключены",
+        over: "Регулярные проверки восстановления снова включены",
+        hint: "Больше не проверяется автоматически, можно ли вернуть файлы из копий. Если это был не ты, снова включи проверки в настройках веб-интерфейса и смени пароль.",
     },
     silenced: Words {
         wrong: "Настройки уведомлений изменены",
@@ -1644,12 +1749,22 @@ const TR: Texts = Texts {
     less: Words {
         wrong: "Bir bilgisayar öncekinden daha az korunuyor",
         over: "Bilgisayar önceki gibi korunuyor",
-        hint: "Bir görev daha az yedek saklıyor, daha az dosya içeriyor veya kapatıldı ya da bir bilgisayarın erişimi kaldırıldı. Bunu sen yapmadıysan web arayüzünden geri al ve parolanı değiştir.",
+        hint: "Bir görev daha az yedek saklıyor, daha az dosya içeriyor, çok daha seyrek çalışıyor, bir programı kaldırıldı veya değiştirildi veya kapatıldı ya da bir bilgisayarın erişimi kaldırıldı. Bunu sen yapmadıysan web arayüzünden geri al ve parolanı değiştir.",
     },
     unlocked: Words {
         wrong: "Bir kullanıcının kilidi açıldı veya artık koda ihtiyacı yok",
         over: "Kullanıcı yeniden kilitli",
         hint: "Yönetici erişimi olan biri kullanıcının kilidini açtı veya oturum açmasının ikinci adımını kaldırdı. Bunu sen yapmadıysan kullanıcıyı kilitle ve parolanı değiştir.",
+    },
+    connected: Words {
+        wrong: "Yeni bir bilgisayar bağlandı",
+        over: "Bilgisayar kaldırıldı",
+        hint: "Bu sunucuya yedek alabilir ve depolama alanını doldurabilir, ancak diğer bilgisayarların yedeklerini görmez. Bunu sen yapmadıysan web arayüzünden sil ve parolanı değiştir.",
+    },
+    trials_off: Words {
+        wrong: "Düzenli geri alma denemeleri kapatıldı",
+        over: "Düzenli geri alma denemeleri yeniden açık",
+        hint: "Yedeklerin geri alınıp alınamadığı artık kendiliğinden denetlenmiyor. Bunu sen yapmadıysan denemeleri web arayüzünün ayarlarından yeniden aç ve parolanı değiştir.",
     },
     silenced: Words {
         wrong: "Bildirim ayarları değiştirildi",
@@ -1785,12 +1900,22 @@ const ZH: Texts = Texts {
     less: Words {
         wrong: "一台电脑的备份保护比以前减弱了",
         over: "该电脑的备份保护与之前相同",
-        hint: "某个任务保留的备份变少、包含的文件变少或被关闭，或者某台电脑的访问权限被取消。如果不是你本人操作，请在网页界面中改回，并更改密码。",
+        hint: "某个任务保留的备份变少、包含的文件变少、运行频率大幅降低、所用程序被移除或更改，或被关闭，或者某台电脑的访问权限被取消。如果不是你本人操作，请在网页界面中改回，并更改密码。",
     },
     unlocked: Words {
         wrong: "一个用户被解锁，或不再需要验证码",
         over: "该用户已再次被锁定",
         hint: "有人以管理员身份解锁了该用户，或移除了其登录的第二步验证。如果不是你本人操作，请锁定该用户并更改密码。",
+    },
+    connected: Words {
+        wrong: "有新电脑连接",
+        over: "该电脑已被移除",
+        hint: "它可以备份到此服务器并占满存储空间，但看不到其他电脑的备份。如果不是你本人操作，请在网页界面中删除它，并更改密码。",
+    },
+    trials_off: Words {
+        wrong: "定期还原测试已关闭",
+        over: "定期还原测试已重新开启",
+        hint: "系统不再自动检查备份能否取回。如果不是你本人操作，请在网页界面的设置中重新开启，并更改密码。",
     },
     silenced: Words {
         wrong: "通知设置已更改",

@@ -1,6 +1,6 @@
 //! Jobs and the history of runs.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 
 use hangar_backup_protocol::admin::{
@@ -14,7 +14,7 @@ use hangar_backup_protocol::ease::HeldJob;
 use hangar_backup_protocol::people::Deed;
 use hangar_backup_protocol::watch::{JobStorage, StorageDay, StorageFigures};
 use hangar_backup_protocol::{
-    is_below, reason, BackupKind, Job, JobError, JobSettings, Reason, Retention, Trigger,
+    is_below, reason, BackupKind, Job, JobError, JobSettings, Reason, Retention, Schedule, Trigger,
 };
 use sqlx::SqlitePool;
 
@@ -212,7 +212,64 @@ fn keeps_less(before: &Retention, after: &Retention) -> bool {
             || less(before.keep_days, after.keep_days))
 }
 
-/// Whether something that a job backed up by itself is no longer in its backups to come.
+/// How many times as long the longest wait for a backup may get before it counts as much rarer. Half
+/// as often is the first step nobody makes by accident, and to move a backup by some hours or days of
+/// the week stays below it. It goes by the longest wait, not by how many there are: seven on a Monday
+/// save less than one a day.
+const MUCH_RARER: i64 = 2;
+
+/// The longest time between two planned backups, `None` without a schedule.
+pub(crate) fn longest_wait_ms(schedules: &[Schedule]) -> Option<i64> {
+    const MINUTE_MS: i64 = 60 * 1000;
+    let times: BTreeSet<i64> = schedules
+        .iter()
+        .flat_map(|schedule| {
+            let minute = i64::from(schedule.minute) * MINUTE_MS;
+            let days = schedule.weekdays.iter();
+            days.map(move |day| i64::from(*day) * DAY_MS + minute)
+        })
+        .collect();
+    // The last one of the week before.
+    let mut before = times.last()? - 7 * DAY_MS;
+    let mut longest = 0;
+    for time in times {
+        longest = longest.max(time - before);
+        before = time;
+    }
+    Some(longest)
+}
+
+/// Whether a job that is on backs up much more rarely than before, or not any more when its drive is
+/// there. The schedule and the drive each count by themselves: nobody knows when a drive comes.
+fn is_much_rarer(before: &JobSettings, after: &JobSettings) -> bool {
+    let schedule = match (
+        longest_wait_ms(&before.schedules),
+        longest_wait_ms(&after.schedules),
+    ) {
+        (Some(before), Some(after)) => after >= before * MUCH_RARER,
+        (before, after) => before.is_some() && after.is_none(),
+    };
+    let drive = match (&before.on_connect, &after.on_connect) {
+        (Some(before), Some(after)) => {
+            before.volume != after.volume
+                || i64::from(after.every_hours) >= i64::from(before.every_hours) * MUCH_RARER
+        }
+        (before, after) => before.is_some() && after.is_none(),
+    };
+    before.enabled && after.enabled && (schedule || drive)
+}
+
+/// Whether a program that ran with the backups does not any more, or another one does. What it did,
+/// such as the export of a database, may be missing from the backups to come.
+fn loses_program(before: &JobSettings, after: &JobSettings) -> bool {
+    let programs = |job: &JobSettings| job.hooks.clone().unwrap_or_default();
+    let (before, after) = (programs(before), programs(after));
+    let gone = |before: Option<String>, after| before.is_some() && before != after;
+    gone(before.before, after.before) || gone(before.after, after.after)
+}
+
+/// Whether something that a job backed up by itself is no longer in its backups to come, or comes much
+/// later.
 fn holds_less(before: &JobSettings, after: &JobSettings) -> bool {
     let is_in = |path: &String| {
         let mut folders = after.paths.iter();
@@ -223,14 +280,14 @@ fn holds_less(before: &JobSettings, after: &JobSettings) -> bool {
         let image = job.image.as_ref().filter(|image| image.disk.is_none());
         image.map(|image| image.source.clone())
     };
-    let stops = runs_by_itself(before) && after.enabled && !runs_by_itself(after);
     !before.paths.iter().all(is_in)
         || after
             .excludes
             .iter()
             .any(|one| !before.excludes.contains(one))
         || file(before) != file(after)
-        || stops
+        || is_much_rarer(before, after)
+        || loses_program(before, after)
 }
 
 impl Jobs {
@@ -979,5 +1036,31 @@ impl RunRow {
             // A backup that is gone keeps nothing.
             kept: self.kept.filter(|_| self.has_snapshot),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_longest_wait_goes_around_the_week() {
+        let wait = |days: &[u8], minutes: &[u16]| {
+            let schedule = |minute: &u16| Schedule {
+                kind: BackupKind::Full,
+                weekdays: days.to_vec(),
+                minute: *minute,
+            };
+            let schedules: Vec<Schedule> = minutes.iter().map(schedule).collect();
+            longest_wait_ms(&schedules).map(|wait| wait / (60 * 60 * 1000))
+        };
+        let daily = [0, 1, 2, 3, 4, 5, 6];
+        assert_eq!(wait(&daily, &[]), None);
+        assert_eq!(wait(&daily, &[60]), Some(24));
+        assert_eq!(wait(&daily, &[60, 780]), Some(12));
+        assert_eq!(wait(&[0, 1, 2, 3, 4], &[60]), Some(3 * 24));
+        assert_eq!(wait(&[3], &[60]), Some(7 * 24));
+        // Many on one day save little of the others.
+        assert_eq!(wait(&[3], &[60, 120, 180, 240]), Some(7 * 24 - 3));
     }
 }

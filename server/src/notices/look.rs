@@ -1,6 +1,6 @@
 //! What is wrong now, compared with what was wrong before.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use hangar_backup_protocol::watch::{NoticeChannel, NoticeEvent};
 use hangar_backup_protocol::{JobSettings, RunState, Schedule};
@@ -14,7 +14,7 @@ use super::send::is_urgent;
 use super::weekly::Figures;
 use super::{Disk, NoticeError, Notices, DAY_MS};
 use crate::commands::trials::UNTRIED_IS_WRONG;
-use crate::jobs::runs_by_itself;
+use crate::jobs::{longest_wait_ms, runs_by_itself};
 use crate::names::{from_json, is_whole, name, parse};
 use crate::store::use_holds;
 
@@ -460,22 +460,7 @@ async fn forget(
 /// but one that is planned more rarely is given the longest time between two of its backups and a
 /// day more. The icon beside the clock reckons the same way.
 pub(super) fn overdue_after_ms(schedules: &[Schedule], overdue_days: u32) -> Option<i64> {
-    const MINUTE_MS: i64 = 60 * 1000;
-    let times: BTreeSet<i64> = schedules
-        .iter()
-        .flat_map(|schedule| {
-            let minute = i64::from(schedule.minute) * MINUTE_MS;
-            let days = schedule.weekdays.iter();
-            days.map(move |day| i64::from(*day) * DAY_MS + minute)
-        })
-        .collect();
-    // The last one of the week before.
-    let mut before = times.last()? - 7 * DAY_MS;
-    let mut longest = 0;
-    for time in times {
-        longest = longest.max(time - before);
-        before = time;
-    }
+    let longest = longest_wait_ms(schedules)?;
     Some((i64::from(overdue_days) * DAY_MS).max(longest + DAY_MS))
 }
 

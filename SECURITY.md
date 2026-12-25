@@ -76,10 +76,15 @@ Custom → Releases** and **Security alerts**).
   that hears when the server is down is set only in the environment of the server; it appears neither in
   the web interface nor in the log. The limit: it can read and
   restore the backups, delete those the lock period does not hold, and stop new ones: have a job back up
-  less or nothing, turn it off, pause a computer, give it a small limit or end its access. The activity
-  lists each of these changes, and a notice tells of deleted backups, of a job that backs up less or is
-  off, and of an ended access; of a pause it tells once the backups of a planned job are overdue. The
-  second copy keeps what was deleted for its days.
+  less or nothing, much more rarely or without its program, turn it off, pause a computer, give it a
+  small limit or end its access. It can also connect a new computer, turn off the regular restore tests
+  and let the rules for old backups delete again after a rebuilt database. The activity lists each of
+  these changes, and a notice tells of deleted backups, of a job that backs up less, much more rarely
+  or without its program or is off, of an ended access, of a new computer and of restore tests that
+  were turned off; of a pause it tells once the backups of a planned job are overdue. Much more rarely
+  means that the longest wait between two planned backups is at least twice as long as before; a job
+  thinned out in smaller steps stands in no notice. The second copy keeps what was deleted for its
+  days.
 - The limit of network shares: whoever may browse a computer or make a job for it can name a share
   such as `\\server\share`. The agent then signs in there as its computer, and a hostile machine in the
   same network could try to use that sign-in elsewhere. Block outgoing SMB (port 445) to addresses that

@@ -308,16 +308,18 @@ Answers: 403 `wrong_password`, 401 `code_needed` and `code`, 429 `too_many_attem
 at most; `member_name` is the member or `admin`. `member_added`: a member was added or invited again. `backups_deleted`: backups,
 a job or a computer were deleted in the web interface, with `device_name` or `job_name`. `copy_weakened`: the second copy got
 another place or none, or keeps what was deleted for fewer days. `backups_weakened`: with `job_name`, a job keeps fewer backups, backs up
-less than before or was turned off; with `device_name`, the access of a computer was ended. `member_access`: a member was unlocked, or the admin removed
-their second factor; `member_name` is the member. They have no end, are told within a minute, and the same
-several times in one minute is told once. Settings saved before there were these events have all six turned on.
+less or much more rarely than before, lost or changed a program that runs with it, or was turned off; with `device_name`, the access of a computer was ended. `member_access`: a member was unlocked, or the admin removed
+their second factor; `member_name` is the member. `device_added`: a computer was connected, with `device_name`. `trials_off`: `PUT /trials` turned
+the regular restore tests off. They have no end, are told within a minute, and the same
+several times in one minute is told once. Settings saved before there were these events have all of them turned on.
 `GET /activity` also lists `code_missing` (`role` and `member` are the person whose password it was, `count` the wrong codes, none when no code came at all
-within ten minutes), `copy_changed`, `copy_weakened`, `retention_shortened`, `job_narrowed` (a folder gone from the job, an exclude more, another image file, or no schedule any more), `job_off`, `device_paused`, `quota_set`, `check_changed`,
-`alarm_dismissed` and `backup_released`.
+within ten minutes), `copy_changed`, `copy_weakened`, `retention_shortened`, `job_narrowed` (a folder gone from the job, an exclude more, another image file, a program gone or another one, or, while the job stays on, no schedule any more, a longest wait between two planned backups at least twice as long, or no backup any more when its drive is there, another drive, or at least twice as many hours; the program is not named), `job_off`, `device_paused`, `quota_set`, `check_changed`,
+`alarm_dismissed`, `backup_released`, `device_invited`, `device_added` (the computer, as `about`), `trials_off`, `trials_changed` (other days, or on again) and
+`retention_resumed`.
 
 **The last word to a channel.** <a id="the-last-word"></a>Nobody makes the server silent without a word. A channel that `PUT /notices` takes out or changes, also only its
 password, still gets the event `notices_changed` with its old settings, and before it what waits for it about the lock period, rescue codes and access. When
-`lock_lowering`, `lock_raised`, `rescue_code`, `rescue_used`, `password_known`, `member_added`, `backups_deleted`, `copy_weakened`, `backups_weakened` or `member_access` is turned off, every channel gets `notices_changed`. It cannot be chosen: in `events` it is 422 `notices`.
+`lock_lowering`, `lock_raised`, `rescue_code`, `rescue_used`, `password_known`, `member_added`, `backups_deleted`, `copy_weakened`, `backups_weakened`, `member_access`, `device_added` or `trials_off` is turned off, every channel gets `notices_changed`. It cannot be chosen: in `events` it is 422 `notices`.
 Such a channel is kept sealed until that is sent, or for 3 days when it takes nothing; other notices that wait for it go. At most 20 are
 kept: a `PUT /notices` that would add one more is 429 `notices_waiting` and changes nothing, until one of them has its notice or is given up.
 At most 8 channels are sent to at the same time, those of the settings first. `GET /activity` lists
@@ -343,7 +345,9 @@ database does not know the one that is there. Of a backup the chunks go first, t
 lists, then its manifest. In a place without the marker, or with that of another key, another
 `server_id` or an unknown `round_id`, nothing is written or deleted: `error` is `not_prepared` or `foreign`. The marker is read again before each
 manifest and every 64 other files, so a server whose copy was taken over stops with `foreign`. What was
-deleted here goes there after `keep_deleted_days`, manifests first, and only once everything still needed is known. A
+deleted here goes there after `keep_deleted_days`, manifests first, and only once everything still needed is known.
+If the manifest of a deleted backup is missing there, the round deletes nothing and stops with `failed`; if it is still missing in the
+next round, it counts as lost and the cleaning goes on. A
 failure is tried again after 1 minute, then twice as long each time, 15 minutes at most; once a day the place is
 looked at, once a week it is listed whole and what is missing is copied again. S3: Signature Version 4, the bucket in the path,
 no redirects, and a list of more than 15 million names (32 bytes of memory each) or 50,000 pages counts as a failure. A folder is never followed

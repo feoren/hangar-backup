@@ -143,8 +143,8 @@ pub enum Deed {
     CopyWeakened,
     /// A job keeps fewer backups than before.
     RetentionShortened,
-    /// A job lost a folder or its schedule, got one more pattern to leave out, or reads another image
-    /// file.
+    /// A job lost a folder, its schedule or a program that runs with it, got one more pattern to leave
+    /// out, runs much more rarely, or has another program or reads another image file.
     JobNarrowed,
     JobOff,
     /// By the admin, not at the device.
@@ -155,6 +155,16 @@ pub enum Deed {
     AlarmDismissed,
     /// A backup that was kept may be deleted by the retention again.
     BackupReleased,
+    /// An invite for a new device was made.
+    DeviceInvited,
+    /// A new device used it. Noted for the admin, whose invite it was.
+    DeviceAdded,
+    /// No trial is made by itself any more.
+    TrialsOff,
+    /// They are made after another number of days, or are on again.
+    TrialsChanged,
+    /// The retention, held after the database was completed, deletes old backups again.
+    RetentionResumed,
 }
 
 /// Who did something. A boot stick is nobody who is signed in: whoever holds it may be somebody

@@ -42,7 +42,8 @@ pub(super) async fn untold(tx: &mut SqliteConnection) -> Result<Vec<News>, sqlx:
          WHERE id > (SELECT last FROM activity_told)
            AND (deed IN ('member_added', 'member_invited', 'backups_deleted', 'job_deleted',
                          'device_deleted', 'copy_weakened', 'retention_shortened', 'job_narrowed',
-                         'job_off', 'device_detached', 'member_unlocked')
+                         'job_off', 'device_detached', 'member_unlocked',
+                         'device_added', 'trials_off')
                 -- Of a member. Whoever turns off their own needs the code for it.
                 OR (deed = 'second_factor_off' AND about IS NOT NULL)
                 OR (deed = 'code_missing' AND count >= ?))
@@ -79,6 +80,11 @@ pub(super) async fn untold(tx: &mut SqliteConnection) -> Result<Vec<News>, sqlx:
                 device: about,
                 ..News::new(NoticeEvent::BackupsWeakened)
             },
+            Deed::DeviceAdded => News {
+                device: about,
+                ..News::new(NoticeEvent::DeviceAdded)
+            },
+            Deed::TrialsOff => News::new(NoticeEvent::TrialsOff),
             Deed::CopyWeakened => News::new(NoticeEvent::CopyWeakened),
             Deed::CodeMissing => News {
                 member: Some(member.unwrap_or_else(|| ADMIN_NAME.to_owned())),
