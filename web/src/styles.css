@@ -1418,8 +1418,15 @@ dialog .segments button[aria-pressed="true"] {
 
 .devices {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 480px), 1fr));
+  /* Wide enough for a job on one line. */
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 660px), 1fr));
   gap: 14px;
+}
+
+/* Many computers fit on one screen: their cards are lower than those of a page. */
+.devices > .device {
+  gap: 4px;
+  padding: 10px 18px;
 }
 
 .devices:empty {
@@ -1442,6 +1449,11 @@ dialog .segments button[aria-pressed="true"] {
 
 .device > header > .icon {
   color: var(--muted);
+}
+
+/* Its line stays at the start when the rest needs a second one. */
+.device > header > :is(h2, h3) {
+  flex: 1 1 auto;
 }
 
 .device .presence {
@@ -1509,15 +1521,16 @@ dialog .segments button[aria-pressed="true"] {
 
 .job {
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  /* The name and the result stay readable, the last days and the buttons go below. */
+  grid-template-columns: minmax(92px, 1fr) auto;
   align-items: center;
-  gap: 10px 24px;
-  padding-block: 16px;
+  gap: 6px 16px;
+  padding-block: 9px;
   border-top: 1px dashed var(--border);
 }
 
 .job:last-child {
-  padding-bottom: 6px;
+  padding-bottom: 4px;
 }
 
 .job.alone {
@@ -1563,6 +1576,7 @@ dialog .segments button[aria-pressed="true"] {
 .job-last {
   display: grid;
   font-size: 14px;
+  line-height: 1.35;
 }
 
 .start-run {
@@ -1637,31 +1651,31 @@ meter::-moz-meter-bar {
   display: flex;
   align-items: end;
   justify-content: end;
-  gap: 3px;
-  height: 30px;
+  gap: 2px;
+  height: 24px;
   /* Short of room, the oldest days give way first. */
   min-width: 0;
   overflow: hidden;
 }
 
 .strip span {
-  width: 5px;
+  width: 4px;
   height: 4px;
   background: var(--track);
   border-radius: 2px;
 }
 
 .strip span[data-state] {
-  height: 14px;
+  height: 12px;
   background: var(--mark);
 }
 
 .strip span[data-kind="full"] {
-  height: 30px;
+  height: 24px;
 }
 
 .strip span[data-kind="differential"] {
-  height: 21px;
+  height: 18px;
 }
 
 .strip span[data-state="warnings"] {
@@ -1676,7 +1690,7 @@ meter::-moz-meter-bar {
 .strip span[data-state="failed"],
 .strip span[data-state="cancelled"],
 .strip span[data-state="removed"] {
-  height: 14px;
+  height: 12px;
   background: transparent;
   border: 1.5px solid var(--mark-fail);
 }
@@ -1900,10 +1914,32 @@ dialog[open] {
   overflow-y: auto;
 }
 
-@container (min-width: 440px) {
-  .job {
-    /* The name and the result stay readable: longer buttons take a second line instead. */
-    grid-template-columns: minmax(92px, 1fr) auto;
+.job:not(.alone) .strip {
+  justify-self: start;
+}
+
+@container (max-width: 439.98px) {
+  .job :is(.strip, .job-actions) {
+    grid-column: 1 / -1;
+  }
+}
+
+/* A flat line: what, how it stands, its last days and what to do. */
+@container (min-width: 600px) {
+  .job:not(.alone) {
+    grid-template-columns: minmax(110px, 1fr) 118px auto auto;
+    column-gap: 12px;
+  }
+}
+
+/* Two cards beside each other: narrower bars and no sign on the button keep it one line. */
+@container (min-width: 600px) and (max-width: 859.98px) {
+  .job:not(.alone) .strip span {
+    width: 3px;
+  }
+
+  .job:not(.alone) .files .icon {
+    display: none;
   }
 }
 
@@ -1920,12 +1956,13 @@ dialog[open] {
 }
 
 @container (min-width: 860px) {
-  .job {
-    grid-template-columns: minmax(140px, 1fr) minmax(0, auto) 130px auto;
+  .job:not(.alone) {
+    grid-template-columns: minmax(140px, 1fr) 150px 178px auto;
+    column-gap: 16px;
   }
 
   .job.alone {
-    grid-template-columns: minmax(0, auto) 130px auto;
+    grid-template-columns: 130px minmax(0, auto) auto;
     justify-content: start;
   }
 }
@@ -2096,10 +2133,6 @@ dialog[open] {
   td {
     padding-inline-end: 10px;
     font-size: 14px;
-  }
-
-  .job {
-    grid-template-columns: minmax(0, 1fr);
   }
 
   .start-run {
@@ -2411,6 +2444,25 @@ dialog[open] {
 
 .job-actions .files .icon {
   color: var(--accent);
+}
+
+/* Lower beside a job for a mouse; a finger needs its 44 px. */
+@media (pointer: fine) {
+  .job:not(.alone) :is(.files, .start-run > button, .progress button) {
+    min-height: 34px;
+    padding-inline: 11px;
+    font-size: 14px;
+  }
+
+  .job:not(.alone) .more-menu > summary {
+    width: 34px;
+    height: 34px;
+  }
+
+  .job:not(.alone) .files .icon {
+    width: 17px;
+    height: 17px;
+  }
 }
 
 /* One computer: its jobs first, what it is and what can be done with it below. */
@@ -2822,6 +2874,28 @@ button.entry:not(:disabled):hover {
 
   .job-actions .start-run {
     flex: 1 1 auto;
+  }
+
+  /* In a list of jobs both on one line, where the words are short enough. */
+  .job:not(.alone) .job-actions {
+    gap: 6px;
+  }
+
+  .job:not(.alone) .job-actions .files {
+    flex: 1 1 auto;
+  }
+
+  .job:not(.alone) .files .icon {
+    display: none;
+  }
+
+  .job:not(.alone) .start-run {
+    gap: 6px;
+  }
+
+  .job:not(.alone) :is(.files, .start-run > button) {
+    padding-inline: 6px;
+    font-size: 14px;
   }
 
   .start-run > button:first-child {
@@ -5030,5 +5104,264 @@ ol.disk-notes {
   .rescue-typed .rescue-code {
     grid-template-columns: repeat(2, max-content);
     font-size: 24px;
+  }
+}
+
+/* What protects the backups: a few short points beside each other, an open one says why. */
+.protection {
+  min-width: 0;
+}
+
+.protect {
+  padding-block: 12px 14px;
+}
+
+.protect > header,
+.protect-good {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+}
+
+.protection .plain {
+  min-height: 34px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.protect > header > .plain,
+.protect-good > .plain {
+  margin-inline-start: auto;
+  margin-inline-end: -10px;
+}
+
+.protect-good {
+  padding-inline: 22px;
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.protect-good > .icon {
+  color: var(--ok);
+}
+
+.protect > ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
+  gap: 10px 24px;
+  margin-top: 6px;
+}
+
+.protect li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 9px;
+  font-size: 14px;
+}
+
+.protect li > svg {
+  margin-top: 2px;
+  fill: none;
+  stroke: var(--muted);
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.6;
+}
+
+.protect li[data-point="done"] {
+  color: var(--muted);
+}
+
+.protect li[data-point="done"] > svg {
+  stroke: var(--ok);
+}
+
+.protect li[data-point="open"] > svg {
+  stroke: var(--warn);
+}
+
+.protect li a {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.protect li small {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+/* What the history shows: three choices on one line, one below the other on a phone. */
+.history-filter {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  align-items: end;
+  gap: 10px 14px;
+  max-width: 860px;
+}
+
+.history-filter select {
+  width: 100%;
+  min-width: 0;
+}
+
+/* What to do about a warning, beside it or on a phone below. */
+.gaps {
+  display: grid;
+  gap: 12px;
+}
+
+.gaps-again {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 16px;
+}
+
+.gaps-again > p {
+  flex: 1 1 260px;
+}
+
+.gaps-way {
+  justify-self: start;
+}
+
+.gaps [role="alert"]:empty {
+  display: none;
+}
+
+.warnings li:has(> .warning-action > *) {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 16px;
+}
+
+.warning-action {
+  display: flex;
+  grid-row: 1 / 3;
+  grid-column: 2;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: end;
+  gap: 4px 12px;
+}
+
+.warning-action:empty {
+  display: none;
+}
+
+.health .look-at {
+  font-size: 14px;
+}
+
+@media (max-width: 760px) {
+  .warnings li:has(> .warning-action > *) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .warning-action {
+    grid-row: auto;
+    grid-column: 1;
+    justify-content: start;
+    margin-top: 8px;
+  }
+}
+
+/* The quick search: its button in the menu looks like a field, and the list keeps its height while
+   somebody types. */
+aside .quick-open {
+  flex: none;
+  min-height: 38px;
+  background: var(--raised);
+  border-color: transparent;
+}
+
+aside .quick-open > kbd {
+  margin-inline-start: auto;
+  font: inherit;
+  font-size: 12px;
+}
+
+aside:has(> .quick-open) {
+  gap: 14px;
+}
+
+.quick {
+  display: grid;
+  gap: 12px;
+}
+
+.quick .search input {
+  width: 100%;
+}
+
+.quick > [role="alert"]:empty {
+  display: none;
+}
+
+.quick > button {
+  justify-self: end;
+}
+
+.quick-list {
+  height: min(430px, 52vh);
+  overflow-y: auto;
+}
+
+.quick-group {
+  padding: 10px 10px 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.quick-entry {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-height: 38px;
+  padding: 5px 10px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+
+.quick-entry > .icon {
+  color: var(--muted);
+}
+
+.quick-entry > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.quick-entry > small {
+  margin-inline-start: auto;
+  text-align: end;
+}
+
+.quick-entry[aria-selected="true"] {
+  background: var(--raised);
+  outline: 1px solid var(--field);
+  outline-offset: -1px;
+}
+
+@media (pointer: coarse) {
+  .quick-entry,
+  .protection .plain {
+    min-height: 44px;
+  }
+}
+
+/* On the bar of a phone the sign alone, beside the others. */
+@media (max-width: 760px) {
+  aside .quick-open {
+    margin-inline-start: auto;
+    background: transparent;
+  }
+
+  aside .quick-open > .label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }

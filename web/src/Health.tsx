@@ -109,7 +109,11 @@ export function Health({ jobs, devices, overview, damage, untrusted, nowMs }: Ev
     const device = devices.find(({ id }) => id === job.deviceId);
     // Nobody expects a backup of a computer that was detached.
     if (device?.detached && found === null) return [];
-    return reason === null ? [] : [{ job, reason: explained(reason, device) }];
+    if (reason === null) return [];
+    // Its own page says what is missing and what to do about it.
+    const said = reason === "gaps" || reason === "failed" || reason === "unfinished";
+    const run = said ? latest?.id : undefined;
+    return [{ job, reason: explained(reason, device), run }];
   });
   const state: State =
     jobs.length === 0
@@ -149,7 +153,7 @@ export function Health({ jobs, devices, overview, damage, untrusted, nowMs }: Ev
         {damage.parts > 0 && (
           <p>
             {look.length > 0 && `${text("notices.event.store_damaged")}. `}
-            {text("check.damaged.next")} <Link to="/settings">{text("nav.settings")}</Link>
+            {text("check.damaged.next")} <Link to="/settings/safe">{text("nav.settings")}</Link>
           </p>
         )}
         {manage && state === "none" && devices.length > 0 && (
@@ -157,7 +161,7 @@ export function Health({ jobs, devices, overview, damage, untrusted, nowMs }: Ev
         )}
         {look.length > 0 && (
           <ul className="look">
-            {look.map(({ job, reason }) => (
+            {look.map(({ job, reason, run }) => (
               <li key={job.id}>
                 <Link to={`/jobs/${String(job.id)}`}>
                   <strong>{job.name}</strong>
@@ -165,7 +169,13 @@ export function Health({ jobs, devices, overview, damage, untrusted, nowMs }: Ev
                 {several && (
                   <small>{devices.find(({ id }) => id === job.deviceId)?.name ?? ""}</small>
                 )}
-                <span>{text(`health.why.${reason}`)}</span>
+                {run === undefined ? (
+                  <span>{text(`health.why.${reason}`)}</span>
+                ) : (
+                  <Link to={`/runs/${String(run)}`} className="look-at">
+                    {text(`health.why.${reason}`)}
+                  </Link>
+                )}
               </li>
             ))}
           </ul>

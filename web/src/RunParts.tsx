@@ -1,5 +1,7 @@
 // How runs are shown everywhere: their state, what they did, and the strip of the last days.
 
+import type { ReactNode } from "react";
+
 import type { DiskId, PastRun, Run, RunState, RunStats, Warning } from "./api";
 import { bytes, count, date } from "./format";
 import type { MessageKey } from "./i18n";
@@ -109,13 +111,14 @@ export function RunFacts({ run }: { run: Run }) {
   );
 }
 
-export function Warnings({
-  warnings,
-  shown,
-}: {
+interface WarningsProps {
   warnings: Warning[];
   shown: (path: string) => string;
-}) {
+  /** What to do about one of them. */
+  action?: ((warning: Warning) => ReactNode) | undefined;
+}
+
+export function Warnings({ warnings, shown, action }: WarningsProps) {
   return (
     <ul className="warnings">
       {warnings.map((warning, index) => (
@@ -124,6 +127,7 @@ export function Warnings({
           <span>
             <Why reason={warning.reason} message={warning.message} />
           </span>
+          {action && <div className="warning-action">{action(warning)}</div>}
         </li>
       ))}
     </ul>

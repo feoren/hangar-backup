@@ -173,6 +173,18 @@ export const fr: Messages = {
   "trigger.connected": "Lecteur branché",
   "warnings.more": "Non listés ici : au moins {count} de plus.",
   "runs.none": "Il n'y a pas encore eu de sauvegarde.",
+
+  // The history, narrowed down
+  filter: "Filtrer l'historique",
+  "filter.all.devices": "Tous les ordinateurs",
+  "filter.all.jobs": "Toutes les tâches",
+  "filter.all.results": "Tous les résultats",
+  "filter.result": "Résultat",
+  "filter.trouble": "Problèmes seulement",
+  "filter.clear": "Effacer les filtres",
+  "filter.none": "Aucune sauvegarde ne correspond.",
+  "filter.gone": "N'existe plus",
+
   progress: "Fichiers : {files}, {size}",
 
   "stats.files": "Fichiers",
@@ -282,6 +294,14 @@ export const fr: Messages = {
   "theme.dark": "Affichage sombre",
   "menu.fold": "Replier le menu",
   "menu.unfold": "Déplier le menu",
+
+  // The quick search
+  quick: "Recherche rapide",
+  "quick.hint": "Page, ordinateur, tâche ou fichier",
+  "quick.pages": "Pages",
+  "quick.start": "Sauvegarder maintenant : {job}",
+  "quick.files": "Chercher des fichiers : {query}",
+
   whatsnew: "Nouveautés",
   "whatsnew.current": "cette version",
   "whatsnew.upcoming": "pas encore publiée",
@@ -392,8 +412,37 @@ export const fr: Messages = {
   "large.pattern.edit": "Modifier le motif",
   "large.sign":
     "Le nom contient un signe qui toucherait aussi d'autres éléments. Il ne peut pas être exclu ici.",
+
+  // What to do about a backup with gaps
+  "gaps.again": "Réessayer",
+  "gaps.again.text": "Une nouvelle sauvegarde peut reprendre ce qui était utilisé ou absent.",
+  "gaps.newer": "Il y a déjà eu une sauvegarde plus récente depuis.",
+  "gaps.running": "Une nouvelle sauvegarde est en cours.",
+  "gaps.folder":
+    "Si l'un de ces éléments est un dossier, tout son contenu ne sera plus sauvegardé non plus.",
+  "gaps.device": "Aller à l'ordinateur",
+
   "job.first": "Créer la première tâche",
   "health.none.next": "Crée une tâche de sauvegarde pour un ordinateur.",
+
+  // What protects the backups beyond making them
+  protect: "Bilan de protection",
+  "protect.count": "{done} sur {all} faits",
+  "protect.good": "Bilan de protection : tout est fait",
+  "protect.hide": "Masquer",
+  "protect.show": "Afficher le bilan de protection",
+  "protect.done": "Fait",
+  "protect.open": "À faire",
+  "protect.unknown": "Inconnu pour le moment",
+  "protect.key.hint": "Sans elle, toutes les sauvegardes sont perdues avec le serveur.",
+  "protect.notices.hint": "Pour que tu saches quand une sauvegarde échoue.",
+  "protect.copy.hint": "Pour que tes sauvegardes survivent même à une panne du serveur.",
+  "protect.copy.unfinished": "Configurée, mais pas encore complète.",
+  "protect.factor.hint": "Pour qu'un mot de passe divulgué ne suffise pas à lui seul.",
+  "protect.jobs": "Un horaire pour chaque ordinateur",
+  "protect.jobs.hint": "Pas encore sauvegardés automatiquement : {names}",
+  "protect.trial.hint": "Il montre que tes fichiers reviennent vraiment.",
+
   "health.why.never": "Jamais sauvegardé",
   "health.why.failed": "La dernière sauvegarde a échoué.",
   "health.why.unfinished": "La dernière sauvegarde ne s'est pas terminée.",

@@ -998,9 +998,18 @@ export interface RunDetails extends Run {
 
 export const RUNS_PER_PAGE = 50;
 
-export const fetchRuns = (filter: { job: number | null; before: number | null }) =>
+interface RunsAsked {
+  job: number | null;
+  /** Only runs older than this one. */
+  before: number | null;
+  device?: number | null;
+  /** Only those with a problem, or only those with every file in them. */
+  result?: "trouble" | "complete" | null;
+}
+
+export const fetchRuns = ({ job, before, device = null, result = null }: RunsAsked) =>
   get(
-    `/runs${query({ job_id: filter.job, before: filter.before, limit: RUNS_PER_PAGE })}`,
+    `/runs${query({ device_id: device, job_id: job, result, before, limit: RUNS_PER_PAGE })}`,
     list(run),
   );
 

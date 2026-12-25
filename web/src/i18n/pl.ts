@@ -169,6 +169,18 @@ export const pl: Messages = {
   "trigger.connected": "Podłączenie dysku",
   "warnings.more": "Niepokazane tutaj: jeszcze co najmniej {count}.",
   "runs.none": "Nie było jeszcze żadnej kopii zapasowej.",
+
+  // The history, narrowed down
+  filter: "Filtruj historię",
+  "filter.all.devices": "Wszystkie komputery",
+  "filter.all.jobs": "Wszystkie zadania",
+  "filter.all.results": "Wszystkie wyniki",
+  "filter.result": "Wynik",
+  "filter.trouble": "Tylko problemy",
+  "filter.clear": "Wyczyść filtry",
+  "filter.none": "Żadna kopia nie pasuje.",
+  "filter.gone": "Już nie istnieje",
+
   progress: "Pliki: {files}, {size}",
 
   "stats.files": "Pliki",
@@ -275,6 +287,14 @@ export const pl: Messages = {
   "theme.dark": "Ciemny wygląd",
   "menu.fold": "Zwiń menu",
   "menu.unfold": "Rozwiń menu",
+
+  // The quick search
+  quick: "Szybkie wyszukiwanie",
+  "quick.hint": "Strona, komputer, zadanie lub plik",
+  "quick.pages": "Strony",
+  "quick.start": "Utwórz kopię teraz: {job}",
+  "quick.files": "Znajdź pliki: {query}",
+
   whatsnew: "Co nowego",
   "whatsnew.current": "ta wersja",
   "whatsnew.upcoming": "jeszcze niewydana",
@@ -380,8 +400,36 @@ export const pl: Messages = {
   "large.pattern.edit": "Zmień wzorzec",
   "large.sign":
     "Nazwa zawiera znak, który objąłby też inne elementy. Tutaj nie da się tego pominąć.",
+
+  // What to do about a backup with gaps
+  "gaps.again": "Spróbuj ponownie",
+  "gaps.again.text": "Nowa kopia może objąć to, co było w użyciu lub czego brakowało.",
+  "gaps.newer": "Od tego czasu powstała już nowsza kopia.",
+  "gaps.running": "Trwa tworzenie nowej kopii.",
+  "gaps.folder": "Jeśli coś z tego jest folderem, jego zawartość też nie będzie już kopiowana.",
+  "gaps.device": "Przejdź do komputera",
+
   "job.first": "Utwórz pierwsze zadanie",
   "health.none.next": "Utwórz zadanie kopii zapasowej dla komputera.",
+
+  // What protects the backups beyond making them
+  protect: "Kontrola ochrony",
+  "protect.count": "Gotowe: {done} z {all}",
+  "protect.good": "Kontrola ochrony: wszystko gotowe",
+  "protect.hide": "Ukryj",
+  "protect.show": "Pokaż kontrolę ochrony",
+  "protect.done": "Gotowe",
+  "protect.open": "Do zrobienia",
+  "protect.unknown": "Chwilowo nie wiadomo",
+  "protect.key.hint": "Bez niego razem z serwerem przepadną też wszystkie kopie.",
+  "protect.notices.hint": "Abyś wiedział, gdy kopia się nie powiedzie.",
+  "protect.copy.hint": "Aby Twoje kopie przetrwały nawet uszkodzenie serwera.",
+  "protect.copy.unfinished": "Skonfigurowana, ale jeszcze niepełna.",
+  "protect.factor.hint": "Aby samo wykradzione hasło nie wystarczyło.",
+  "protect.jobs": "Harmonogram dla każdego komputera",
+  "protect.jobs.hint": "Jeszcze bez automatycznych kopii: {names}",
+  "protect.trial.hint": "Pokazuje, że Twoje pliki naprawdę da się odzyskać.",
+
   "health.why.never": "Jeszcze bez kopii",
   "health.why.failed": "Ostatnia kopia się nie powiodła.",
   "health.why.unfinished": "Ostatnia kopia nie została ukończona.",

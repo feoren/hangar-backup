@@ -201,7 +201,7 @@ const Problem = ({ error }: { error: ErrorCode | null }) => (
 );
 
 /** Says what still leaves it out after that: somebody may have changed the job meanwhile. */
-async function setLeftOut(
+export async function setLeftOut(
   id: number,
   path: string,
   out: boolean,

@@ -169,6 +169,18 @@ export const en = {
   "trigger.connected": "Drive connected",
   "warnings.more": "Not listed here: at least {count} more.",
   "runs.none": "There was no backup yet.",
+
+  // The history, narrowed down
+  filter: "Filter the history",
+  "filter.all.devices": "All computers",
+  "filter.all.jobs": "All jobs",
+  "filter.all.results": "All results",
+  "filter.result": "Result",
+  "filter.trouble": "Only problems",
+  "filter.clear": "Clear filters",
+  "filter.none": "No backup matches this.",
+  "filter.gone": "No longer there",
+
   progress: "Files: {files}, {size}",
 
   "stats.files": "Files",
@@ -276,6 +288,14 @@ export const en = {
   "theme.dark": "Dark view",
   "menu.fold": "Fold the menu",
   "menu.unfold": "Unfold the menu",
+
+  // The quick search
+  quick: "Quick search",
+  "quick.hint": "Page, computer, job or file",
+  "quick.pages": "Pages",
+  "quick.start": "Back up now: {job}",
+  "quick.files": "Find files: {query}",
+
   whatsnew: "What's new",
   "whatsnew.current": "this version",
   "whatsnew.upcoming": "not released yet",
@@ -378,8 +398,36 @@ export const en = {
   "large.pattern": "A pattern in the job leaves this out.",
   "large.pattern.edit": "Change pattern",
   "large.sign": "Its name has a sign that would take others along. It cannot be left out here.",
+
+  // What to do about a backup with gaps
+  "gaps.again": "Try again",
+  "gaps.again.text": "What was in use or missing can be picked up by a new backup.",
+  "gaps.newer": "There has been a newer backup since.",
+  "gaps.running": "A new backup is running.",
+  "gaps.folder": "If any of this is a folder, everything in it is no longer backed up either.",
+  "gaps.device": "Go to the computer",
+
   "job.first": "Create first backup job",
   "health.none.next": "Create a backup job for a computer.",
+
+  // What protects the backups beyond making them
+  protect: "Protection check",
+  "protect.count": "{done} of {all} done",
+  "protect.good": "Protection check: all done",
+  "protect.hide": "Hide",
+  "protect.show": "Show protection check",
+  "protect.done": "Done",
+  "protect.open": "Still open",
+  "protect.unknown": "Not known right now",
+  "protect.key.hint": "Without it, all backups are lost together with the server.",
+  "protect.notices.hint": "So you hear about it when a backup fails.",
+  "protect.copy.hint": "So your backups survive even damage to the server.",
+  "protect.copy.unfinished": "Set up, but not complete yet.",
+  "protect.factor.hint": "So a leaked password alone is not enough.",
+  "protect.jobs": "A schedule for every computer",
+  "protect.jobs.hint": "Not backed up automatically yet: {names}",
+  "protect.trial.hint": "It shows that your files really come back.",
+
   "health.why.never": "Never backed up",
   "health.why.failed": "The last backup failed.",
   "health.why.unfinished": "The last backup did not finish.",

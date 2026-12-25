@@ -31,6 +31,8 @@ import { byDay, clock, dayName, shortMoment, moment } from "./days";
 import { Alarms } from "./Alarms";
 import { FileIcon } from "./FileIcon";
 import { bytes, count, dateTime, duration } from "./format";
+import { Gaps } from "./Gaps";
+import { ALL_RUNS, HistoryFilter, isFiltered } from "./HistoryFilter";
 import { HooksText } from "./HookFields";
 import { Icon } from "./Icon";
 import { isPaused, JobRow, Progress } from "./JobRow";
@@ -39,21 +41,31 @@ import { plain, shownPath } from "./paths";
 import { Paused } from "./Pause";
 import { Why } from "./reason";
 import { useRights } from "./rights";
-import { largeAddress, Link, navigate, snapshotAddress } from "./router";
-import { DamagedBackup, RunFacts, shownState, StateMark, TargetDisk, Warnings } from "./RunParts";
+import {
+  historyAddress,
+  largeAddress,
+  Link,
+  navigate,
+  snapshotAddress,
+  type RunFilter,
+} from "./router";
+import { DamagedBackup, RunFacts, shownState, StateMark, TargetDisk } from "./RunParts";
 import { ScheduleText } from "./Schedule";
 import { text } from "./text";
 import { Trial } from "./Trials";
 import { Confirm, Done, ErrorText, MoreMenu, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
-export function History() {
+export function History({ filter = ALL_RUNS }: { filter?: RunFilter }) {
+  const { device, job, result } = filter;
   return (
     <>
       <PageTitle title={text("nav.runs")} />
-      <Restores />
+      <HistoryFilter filter={filter} />
+      <Restores device={device} />
       <h2 className="runs-title">{text("backups")}</h2>
-      <RunList job={null} />
+      {/* Another choice begins at the newest again, with nothing chosen. */}
+      <RunList key={historyAddress(filter)} device={device} job={job} result={result} withJobs />
     </>
   );
 }
@@ -65,11 +77,13 @@ async function fetchRestoresNow(): Promise<Answer<{ restores: Restore[]; nowMs: 
     : restores;
 }
 
-/** The way back to a restore for whoever has left its page. */
-function Restores() {
+/** The way back to a restore for whoever has left its page, of all computers or just one. */
+function Restores({ device }: { device: number | null }) {
   const { value: loaded } = useLoaded(fetchRestoresNow, REFRESH_MS);
-  if (!loaded || loaded.restores.length === 0) return null;
-  const { restores: value, nowMs } = loaded;
+  if (!loaded) return null;
+  const { restores, nowMs } = loaded;
+  const value = restores.filter(({ deviceId }) => device === null || deviceId === device);
+  if (value.length === 0) return null;
   return (
     <section className="day">
       <h2>{text("restores")}</h2>
@@ -117,17 +131,22 @@ function Restores() {
 }
 
 /** With the time of the answer, which says what "today" is. */
-async function fetchRunsNow(job: number | null): Promise<Answer<{ runs: Run[]; nowMs: number }>> {
-  const runs = await fetchRuns({ job, before: null });
+async function fetchRunsNow(filter: RunFilter): Promise<Answer<{ runs: Run[]; nowMs: number }>> {
+  const runs = await fetchRuns({ ...filter, before: null });
   return runs.ok ? { ok: true, value: { runs: runs.value, nowMs: serverNow() } } : runs;
+}
+
+interface RunListProps extends RunFilter {
+  /** Not on the page of a job: grouped by day, and each line says of which job it is. */
+  withJobs?: boolean;
 }
 
 /** The newest runs stay current; older ones are added on request. Of all jobs there is one group
  * for each day, as somebody looks for a backup: "the one from yesterday". A single job has hardly
  * more than one a day, so its list names the day in each line. */
-function RunList({ job }: { job: number | null }) {
+function RunList({ device, job, result, withJobs }: RunListProps) {
   const { manage } = useRights();
-  const load = useCallback(() => fetchRunsNow(job), [job]);
+  const load = useCallback(() => fetchRunsNow({ device, job, result }), [device, job, result]);
   const { value: loaded, error, reload } = useLoaded(load, REFRESH_MS);
   const [older, setOlder] = useState<Run[]>([]);
   const [end, setEnd] = useState(false);
@@ -140,10 +159,17 @@ function RunList({ job }: { job: number | null }) {
   const last = value.at(-1);
   // New runs push others off the first page; none may show up twice.
   const runs = [...value, ...older.filter((run) => !last || run.id < last.id)];
-  if (runs.length === 0) return <p className="card empty">{text("runs.none")}</p>;
+  if (runs.length === 0) {
+    const narrowed = withJobs && isFiltered({ device, job, result });
+    return (
+      <p className="card empty" role="status">
+        {text(narrowed ? "filter.none" : "runs.none")}
+      </p>
+    );
+  }
 
   const loadMore = async () => {
-    const answer = await fetchRuns({ job, before: runs.at(-1)?.id ?? null });
+    const answer = await fetchRuns({ device, job, result, before: runs.at(-1)?.id ?? null });
     setMoreError(answer.ok ? null : answer.error);
     if (!answer.ok) return;
     // With everything shown so far, so nothing falls between the first page and the next.
@@ -179,7 +205,7 @@ function RunList({ job }: { job: number | null }) {
       run={run}
       time={time}
       nowMs={nowMs}
-      withJob={job === null}
+      withJob={withJobs === true}
       chosen={picked.includes(run)}
       choose={(on) => {
         choose([run.id], on);
@@ -192,7 +218,7 @@ function RunList({ job }: { job: number | null }) {
       {error && <Waiting error={error} />}
       {!deleting && <Deleted key={deleted.turn} amount={deleted.amount} />}
       <div className="lists" data-still={!manage || undefined}>
-        {job === null ? (
+        {withJobs ? (
           byDay(runs, (run) => run.startedAt * 1000).map(({ startMs, items }) => (
             <section key={startMs} className="day">
               <h3>{dayName(startMs, nowMs)}</h3>
@@ -573,7 +599,7 @@ export function JobPage({ id }: { id: number }) {
         />
       )}
       <h2 className="runs-title">{text("backups")}</h2>
-      <RunList job={id} />
+      <RunList device={null} job={id} result={null} />
       {removing && (
         <Confirm
           title={text("job.remove", { name: job.name })}
@@ -666,6 +692,9 @@ export function RunPage({ id }: { id: number }) {
           />
         </>
       )}
+      <Gaps run={run} device={device}>
+        {unnamed > 0 && <p>{text("warnings.more", { count: count(unnamed) })}</p>}
+      </Gaps>
       <section className="card run-facts">
         <dl className="facts">
           <div>
@@ -695,13 +724,6 @@ export function RunPage({ id }: { id: number }) {
         </dl>
         <RunFacts run={run} />
       </section>
-      {run.warnings.length > 0 && (
-        <section className="card">
-          <h2>{text("problems")}</h2>
-          <Warnings warnings={run.warnings} shown={(path) => shownPath(path, platform)} />
-          {unnamed > 0 && <p>{text("warnings.more", { count: count(unnamed) })}</p>}
-        </section>
-      )}
     </>
   );
 }

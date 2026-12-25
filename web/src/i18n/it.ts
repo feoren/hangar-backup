@@ -170,6 +170,18 @@ export const it: Messages = {
   "trigger.connected": "Unità collegata",
   "warnings.more": "Non elencati qui: almeno altri {count}.",
   "runs.none": "Non è ancora stato eseguito alcun backup.",
+
+  // The history, narrowed down
+  filter: "Filtra la cronologia",
+  "filter.all.devices": "Tutti i computer",
+  "filter.all.jobs": "Tutte le attività",
+  "filter.all.results": "Tutti i risultati",
+  "filter.result": "Risultato",
+  "filter.trouble": "Solo problemi",
+  "filter.clear": "Rimuovi i filtri",
+  "filter.none": "Nessun backup corrisponde.",
+  "filter.gone": "Non esiste più",
+
   progress: "File: {files}, {size}",
 
   "stats.files": "File",
@@ -278,6 +290,14 @@ export const it: Messages = {
   "theme.dark": "Aspetto scuro",
   "menu.fold": "Comprimi il menu",
   "menu.unfold": "Espandi il menu",
+
+  // The quick search
+  quick: "Ricerca rapida",
+  "quick.hint": "Pagina, computer, attività o file",
+  "quick.pages": "Pagine",
+  "quick.start": "Esegui backup ora: {job}",
+  "quick.files": "Cerca file: {query}",
+
   whatsnew: "Novità",
   "whatsnew.current": "questa versione",
   "whatsnew.upcoming": "non ancora pubblicata",
@@ -384,8 +404,36 @@ export const it: Messages = {
   "large.pattern.edit": "Cambia modello",
   "large.sign":
     "Il nome contiene un segno che colpirebbe anche altri elementi. Qui non si può escludere.",
+
+  // What to do about a backup with gaps
+  "gaps.again": "Riprova",
+  "gaps.again.text": "Un nuovo backup può includere ciò che era in uso o mancava.",
+  "gaps.newer": "Da allora c'è già stato un backup più recente.",
+  "gaps.running": "È in corso un nuovo backup.",
+  "gaps.folder": "Se uno di questi è una cartella, non verrà più salvato nemmeno il suo contenuto.",
+  "gaps.device": "Vai al computer",
+
   "job.first": "Crea la prima attività",
   "health.none.next": "Crea un'attività di backup per un computer.",
+
+  // What protects the backups beyond making them
+  protect: "Controllo della protezione",
+  "protect.count": "{done} di {all} completati",
+  "protect.good": "Controllo della protezione: tutto a posto",
+  "protect.hide": "Nascondi",
+  "protect.show": "Mostra il controllo della protezione",
+  "protect.done": "Fatto",
+  "protect.open": "Da fare",
+  "protect.unknown": "Al momento non è noto",
+  "protect.key.hint": "Senza, insieme al server si perdono anche tutti i backup.",
+  "protect.notices.hint": "Così vieni a sapere quando un backup non riesce.",
+  "protect.copy.hint": "Così i tuoi backup resistono anche a un danno del server.",
+  "protect.copy.unfinished": "Configurata, ma non ancora completa.",
+  "protect.factor.hint": "Così una password rubata da sola non basta.",
+  "protect.jobs": "Un orario per ogni computer",
+  "protect.jobs.hint": "Ancora senza backup automatici: {names}",
+  "protect.trial.hint": "Mostra che i tuoi file tornano davvero.",
+
   "health.why.never": "Mai salvato",
   "health.why.failed": "L'ultimo backup non è riuscito.",
   "health.why.unfinished": "L'ultimo backup non è terminato.",

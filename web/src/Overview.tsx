@@ -21,6 +21,7 @@ import { Icon } from "./Icon";
 import { JobRow } from "./JobRow";
 import { Paused, PauseMenu } from "./Pause";
 import { QuotaLine } from "./Quota";
+import { ProtectionCheck } from "./ProtectionCheck";
 import { useRights } from "./rights";
 import { Link } from "./router";
 import { text } from "./text";
@@ -89,7 +90,12 @@ export const REFRESH_MS = 3000;
 /** A broken copy lasts until somebody does something. */
 const TROUBLE_REFRESH_MS = 30_000;
 
-export function Overview() {
+interface OverviewProps {
+  /** Whether the admin has put the recovery key away. */
+  keySaved?: boolean;
+}
+
+export function Overview({ keySaved }: OverviewProps) {
   const { manage } = useRights();
   const { value, error, reload } = useEverything();
   const [adding, setAdding] = useState(false);
@@ -127,6 +133,7 @@ export function Overview() {
             <>
               <Notices overview={overview} reload={reload} />
               <AgentUpdates devices={devices} reload={reload} />
+              {keySaved !== undefined && <ProtectionCheck {...value} keySaved={keySaved} />}
             </>
           )}
           <section className="devices" aria-labelledby="devices">
@@ -275,7 +282,7 @@ function CopyTrouble() {
   if (!copy || copy.settings.target === null || copy.error === null) return null;
   return (
     <p className="notice">
-      {text("notices.event.copy_failed")}. <Link to="/settings">{text("nav.settings")}</Link>
+      {text("notices.event.copy_failed")}. <Link to="/settings/safe">{text("nav.settings")}</Link>
     </p>
   );
 }

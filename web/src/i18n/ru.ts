@@ -170,6 +170,18 @@ export const ru: Messages = {
   "trigger.connected": "Подключение диска",
   "warnings.more": "Не показано здесь: ещё как минимум {count}.",
   "runs.none": "Резервных копий ещё не было.",
+
+  // The history, narrowed down
+  filter: "Фильтр истории",
+  "filter.all.devices": "Все компьютеры",
+  "filter.all.jobs": "Все задания",
+  "filter.all.results": "Все результаты",
+  "filter.result": "Результат",
+  "filter.trouble": "Только проблемы",
+  "filter.clear": "Сбросить фильтры",
+  "filter.none": "Подходящих копий нет.",
+  "filter.gone": "Больше не существует",
+
   progress: "Файлов: {files}, {size}",
 
   "stats.files": "Файлы",
@@ -277,6 +289,14 @@ export const ru: Messages = {
   "theme.dark": "Тёмный вид",
   "menu.fold": "Свернуть меню",
   "menu.unfold": "Развернуть меню",
+
+  // The quick search
+  quick: "Быстрый поиск",
+  "quick.hint": "Страница, компьютер, задание или файл",
+  "quick.pages": "Страницы",
+  "quick.start": "Создать копию сейчас: {job}",
+  "quick.files": "Найти файлы: {query}",
+
   whatsnew: "Что нового",
   "whatsnew.current": "эта версия",
   "whatsnew.upcoming": "ещё не выпущена",
@@ -382,8 +402,36 @@ export const ru: Messages = {
   "large.pattern": "Это исключено шаблоном в задании.",
   "large.pattern.edit": "Изменить шаблон",
   "large.sign": "В имени есть знак, который затронул бы и другие. Здесь это исключить нельзя.",
+
+  // What to do about a backup with gaps
+  "gaps.again": "Попробовать ещё раз",
+  "gaps.again.text": "Новая копия может включить то, что было занято или отсутствовало.",
+  "gaps.newer": "С тех пор уже появилась более новая копия.",
+  "gaps.running": "Сейчас создаётся новая копия.",
+  "gaps.folder": "Если что-то из этого папка, её содержимое тоже больше не будет копироваться.",
+  "gaps.device": "К компьютеру",
+
   "job.first": "Создать первое задание",
   "health.none.next": "Создайте задание резервного копирования для компьютера.",
+
+  // What protects the backups beyond making them
+  protect: "Проверка защиты",
+  "protect.count": "Готово: {done} из {all}",
+  "protect.good": "Проверка защиты: всё готово",
+  "protect.hide": "Скрыть",
+  "protect.show": "Показать проверку защиты",
+  "protect.done": "Готово",
+  "protect.open": "Не сделано",
+  "protect.unknown": "Сейчас неизвестно",
+  "protect.key.hint": "Без него вместе с сервером пропадут и все копии.",
+  "protect.notices.hint": "Чтобы вы узнавали, когда копия не удалась.",
+  "protect.copy.hint": "Чтобы копии пережили даже поломку сервера.",
+  "protect.copy.unfinished": "Настроена, но ещё не полная.",
+  "protect.factor.hint": "Чтобы одного украденного пароля было мало.",
+  "protect.jobs": "Расписание для каждого компьютера",
+  "protect.jobs.hint": "Пока не копируются автоматически: {names}",
+  "protect.trial.hint": "Она показывает, что ваши файлы действительно можно вернуть.",
+
   "health.why.never": "Копий ещё не было",
   "health.why.failed": "Последняя копия не удалась.",
   "health.why.unfinished": "Последняя копия не завершилась.",

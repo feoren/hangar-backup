@@ -321,6 +321,14 @@ export function createBackend({
     ...(run.restorable && check.last.snapshots.includes(run.id) && { damaged: true }),
     ...(lockedUntil(run) !== null && { locked_until: lockedUntil(run) }),
   });
+  /** As the server tells apart for a filter; `null` is neither, such as one that runs. */
+  const resultOf = (run) => {
+    const { damaged, postponed } = listed(run);
+    if (run.restorable && damaged) return "trouble";
+    if (run.state === "failed") return postponed ? null : "trouble";
+    if (!run.restorable) return null;
+    return run.state === "succeeded" || run.stats.files_skipped === 0 ? "complete" : "trouble";
+  };
   const jobOf = (id) => jobs.find((job) => job.id === id);
   const deviceOf = (id) => devices.find((device) => device.id === id);
   const runOf = (id) => runs.find((run) => run.id === id);
@@ -1007,10 +1015,14 @@ export function createBackend({
 
       case "GET /runs": {
         const [job, before] = [query.get("job_id"), query.get("before")];
+        const [device, result] = [query.get("device_id"), query.get("result")];
+        if (![null, "trouble", "complete"].includes(result)) return refused(400, "invalid");
         return ok(
           [...going.flatMap(({ run }) => run ?? []), ...runs]
             .filter((run) => given(run.device_id))
             .filter((run) => job === null || run.job_id === Number(job))
+            .filter((run) => device === null || run.device_id === Number(device))
+            .filter((run) => result === null || resultOf(run) === result)
             .filter((run) => before === null || run.id < Number(before))
             .slice(0, Number(query.get("limit")))
             .map(listed),

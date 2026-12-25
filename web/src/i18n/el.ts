@@ -171,6 +171,18 @@ export const el: Messages = {
   "trigger.connected": "Σύνδεση μονάδας",
   "warnings.more": "Δεν εμφανίζονται εδώ: τουλάχιστον ακόμη {count}.",
   "runs.none": "Δεν έχει γίνει ακόμη αντίγραφο ασφαλείας.",
+
+  // The history, narrowed down
+  filter: "Φιλτράρισμα ιστορικού",
+  "filter.all.devices": "Όλοι οι υπολογιστές",
+  "filter.all.jobs": "Όλες οι εργασίες",
+  "filter.all.results": "Όλα τα αποτελέσματα",
+  "filter.result": "Αποτέλεσμα",
+  "filter.trouble": "Μόνο προβλήματα",
+  "filter.clear": "Καθαρισμός φίλτρων",
+  "filter.none": "Δεν υπάρχει αντίγραφο που να ταιριάζει.",
+  "filter.gone": "Δεν υπάρχει πια",
+
   progress: "Αρχεία: {files}, {size}",
 
   "stats.files": "Αρχεία",
@@ -280,6 +292,14 @@ export const el: Messages = {
   "theme.dark": "Σκούρα εμφάνιση",
   "menu.fold": "Σύμπτυξη μενού",
   "menu.unfold": "Ανάπτυξη μενού",
+
+  // The quick search
+  quick: "Γρήγορη αναζήτηση",
+  "quick.hint": "Σελίδα, υπολογιστής, εργασία ή αρχείο",
+  "quick.pages": "Σελίδες",
+  "quick.start": "Δημιουργία αντιγράφου τώρα: {job}",
+  "quick.files": "Αναζήτηση αρχείων: {query}",
+
   whatsnew: "Τι νέο υπάρχει",
   "whatsnew.current": "αυτή η έκδοση",
   "whatsnew.upcoming": "δεν έχει κυκλοφορήσει ακόμη",
@@ -386,8 +406,36 @@ export const el: Messages = {
   "large.pattern": "Ένα μοτίβο στην εργασία το εξαιρεί.",
   "large.pattern.edit": "Αλλαγή μοτίβου",
   "large.sign": "Το όνομα έχει ένα σύμβολο που θα επηρέαζε και άλλα. Δεν μπορεί να εξαιρεθεί εδώ.",
+
+  // What to do about a backup with gaps
+  "gaps.again": "Νέα προσπάθεια",
+  "gaps.again.text": "Ό,τι χρησιμοποιούνταν ή έλειπε μπορεί να συμπεριληφθεί σε ένα νέο αντίγραφο.",
+  "gaps.newer": "Από τότε έγινε ήδη νεότερο αντίγραφο.",
+  "gaps.running": "Ένα νέο αντίγραφο εκτελείται τώρα.",
+  "gaps.folder": "Αν κάτι από αυτά είναι φάκελος, δεν θα αποθηκεύεται πια ούτε το περιεχόμενό του.",
+  "gaps.device": "Μετάβαση στον υπολογιστή",
+
   "job.first": "Δημιουργία πρώτης εργασίας",
   "health.none.next": "Δημιουργήστε μια εργασία αντιγράφων για έναν υπολογιστή.",
+
+  // What protects the backups beyond making them
+  protect: "Έλεγχος προστασίας",
+  "protect.count": "Έγιναν {done} από {all}",
+  "protect.good": "Έλεγχος προστασίας: όλα έτοιμα",
+  "protect.hide": "Απόκρυψη",
+  "protect.show": "Εμφάνιση ελέγχου προστασίας",
+  "protect.done": "Έγινε",
+  "protect.open": "Εκκρεμεί",
+  "protect.unknown": "Άγνωστο αυτή τη στιγμή",
+  "protect.key.hint": "Χωρίς αυτό, μαζί με τον διακομιστή χάνονται και όλα τα αντίγραφα.",
+  "protect.notices.hint": "Για να το μαθαίνεις όταν αποτυγχάνει ένα αντίγραφο.",
+  "protect.copy.hint": "Για να αντέξουν τα αντίγραφά σου ακόμη και σε βλάβη του διακομιστή.",
+  "protect.copy.unfinished": "Έχει ρυθμιστεί, αλλά δεν είναι ακόμη πλήρες.",
+  "protect.factor.hint": "Για να μην αρκεί μόνο ένας κωδικός που διέρρευσε.",
+  "protect.jobs": "Πρόγραμμα για κάθε υπολογιστή",
+  "protect.jobs.hint": "Χωρίς αυτόματα αντίγραφα ακόμη: {names}",
+  "protect.trial.hint": "Δείχνει ότι τα αρχεία σου πράγματι ανακτώνται.",
+
   "health.why.never": "Χωρίς αντίγραφο ακόμη",
   "health.why.failed": "Το τελευταίο αντίγραφο απέτυχε.",
   "health.why.unfinished": "Το τελευταίο αντίγραφο δεν ολοκληρώθηκε.",

@@ -13,6 +13,7 @@ import { forgetJoinCode, useJoinCode } from "./join";
 import { LargePage } from "./LargePage";
 import { MovedPage, MovePage } from "./MovePage";
 import { Overview } from "./Overview";
+import { QuickButton, QuickSearch, useQuickKey } from "./QuickSearch";
 import { RescuePage } from "./RescuePage";
 import { RestorePage } from "./RestorePage";
 import { rightsOf, RightsContext, useRights } from "./rights";
@@ -166,6 +167,11 @@ function SignedIn({ session, refresh }: SignedInProps) {
   const route = parseRoute(useAddress());
   const rights = useRights();
   const [folded, setFolded] = useState(() => remembered("menu") === "folded");
+  const [searching, setSearching] = useState(false);
+  const search = useCallback(() => {
+    setSearching(true);
+  }, []);
+  useQuickKey(search);
   const fold = text(folded ? "menu.unfold" : "menu.fold");
   // The names say it themselves while they are there.
   const hint = (name: string) => (folded ? name : undefined);
@@ -177,6 +183,7 @@ function SignedIn({ session, refresh }: SignedInProps) {
             <img src={`${import.meta.env.BASE_URL}logo.svg`} alt="" width={26} height={26} />
             <span className="label">Hangar Backup</span>
           </Link>
+          <QuickButton open={search} folded={folded} />
           <nav aria-label={text("nav")}>
             {NAVIGATION.filter(({ to }) => rights.opens(parseRoute(to).page)).map(
               ({ to, icon, name, pages }) => (
@@ -227,6 +234,13 @@ function SignedIn({ session, refresh }: SignedInProps) {
           </svg>
         </button>
       </div>
+      {searching && (
+        <QuickSearch
+          close={() => {
+            setSearching(false);
+          }}
+        />
+      )}
       <main>
         {rights.manage && !session.recoveryKeySaved && route.page !== "settings" && (
           <div className="notice banner">
@@ -252,9 +266,9 @@ function Page({ route, session, refresh }: SignedInProps & { route: Route }) {
   // The keys make every device, job and run start with an empty page instead of another one's.
   switch (route.page) {
     case "overview":
-      return <Overview />;
+      return <Overview keySaved={session.recoveryKeySaved} />;
     case "runs":
-      return <History />;
+      return <History filter={route} />;
     case "statistics":
       return <StatisticsPage />;
     case "settings":
