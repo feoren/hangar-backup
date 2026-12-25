@@ -4,6 +4,7 @@ use std::ffi::CStr;
 use std::fs::File;
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd, OwnedFd};
+use std::path::Path;
 
 use hangar_backup_protocol::Entry;
 use rustix::fs::{
@@ -53,6 +54,27 @@ fn place_in(folder: &OwnedFd, from: &str, to: &str) -> io::Result<()> {
         Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => place_by_link(folder, from, to),
         placed => Ok(placed?),
     }
+}
+
+/// Gives a file another name in the same folder, for good. Fails when there is anything.
+pub fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    let (Some(from), Some(name)) = (from.file_name(), to.file_name()) else {
+        return Err(io::ErrorKind::InvalidInput.into());
+    };
+    // A name alone lies in the folder the program was started in.
+    let folder = to.parent().filter(|folder| !folder.as_os_str().is_empty());
+    let folder: OwnedFd = File::open(folder.unwrap_or(".".as_ref()))?.into();
+    match fs::renameat_with(&folder, from, &folder, name, RenameFlags::NOREPLACE) {
+        // As in `place_in`.
+        Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => {
+            fs::linkat(&folder, from, &folder, name, AtFlags::empty())?;
+            fs::unlinkat(&folder, from, AtFlags::empty())?;
+        }
+        placed => placed?,
+    }
+    // Not every file system can; the name is there either way.
+    let _ = fs::fsync(&folder);
+    Ok(())
 }
 
 fn place_by_link(folder: &OwnedFd, from: &str, to: &str) -> io::Result<()> {

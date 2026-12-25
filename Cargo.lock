@@ -1390,6 +1390,7 @@ dependencies = [
  "fastcdc",
  "hangar-backup-agent",
  "hangar-backup-disk",
+ "hangar-backup-export",
  "hangar-backup-protocol",
  "hangar-backup-server",
  "hangar-backup-tls",
@@ -1411,6 +1412,7 @@ dependencies = [
  "tokio-rustls",
  "windows-service",
  "windows-sys 0.61.2",
+ "zeroize",
 ]
 
 [[package]]
@@ -1419,6 +1421,17 @@ version = "0.3.0"
 dependencies = [
  "hangar-backup-disk",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "hangar-backup-export"
+version = "0.3.0"
+dependencies = [
+ "argon2",
+ "aws-lc-rs",
+ "getrandom 0.4.4",
+ "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]
@@ -1448,6 +1461,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hangar-backup-agent",
  "hangar-backup-disk",
+ "hangar-backup-export",
  "hangar-backup-protocol",
  "hangar-backup-server",
  "hangar-backup-tls",

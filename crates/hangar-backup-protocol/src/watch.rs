@@ -61,6 +61,8 @@ pub enum NoticeEvent {
     DeviceAdded,
     /// The admin turned off the trials that are made by themselves. It has no end.
     TrialsOff,
+    /// Somebody made a passkey, which signs in without the password. It has no end.
+    PasskeyAdded,
     /// The last word to a channel before it is taken out or changed, and to all when one of the
     /// events from [`NoticeEvent::LockLowering`] on is told of no more, but for the clock. Always sent and never one of [`NoticeSettings::events`].
     NoticesChanged,

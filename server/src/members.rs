@@ -14,6 +14,7 @@ use sqlx::{SqliteConnection, SqlitePool};
 use crate::activity::note;
 use crate::confirmed::Asked;
 use crate::names::to_json;
+use crate::passkeys;
 use crate::person::Person;
 use crate::second_factor;
 use crate::secret::{self, NoRandomness};
@@ -233,7 +234,7 @@ impl Members {
         Ok(())
     }
 
-    /// Takes the password, the second factor and every session away and lets the member set a new
+    /// Takes the password, the second factor, the passkeys and every session away and lets the member set a new
     /// password. An earlier invite ends. One that is locked stays so.
     pub async fn invite(
         &self,
@@ -257,6 +258,7 @@ impl Members {
         require(asked, &mut tx).await?;
         end_sessions(&mut tx, id).await?;
         second_factor::remove(&mut tx, Person::Member(id)).await?;
+        passkeys::forget(&mut tx, Person::Member(id)).await?;
         note(
             &mut tx,
             Person::Admin,

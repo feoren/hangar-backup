@@ -3,9 +3,13 @@
 // Not every test file uses all of it.
 #![allow(dead_code)]
 
+pub mod archives;
 pub mod backups;
+#[cfg(windows)]
+pub mod closed;
 pub mod fakes;
 pub mod images;
+pub mod passkeys;
 pub mod people;
 pub mod place;
 

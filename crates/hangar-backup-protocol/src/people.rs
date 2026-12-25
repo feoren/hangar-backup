@@ -165,12 +165,17 @@ pub enum Deed {
     TrialsChanged,
     /// The retention, held after the database was completed, deletes old backups again.
     RetentionResumed,
-    /// A link to a file of a backup of the device was made.
+    /// A link to a file or folder of a backup of the device was made.
     ShareCreated,
     /// It was taken back before its time.
     ShareEnded,
     /// Somebody downloaded the file through it; one an hour for each link.
     ShareUsed,
+    /// Somebody made a passkey for themselves, which signs in without the password.
+    PasskeyAdded,
+    PasskeyRemoved,
+    /// A backup of the device, or a folder of it, was downloaded as an encrypted file.
+    Exported,
 }
 
 /// Who did something. A boot stick is nobody who is signed in: whoever holds it may be somebody

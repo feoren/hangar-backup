@@ -47,6 +47,7 @@ pub struct Texts {
     /// A new computer.
     connected: Words,
     trials_off: Words,
+    passkey_added: Words,
     silenced: Words,
     /// Instead of the hint when a job is overdue because its device is paused.
     pub paused: &'static str,
@@ -108,6 +109,7 @@ impl Texts {
             NoticeEvent::MemberAccess => &self.unlocked,
             NoticeEvent::DeviceAdded => &self.connected,
             NoticeEvent::TrialsOff => &self.trials_off,
+            NoticeEvent::PasskeyAdded => &self.passkey_added,
             NoticeEvent::NoticesChanged => &self.silenced,
             NoticeEvent::TrialFailed if milder => &self.untried,
             NoticeEvent::TrialFailed => &self.tried,
@@ -255,6 +257,11 @@ const EN: Texts = Texts {
         wrong: "The regular restore tests were turned off",
         over: "The regular restore tests are on again",
         hint: "Whether the backups come back is no longer checked by itself. If that was not you, turn the tests on again in the settings of the web interface and change your password.",
+    },
+    passkey_added: Words {
+        wrong: "A passkey was added",
+        over: "A passkey was added",
+        hint: "From now on it signs in without a password. If that was not you or the person named here, change the password: that removes every passkey. For a user, send a new invite.",
     },
     silenced: Words {
         wrong: "The settings of the notices were changed",
@@ -407,6 +414,11 @@ const DE: Texts = Texts {
         over: "Die regelmäßigen Proben zum Zurückholen laufen wieder",
         hint: "Ob die Backups zurückkommen, wird nicht mehr von selbst geprüft. Warst du das nicht, schalte die Proben in den Einstellungen der Weboberfläche wieder ein und ändere dein Passwort.",
     },
+    passkey_added: Words {
+        wrong: "Ein Passkey wurde hinzugefügt",
+        over: "Ein Passkey wurde hinzugefügt",
+        hint: "Er meldet ab jetzt ohne Passwort an. Warst das weder du noch die Person, die hier steht, ändere das Passwort: Damit verschwinden alle Passkeys. Einem Benutzer schickst du dafür eine neue Einladung.",
+    },
     silenced: Words {
         wrong: "Die Einstellungen der Benachrichtigungen wurden geändert",
         over: "Die Einstellungen der Benachrichtigungen bleiben, wie sie sind",
@@ -557,6 +569,11 @@ const EL: Texts = Texts {
         wrong: "Οι τακτικές δοκιμές ανάκτησης απενεργοποιήθηκαν",
         over: "Οι τακτικές δοκιμές ανάκτησης είναι ξανά ενεργές",
         hint: "Δεν ελέγχεται πια αυτόματα αν τα αντίγραφα μπορούν να ανακτηθούν. Αν δεν ήσουν εσύ, ενεργοποίησέ τες ξανά στις ρυθμίσεις της διεπαφής ιστού και άλλαξε τον κωδικό πρόσβασής σου.",
+    },
+    passkey_added: Words {
+        wrong: "Προστέθηκε ένα κλειδί πρόσβασης",
+        over: "Προστέθηκε ένα κλειδί πρόσβασης",
+        hint: "Από εδώ και πέρα συνδέει χωρίς κωδικό πρόσβασης. Αν δεν ήσουν εσύ ούτε το άτομο που αναφέρεται εδώ, άλλαξε τον κωδικό πρόσβασης: έτσι αφαιρούνται όλα τα κλειδιά πρόσβασης. Σε έναν χρήστη στείλε νέα πρόσκληση.",
     },
     silenced: Words {
         wrong: "Οι ρυθμίσεις των ειδοποιήσεων άλλαξαν",
@@ -709,6 +726,11 @@ const ES: Texts = Texts {
         over: "Las pruebas de recuperación periódicas vuelven a estar activas",
         hint: "Ya no se comprueba automáticamente si las copias se pueden recuperar. Si no has sido tú, vuelve a activarlas en los ajustes de la interfaz web y cambia tu contraseña.",
     },
+    passkey_added: Words {
+        wrong: "Se ha añadido una llave de acceso",
+        over: "Se ha añadido una llave de acceso",
+        hint: "A partir de ahora inicia sesión sin contraseña. Si no has sido tú ni la persona que aparece aquí, cambia la contraseña: así se eliminan todas las llaves de acceso. A un usuario envíale una nueva invitación.",
+    },
     silenced: Words {
         wrong: "Se han cambiado los ajustes de los avisos",
         over: "Los ajustes de los avisos siguen igual",
@@ -859,6 +881,11 @@ const FR: Texts = Texts {
         wrong: "Les essais de récupération réguliers ont été désactivés",
         over: "Les essais de récupération réguliers sont de nouveau actifs",
         hint: "Plus rien ne vérifie automatiquement si les sauvegardes peuvent être récupérées. Si ce n'était pas toi, réactive-les dans les paramètres de l'interface web et change ton mot de passe.",
+    },
+    passkey_added: Words {
+        wrong: "Une clé d'accès a été ajoutée",
+        over: "Une clé d'accès a été ajoutée",
+        hint: "Elle permet désormais de se connecter sans mot de passe. Si ce n'était ni toi ni la personne nommée ici, change le mot de passe : cela retire toutes les clés d'accès. Pour un utilisateur, envoie une nouvelle invitation.",
     },
     silenced: Words {
         wrong: "Les réglages des notifications ont été modifiés",
@@ -1011,6 +1038,11 @@ const IT: Texts = Texts {
         over: "Le prove di recupero periodiche sono di nuovo attive",
         hint: "Non si controlla più automaticamente se i backup si possono recuperare. Se non sei stato tu, riattivale nelle impostazioni dell'interfaccia web e cambia la password.",
     },
+    passkey_added: Words {
+        wrong: "È stata aggiunta una passkey",
+        over: "È stata aggiunta una passkey",
+        hint: "D'ora in poi permette di accedere senza password. Se non sei stato tu né la persona indicata qui, cambia la password: così vengono rimosse tutte le passkey. A un utente invia un nuovo invito.",
+    },
     silenced: Words {
         wrong: "Le impostazioni delle notifiche sono state modificate",
         over: "Le impostazioni delle notifiche restano come sono",
@@ -1161,6 +1193,11 @@ const JA: Texts = Texts {
         wrong: "定期的な復元テストがオフになりました",
         over: "定期的な復元テストは再びオンです",
         hint: "バックアップを取り戻せるかどうかは、自動では確かめられなくなりました。心当たりがない場合は、Web 画面の設定でもう一度オンにし、パスワードを変更してください。",
+    },
+    passkey_added: Words {
+        wrong: "パスキーが追加されました",
+        over: "パスキーが追加されました",
+        hint: "今後はこのパスキーでパスワードなしにサインインできます。あなたにも、ここに名前のある人にも心当たりがない場合は、パスワードを変更してください。パスキーがすべて削除されます。ユーザーには新しい招待を送ってください。",
     },
     silenced: Words {
         wrong: "通知の設定が変更されました",
@@ -1313,6 +1350,11 @@ const PL: Texts = Texts {
         over: "Regularne próby odzyskiwania są znowu włączone",
         hint: "Nic już samo nie sprawdza, czy kopie da się odzyskać. Jeśli to nie ty, włącz próby ponownie w ustawieniach interfejsu WWW i zmień hasło.",
     },
+    passkey_added: Words {
+        wrong: "Dodano klucz dostępu",
+        over: "Dodano klucz dostępu",
+        hint: "Od teraz loguje bez hasła. Jeśli to nie ty ani osoba, która jest tu podana, zmień hasło: to usuwa wszystkie klucze dostępu. Użytkownikowi wyślij nowe zaproszenie.",
+    },
     silenced: Words {
         wrong: "Zmieniono ustawienia powiadomień",
         over: "Ustawienia powiadomień pozostają bez zmian",
@@ -1463,6 +1505,11 @@ const PT: Texts = Texts {
         wrong: "Os testes de recuperação regulares foram desligados",
         over: "Os testes de recuperação regulares estão ligados de novo",
         hint: "Já não se verifica automaticamente se as cópias podem ser recuperadas. Se não foste tu, volta a ligá-los nas definições da interface web e muda a tua palavra-passe.",
+    },
+    passkey_added: Words {
+        wrong: "Foi adicionada uma chave de acesso",
+        over: "Foi adicionada uma chave de acesso",
+        hint: "A partir de agora inicia sessão sem palavra-passe. Se não foste tu nem a pessoa aqui indicada, muda a palavra-passe: isso remove todas as chaves de acesso. A um utilizador envia um novo convite.",
     },
     silenced: Words {
         wrong: "As definições das notificações foram alteradas",
@@ -1615,6 +1662,11 @@ const RU: Texts = Texts {
         over: "Регулярные проверки восстановления снова включены",
         hint: "Больше не проверяется автоматически, можно ли вернуть файлы из копий. Если это был не ты, снова включи проверки в настройках веб-интерфейса и смени пароль.",
     },
+    passkey_added: Words {
+        wrong: "Добавлен ключ доступа",
+        over: "Добавлен ключ доступа",
+        hint: "Теперь с ним можно войти без пароля. Если это был не ты и не тот, кто здесь указан, смени пароль: это удалит все ключи доступа. Пользователю отправь новое приглашение.",
+    },
     silenced: Words {
         wrong: "Настройки уведомлений изменены",
         over: "Настройки уведомлений остаются прежними",
@@ -1766,6 +1818,11 @@ const TR: Texts = Texts {
         over: "Düzenli geri alma denemeleri yeniden açık",
         hint: "Yedeklerin geri alınıp alınamadığı artık kendiliğinden denetlenmiyor. Bunu sen yapmadıysan denemeleri web arayüzünün ayarlarından yeniden aç ve parolanı değiştir.",
     },
+    passkey_added: Words {
+        wrong: "Bir geçiş anahtarı eklendi",
+        over: "Bir geçiş anahtarı eklendi",
+        hint: "Bundan sonra parola olmadan oturum açar. Bunu sen ya da burada adı geçen kişi yapmadıysa parolayı değiştir: böylece bütün geçiş anahtarları silinir. Bir kullanıcıya yeni bir davet gönder.",
+    },
     silenced: Words {
         wrong: "Bildirim ayarları değiştirildi",
         over: "Bildirim ayarları olduğu gibi kalıyor",
@@ -1916,6 +1973,11 @@ const ZH: Texts = Texts {
         wrong: "定期还原测试已关闭",
         over: "定期还原测试已重新开启",
         hint: "系统不再自动检查备份能否取回。如果不是你本人操作，请在网页界面的设置中重新开启，并更改密码。",
+    },
+    passkey_added: Words {
+        wrong: "已添加通行密钥",
+        over: "已添加通行密钥",
+        hint: "从现在起，它无需密码即可登录。如果不是你本人，也不是此处列出的人操作，请更改密码：这会删除所有通行密钥。对于其他用户，请发送新的邀请。",
     },
     silenced: Words {
         wrong: "通知设置已更改",

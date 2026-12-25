@@ -1,17 +1,18 @@
-//! Links to a file of a backup for somebody without an account: what they open, for how long and how
-//! often, what ends them, and that nothing but the name of the file comes out.
+//! Links to a file or folder of a backup for somebody without an account: what they open, for how long and how
+//! often, what ends them, and that nothing but its name comes out.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use hangar_backup_protocol::RunState;
+use hangar_backup_protocol::{Entry, EntryKind, RunState};
 use hangar_backup_server::store::NewRun;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 
 mod common;
+use common::archives::*;
 use common::backups::*;
 use common::people::{now_ms, MEMBER_PASSWORD};
 use common::*;
@@ -19,6 +20,7 @@ use common::*;
 const HOUR_MS: i64 = 60 * 60 * 1000;
 const FILE: &str = "/home/me/Secret plan.txt";
 const LARGE: &str = "/home/me/large.bin";
+const LINK: &str = "/home/me/hidden link";
 const CONTENT: &[u8] = b"what is planned";
 /// Of the large file. Far more altogether than what a connection holds on the way.
 const CHUNKS: u8 = 40;
@@ -26,6 +28,16 @@ const CHUNK: usize = 1024 * 1024;
 
 fn chunk(index: u8) -> Vec<u8> {
     vec![index; CHUNK]
+}
+
+fn link(path: &str, target: &str) -> Entry {
+    Entry {
+        kind: EntryKind::Symlink {
+            target: target.into(),
+            folder: false,
+        },
+        ..file(path, &[])
+    }
 }
 
 struct Setup {
@@ -49,6 +61,7 @@ async fn back_up_files(server: &Server, job: NewRun) -> i64 {
     let mut entries = home();
     entries.push(file(FILE, &[CONTENT]));
     entries.push(file("/home/me/empty", &[]));
+    entries.push(link(LINK, "/etc/passwd"));
     entries.push(file(LARGE, &large));
     store.put_page(run, 0, entries).await.unwrap();
     store
@@ -89,6 +102,14 @@ impl Setup {
         assert_eq!(made.status, 200, "{}", made.text);
         let token = made.body["token"].as_str().unwrap().to_owned();
         (made.body["id"].as_i64().unwrap(), token)
+    }
+
+    /// With a password.
+    async fn protect(&self, path: &str, password: &str, downloads: Value) -> Answer {
+        let body = json!({ "path": path, "valid_hours": 24, "max_downloads": downloads,
+                           "password": password });
+        let to = format!("/snapshots/{}/shares", self.snapshot);
+        self.server.post(&to, &self.admin, body).await
     }
 
     async fn list(&self) -> Vec<Value> {
@@ -137,6 +158,22 @@ async fn look_from(server: &Server, address: u8, token: &str) -> Answer {
 async fn load_from(server: &Server, address: u8, token: &str) -> Answer {
     let headers = of(address, "application/x-www-form-urlencoded");
     let body = format!("token={token}");
+    server
+        .raw("POST", "/api/v1/share/download", &headers, &body)
+        .await
+}
+
+/// What both routes say to this password.
+async fn look_with(server: &Server, token: &str, password: Value) -> Answer {
+    let body = json!({ "token": token, "password": password }).to_string();
+    let headers = of(1, "application/json");
+    server.raw("POST", "/api/v1/share", &headers, &body).await
+}
+
+/// `password`: of letters and digits.
+async fn load_with(server: &Server, token: &str, password: &str) -> Answer {
+    let headers = of(1, "application/x-www-form-urlencoded");
+    let body = format!("token={token}&password={password}");
     server
         .raw("POST", "/api/v1/share/download", &headers, &body)
         .await
@@ -212,7 +249,7 @@ async fn a_link_gives_its_one_file_and_nothing_else() {
     assert_eq!(found.status, 200, "{}", found.text);
     assert_eq!(
         found.body,
-        json!({ "name": "Secret plan.txt", "size": 15, "expires_ms": expires,
+        json!({ "name": "Secret plan.txt", "size": 15, "folder": false, "expires_ms": expires,
                 "downloads_left": 3 })
     );
     assert_eq!(found.header("cache-control"), Some("no-store"));
@@ -250,7 +287,8 @@ async fn a_link_gives_its_one_file_and_nothing_else() {
         listed,
         [json!({
             "id": made.body["id"], "snapshot_id": setup.snapshot, "device_name": "Office PC",
-            "job_name": "j", "path": FILE, "size": 15, "created_ms": expires - HOUR_MS,
+            "job_name": "j", "path": FILE, "size": 15, "folder": false,
+            "has_password": false, "created_ms": expires - HOUR_MS,
             "expires_ms": expires, "downloads": 1, "max_downloads": 3
         })]
     );
@@ -274,7 +312,7 @@ async fn a_link_gives_its_one_file_and_nothing_else() {
 }
 
 #[tokio::test]
-async fn only_an_ordinary_file_and_only_within_the_limits() {
+async fn only_what_is_there_and_only_within_the_limits() {
     let setup = Setup::new("share-limits").await;
     let day = || json!(24);
     for (path, hours, downloads, status, code) in [
@@ -282,7 +320,7 @@ async fn only_an_ordinary_file_and_only_within_the_limits() {
         (FILE, json!(721), json!(1), 400, "bad_request"),
         (FILE, day(), json!(0), 400, "bad_request"),
         (FILE, day(), json!(101), 400, "bad_request"),
-        ("/home/me", day(), json!(1), 400, "bad_request"),
+        (LINK, day(), json!(1), 400, "bad_request"),
         ("/home/me/none", day(), json!(1), 404, "not_found"),
     ] {
         let refused = setup.make(path, hours, downloads).await;
@@ -782,4 +820,277 @@ async fn the_entries_from_before_keep_their_numbers() {
     .unwrap();
     assert_eq!(indexes, 3);
     pool.close().await;
+}
+
+#[tokio::test]
+async fn a_folder_comes_as_a_zip_and_does_not_say_where_it_was() {
+    let setup = Setup::new("share-folder").await;
+    let server = &setup.server;
+    let (id, token) = setup.share("/home/me", json!(1)).await;
+    let whole = u64::try_from(ALL + CONTENT.len()).unwrap();
+    let found = look(server, &token).await;
+    assert_eq!(found.status, 200, "{}", found.text);
+    assert_eq!(
+        (
+            &found.body["name"],
+            &found.body["size"],
+            &found.body["folder"]
+        ),
+        (&json!("me"), &json!(whole), &json!(true))
+    );
+    let listed = setup.list().await;
+    assert_eq!(listed[0]["id"], id);
+    assert_eq!(
+        (&listed[0]["path"], &listed[0]["size"], &listed[0]["folder"]),
+        (&json!("/home/me"), &json!(whole), &json!(true))
+    );
+
+    // Without the end that only HTTP/1.1 tells, a broken download would look like a whole one.
+    let body = format!("token={token}");
+    let old = format!(
+        "POST /api/v1/share/download HTTP/1.0\r\nHost: x\r\n{}Content-Length: {}\r\n\r\n{body}",
+        of(1, "application/x-www-form-urlencoded"),
+        body.len()
+    );
+    let mut stream = TcpStream::connect(server.address).await.unwrap();
+    stream.write_all(old.as_bytes()).await.unwrap();
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).await.unwrap();
+    let answer = String::from_utf8_lossy(&answer);
+    assert!(answer.contains(" 505 "), "{answer}");
+
+    let loaded = load(server, &token).await;
+    assert_eq!(loaded.status, 200, "{}", loaded.text);
+    assert_eq!(loaded.header("content-type"), Some("application/zip"));
+    assert_eq!(loaded.header("x-content-type-options"), Some("nosniff"));
+    let name = loaded.header("content-disposition").unwrap();
+    assert_eq!(name, "attachment; filename*=UTF-8''me.zip");
+    let (zip, is_whole) = joined(&loaded);
+    assert!(is_whole);
+    for secret in ["/home", "home/", "Office"] {
+        let has = zip
+            .windows(secret.len())
+            .any(|part| part == secret.as_bytes());
+        assert!(!has, "{secret}");
+    }
+    let path = folder_of("share-folder").join("got.zip");
+    std::fs::write(&path, zip).unwrap();
+    let told = read(&path, None);
+    let names: Vec<_> = told
+        .iter()
+        .map(|one| one["name"].as_str().unwrap())
+        .collect();
+    for name in ["me/", "me/Secret plan.txt", "me/empty", "me/large.bin"] {
+        assert!(names.contains(&name), "{names:?}");
+    }
+    assert!(!names.contains(&"me/hidden link"));
+    assert_eq!(told.len(), 5, "and what is missing: {names:?}");
+
+    // It was the only one.
+    assert_gone(server, 40, &token).await;
+    let used = (
+        "guest".to_owned(),
+        "share_used".to_owned(),
+        json!("Office PC"),
+    );
+    assert_eq!(setup.deeds().await[0], used);
+
+    // The whole backup, whose folder has no name.
+    let (_, token) = setup.share("/", json!(1)).await;
+    assert_eq!(look(server, &token).await.body["name"], "backup");
+    assert_eq!(load(server, &token).await.status, 200);
+    setup.server.stop().await;
+}
+
+#[tokio::test]
+async fn what_ends_a_link_ends_the_download_of_its_folder() {
+    let setup = Setup::new("share-folder-cut").await;
+    let server = &setup.server;
+    let (id, token) = setup.share("/home/me", Value::Null).await;
+    let running = begin(server, &token).await;
+    let second = begin(server, &token).await;
+    // One link has only its part, and there is some for another.
+    assert_eq!(load(server, &token).await.status, 503);
+    let (_, other) = setup.share("/home/me", json!(1)).await;
+    let (bytes, whole) = joined(&load(server, &other).await);
+    assert!(whole && bytes.len() > ALL);
+    assert_eq!(setup.stop_share(id).await, 204);
+    for running in [running, second] {
+        let came = rest(running).await;
+        assert!(came < ALL, "taken back: {came}");
+    }
+    setup.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_folder_that_is_too_large_gets_no_link() {
+    let setup = Setup::new("share-folder-large").await;
+    let store = &setup.server.app.store;
+    let run = start(store, setup.job).await;
+    put(store, run, CONTENT).await.unwrap();
+    let mut first = home();
+    first.push(folder("/home/me/less"));
+    first.push(file("/home/me/less/a", &[CONTENT]));
+    first.push(folder("/home/me/many"));
+    // With the folder itself one too many.
+    let many: Vec<_> = (0..100_000)
+        .map(|index| file(&format!("/home/me/many/{index:06}"), &[]))
+        .collect();
+    let rest = many.chunks(1000).map(<[Entry]>::to_vec);
+    let pages: Vec<_> = std::iter::once(first).chain(rest).collect();
+    let count = u32::try_from(pages.len()).unwrap();
+    for (number, page) in (0..).zip(pages) {
+        store.put_page(run, number, page).await.unwrap();
+    }
+    let ended = store.finish_run(run, end(RunState::Succeeded, count)).await;
+    ended.unwrap();
+    let to = format!("/snapshots/{}/shares", run.run);
+    for (path, status, code) in [
+        ("/home/me/many", 422, "share_large"),
+        ("/home/me", 422, "share_large"),
+        ("/home/me/less", 200, ""),
+        ("/home/me/many/000001", 200, ""),
+    ] {
+        let body = json!({ "path": path, "valid_hours": 1, "max_downloads": 1 });
+        let made = setup.server.post(&to, &setup.admin, body).await;
+        assert_eq!((made.status, made.code()), (status, code), "{path}");
+        assert!(!made.text.contains("/home"));
+    }
+    setup.server.stop().await;
+}
+
+#[tokio::test]
+async fn a_link_with_a_password_says_nothing_without_it() {
+    let setup = Setup::new("share-protected").await;
+    let server = &setup.server;
+    for password in ["", "short", &"x".repeat(201)] {
+        let refused = setup.protect(FILE, password, json!(1)).await;
+        assert_eq!((refused.status, refused.code()), (422, "password_length"));
+    }
+    let made = setup.protect(FILE, "sesame", json!(1)).await;
+    assert_eq!(made.status, 200, "{}", made.text);
+    let token = made.body["token"].as_str().unwrap();
+    assert_eq!(setup.list().await[0]["has_password"], true);
+    assert!(!server
+        .get("/shares", &setup.admin)
+        .await
+        .text
+        .contains("argon2"));
+
+    let same = json!({ "code": "share_password", "message": "this link needs its password" });
+    let long = "x".repeat(5000);
+    for wrong in [
+        Value::Null,
+        json!(""),
+        json!("Sesame"),
+        json!("sesame "),
+        json!(long),
+    ] {
+        let refused = look_with(server, token, wrong).await;
+        assert_eq!((refused.status, &refused.body), (403, &same));
+    }
+    for refused in [
+        load(server, token).await,
+        load_with(server, token, "wrong1").await,
+    ] {
+        assert_eq!((refused.status, &refused.body), (403, &same));
+        assert_eq!(refused.header("content-disposition"), None);
+    }
+    // Whether it has one is said only to whoever has the link.
+    let wrong = look_with(server, &"A".repeat(43), json!("sesame")).await;
+    assert_eq!(wrong.code(), "share_gone");
+
+    let found = look_with(server, token, json!("sesame")).await;
+    assert_eq!(
+        (found.status, &found.body["downloads_left"]),
+        (200, &json!(1))
+    );
+    assert_eq!(load_with(server, token, "sesame").await.bytes, CONTENT);
+    let gone = look_with(server, token, json!("sesame")).await;
+    assert_eq!(gone.code(), "share_gone");
+    // A link without one does not mind.
+    let (_, open) = setup.share(FILE, json!(1)).await;
+    assert_eq!(load_with(server, &open, "whatever").await.bytes, CONTENT);
+    setup.server.stop().await;
+}
+
+#[tokio::test]
+async fn twenty_wrong_passwords_end_a_link() {
+    let setup = Setup::new("share-guesses").await;
+    let server = &setup.server;
+    let made = setup.protect(FILE, "sesame", Value::Null).await;
+    let token = made.body["token"].as_str().unwrap();
+    for index in 0..19 {
+        let refused = look_with(server, token, json!(format!("wrong {index}"))).await;
+        assert_eq!(refused.code(), "share_password", "{index}");
+        // A right one neither counts nor forgives, and one that is missing is no guess.
+        assert_eq!(look_with(server, token, json!("sesame")).await.status, 200);
+        assert_eq!(look(server, token).await.code(), "share_password");
+    }
+    let last = load_with(server, token, "wrong19").await;
+    assert_eq!(last.code(), "share_password");
+    let gone = look_with(server, token, json!("sesame")).await;
+    assert_eq!((gone.status, gone.code()), (404, "share_gone"));
+    assert_eq!(setup.list().await.len(), 0);
+    setup.server.stop().await;
+}
+
+/// However many come at the same moment.
+#[tokio::test]
+async fn guesses_at_the_same_moment_are_no_more_than_twenty() {
+    let setup = Setup::new("share-guess-race").await;
+    let made = setup.protect(FILE, "sesame", Value::Null).await;
+    let token = made.body["token"].as_str().unwrap().to_owned();
+    let server = Arc::new(setup.server);
+    let asked: Vec<_> = (0..60)
+        .map(|index| {
+            let (server, token) = (server.clone(), token.clone());
+            let wrong = json!(format!("wrong {index}"));
+            tokio::spawn(async move { look_with(&server, &token, wrong).await })
+        })
+        .collect();
+    let mut checked = 0;
+    for answer in asked {
+        let answer = answer.await.unwrap();
+        match answer.status {
+            403 => checked += 1,
+            // Ended, stopped by the brake for wrong links, or no place to check it.
+            status => assert!([404, 429, 503].contains(&status), "{}", answer.text),
+        }
+    }
+    assert!(checked <= 20, "{checked}");
+    let pool = server.app.store.pool();
+    let guesses: i64 = sqlx::query_scalar("SELECT guesses FROM shares")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(guesses, checked);
+    Arc::try_unwrap(server).ok().unwrap().stop().await;
+}
+
+/// As the version before wrote it: only path and size.
+#[tokio::test]
+async fn a_link_from_before_goes_on() {
+    let setup = Setup::new("share-before").await;
+    let server = &setup.server;
+    let (id, token) = setup.share(FILE, Value::Null).await;
+    let pool = server.app.store.pool();
+    let hash: Vec<u8> = sqlx::query_scalar("SELECT token_hash FROM shares")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let context = [b"share".as_slice(), &hash].concat();
+    let plain = json!({ "path": FILE, "size": 15 }).to_string();
+    let seal = server.app.store.seal("share");
+    let sealed = seal.seal(&context, plain.as_bytes()).unwrap();
+    sqlx::query("UPDATE shares SET file = ? WHERE id = ?")
+        .bind(sealed)
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(look(server, &token).await.body["folder"], false);
+    assert_eq!(load(server, &token).await.bytes, CONTENT);
+    assert_eq!(setup.list().await[0]["has_password"], false);
+    setup.server.stop().await;
 }

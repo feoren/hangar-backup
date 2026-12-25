@@ -21,6 +21,7 @@ use crate::commands::{self, Browsing, Commands};
 use crate::config::Config;
 use crate::copy::SecondCopy;
 use crate::devices::{DeviceError, Devices};
+use crate::exports::Exports;
 use crate::heartbeat::Heartbeat;
 use crate::image_files::Places;
 use crate::jobs::{Jobs, JobsError};
@@ -29,6 +30,7 @@ use crate::limits::LARGE_BODY_BYTES;
 use crate::members::Members;
 use crate::notices::{CopyFigure, Disk, Notices};
 use crate::outgoing::Outgoing;
+use crate::passkeys::Passkeys;
 use crate::person::Person;
 use crate::proxies::TrustedProxies;
 use crate::rescue::Rescue;
@@ -67,6 +69,9 @@ const SHARE_ROOM: usize = 2 * SHARE_ROOM_EACH;
 const SHARE_ROOM_EACH: usize = 25 * 1024;
 /// File lists read for them at the same time.
 const MAX_SHARE_LISTS: usize = 2;
+/// Folders sent through links as a ZIP at the same time, and through one link.
+const MAX_SHARE_ZIPS: usize = 4;
+const MAX_SHARE_ZIPS_EACH: usize = 2;
 /// What a run that broke off has sent is kept this long for the next one to go on with.
 const BROKEN_LIFE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 /// A run that sends nothing of its files for so long stands still. More than a run may wait for the
@@ -84,6 +89,8 @@ pub struct App {
     pub restores: Restores,
     pub rescue: Rescue,
     pub shares: Shares,
+    pub exports: Exports,
+    pub passkeys: Passkeys,
     pub attempts: Attempts,
     /// Wrong codes of boot sticks alone, so guessing them keeps nobody from signing in.
     pub rescue_attempts: Attempts,
@@ -113,6 +120,7 @@ pub struct App {
     pub share_downloads: Room,
     pub share_room: Room,
     pub share_lists: Room,
+    pub share_zips: Room,
     /// For reading files out of the images of disks.
     pub image_files: Places,
     /// How long a poll is held open without anything to say.
@@ -343,6 +351,8 @@ impl App {
             restores: Restores::default(),
             rescue: Rescue::new(store.pool()),
             shares: Shares::of(&store),
+            exports: Exports::of(&store),
+            passkeys: Passkeys::new(&store, config.public_url.as_deref())?,
             notices: Notices::of(&store),
             check: Check::new(store.pool()),
             copy: SecondCopy::new(&store, None),
@@ -370,6 +380,7 @@ impl App {
             ),
             share_room: Room::new(SHARE_ROOM, SHARE_ROOM, SHARE_ROOM_EACH),
             share_lists: Room::new(MAX_SHARE_LISTS, MAX_SHARE_LISTS, 1),
+            share_zips: Room::new(MAX_SHARE_ZIPS, MAX_SHARE_ZIPS, MAX_SHARE_ZIPS_EACH),
             image_files: Places::default(),
             poll_hold: Duration::from_secs(25),
             stopping: watch::Sender::new(false),
@@ -738,6 +749,7 @@ impl App {
     }
 
     pub async fn tidy(&self, now_ms: i64) {
+        self.exports.tidy(now_ms);
         let timeout_ms = i64::try_from(RUN_TIMEOUT_SECONDS * 1000).unwrap_or(i64::MAX);
         if let Err(error) = self.store.fail_runs(now_ms - timeout_ms).await {
             eprintln!("error: ending silent runs: {error}");

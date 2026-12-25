@@ -155,6 +155,7 @@ pub(super) fn is_urgent(event: NoticeEvent) -> bool {
             | NoticeEvent::MemberAccess
             | NoticeEvent::DeviceAdded
             | NoticeEvent::TrialsOff
+            | NoticeEvent::PasskeyAdded
     )
 }
 

@@ -12,6 +12,9 @@ use hangar_backup_protocol::ease::{MoveRequest, MovedFolder};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+#[cfg(windows)]
+#[path = "common/closed.rs"]
+mod closed;
 #[path = "common/place.rs"]
 mod place;
 #[allow(dead_code)]
@@ -23,26 +26,9 @@ use real::*;
 fn settings(dir: &Path) -> Settings {
     #[cfg(windows)]
     if dir.exists() {
-        close_to_others(dir);
+        closed::close_to_others(dir);
     }
     Settings::new(dir.to_owned())
-}
-
-#[cfg(windows)]
-fn close_to_others(folder: &Path) {
-    let user = format!(
-        "{}\\{}",
-        std::env::var("USERDOMAIN").unwrap(),
-        std::env::var("USERNAME").unwrap()
-    );
-    let closed = std::process::Command::new("icacls")
-        .arg(folder)
-        .args(["/inheritance:r", "/grant:r"])
-        .args(["*S-1-5-18:(OI)(CI)F", "*S-1-5-32-544:(OI)(CI)F"])
-        .arg(format!("{user}:(OI)(CI)F"))
-        .output()
-        .unwrap();
-    assert!(closed.status.success());
 }
 
 struct Agent {

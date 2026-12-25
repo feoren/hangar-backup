@@ -6,9 +6,9 @@ use anyhow::{bail, Context as _, Result};
 #[cfg(windows)]
 use hangar_backup_agent::setup::texts::{self, fill};
 use hangar_backup_agent::{
-    connect, default_dir, only_system_libraries, platform, run_in_foreground, setup, system,
-    update_probe, write_template, ServiceError, Settings, Template, DIR_VARIABLE,
-    UPDATE_PROBE_ARGUMENT,
+    ask_hidden, connect, default_dir, only_system_libraries, open_export, platform,
+    run_in_foreground, setup, system, update_probe, write_template, ServiceError, Settings,
+    Template, DIR_VARIABLE, UPDATE_PROBE_ARGUMENT,
 };
 #[cfg(windows)]
 use hangar_backup_agent::{Access, AccessError};
@@ -27,6 +27,8 @@ const USAGE: &str = "usage:
     hangar-backup-agent rescue
   ready programs for before and after a backup (administrator):
     hangar-backup-agent hook-template <postgresql|mariadb|sqlite|docker>
+  out of an export from the web interface, makes the ZIP again (asks for its password):
+    hangar-backup-agent open-export <file> <folder>
   hangar-backup-agent --version";
 
 fn main() -> ExitCode {
@@ -111,6 +113,15 @@ fn start() -> Result<()> {
                 bail!("{USAGE}");
             };
             hook_template(template)
+        }
+        Some("open-export") => {
+            let (Some(file), Some(folder), None) = (args.next(), args.next(), args.next()) else {
+                bail!("{USAGE}");
+            };
+            let ask = || ask_hidden("Password of the export: ");
+            let zip = open_export(file.as_ref(), folder.as_ref(), ask)?;
+            println!("Written: {}", zip.display());
+            Ok(())
         }
         // Only for the agent that is about to be replaced.
         Some(UPDATE_PROBE_ARGUMENT) => {

@@ -13,6 +13,7 @@ For larger changes, open an issue first so we can agree on the approach. Decisio
 | `crates/hangar-backup-protocol` | wire types shared by server and agent |
 | `crates/hangar-backup-tls` | TLS client that accepts exactly the server's own certificate |
 | `crates/hangar-backup-disk` | partition table of a disk, shared by server and agent |
+| `crates/hangar-backup-export` | encrypted file a backup is taken along in, shared by server and agent |
 | `server` | server (Rust, axum) and its `Dockerfile` |
 | `agent` | agent for Windows, Linux and macOS (Rust) |
 | `tray` | icon beside the clock for Windows and macOS (Rust) |

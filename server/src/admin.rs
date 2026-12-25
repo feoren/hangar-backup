@@ -22,6 +22,7 @@ use crate::browsers::KnownBrowsers;
 use crate::clock::now_ms;
 use crate::confirmed::Confirmed;
 use crate::members::name_key;
+use crate::passkeys;
 use crate::passwords::is_common;
 use crate::person::Person;
 use crate::second_factor::{self, FactorError, SecondFactors};
@@ -30,7 +31,7 @@ use crate::store::Store;
 use crate::wrong_codes::{self, Line};
 
 pub const MIN_PASSWORD_CHARS: usize = 10;
-const MAX_PASSWORD_BYTES: usize = 1000;
+pub(crate) const MAX_PASSWORD_BYTES: usize = 1000;
 /// A session ends this long after its last use, and in any case this long after signing in.
 pub const SESSION_IDLE_MS: i64 = 24 * 60 * 60 * 1000;
 pub const SESSION_LIFE_MS: i64 = 30 * SESSION_IDLE_MS;
@@ -56,6 +57,9 @@ pub enum AdminError {
     PasswordLength,
     #[error("this password is one of the first anybody would try")]
     PasswordCommon,
+    /// Never why: whoever asks may be somebody who tries.
+    #[error("this passkey does not sign in here")]
+    Passkey,
     #[error("this server is already set up")]
     AlreadySetUp,
     #[error("this server is not set up yet")]
@@ -100,6 +104,11 @@ impl Session {
             token_hash: [0; 32],
             person: Person::Admin,
         }
+    }
+
+    /// What names it, for what is kept for it alone.
+    pub(crate) fn id(self) -> [u8; 32] {
+        self.id
     }
 
     pub(crate) fn is_same(self, other: Self) -> bool {
@@ -566,7 +575,7 @@ impl Admin {
             .any(|token| secret::hash(token).as_slice() == token_hash.as_slice()))
     }
 
-    /// Ends every other session of the same person, and with the admin's every open invite and every
+    /// Ends every other session and every passkey of the same person, and with the admin's every open invite and every
     /// access of a boot stick: whoever knew the old password is out.
     pub async fn change_password(
         &self,
@@ -609,13 +618,14 @@ impl Admin {
             .end_others(&mut tx, who, &session.id, now_ms)
             .await?;
         wrong_codes::forget(&mut tx, who).await?;
+        passkeys::forget(&mut tx, who).await?;
         note(&mut tx, who, Deed::PasswordChanged, None, None, now_ms).await?;
         tx.commit().await?;
         Ok(())
     }
 
     /// For whoever lost the password but has access to the server itself: back to the setup.
-    /// The second factor, the open invites, the links to files and the accesses of boot sticks go as
+    /// The second factor, the passkeys, the open invites, the links to files and the accesses of boot sticks go as
     /// well. Members, devices and backups stay.
     pub async fn forget_password(&self) -> Result<(), AdminError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -626,6 +636,7 @@ impl Admin {
             .execute(&mut *tx)
             .await?;
         second_factor::remove(&mut tx, Person::Admin).await?;
+        passkeys::forget(&mut tx, Person::Admin).await?;
         self.factors.end_invites(&mut tx, now_ms()).await?;
         tx.commit().await?;
         Ok(())
@@ -783,7 +794,7 @@ async fn require(
 ///
 /// `tokens`: see [`Claim::beside`]. One of them is taken only while it is in a session of the same
 /// person; whoever else knows it can do nothing with it.
-async fn start_session(
+pub(crate) async fn start_session(
     tx: &mut SqliteConnection,
     who: Person,
     password_hash: &[u8],

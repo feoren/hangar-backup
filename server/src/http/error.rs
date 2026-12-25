@@ -7,14 +7,17 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use hangar_backup_protocol::admin::ErrorBody;
 
+use super::download::BUSY_SECONDS;
 use crate::admin::AdminError;
 use crate::app::UpdateError;
 use crate::check::CheckError;
 use crate::copy::CopyingError;
 use crate::devices::DeviceError;
+use crate::exports::ExportError;
 use crate::jobs::JobsError;
 use crate::members::MemberError;
 use crate::notices::NoticeError;
+use crate::passkeys::PasskeyError;
 use crate::rescue::RescueError;
 use crate::restores::RestoreError;
 use crate::second_factor::FactorError;
@@ -160,6 +163,7 @@ impl From<AdminError> for ApiError {
             AdminError::WrongCode => (StatusCode::FORBIDDEN, "wrong_code"),
             AdminError::WrongPassword => (StatusCode::FORBIDDEN, "wrong_password"),
             AdminError::Invite => (StatusCode::FORBIDDEN, "invite"),
+            AdminError::Passkey => (StatusCode::FORBIDDEN, "passkey"),
             AdminError::PasswordLength => (StatusCode::UNPROCESSABLE_ENTITY, "password_length"),
             AdminError::PasswordCommon => (StatusCode::UNPROCESSABLE_ENTITY, "password_common"),
             AdminError::AlreadySetUp => (StatusCode::CONFLICT, "already_set_up"),
@@ -182,6 +186,21 @@ impl From<AdminError> for ApiError {
             | AdminError::Hash(_)
             | AdminError::Database(_)
             | AdminError::Stopping => return Self::internal(&error),
+        };
+        Self::new(status, code, error.to_string())
+    }
+}
+
+impl From<PasskeyError> for ApiError {
+    fn from(error: PasskeyError) -> Self {
+        let (status, code) = match error {
+            PasskeyError::NoHost => (StatusCode::CONFLICT, "address"),
+            PasskeyError::Name => (StatusCode::UNPROCESSABLE_ENTITY, "name"),
+            PasskeyError::TooMany => (StatusCode::CONFLICT, "too_many_passkeys"),
+            PasskeyError::NotBegun => (StatusCode::CONFLICT, "not_begun"),
+            PasskeyError::Unknown => (StatusCode::NOT_FOUND, "not_found"),
+            PasskeyError::Admin(error) => return error.into(),
+            PasskeyError::Random(_) | PasskeyError::Database(_) => return Self::internal(&error),
         };
         Self::new(status, code, error.to_string())
     }
@@ -360,14 +379,33 @@ impl From<ShareError> for ApiError {
             ShareError::Gone => (StatusCode::NOT_FOUND, "share_gone"),
             ShareError::Unknown => (StatusCode::NOT_FOUND, "not_found"),
             ShareError::Limits | ShareError::NotAFile => (StatusCode::BAD_REQUEST, "bad_request"),
+            ShareError::TooLarge => (StatusCode::UNPROCESSABLE_ENTITY, "share_large"),
+            ShareError::PasswordLength => (StatusCode::UNPROCESSABLE_ENTITY, "password_length"),
+            ShareError::Password => (StatusCode::FORBIDDEN, "share_password"),
+            ShareError::Busy => return Self::busy(BUSY_SECONDS),
+            ShareError::Stopping => return Self::internal(&error),
             ShareError::TooMany => (StatusCode::CONFLICT, "too_many_shares"),
             ShareError::Store(error) => return error.into(),
             ShareError::Unreadable(_)
             | ShareError::Random(_)
+            | ShareError::Hash(_)
             | ShareError::Seal(_)
             | ShareError::Database(_) => return Self::internal(&error),
         };
         Self::new(status, code, error.to_string())
+    }
+}
+
+impl From<ExportError> for ApiError {
+    fn from(error: ExportError) -> Self {
+        match error {
+            ExportError::Password(error) => error.into(),
+            ExportError::Busy => Self::busy(BUSY_SECONDS),
+            ExportError::Seal(_)
+            | ExportError::Random(_)
+            | ExportError::Database(_)
+            | ExportError::Stopping => Self::internal(&error),
+        }
     }
 }
 
@@ -471,6 +509,7 @@ impl From<StoreError> for ApiError {
             | StoreError::Database(_)
             | StoreError::Migration(_)
             | StoreError::FileList { .. }
+            | StoreError::Export(_)
             | StoreError::Stopping => return Self::internal(&error),
         };
         Self::new(status, code, error.to_string())

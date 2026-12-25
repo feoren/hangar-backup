@@ -405,6 +405,20 @@ On Windows the installation adds **Earlier versions (Hangar Backup)** to the men
 Explorer (on Windows 11 under **Show more options**). It opens the web interface at that file, where
 you sign in as the admin. The agent itself hands out no old files.
 
+## Opening an export
+
+A backup taken along as a file (`.hbexport`) opens on any computer that has the agent, installed or
+only downloaded, without a server and without the rights of an administrator:
+
+```sh
+hangar-backup-agent open-export backup-12.hbexport .
+```
+
+It asks for the password of the file without showing it, or takes the first line of its input in a
+script. The ZIP gets its name in the folder only once the whole file has proven genuine, so nothing is
+left of a damaged one or after a wrong password, and it never replaces a file that is there. How the
+file is made: [export-format.md](export-format.md).
+
 ## Waking the computer
 
 The admin can let a computer wake from sleep for its schedule. The agent sets one alarm a minute

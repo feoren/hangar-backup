@@ -455,7 +455,7 @@ async fn both_events_are_told_at_once_also_with_settings_from_before() {
     let web = Web::start().await;
     let app = app(&folders).await;
     let hook = json!([{ "type": "webhook", "url": web.url("/hook") }]);
-    assert!(app.notices.settings().await.unwrap().events.len() == 22);
+    assert!(app.notices.settings().await.unwrap().events.len() == 23);
     let settings = json!({
         "channels": hook, "events": ["disk_low"], "overdue_days": 5, "language": "de"
     });

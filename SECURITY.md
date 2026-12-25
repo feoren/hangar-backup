@@ -65,16 +65,27 @@ Custom → Releases** and **Security alerts**).
   password, turning the second factor on or off, the web interface or deleting the computer ends the
   session at once. The limit: whoever has the code
   first, or the running stick, can read these images in full, with every file in them.
-- A link to a file gives this one file of one backup to whoever has it, without signing in, and tells
-  nothing but its name and size. Only the admin can make one. It holds for 30 days at most and for as
+- A link gives one file or one folder of one backup to whoever has it, without signing in, and tells
+  nothing but its name and size, not where a folder was. Only the admin can make one. It holds for 30 days at most and for as
   many downloads as the admin set, also when many ask at once, and ends with its backup, when the
   admin takes it back, and with a new password of the admin, `reset-password` or turning on the
   second factor; a download that is running then breaks off. The secret in it has 256 random bits; it stands behind the `#`, which browsers do not send, and
   neither in the database, where a hash of it is, nor in the log. The activity lists links and their
-  use, without the name of the file. Downloads through links have places and memory of their own, so
+  use, without the name of the file. A link can have a password: without it nothing of the file is told, the 20th
+  wrong one ends the link, and the hash of it lies encrypted in the database. That also means that whoever
+  has the link without the password can end it. Downloads through links have places and memory of their own, so
   strangers do not keep anybody out who is signed in. The limits: whoever the link is passed on to has
-  the file as well, whoever has it can use its downloads up, and many at once can keep each other
+  the file as well, whoever has it can use its downloads up, a download that breaks off has counted, and many at once can keep each other
   waiting. A session of the admin alone can make a link, and it outlasts that session.
+- A passkey signs in without password and code, because the device that holds it checks the person. It is
+  good for the server's own name only, so a copied web page gets nothing it could use. Making one needs the
+  password and the second factor, tells the admin in a notice, and a new password deletes all of that person.
+  It opens nothing that asks for the password again. The limit: whoever can unlock the device or the account
+  its passkeys are kept in can sign in.
+- An export is encrypted with a password of its own before it leaves the server, and one that was cut, damaged
+  or changed does not open ([format](docs/export-format.md)). Only the admin can make one, a session is enough
+  for it as for every download, and the activity lists it. The limits: whoever gets the file can guess at its
+  password for as long as they like, and neither a new password nor the server can take it back.
 - The admin, and anyone who takes over the running server, can write files to every connected device
   through a restore, with the rights of the agent. That can be enough to run a program there. Only
   the agent's own folders are closed to restores.
@@ -115,7 +126,8 @@ File contents, file lists, orders and what devices answered are encrypted. The d
 whole: whoever has the disk without the key can read the names of computers, jobs, members and
 channels, the paths, excludes and schedules of the jobs, when backups ran, how many files and bytes
 they had, how large each stored chunk is, which backup of which computer uses which of them, and to
-which backup a link was made, until when and how often it was used, but not to which file. Put
+which backup a link was made, until when, how often it was used and how many wrong passwords it got, but not to which file, and which
+person has how many passkeys, their names, public keys and when they were used. Put
 nothing into such a name or path that nobody may know, or keep the volume on an encrypted disk.
 
 ## The key cannot be changed

@@ -12,6 +12,8 @@ hangar-backup-protocol.workspace = true
 hangar-backup-tls.workspace = true
 # The partition table of a disk, shared with the server.
 hangar-backup-disk.workspace = true
+# The encrypted file a backup is taken along in, which `open-export` opens.
+hangar-backup-export.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -35,6 +37,8 @@ rustls-native-certs = "0.8"
 # The signature of a new version of the agent (Ed25519) and its hash. ISC/Apache-2.0, AWS; already in
 # the tree as the provider of rustls. Alternative: ed25519-dalek, a second crypto library.
 aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys"] }
+# Wipes a typed password on drop. MIT/Apache-2.0, RustCrypto; the server uses it.
+zeroize = "1"
 # Content-defined chunking, version 2020 with a seed. MIT, nlfiedler. Alternative: writing the
 # gear hash ourselves, which the server's chunk sizes then depend on for good.
 fastcdc = { version = "5", default-features = false }
@@ -47,16 +51,16 @@ jiff = { version = "1", features = ["serde"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
-# Restores through open folders (`openat` and its kin) without unsafe code. Apache-2.0/MIT, Bytecode
+# Restores through open folders (`openat` and its kin) and a terminal that hides a password, without unsafe code. Apache-2.0/MIT, Bytecode
 # Alliance; already in the tree through fs4. Alternative: the calls through libc, all unsafe.
-rustix = { version = "1", features = ["fs", "process", "time"] }
+rustix = { version = "1", features = ["fs", "process", "termios", "time"] }
 
 # File attributes, names on the disk, folders only the agent may enter, and moving a file without replacing
 # another one: the standard library has none of it. MIT/Apache-2.0, Microsoft; already in the tree through tokio.
 # Also the calls to the shadow copy service (COM start-up, loading its library, volume names). Its own
 # interface is bound by hand in `src/shadow/`, as the crate has none.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Wdk_System_SystemServices", "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Wdk_System_SystemServices", "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # Installing a service and being one. MIT/Apache-2.0, Mullvad VPN. Alternative: the calls through
 # windows-sys, a few hundred lines of unsafe code.
 windows-service = "0.8"

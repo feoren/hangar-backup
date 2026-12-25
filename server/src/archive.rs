@@ -8,6 +8,37 @@
 use hangar_backup_protocol::{fold_case, is_invisible};
 use sha2::{Digest as _, Sha256};
 
+/// A folder to be packed.
+#[derive(Clone)]
+pub struct Order {
+    pub snapshot: i64,
+    /// Everything without it.
+    pub folder: Option<String>,
+    /// Of the reader's clock, for programs that only know local time.
+    pub offset_minutes: i32,
+    pub told: Told,
+}
+
+/// How the text about what is missing names a file.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Told {
+    /// With its whole path.
+    Whole,
+    /// From the folder on: whoever unpacks it must not learn where that was.
+    FromFolder,
+}
+
+impl Order {
+    /// What to tell of a path in the folder.
+    pub fn told<'a>(&self, path: &'a str) -> &'a str {
+        let above = match (self.told, self.folder.as_deref()) {
+            (Told::FromFolder, Some(folder)) => folder.rfind('/').map_or(0, |at| at + 1),
+            _ => 0,
+        };
+        path.get(above..).unwrap_or_default()
+    }
+}
+
 /// Written with more than 32 bits from here on; a little early, because of what the packing adds.
 const LARGE: u64 = 0xF000_0000;
 const NONE_16: u16 = u16::MAX;

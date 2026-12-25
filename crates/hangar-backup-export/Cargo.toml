@@ -1,0 +1,21 @@
+[package]
+name = "hangar-backup-export"
+description = "The encrypted file a backup is taken along in, written by the Hangar Backup server and opened by its agent"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+thiserror.workspace = true
+# The key from the password. MIT/Apache-2.0, RustCrypto; the server hashes its passwords with it.
+argon2 = "0.6"
+# AES-256-GCM. ISC/Apache-2.0, AWS; the server and the agent have it already. Alternative: aes-gcm of
+# RustCrypto, a second library for the same. The feature as rustls has it, or Windows needs NASM when
+# this package is built alone.
+aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+# The salt. MIT/Apache-2.0, rust-random.
+getrandom = "0.4"
+# Wipes keys on drop. MIT/Apache-2.0, RustCrypto.
+zeroize = "1"

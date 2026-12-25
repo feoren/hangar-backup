@@ -72,6 +72,8 @@ pub enum StoreError {
     NothingToTry,
     #[error("the snapshot has no such file or folder")]
     NotListed,
+    #[error("the export: {0}")]
+    Export(#[from] hangar_backup_export::SealError),
     /// Whoever asked signed out in the meantime, or may no longer see the backup.
     #[error("the backup is no longer open to whoever asked for it")]
     Withdrawn,
