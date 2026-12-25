@@ -21,7 +21,7 @@ export const en = {
 
   nav: "Main menu",
   "nav.overview": "Overview",
-  "nav.search": "Search",
+  "nav.files": "Files",
   "nav.runs": "History",
   "nav.settings": "Settings",
 

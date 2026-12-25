@@ -158,7 +158,7 @@ const NAVIGATION: { to: string; icon: IconName; name: MessageKey; pages: Route["
       "rescue",
     ],
   },
-  { to: "/search", icon: "search", name: "nav.search", pages: ["find"] },
+  { to: "/search", icon: "file", name: "nav.files", pages: ["find"] },
   {
     to: "/runs",
     icon: "runs",

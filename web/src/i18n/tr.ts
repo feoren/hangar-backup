@@ -21,7 +21,7 @@ export const tr: Messages = {
 
   nav: "Ana menü",
   "nav.overview": "Genel bakış",
-  "nav.search": "Ara",
+  "nav.files": "Dosyalar",
   "nav.runs": "Geçmiş",
   "nav.settings": "Ayarlar",
 

@@ -21,7 +21,7 @@ export const es: Messages = {
 
   nav: "Menú principal",
   "nav.overview": "Resumen",
-  "nav.search": "Buscar",
+  "nav.files": "Archivos",
   "nav.runs": "Historial",
   "nav.settings": "Ajustes",
 

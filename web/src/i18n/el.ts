@@ -21,7 +21,7 @@ export const el: Messages = {
 
   nav: "Κύριο μενού",
   "nav.overview": "Επισκόπηση",
-  "nav.search": "Αναζήτηση",
+  "nav.files": "Αρχεία",
   "nav.runs": "Ιστορικό",
   "nav.settings": "Ρυθμίσεις",
 

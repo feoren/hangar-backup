@@ -21,7 +21,7 @@ export const ru: Messages = {
 
   nav: "Главное меню",
   "nav.overview": "Обзор",
-  "nav.search": "Поиск",
+  "nav.files": "Файлы",
   "nav.runs": "История",
   "nav.settings": "Настройки",
 

@@ -21,7 +21,7 @@ export const ja: Messages = {
 
   nav: "メインメニュー",
   "nav.overview": "概要",
-  "nav.search": "検索",
+  "nav.files": "ファイル",
   "nav.runs": "履歴",
   "nav.settings": "設定",
 

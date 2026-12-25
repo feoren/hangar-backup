@@ -21,7 +21,7 @@ export const zh: Messages = {
 
   nav: "主菜单",
   "nav.overview": "概览",
-  "nav.search": "搜索",
+  "nav.files": "文件",
   "nav.runs": "历史记录",
   "nav.settings": "设置",
 

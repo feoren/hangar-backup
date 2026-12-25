@@ -364,7 +364,7 @@ describe("a member", () => {
     const names = [...document.querySelectorAll("nav a")].map((one) => one.textContent);
     expect(names).toEqual([
       text("nav.overview"),
-      text("nav.search"),
+      text("nav.files"),
       text("nav.runs"),
       text("nav.settings"),
     ]);

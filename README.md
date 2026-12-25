@@ -117,10 +117,12 @@ computer is in the [agent guide](docs/agent.md).
 
 ### Files back in a few clicks
 
-- **Browse, search and download.** Look through any backup in the web interface, preview pictures,
-  PDF files and text, and download a file or a whole folder as a ZIP.
-- **Find what was deleted long ago.** One search goes through all backups of a computer, every file
+- **Browse, search and download.** Pick a backup in a calendar, look at photos as tiles, preview
+  pictures, PDF files and text, and download a file or a whole folder as a ZIP.
+- **Find what was deleted long ago.** One search goes through all backups of all computers, every file
   has a page with its earlier versions, and two backups can be compared.
+- **Share a file by link.** Whoever has the link downloads that one file without an account. It
+  expires after the days you choose, works once if you like, and you can end it at any time.
 - **A computer that no longer starts.** Start it from a [rescue stick](docs/rescue-stick.md) with a
   code from the web interface and write its disk back from the server. Single files come out of the
   image without it.
@@ -145,7 +147,12 @@ computer is in the [agent guide](docs/agent.md).
 - **A second copy.** The server checks its backups and copies them to another disk, a NAS or online
   storage.
 - **At a glance.** What needs a look comes first, then every computer with its last 30 days, and
-  charts of the new data, the results and the space saved.
+  charts of the new data, the results and the space saved. A short check says what your protection
+  still lacks.
+- **An emergency sheet.** One page to print: where the server is, what is backed up, and what to do
+  when a computer or the server fails.
+- **The same job on several computers.** Transfer a job, and you see beforehand which of its folders
+  exist there.
 - **Connected with one invite.** The agent calls the server, never the other way round, so no port
   has to be opened on your computers.
 - **No domain needed.** The server makes its own certificate, and the invite tells the agent which
@@ -195,10 +202,10 @@ is in the [order of work](docs/wiki/pages/decisions/0002-roadmap.md).
     </td>
     <td width="50%" valign="top">
       <picture>
-        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-restore-light.png">
-        <img alt="The backup Documents of Office PC as of today, 12:00 PM, opened at the folder Office, with a search field and arrows to older and newer backups. The folder Contracts and the file Budget 2027.xlsx are ticked, a third one is further down; every file has a download button. The bar at the bottom says 3 selected and has the buttons Clear selection and Restore; Restore everything is at the top" src="docs/images/hangar-backup-restore-dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-photos-light.png">
+        <img alt="A folder of a backup, Lake weekend, with its photos as tiles instead of a list. Each tile shows the picture, its name, size and date, and has buttons for earlier versions, for sharing and for downloading. Harbor.jpg is ticked, and the bar at the bottom says 1 selected and has the buttons Clear selection and Restore" src="docs/images/hangar-backup-photos-dark.png">
       </picture>
-      <br><sub>Open any backup, search it, download a file or restore what you tick.</sub>
+      <br><sub>Look through any backup, photos as tiles, and restore what you tick.</sub>
     </td>
   </tr>
   <tr>
@@ -220,26 +227,26 @@ is in the [order of work](docs/wiki/pages/decisions/0002-roadmap.md).
   <tr>
     <td width="50%" valign="top">
       <picture>
-        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-changes-light.png">
-        <img alt="The page What has changed for the job Documents of Office PC, comparing the backup of yesterday, 12:00 PM, with the one of today, 12:00 PM. Of five files one is new, three are changed and one is deleted; each shows its folder, its size and a download button, changed ones also the size before. Changed and deleted files have a box to tick, and one box selects them all" src="docs/images/hangar-backup-changes-dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-find-light.png">
+        <img alt="The page Find a file. A search for re went through 4 of 4 computers and found 5: one on Office PC, three on Family laptop and one on MacBook Air. Each find names its folder and the backup it is from, and whether it is still in the newest one; Rental contract.pdf no longer is. Beside each is the button Restore" src="docs/images/hangar-backup-find-dark.png">
       </picture>
-      <br><sub>Compare two backups and get back what was changed or deleted.</sub>
+      <br><sub>One search through the backups of all computers, also for what was deleted.</sub>
     </td>
     <td width="50%" valign="top">
       <picture>
-        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-users-light.png">
-        <img alt="The section Users of the settings: Mara sees Office PC and Family laptop, Jonas is invited to MacBook Air with a link that is valid until December 18, and Studio help is locked. Below them are the buttons Add user and Activity, then signing in with two steps" src="docs/images/hangar-backup-users-dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-share-light.png">
+        <img alt="The dialog Link to Boat.jpg over a folder of photos: valid until December 24, no longer working after the first download. Below it are a QR code, the link, the note that it is shown only now, and the buttons Close and Copy" src="docs/images/hangar-backup-share-dark.png">
       </picture>
-      <br><sub>Invite others: each sees only the computers you share.</sub>
+      <br><sub>Share one file by link, for some days or for a single download.</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <picture>
-        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-disk-light.png">
-        <img alt="The backup Whole computer of Office PC as of Saturday, December 12, 10:00 PM, a whole disk of 1 TB. Get single files lists its partitions: Windows with 999 GB and Partition 4 can be opened, Partition 1 and Partition 2 cannot, as single files only come out of NTFS. Below it are Write to another disk with the button Choose a disk, and Computer no longer starts with the button To the rescue stick" src="docs/images/hangar-backup-disk-dark.png">
+        <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-emergency-light.png">
+        <img alt="The page Emergency sheet with the button Print. It names the address of the server, its version, the second copy and the fingerprint of the certificate, leaves a line for where the recovery key is kept, lists four computers with their jobs, and says step by step what to do when a file is missing, a computer does not start or the server is broken" src="docs/images/hangar-backup-emergency-dark.png">
       </picture>
-      <br><sub>A whole disk: open a partition for single files, or get all of it back.</sub>
+      <br><sub>An emergency sheet to print, for the day the server cannot be reached.</sub>
     </td>
     <td width="50%" valign="top">
       <picture>

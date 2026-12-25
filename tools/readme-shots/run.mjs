@@ -35,6 +35,9 @@ const DATA = makeData();
 /** The newest backup of a whole disk. */
 const DISK_BACKUP = makeData({ disks: true }).runs.find((run) => run.image && run.restorable).id;
 
+/** A folder of photos in the newest backup of them. */
+const PHOTOS = `/backups/${DATA.runs.find((run) => run.job_id === 2 && run.restorable).id}?${new URLSearchParams({ path: "D:/Photos/Lake weekend" })}`;
+
 /** Where the server of the pictures is, for a page that shows its own address. */
 const PUBLIC_ADDRESS = "https://backup.example.org";
 
@@ -206,6 +209,59 @@ const SCENES = [
       { run: typeInDialog("an invented password") },
       { run: click("dialog button[type=submit]"), ready: shows(".rescue-code") },
     ],
+  },
+  {
+    // One search through the backups of every computer.
+    name: "find",
+    file: "hangar-backup-find",
+    address: "/search?q=re",
+    ready:
+      `document.querySelectorAll(".found-there").length > 1` +
+      ` && !document.querySelector("main progress")`,
+  },
+  {
+    // A folder of photos as tiles, one of them chosen.
+    name: "photos",
+    file: "hangar-backup-photos",
+    address: PHOTOS,
+    top: ".folder-tools",
+    ready: shows(".folder-tools .segments button", "Tiles"),
+    steps: [
+      {
+        run: click(".folder-tools .segments button", "Tiles"),
+        ready: `document.querySelectorAll("canvas[data-there]").length >= 2`,
+      },
+      {
+        run: tick(".file-tile", "Harbor"),
+        ready: shows(".chosen-bar button", "Restore"),
+      },
+    ],
+  },
+  {
+    // The link to one file, just made, with its code for a phone.
+    name: "share",
+    file: "hangar-backup-share",
+    address: PHOTOS,
+    named: true,
+    ready: shows(".folder-tools .segments button", "Tiles"),
+    steps: [
+      { run: click("button.download"), ready: `Boolean(document.querySelector("dialog form"))` },
+      { run: `document.querySelector("dialog input[type=checkbox]").click()` },
+      {
+        run: `document.querySelector("dialog form").requestSubmit()`,
+        ready: `Boolean(document.querySelector("dialog .qr"))`,
+      },
+    ],
+  },
+  {
+    // What to print and put into a drawer.
+    name: "emergency",
+    file: "hangar-backup-emergency",
+    address: "/emergency",
+    state: { disks: true },
+    named: true,
+    height: 1180,
+    ready: `Boolean(document.querySelector(".sheet"))`,
   },
   {
     // What was kept of one file, from the newest version on.
