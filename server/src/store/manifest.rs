@@ -148,7 +148,7 @@ impl Manifests {
     /// The file as it is, not checked.
     pub fn sealed(&self, snapshot: i64) -> Result<Option<Vec<u8>>, StoreError> {
         let mut sealed = Vec::new();
-        let read = fs::File::open(self.path(snapshot))
+        let read = files::open(&self.path(snapshot))
             .and_then(|file| file.take(MAX_SEALED_BYTES as u64).read_to_end(&mut sealed));
         match read {
             Ok(_) => Ok(Some(sealed)),

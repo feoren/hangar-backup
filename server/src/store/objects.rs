@@ -249,7 +249,7 @@ impl Objects {
 
     /// A file cut to nothing counts as missing. Any other damage only reading finds.
     pub fn contains(&self, name: &ObjectName) -> io::Result<bool> {
-        match fs::metadata(self.path(name)) {
+        match files::metadata(&self.path(name)) {
             Ok(file) => Ok(file.len() > OVERHEAD_BYTES as u64),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(error),
@@ -258,7 +258,7 @@ impl Objects {
 
     /// What an object takes on the disk; nothing when it is not there.
     pub fn stored_len(&self, name: &ObjectName) -> io::Result<u64> {
-        match fs::metadata(self.path(name)) {
+        match files::metadata(&self.path(name)) {
             Ok(file) => Ok(file.len()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(0),
             Err(error) => Err(error),
@@ -413,7 +413,7 @@ impl Objects {
     fn read(&self, name: &ObjectName) -> Result<(Vec<u8>, Vec<u8>), ObjectError> {
         let limit = self.max_sealed_bytes();
         let mut sealed = Vec::new();
-        match fs::File::open(self.path(name)) {
+        match files::open(&self.path(name)) {
             Ok(file) => file.take(limit as u64 + 1).read_to_end(&mut sealed)?,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 return Err(ObjectError::Missing(*name))

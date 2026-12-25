@@ -16,7 +16,7 @@ pub fn write_durably(temporary: &Path, path: &Path, bytes: &[u8]) -> io::Result<
         file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
-        fs::rename(temporary, path)
+        replace(temporary, path)
     };
     if let Err(error) = write() {
         // A full disk must not stay full because of the attempt; the next start cleans up too.
@@ -42,11 +42,53 @@ pub fn write_secret(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
-    fs::rename(&temporary, path)?;
+    replace(&temporary, path)?;
     match path.parent() {
         Some(folder) => sync_folder(folder),
         None => Ok(()),
     }
+}
+
+/// Moves `from` over `to`.
+fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    patiently(|| fs::rename(from, to))
+}
+
+/// Opens a file for reading that another thread may replace at this moment.
+pub fn open(path: &Path) -> io::Result<fs::File> {
+    patiently(|| fs::File::open(path))
+}
+
+/// What the system says of a file that another thread may replace at this moment.
+pub fn metadata(path: &Path) -> io::Result<fs::Metadata> {
+    patiently(|| fs::metadata(path))
+}
+
+/// Windows refuses for a moment what concerns a file that is being replaced, or that a virus scanner
+/// has open: up to half a second of patience, then it is an error.
+#[cfg(windows)]
+fn patiently<T>(mut act: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    const PAUSE: std::time::Duration = std::time::Duration::from_millis(5);
+    let begin = std::time::Instant::now();
+    loop {
+        match act() {
+            Err(error) if is_in_use(&error) && begin.elapsed().as_millis() < 500 => {
+                std::thread::sleep(PAUSE);
+            }
+            done => return done,
+        }
+    }
+}
+
+#[cfg(not(windows))]
+fn patiently<T>(mut act: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    act()
+}
+
+/// Access denied, sharing violation: Windows names both when somebody has the file open.
+#[cfg(windows)]
+fn is_in_use(error: &io::Error) -> bool {
+    matches!(error.raw_os_error(), Some(5 | 32))
 }
 
 /// Makes a new name in `folder` durable. Windows cannot open a folder for this; NTFS keeps names
@@ -109,6 +151,7 @@ pub fn remove_if_there(path: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Read as _;
 
     #[test]
     fn a_file_system_that_counts_its_files_keeps_some() {
@@ -117,6 +160,33 @@ mod tests {
         assert!(!is_room_for_files(10_000_000, 10_000));
         assert!(is_room_for_files(1000, 11));
         assert!(!is_room_for_files(1000, 10));
+    }
+
+    /// As a virus scanner does it: open for a moment, and nobody may replace the file meanwhile.
+    #[cfg(windows)]
+    #[test]
+    fn a_file_somebody_has_open_for_a_moment_is_replaced_after_it() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../tests/.tmp")
+            .join(format!("held-file-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let path = folder.join("file");
+        write_durably(&folder.join("first"), &path, b"old").unwrap();
+        let held = fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(move || {
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                drop(held);
+            });
+            write_durably(&folder.join("second"), &path, b"new").unwrap();
+        });
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     /// Two devices send the same chunk in the same moment, while a third reads it.
@@ -139,7 +209,9 @@ mod tests {
                 });
                 scope.spawn(move || {
                     for _ in 0..500 {
-                        assert_eq!(fs::read(path).unwrap(), b"content");
+                        let mut read = Vec::new();
+                        open(path).unwrap().read_to_end(&mut read).unwrap();
+                        assert_eq!(read, b"content");
                     }
                 });
             }
