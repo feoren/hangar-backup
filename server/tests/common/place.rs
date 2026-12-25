@@ -56,7 +56,9 @@ fn a_run_of_the_tests_leaves_the_folders_of_another_one_alone() {
     let (second, _still) = begin(&all, "2");
     assert!(first.join("file").exists(), "it still runs");
     assert_ne!(first, second);
-    drop(alive);
+    // Unlocked and not only dropped: a program that another test starts at this moment holds a copy of
+    // the handle until it runs, and on Linux the lock with it.
+    alive.unlock().unwrap();
     let _third = begin(&all, "3");
     assert!(!first.exists() && !all.join("1.lock").exists(), "over");
     assert!(second.exists());
