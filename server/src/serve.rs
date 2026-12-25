@@ -58,6 +58,8 @@ pub async fn serve(
     background.spawn(async move { own.check_store().await });
     let own = app.clone();
     background.spawn(async move { own.copy_store().await });
+    let own = app.clone();
+    background.spawn(async move { own.send_heartbeats().await });
     let acceptor = tls.map(TlsAcceptor::from);
     let slots = Arc::new(Semaphore::new(MAX_CONNECTIONS));
     let peers = Peers::new(match acceptor {

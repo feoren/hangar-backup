@@ -72,7 +72,9 @@ Custom → Releases** and **Security alerts**).
   locked one in again, removes nobody's second factor and gives nobody more computers. It has no job
   keep fewer backups, sets up no second copy and changes neither the place nor the days of one, and
   silences no channel of the notices, adds none and makes none of them hear later. So it has the server
-  talk to no address of its choice, not even for a test message. The limit: it can read and
+  talk to no address of its choice, not even for a test message. The address of the monitoring service
+  that hears when the server is down is set only in the environment of the server; it appears neither in
+  the web interface nor in the log. The limit: it can read and
   restore the backups, delete those the lock period does not hold, and stop new ones: have a job back up
   less or nothing, turn it off, pause a computer, give it a small limit or end its access. The activity
   lists each of these changes, and a notice tells of deleted backups, of a job that backs up less or is

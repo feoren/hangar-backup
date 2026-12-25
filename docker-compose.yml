@@ -39,6 +39,10 @@ services:
       HANGAR_BACKUP_TRUSTED_PROXIES: "${HANGAR_BACKUP_TRUSTED_PROXIES:-}"
       # Empty: no folder for a second copy. A bucket is set in the web interface instead.
       HANGAR_BACKUP_COPY: "${HANGAR_BACKUP_COPY:-}"
+      # Address of a monitoring service that warns when this server is down, and the seconds between
+      # two heartbeats. Empty: none is sent (docs/self-hosting.md, "When the server itself is down").
+      HANGAR_BACKUP_HEARTBEAT_URL: "${HANGAR_BACKUP_HEARTBEAT_URL:-}"
+      HANGAR_BACKUP_HEARTBEAT_SECONDS: "${HANGAR_BACKUP_HEARTBEAT_SECONDS:-300}"
     read_only: true
     cap_drop: [ALL]
     security_opt:

@@ -78,6 +78,7 @@ One English term per German domain term. Code, comments and documentation use th
 | Grund | reason | code beside a message, so that the interface says it in the language of the admin |
 | Speichergrenze (eines Computers) | quota | what its backups may take; above it no new one begins, nothing is deleted |
 | Aufwecken | wake | the computer wakes from sleep for its schedule |
+| Lebenszeichen | heartbeat | regular call to a monitoring service (Überwachungsdienst) while the store works; its absence means an outage |
 | Wochenbericht | weekly report | notice once a week with how the backups went |
 | Signatur des Agenten | signed program | proves that a new agent comes from the maker of the releases, not only from the server |
 | Admin | admin | the one person who may do everything |
