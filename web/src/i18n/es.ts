@@ -609,7 +609,7 @@ export const es: Messages = {
     "¿Se ha movido o hay una unidad sin conectar? Las copias anteriores aún tienen los archivos.",
   "concern.nothing_new": "Nada nuevo desde hace semanas",
   "concern.nothing_new.text":
-    "Nada ha cambiado desde el {when}, aunque antes casi siempre había algo nuevo.",
+    "Nada ha cambiado desde el {when}, aunque antes normalmente había algo nuevo.",
   "concern.nothing_new.advice":
     "Quizá ahora guardas en otro sitio. Comprueba si la tarea aún copia las carpetas correctas.",
   "concern.open": "Ver carpeta",
@@ -1620,6 +1620,7 @@ export const es: Messages = {
   "drill.again": "Hacerlo otra vez",
   "drill.reminder": "Cambiar el recordatorio",
   "drill.progress": "Progreso del simulacro",
+  "drill.skipped": "Omitido",
   "drill.why": "¿Por qué?",
   "drill.key": "Clave de recuperación",
   "drill.key.do": "Ve a buscarla donde la guardas y escríbela.",

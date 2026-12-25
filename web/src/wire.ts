@@ -962,6 +962,7 @@ export interface DrillStatus {
   last_at: number | null;
   due_at: number | null;
   done: DrillStep[];
+  skipped: DrillStep[];
 }
 
 export const DrillStep = ["key", "copy", "restore", "stick", "sheet"] as const;

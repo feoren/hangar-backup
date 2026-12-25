@@ -103,11 +103,14 @@ impl Drill {
     pub async fn status(&self, now_ms: i64) -> Result<DrillStatus, DrillError> {
         let mut connection = self.pool.acquire().await?;
         let row = Row::read(&mut connection).await?;
+        let steps = done(&mut connection, now_ms).await?;
+        let skipped = steps.iter().filter(|(_, skipped)| *skipped);
         Ok(DrillStatus {
             every_days: row.every_days,
             last_at: row.last_ms.map(|ms| ms / 1000),
             due_at: row.due_ms().map(|ms| ms / 1000),
-            done: done(&mut connection, now_ms).await?,
+            skipped: skipped.map(|(step, _)| *step).collect(),
+            done: steps.into_iter().map(|(step, _)| step).collect(),
         })
     }
 
@@ -159,27 +162,28 @@ impl Drill {
         if !is_done {
             return Err(DrillError::NotDone);
         }
-        self.tick(request.step, now_ms).await
+        self.tick(request.step, request.skipped, now_ms).await
     }
 
     /// The recovery key was typed in. `is_right` as the store has it.
     pub async fn key(&self, is_right: bool, now_ms: i64) -> Result<(), DrillError> {
         match is_right {
-            true => self.tick(DrillStep::Key, now_ms).await,
+            true => self.tick(DrillStep::Key, false, now_ms).await,
             false => Err(DrillError::WrongKey),
         }
     }
 
     /// With the last of the steps the drill is finished and the next one begins empty.
-    async fn tick(&self, step: DrillStep, now_ms: i64) -> Result<(), DrillError> {
+    async fn tick(&self, step: DrillStep, skipped: bool, now_ms: i64) -> Result<(), DrillError> {
         let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("DELETE FROM drill_steps WHERE done_ms <= ?")
             .bind(now_ms - FRESH_MS)
             .execute(&mut *tx)
             .await?;
-        sqlx::query("INSERT OR REPLACE INTO drill_steps (step, done_ms) VALUES (?, ?)")
+        sqlx::query("INSERT OR REPLACE INTO drill_steps (step, done_ms, skipped) VALUES (?, ?, ?)")
             .bind(name(step)?)
             .bind(now_ms)
+            .bind(skipped)
             .execute(&mut *tx)
             .await?;
         if done(&mut tx, now_ms).await?.len() == STEPS.len() {
@@ -198,23 +202,22 @@ impl Drill {
     }
 }
 
-/// The steps that still count, in their order.
+/// The steps that still count, in their order, and whether each was passed over.
 async fn done(
     connection: &mut SqliteConnection,
     now_ms: i64,
-) -> Result<Vec<DrillStep>, sqlx::Error> {
-    let steps: Vec<String> = sqlx::query_scalar("SELECT step FROM drill_steps WHERE done_ms > ?")
-        .bind(now_ms - FRESH_MS)
-        .fetch_all(connection)
-        .await?;
-    let steps: Vec<DrillStep> = steps
+) -> Result<Vec<(DrillStep, bool)>, sqlx::Error> {
+    let steps: Vec<(String, bool)> =
+        sqlx::query_as("SELECT step, skipped FROM drill_steps WHERE done_ms > ?")
+            .bind(now_ms - FRESH_MS)
+            .fetch_all(connection)
+            .await?;
+    let mut steps = steps
         .iter()
-        .map(|step| parse(step))
-        .collect::<Result<_, _>>()?;
-    Ok(STEPS
-        .into_iter()
-        .filter(|step| steps.contains(step))
-        .collect())
+        .map(|(step, skipped)| Ok((parse(step)?, *skipped)))
+        .collect::<Result<Vec<(DrillStep, bool)>, sqlx::Error>>()?;
+    steps.sort_by_key(|(step, _)| STEPS.iter().position(|one| one == step));
+    Ok(steps)
 }
 
 fn is_copied(copy: &CopyStatus, now_ms: i64) -> bool {

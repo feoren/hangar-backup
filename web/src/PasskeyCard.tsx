@@ -1,6 +1,6 @@
 // The card in the settings: the passkeys of whoever is signed in, a new one, and taking one away.
 
-import { useState, type SubmitEvent } from "react";
+import { useEffect, useState, type SubmitEvent } from "react";
 
 import type { Answer, Identity } from "./api";
 import { serverNow } from "./calendar";
@@ -16,6 +16,7 @@ import {
   isPageOf,
   MAX_PASSKEY_NAME_CHARS,
   MAX_PASSKEYS,
+  PASSKEYS_CHANGED,
   removePasskey,
   savePasskey,
   type Passkey,
@@ -41,6 +42,13 @@ export function PasskeyCard() {
   const [removing, setRemoving] = useState<Passkey | null>(null);
   const [said, setSaid] = useState<string | null>(null);
   const { confirming, question } = useConfirming();
+  useEffect(() => {
+    const changed = () => void reload();
+    window.addEventListener(PASSKEYS_CHANGED, changed);
+    return () => {
+      window.removeEventListener(PASSKEYS_CHANGED, changed);
+    };
+  }, [reload]);
   // A server that does not know them yet: nothing to offer.
   if (error === "not_found") return null;
   const wrong = value ? whyNot(value.host) : null;

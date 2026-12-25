@@ -458,7 +458,7 @@ Backups from before the settings of the job were last changed do not count, nor 
 A warning ends by itself with the first file that is there again, or that is new or changed; a dismissed one stays silent until then. The events have the same names.
 
 **The emergency drill.** <a id="the-emergency-drill"></a>Five steps: `key`, `copy`, `restore`, `stick`, `sheet`. `copy` is done when the second copy
-held everything within the last 30 days and has no error, `restore` when a trial restore went well or a restore succeeded within that time. Every step but `key` may be `skipped`.
+held everything within the last 30 days and has no error, `restore` when a trial restore went well or a restore succeeded within that time. Every step but `key` may be `skipped`; it is in `done` then and in `skipped` too.
 With the fifth one the drill is finished, `last_at` is set and `done` is empty again. A step counts for 30 days. The next one is due
 `every_days` after that, or after the server was set up, updated to this or the reminder was turned on, whichever is latest. `drill_due` tells it.
 

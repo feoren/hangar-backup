@@ -75,6 +75,12 @@ describe("the emergency drill", () => {
     await click(text("drill.restore.done"));
     await click(text("drill.stick.skip"));
     expect(shown()).toContain(text("protect.count", { done: count(4), all: count(5) }));
+    // What was passed over is not said to be there.
+    const said = [...document.querySelectorAll(".drill-step h2 small")].map(
+      (one) => one.textContent,
+    );
+    const done = text("protect.done");
+    expect(said).toEqual([done, done, done, text("drill.skipped")]);
     await click(text("drill.sheet.done"));
     expect(sent.slice(1).map(({ body }) => body)).toEqual([
       { step: "copy", skipped: false },

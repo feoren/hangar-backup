@@ -617,7 +617,7 @@ export const ja: Messages = {
     "移動したか、ドライブが接続されていないのではありませんか? 古いバックアップにはファイルが残っています。",
   "concern.nothing_new": "何週間も新しいものがありません",
   "concern.nothing_new.text":
-    "以前はほぼ毎回新しいものがありましたが、{when} 以降は何も変わっていません。",
+    "以前はたいてい新しいものがありましたが、{when} 以降は何も変わっていません。",
   "concern.nothing_new.advice":
     "今は別の場所に保存しているのかもしれません。ジョブの対象フォルダーが正しいか確認してください。",
   "concern.open": "フォルダーを見る",
@@ -1631,6 +1631,7 @@ export const ja: Messages = {
   "drill.again": "もう一度訓練する",
   "drill.reminder": "お知らせを変更",
   "drill.progress": "訓練の進み具合",
+  "drill.skipped": "スキップ済み",
   "drill.why": "理由:",
   "drill.key": "復元キー",
   "drill.key.do": "保管場所から取り出して、手で入力してください。",

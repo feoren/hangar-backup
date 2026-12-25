@@ -15,6 +15,8 @@ export interface Drill {
   dueAt: number | null;
   /** Since the last finished one. */
   done: DrillStep[];
+  /** Those of `done` that somebody passed over. */
+  skipped: DrillStep[];
 }
 
 const drill = object<wire.DrillStatus, Drill>((value) => ({
@@ -22,6 +24,7 @@ const drill = object<wire.DrillStatus, Drill>((value) => ({
   lastAt: value("last_at", optional(number)),
   dueAt: value("due_at", optional(number)),
   done: value("done", list(oneOf(DRILL_STEPS))),
+  skipped: value("skipped", list(oneOf(DRILL_STEPS))),
 }));
 
 export const fetchDrill = () => get("/drill", drill);

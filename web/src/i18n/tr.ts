@@ -602,7 +602,7 @@ export const tr: Messages = {
     "Taşındı mı, yoksa bir sürücü bağlı değil mi? Eski yedeklerde dosyalar hâlâ duruyor.",
   "concern.nothing_new": "Haftalardır yeni bir şey yok",
   "concern.nothing_new.text":
-    "Eskiden neredeyse her seferinde yeni bir şey olurken {when} tarihinden beri hiçbir şey değişmedi.",
+    "Eskiden çoğu zaman yeni bir şey olurken {when} tarihinden beri hiçbir şey değişmedi.",
   "concern.nothing_new.advice":
     "Belki artık başka bir yere kaydediyorsun. Görev hâlâ doğru klasörleri yedekliyor mu, bak.",
   "concern.open": "Klasöre bak",
@@ -1585,6 +1585,7 @@ export const tr: Messages = {
   "drill.again": "Bir kez daha yap",
   "drill.reminder": "Hatırlatmayı değiştir",
   "drill.progress": "Tatbikatın ilerlemesi",
+  "drill.skipped": "Atlandı",
   "drill.why": "Neden?",
   "drill.key": "Kurtarma anahtarı",
   "drill.key.do": "Onu sakladığın yerden al ve elle yaz.",

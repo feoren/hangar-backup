@@ -73,7 +73,8 @@ export interface Found {
 }
 
 /** Looks into the newest backup of each job first, then into older ones, and goes on after one that
- * cannot be read. */
+ * cannot be read. After a find it still looks into newer backups of the other jobs, which may have had
+ * the folder later. */
 export async function findAt(id: number, asked: string): Promise<Answer<Found>> {
   const [devices, jobs] = await Promise.all([fetchDevices(), fetchJobs()]);
   if (!devices.ok) return devices;
@@ -106,19 +107,22 @@ export async function findAt(id: number, asked: string): Promise<Answer<Found>> 
 
   const first = new Set(lists);
   let older = 0;
+  let found: Run | null = null;
   while (!isOver()) {
     const next = await newest(first.size > 0 ? [...first] : lists);
     if (!next && first.size > 0) {
       first.clear();
       continue;
     }
-    if (!next) break;
+    if (!next || (found && next.run.startedAt <= found.startedAt)) break;
     if (!first.delete(next.list) && (older += 1) > MOST_OLDER) break;
     if (await has(next.run)) {
-      return { ok: true, value: { device, path, backup: next.run.id, looked, all: false } };
+      found = next.run;
+      first.clear();
     }
     next.list.take();
   }
+  if (found) return { ok: true, value: { device, path, backup: found.id, looked, all: false } };
   const failed = errors();
   const error = failed.find((one) => ENDS.includes(one)) ?? failed[0];
   if (error !== undefined && (looked === 0 || isOver())) return { ok: false, error };

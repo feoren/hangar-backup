@@ -622,7 +622,7 @@ export const de: Messages = {
     "Wurde er verschoben oder ist ein Laufwerk nicht verbunden? Ältere Backups enthalten die Dateien noch.",
   "concern.nothing_new": "Seit Wochen nichts Neues",
   "concern.nothing_new.text":
-    "Seit dem {when} hat sich nichts geändert, obwohl es vorher fast jedes Mal etwas Neues gab.",
+    "Seit dem {when} hat sich nichts geändert, obwohl es vorher meistens etwas Neues gab.",
   "concern.nothing_new.advice":
     "Vielleicht speicherst du inzwischen woanders. Prüfe, ob der Auftrag noch die richtigen Ordner sichert.",
   "concern.open": "Ordner ansehen",
@@ -1649,6 +1649,7 @@ export const de: Messages = {
   "drill.again": "Noch einmal üben",
   "drill.reminder": "Erinnerung ändern",
   "drill.progress": "Fortschritt der Übung",
+  "drill.skipped": "Übersprungen",
   "drill.why": "Warum?",
   "drill.key": "Wiederherstellungsschlüssel",
   "drill.key.do": "Hole ihn von dort, wo du ihn aufbewahrst, und tippe ihn ab.",

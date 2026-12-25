@@ -606,7 +606,7 @@ export const pl: Messages = {
     "Został przeniesiony, a może dysk nie jest podłączony? Starsze kopie nadal mają te pliki.",
   "concern.nothing_new": "Od tygodni nic nowego",
   "concern.nothing_new.text":
-    "Od {when} nic się nie zmieniło, choć wcześniej prawie zawsze było coś nowego.",
+    "Od {when} nic się nie zmieniło, choć wcześniej zwykle było coś nowego.",
   "concern.nothing_new.advice":
     "Może zapisujesz teraz gdzie indziej. Sprawdź, czy zadanie nadal kopiuje właściwe foldery.",
   "concern.open": "Zobacz folder",
@@ -1617,6 +1617,7 @@ export const pl: Messages = {
   "drill.again": "Zrób to jeszcze raz",
   "drill.reminder": "Zmień przypomnienie",
   "drill.progress": "Postęp ćwiczenia",
+  "drill.skipped": "Pominięto",
   "drill.why": "Dlaczego?",
   "drill.key": "Klucz odzyskiwania",
   "drill.key.do": "Weź go stamtąd, gdzie go przechowujesz, i przepisz.",

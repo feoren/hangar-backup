@@ -611,7 +611,7 @@ export const it: Messages = {
     "È stata spostata o un'unità non è collegata? I backup più vecchi contengono ancora i file.",
   "concern.nothing_new": "Niente di nuovo da settimane",
   "concern.nothing_new.text":
-    "Dal {when} non è cambiato nulla, anche se prima c'era quasi sempre qualcosa di nuovo.",
+    "Dal {when} non è cambiato nulla, anche se prima c'era di solito qualcosa di nuovo.",
   "concern.nothing_new.advice":
     "Forse ora salvi altrove. Controlla se l'attività copia ancora le cartelle giuste.",
   "concern.open": "Guarda la cartella",
@@ -1628,6 +1628,7 @@ export const it: Messages = {
   "drill.again": "Falla di nuovo",
   "drill.reminder": "Cambia il promemoria",
   "drill.progress": "Avanzamento dell'esercitazione",
+  "drill.skipped": "Saltato",
   "drill.why": "Perché?",
   "drill.key": "Chiave di ripristino",
   "drill.key.do": "Prendila da dove la conservi e digitala.",

@@ -11,7 +11,9 @@ INSERT INTO drill_state (id, since_ms) VALUES (1, CAST(strftime('%s', 'now') AS 
 -- The steps done since the last finished one.
 CREATE TABLE drill_steps (
     step    TEXT    PRIMARY KEY,
-    done_ms INTEGER NOT NULL
+    done_ms INTEGER NOT NULL,
+    -- Somebody said there is none.
+    skipped INTEGER NOT NULL CHECK (skipped IN (0, 1))
 ) STRICT;
 
 -- Whether there is a newer version of the server. Off until the admin turns it on.

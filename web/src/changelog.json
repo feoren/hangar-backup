@@ -74,18 +74,18 @@
         "zh": "在 Windows 上，右键单击文件或文件夹即可直接查看其早期版本。"
       },
       {
-        "de": "Mit einem Regler gehst du durch die Zeit und bleibst im selben Ordner. Zwei Fassungen eines Textes oder Bildes siehst du nebeneinander, Änderungen sind markiert.",
-        "en": "Move through time with a slider and stay in the same folder. Two versions of a text or picture are shown side by side, with changes marked.",
-        "el": "Με έναν ρυθμιστή ταξιδεύεις στον χρόνο και μένεις στον ίδιο φάκελο. Δύο εκδόσεις ενός κειμένου ή μιας εικόνας εμφανίζονται δίπλα δίπλα, με σημειωμένες τις αλλαγές.",
-        "es": "Con un control deslizante te mueves en el tiempo sin salir de la carpeta. Dos versiones de un texto o una imagen se ven una junto a otra, con los cambios marcados.",
-        "fr": "Un curseur te fait voyager dans le temps sans quitter le dossier. Deux versions d'un texte ou d'une image s'affichent côte à côte, avec les changements marqués.",
-        "it": "Con un cursore ti sposti nel tempo restando nella stessa cartella. Due versioni di un testo o di un'immagine si vedono affiancate, con le modifiche evidenziate.",
-        "ja": "スライダーで同じフォルダーのまま時間をさかのぼれます。テキストや画像の 2 つの版を並べて表示し、変更箇所に印を付けます。",
-        "pl": "Suwakiem poruszasz się w czasie, pozostając w tym samym folderze. Dwie wersje tekstu lub obrazu widzisz obok siebie, z zaznaczonymi zmianami.",
-        "pt": "Com um controlo deslizante moves-te no tempo sem sair da pasta. Duas versões de um texto ou de uma imagem aparecem lado a lado, com as alterações marcadas.",
-        "ru": "Ползунком можно двигаться во времени, оставаясь в той же папке. Две версии текста или картинки видны рядом, изменения отмечены.",
-        "tr": "Bir kaydırıcıyla aynı klasörde kalarak zamanda gezinirsin. Bir metnin veya resmin iki sürümü yan yana görünür, değişiklikler işaretlidir.",
-        "zh": "用滑块在时间中移动，并停留在同一文件夹。文本或图片的两个版本可并排查看，更改处会标出。"
+        "de": "Mit einem Regler gehst du durch die Zeit und bleibst im selben Ordner. Zwei Fassungen eines Textes siehst du nebeneinander mit markierten Änderungen, zwei Bilder übereinander mit einem Regler.",
+        "en": "Move through time with a slider and stay in the same folder. Two versions of a text are shown side by side with the changes marked, two pictures on top of each other with a slider.",
+        "el": "Με έναν ρυθμιστή ταξιδεύεις στον χρόνο και μένεις στον ίδιο φάκελο. Δύο εκδόσεις ενός κειμένου εμφανίζονται δίπλα δίπλα με σημειωμένες τις αλλαγές, δύο εικόνες η μία πάνω στην άλλη με ρυθμιστή.",
+        "es": "Con un control deslizante te mueves en el tiempo sin salir de la carpeta. Dos versiones de un texto se ven una junto a otra con los cambios marcados, y dos imágenes una sobre otra con un control deslizante.",
+        "fr": "Un curseur te fait voyager dans le temps sans quitter le dossier. Deux versions d'un texte s'affichent côte à côte avec les changements marqués, deux images l'une sur l'autre avec un curseur.",
+        "it": "Con un cursore ti sposti nel tempo restando nella stessa cartella. Due versioni di un testo si vedono affiancate con le modifiche evidenziate, due immagini una sull'altra con un cursore.",
+        "ja": "スライダーで同じフォルダーのまま時間をさかのぼれます。テキストの 2 つの版は変更箇所に印を付けて並べて表示し、2 つの画像は重ねてスライダーで比べられます。",
+        "pl": "Suwakiem poruszasz się w czasie, pozostając w tym samym folderze. Dwie wersje tekstu widzisz obok siebie z zaznaczonymi zmianami, a dwa obrazy jeden na drugim z suwakiem.",
+        "pt": "Com um controlo deslizante moves-te no tempo sem sair da pasta. Duas versões de um texto aparecem lado a lado com as alterações marcadas, e duas imagens uma sobre a outra com um controlo deslizante.",
+        "ru": "Ползунком можно двигаться во времени, оставаясь в той же папке. Две версии текста видны рядом с отмеченными изменениями, а две картинки лежат друг на друге с ползунком.",
+        "tr": "Bir kaydırıcıyla aynı klasörde kalarak zamanda gezinirsin. Bir metnin iki sürümü, değişiklikler işaretli olarak yan yana görünür; iki resim ise bir kaydırıcıyla üst üste.",
+        "zh": "用滑块在时间中移动，并停留在同一文件夹。文本的两个版本并排显示并标出更改处，两张图片则叠放在一起，用滑块比较。"
       },
       {
         "de": "Eine Speicherkarte zeigt als Flächen, was am meisten Platz braucht.",

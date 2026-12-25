@@ -126,7 +126,7 @@ computer is in the [agent guide](docs/agent.md).
 - **Find what was deleted long ago.** One search goes through all backups of all computers, every file
   has a page with its earlier versions, and two backups can be compared.
 - **See what changed.** Move through all backups of a folder with a slider, and compare two versions
-  of a text or a picture side by side.
+  of a text side by side or of a picture on top of each other.
 - **Earlier versions with a right-click.** On Windows a file or folder in the Explorer leads straight
   to them.
 - **Share by link.** Whoever has the link downloads that one file or folder without an account, with

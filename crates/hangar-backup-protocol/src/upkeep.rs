@@ -14,6 +14,8 @@ pub struct DrillStatus {
     pub due_at: Option<i64>,
     /// The steps done since the last finished one, at most 30 days old.
     pub done: Vec<DrillStep>,
+    /// Those of `done` that somebody passed over.
+    pub skipped: Vec<DrillStep>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

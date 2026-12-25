@@ -620,8 +620,7 @@ export const el: Messages = {
   "concern.folder_empty.advice":
     "Μετακινήθηκε ή δεν είναι συνδεδεμένη κάποια μονάδα; Τα παλιότερα αντίγραφα έχουν ακόμη τα αρχεία.",
   "concern.nothing_new": "Τίποτα νέο εδώ και εβδομάδες",
-  "concern.nothing_new.text":
-    "Τίποτα δεν άλλαξε από {when}, ενώ πριν υπήρχε σχεδόν πάντα κάτι νέο.",
+  "concern.nothing_new.text": "Τίποτα δεν άλλαξε από {when}, ενώ πριν υπήρχε συνήθως κάτι νέο.",
   "concern.nothing_new.advice":
     "Ίσως αποθηκεύεις πια αλλού. Δες αν η εργασία αντιγράφει ακόμη τους σωστούς φακέλους.",
   "concern.open": "Δες τον φάκελο",
@@ -1656,6 +1655,7 @@ export const el: Messages = {
   "drill.again": "Κάνε την ξανά",
   "drill.reminder": "Αλλαγή υπενθύμισης",
   "drill.progress": "Πρόοδος της άσκησης",
+  "drill.skipped": "Παραλείφθηκε",
   "drill.why": "Γιατί;",
   "drill.key": "Κλειδί ανάκτησης",
   "drill.key.do": "Πάρε το από εκεί που το φυλάς και γράψε το.",

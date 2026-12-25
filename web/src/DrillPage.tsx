@@ -157,6 +157,7 @@ function Steps({ drill, devices, answered }: StepsProps) {
               step={step}
               number={index + 1}
               done={drill.done.includes(step)}
+              skipped={drill.skipped.includes(step)}
               open={step === shown}
               // What had the focus went with the step that is done.
               arrived={moved && step === shown}
@@ -182,13 +183,15 @@ interface StepCardProps {
   step: DrillStep;
   number: number;
   done: boolean;
+  /** Done only in so far as there is none. */
+  skipped: boolean;
   open: boolean;
   arrived: boolean;
   choose: () => void;
   children: ReactNode;
 }
 
-function StepCard({ step, number, done, open, arrived, choose, children }: StepCardProps) {
+function StepCard({ step, number, done, skipped, open, arrived, choose, children }: StepCardProps) {
   const head = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     if (arrived) head.current?.focus();
@@ -196,15 +199,19 @@ function StepCard({ step, number, done, open, arrived, choose, children }: StepC
   const id = `drill-${step}`;
   const title = text(`drill.${step}`);
   return (
-    <section className="card step drill-step" aria-labelledby={id} data-done={done || undefined}>
+    <section
+      className="card step drill-step"
+      aria-labelledby={id}
+      data-done={(done && !skipped) || undefined}
+    >
       <h2 id={id}>
         <span className="step-number" aria-hidden="true">
-          {done ? <StateIcon state="succeeded" /> : count(number)}
+          {done && !skipped ? <StateIcon state="succeeded" /> : count(number)}
         </span>
         {done ? (
           <>
             {title}
-            <small>{text("protect.done")}</small>
+            <small>{text(skipped ? "drill.skipped" : "protect.done")}</small>
           </>
         ) : (
           <button ref={head} type="button" className="plain" aria-expanded={open} onClick={choose}>

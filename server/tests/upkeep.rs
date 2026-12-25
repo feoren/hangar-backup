@@ -109,7 +109,11 @@ async fn a_drill_is_done_with_its_fifth_step() {
     for skipped in [false, true] {
         assert_eq!(admin.step("key", skipped).await.status, 422);
     }
-    assert_eq!(admin.step("copy", true).await.body["done"], json!(["copy"]));
+    let copy = admin.step("copy", true).await.body;
+    assert_eq!(
+        (&copy["done"], &copy["skipped"]),
+        (&json!(["copy"]), &json!(["copy"]))
+    );
 
     // A trial that went well, but not an old one.
     let app = &admin.server.app;
@@ -129,6 +133,7 @@ async fn a_drill_is_done_with_its_fifth_step() {
     admin.step("sheet", false).await;
     let four = admin.step("stick", false).await.body;
     assert_eq!(four["done"], json!(["copy", "restore", "stick", "sheet"]));
+    assert_eq!(four["skipped"], json!(["copy"]));
     assert_eq!(four["last_at"], Value::Null);
 
     let key = app.store.recovery_key().to_lowercase().replace('-', " ");

@@ -4,7 +4,7 @@ import type { Answer, ErrorCode } from "./api";
 import { count } from "./format";
 import { Icon } from "./Icon";
 import { QrCode } from "./QrCode";
-import { fetchPasskeys } from "./passkeys";
+import { fetchPasskeys, PASSKEYS_CHANGED } from "./passkeys";
 import { text } from "./text";
 import { CopyButton, Dialog, ErrorText, Field, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
@@ -192,7 +192,10 @@ function Enable({ close }: { close: () => void }) {
   const confirm = async (event: SubmitEvent) => {
     event.preventDefault();
     const answer = await send(() => confirmSecondFactor(code.replace(/\s/g, "")));
-    if (answer?.ok) setCodes(answer.value);
+    if (!answer?.ok) return;
+    setCodes(answer.value);
+    // The server took them all away with it.
+    window.dispatchEvent(new Event(PASSKEYS_CHANGED));
   };
   const end = (action: string, wait: boolean): ReactNode => (
     <>

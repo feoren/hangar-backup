@@ -238,6 +238,7 @@ export function createBackend({
     last_at: clock() - 35 * 86_400,
     since: clock() - 90 * 86_400,
     done: [],
+    skipped: [],
     ...drilled,
   };
   const drillStatus = () => ({
@@ -246,11 +247,15 @@ export function createBackend({
     due_at:
       drill.every_days === null ? null : (drill.last_at ?? drill.since) + drill.every_days * 86_400,
     done: drill.done,
+    skipped: drill.skipped,
   });
-  function drillStep(step) {
+  function drillStep(step, skipped = false) {
+    drill.skipped = DRILL_STEPS.filter((one) =>
+      one === step ? skipped : drill.skipped.includes(one),
+    );
     drill.done = DRILL_STEPS.filter((one) => one === step || drill.done.includes(one));
     if (drill.done.length === DRILL_STEPS.length) {
-      Object.assign(drill, { last_at: clock(), done: [] });
+      Object.assign(drill, { last_at: clock(), done: [], skipped: [] });
     }
     return ok(drillStatus());
   }
@@ -1252,7 +1257,7 @@ export function createBackend({
           restore: trials.jobs.some(({ message }) => message === null),
         };
         return body.skipped || (there[body.step] ?? true)
-          ? drillStep(body.step)
+          ? drillStep(body.step, body.skipped)
           : refused(409, "drill");
       }
       case "POST /drill/key": {

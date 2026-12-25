@@ -611,7 +611,7 @@ export const pt: Messages = {
     "Foi movida ou há uma unidade desligada? As cópias mais antigas ainda têm os ficheiros.",
   "concern.nothing_new": "Nada de novo há semanas",
   "concern.nothing_new.text":
-    "Nada mudou desde {when}, embora antes houvesse quase sempre algo novo.",
+    "Nada mudou desde {when}, embora antes houvesse geralmente algo novo.",
   "concern.nothing_new.advice":
     "Talvez agora guardes noutro sítio. Verifica se a tarefa ainda copia as pastas certas.",
   "concern.open": "Ver pasta",
@@ -1621,6 +1621,7 @@ export const pt: Messages = {
   "drill.again": "Fazer outra vez",
   "drill.reminder": "Mudar o lembrete",
   "drill.progress": "Progresso do exercício",
+  "drill.skipped": "Ignorado",
   "drill.why": "Porquê?",
   "drill.key": "Chave de recuperação",
   "drill.key.do": "Vai buscá-la onde a guardas e escreve-a.",

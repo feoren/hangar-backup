@@ -273,7 +273,16 @@ describe("the newest backup of a folder", () => {
     const made = [...many(60, 1, 100), { id: 5, job: 2 }];
     const looked = await serveRuns([1, 2], made, (id) => (id === 5 ? HAS() : LACKS()));
     expect(await said()).toMatchObject({ backup: 5 });
-    expect(looked).toEqual([159, 5]);
+    expect(looked.slice(0, 2)).toEqual([159, 5]);
+    // Only so many of the newer ones are asked whether they have it too.
+    expect(looked.length).toBe(22);
+  });
+
+  it("is the one of yesterday, not the last one of a job from weeks ago", async () => {
+    const made: Made[] = [...many(3, 1, 100), { id: 5, job: 2 }];
+    const looked = await serveRuns([1, 2], made, (id) => (id === 102 ? LACKS() : HAS()));
+    expect(await said()).toMatchObject({ backup: 101 });
+    expect(looked).toEqual([102, 5, 101]);
   });
 
   it("is found behind 50 newer runs of its job without a backup", async () => {

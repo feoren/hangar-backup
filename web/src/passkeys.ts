@@ -33,6 +33,9 @@ const passkey = object<wire.Passkey, Passkey>((value) => ({
   lastUsedAt: value("last_used_at", optional(number)),
 }));
 
+/** Told in the window when they were changed elsewhere than on their card. */
+export const PASSKEYS_CHANGED = "hangar-passkeys-changed";
+
 export const fetchPasskeys = () =>
   get(
     "/passkeys",

@@ -627,7 +627,7 @@ export const fr: Messages = {
     "A-t-il été déplacé, ou un disque n'est-il pas branché ? Les anciennes sauvegardes ont encore les fichiers.",
   "concern.nothing_new": "Rien de nouveau depuis des semaines",
   "concern.nothing_new.text":
-    "Rien n'a changé depuis le {when}, alors qu'il y avait presque toujours du nouveau avant.",
+    "Rien n'a changé depuis le {when}, alors qu'il y avait la plupart du temps du nouveau avant.",
   "concern.nothing_new.advice":
     "Tu enregistres peut-être ailleurs maintenant. Vérifie que la tâche sauvegarde encore les bons dossiers.",
   "concern.open": "Voir le dossier",
@@ -1668,6 +1668,7 @@ export const fr: Messages = {
   "drill.again": "Le refaire",
   "drill.reminder": "Changer le rappel",
   "drill.progress": "Progression de l'exercice",
+  "drill.skipped": "Ignoré",
   "drill.why": "Pourquoi ?",
   "drill.key": "Clé de récupération",
   "drill.key.do": "Va la chercher là où tu la gardes et saisis-la.",

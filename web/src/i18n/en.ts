@@ -602,7 +602,7 @@ export const en = {
     "Was it moved, or is a drive not connected? Older backups still hold the files.",
   "concern.nothing_new": "Nothing new for weeks",
   "concern.nothing_new.text":
-    "Nothing has changed since {when}, although there used to be something new nearly every time.",
+    "Nothing has changed since {when}, although there used to be something new most of the time.",
   "concern.nothing_new.advice":
     "Maybe you save somewhere else by now. Check whether the job still backs up the right folders.",
   "concern.open": "Look at the folder",
@@ -1600,6 +1600,7 @@ export const en = {
   "drill.again": "Do it once more",
   "drill.reminder": "Change the reminder",
   "drill.progress": "Progress of the drill",
+  "drill.skipped": "Skipped",
   "drill.why": "Why?",
   "drill.key": "Recovery key",
   "drill.key.do": "Get it from where you keep it and type it in.",

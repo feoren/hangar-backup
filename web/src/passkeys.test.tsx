@@ -319,4 +319,23 @@ describe("turning the second factor on", () => {
     expect(shown()).toContain(text("factor.begin"));
     expect(shown()).not.toContain(text("passkeys.factor"));
   });
+
+  it("takes them off their card at once", async () => {
+    withPasskeys();
+    serveInvented();
+    await show(
+      <>
+        <SecondFactorCard />
+        <PasskeyCard />
+      </>,
+    );
+    expect(shown()).toContain("iPhone");
+    await click(text("factor.enable"));
+    typeIn(field(), "password");
+    await submit();
+    typeIn(field(), "123456");
+    await submit();
+    expect(shown()).toContain(text("factor.codes"));
+    expect(shown()).not.toContain("iPhone");
+  });
 });
