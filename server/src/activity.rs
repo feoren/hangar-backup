@@ -14,6 +14,9 @@ const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// [`ACTIVITY_DAYS`] that is at most 4320 entries of one deed about one device, so no other entry has
 /// to go for them.
 const REPEAT_MS: i64 = 60 * 60 * 1000;
+/// Two at the same moment are not always written in the order of their times, so an entry may be this
+/// much newer. One that is later still comes from a clock that was set back and does not count.
+const DISORDER_MS: i64 = 60 * 1000;
 /// Of the admin or the boot sticks and one deed; the oldest go first.
 const MAX_PER_DEED: i64 = 5000;
 const DEFAULT_LISTED: u32 = 50;
@@ -44,7 +47,7 @@ pub async fn note(
         .bind(member)
         .bind(name(deed)?)
         .bind(now_ms - REPEAT_MS)
-        .bind(now_ms)
+        .bind(now_ms + DISORDER_MS)
         .bind(about)
         .execute(&mut *connection)
         .await?;
@@ -304,7 +307,7 @@ impl ActivityLog {
         .bind(member)
         .bind(name(deed)?)
         .bind(now_ms - REPEAT_MS)
-        .bind(now_ms)
+        .bind(now_ms + DISORDER_MS)
         .bind(subject)
         .fetch_one(&self.pool)
         .await
@@ -324,7 +327,7 @@ impl ActivityLog {
             "INSERT INTO activity (at_ms, role, member_id, member, deed, about, subject)
              SELECT ?1, ?2, ?3, (SELECT name FROM members WHERE id = ?3), ?4, ?5, ?6
              WHERE NOT EXISTS (SELECT 1 FROM activity
-               WHERE role = ?2 AND member_id IS ?3 AND deed = ?4 AND at_ms > ?7 AND at_ms <= ?1
+               WHERE role = ?2 AND member_id IS ?3 AND deed = ?4 AND at_ms > ?7 AND at_ms <= ?8
                  AND subject IS ?6)",
         )
         .bind(now_ms)
@@ -334,6 +337,7 @@ impl ActivityLog {
         .bind(about)
         .bind(subject)
         .bind(now_ms - REPEAT_MS)
+        .bind(now_ms + DISORDER_MS)
         .execute(&self.pool)
         .await?;
         Ok(())

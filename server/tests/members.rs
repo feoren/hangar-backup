@@ -609,6 +609,20 @@ async fn the_admin_gives_names_and_devices_that_there_are() {
 }
 
 #[tokio::test]
+async fn two_failed_sign_ins_at_once_are_noted_once_in_whatever_order_they_are_written() {
+    let server = Server::start("activity-order").await;
+    let admin = server.set_up().await;
+    let now = now_ms();
+    for at in [now, now - 1, now + 1] {
+        server.app.activity.sign_in_failed(None, at).await;
+    }
+    let found = deeds(&server, &admin).await;
+    let failed = found.iter().filter(|it| it["deed"] == "sign_in_failed");
+    assert_eq!(failed.count(), 1);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn the_admin_reads_who_did_what() {
     let server = Server::start("activity").await;
     let admin = server.set_up().await;
