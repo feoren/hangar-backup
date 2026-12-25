@@ -250,6 +250,9 @@ export const de: Messages = {
 
   "error.wrong_code": "Der Einrichtungscode ist falsch.",
   "error.wrong_password": "Das Passwort ist falsch.",
+  "error.share_password": "Für diesen Link brauchst du sein Passwort.",
+  "error.wrong_key": "Das ist nicht der Wiederherstellungsschlüssel dieses Servers.",
+  "error.drill": "Der Server sieht noch nicht, dass dieser Schritt erledigt ist.",
   "error.wrong_password.again":
     "Das Passwort stimmt nicht, oder an deinem Zugang wurde gerade etwas geändert. Gib dein Passwort bitte noch einmal ein.",
   "error.too_many_attempts": "Zu viele Fehlversuche. Bitte warte ein paar Minuten.",
@@ -607,6 +610,19 @@ export const de: Messages = {
   "alarm.advice":
     "Warst du das nicht, kann es Schadsoftware sein. Dann hol deine Dateien aus dem früheren Backup. Bis du entscheidest, löscht der Auftrag keine alten Backups.",
   "alarm.before": "Früheres Backup öffnen",
+  "concern.folder_empty": "Ein Ordner ist plötzlich leer",
+  "concern.folder_empty.text":
+    "Früher lagen in {path} Dateien, seit dem {when} ist dort nichts mehr.",
+  "concern.folder_empty.advice":
+    "Wurde er verschoben oder ist ein Laufwerk nicht verbunden? Ältere Backups enthalten die Dateien noch.",
+  "concern.nothing_new": "Seit Wochen nichts Neues",
+  "concern.nothing_new.text":
+    "Seit dem {when} hat sich nichts geändert, obwohl es vorher fast jedes Mal etwas Neues gab.",
+  "concern.nothing_new.advice":
+    "Vielleicht speicherst du inzwischen woanders. Prüfe, ob der Auftrag noch die richtigen Ordner sichert.",
+  "concern.open": "Ordner ansehen",
+  "concern.job": "Auftrag ansehen",
+  "concern.dismiss": "Ist in Ordnung",
   "alarm.dismiss": "Alles in Ordnung",
   "backup.more": "Mehr zum Backup vom {when}",
   "keep.start": "Backup festhalten",
@@ -760,6 +776,25 @@ export const de: Messages = {
   "check.damaged.backups": "Diese Backups sind betroffen:",
   "check.damaged.next":
     "Starte für die betroffenen Aufträge ein volles Backup. Prüfe auch die Festplatte des Servers.",
+  server_update: "Neue Serverversion",
+  "server_update.look": "Nach neuen Versionen sehen",
+  "server_update.look.hint":
+    "Der Server fragt dafür einmal am Tag bei GitHub nach. Er schickt nichts über dich oder deine Backups mit.",
+  "server_update.looking": "Wird nachgesehen …",
+  "server_update.none": "Du hast die neueste Version",
+  "server_update.failed":
+    "Beim letzten Mal war GitHub nicht erreichbar. Der Server versucht es morgen wieder.",
+  "server_update.checked": "Zuletzt nachgesehen {when}",
+  "server_update.newer": "Version {version} ist da.",
+  "server_update.news": "Was ist neu",
+  "server_update.before":
+    "Sichere vorher die Daten des Servers. Danach startet eine ältere Version mit ihnen nicht mehr.",
+  "server_update.version":
+    "Trage diese Zeile in die Datei {file} neben {beside} ein. Steht dort schon eine Version, ersetze sie.",
+  "server_update.commands":
+    "Führe das im selben Ordner aus. Der Server ist danach kurz nicht erreichbar.",
+  "server_update.hint": "Version {version} ist da",
+
   copy2: "Zweite Kopie",
   "copy2.text":
     "Alle Backups liegen zusätzlich an einem anderen Ort, falls dem Server etwas zustößt.",
@@ -803,6 +838,42 @@ export const de: Messages = {
   "copy2.keep.hint": "So lange bleibt in der Kopie, was der Server gelöscht hat.",
   "copy2.key":
     "Die Kopie ist verschlüsselt. Ohne den Wiederherstellungsschlüssel öffnet sie niemand, auch du nicht. Er wird nie mitkopiert.",
+  passkeys: "Passkeys",
+  "passkeys.text":
+    "Melde dich mit Fingerabdruck, Gesicht oder PIN deines Geräts an, ohne Passwort und Code. Ein neues Passwort entfernt alle deine Passkeys.",
+  "passkeys.no_host":
+    "Passkeys gehen nur, wenn der Server unter einem Namen und mit gültigem Zertifikat erreichbar ist, nicht über eine IP-Adresse.",
+  "passkeys.other_host":
+    "Passkeys gehören zur Adresse {host}. Öffne diese Seite dort, dann kannst du einen hinzufügen.",
+  "passkeys.no_browser":
+    "Hier geht es nicht: Es braucht einen aktuellen Browser und eine Verbindung mit gültigem Zertifikat.",
+  "passkeys.full": "Mehr als {count} gehen nicht. Entferne zuerst einen.",
+  "passkeys.add": "Passkey hinzufügen",
+  "passkeys.added": "„{name}“ ist hinzugefügt. Ab jetzt kannst du dich damit anmelden.",
+  "passkeys.remove.title": "„{name}“ entfernen?",
+  "passkeys.remove.text":
+    "Damit kann sich dann niemand mehr anmelden. Lösche ihn danach auch auf deinem Gerät.",
+  "passkeys.removed": "„{name}“ ist entfernt.",
+  "passkeys.since": "Seit {when}.",
+  "passkeys.unused": "Noch nicht benutzt.",
+  "passkeys.used": "Zuletzt benutzt {when}.",
+  "passkeys.begin":
+    "Gib zuerst dein Passwort ein. Danach fragt dein Gerät nach Fingerabdruck, Gesicht oder PIN.",
+  "passkeys.create.text":
+    "Gib ihm einen Namen, damit du ihn später erkennst. Dein Gerät macht dann den Rest.",
+  "passkeys.name.hint": "Zum Beispiel: Handy von Alex",
+  "passkeys.create": "Passkey anlegen",
+  "passkeys.waits": "Dein Gerät fragt …",
+  "passkeys.again": "Der Passkey ist nicht gespeichert. Schließe das und fang noch einmal an.",
+  "passkey.login": "Mit Passkey anmelden",
+  "passkey.refused":
+    "Damit ging die Anmeldung nicht. Nimm einen anderen Passkey oder dein Passwort.",
+  "passkey.certificate":
+    "Der Browser erlaubt hier keine Passkeys, weil er dem Zertifikat des Servers nicht vertraut.",
+  "passkey.known": "Auf diesem Gerät gibt es schon einen Passkey für dich.",
+  "passkey.failed":
+    "Dein Browser oder Gerät konnte das nicht. Versuche es noch einmal oder nimm ein anderes Gerät.",
+
   factor: "Anmeldung in zwei Schritten",
   "factor.text":
     "Zusätzlich zum Passwort fragt die Anmeldung nach einem Code aus einer App auf deinem Handy.",
@@ -882,6 +953,14 @@ export const de: Messages = {
   share: "Teilen",
   "share.of": "{name} teilen",
   "share.text": "Wer den Link hat, kann diese Datei ohne Anmeldung herunterladen.",
+  "share.text.folder": "Wer den Link hat, kann diesen Ordner ohne Anmeldung als ZIP herunterladen.",
+  "share.password": "Mit einem Passwort schützen",
+  "share.password.hint": "Der Link allein öffnet dann nichts.",
+  "share.password.suggest": "Neues vorschlagen",
+  "share.password.rule": "Mindestens {count} Zeichen",
+  "share.password.send":
+    "Schicke das Passwort auf einem anderen Weg als den Link, zum Beispiel per Telefon. Auch das Passwort siehst du nur jetzt.",
+  "share.password.copy": "Passwort kopieren",
   "share.period": "So lange gilt der Link",
   "share.once": "Nur einmal herunterladen",
   "share.once.hint": "Nach dem ersten Herunterladen gilt der Link nicht mehr.",
@@ -894,19 +973,40 @@ export const de: Messages = {
   "share.local":
     "Dieser Link gilt nur auf dem Computer, auf dem der Server läuft. Öffne diese Seite für andere Computer mit der Netzwerkadresse des Servers und erstelle den Link dort.",
   "share.copy_now": "Der Link ist nur jetzt zu sehen. Kopiere ihn, bevor du schließt.",
-  shares: "Geteilte Dateien",
-  "shares.text": "Links zu einzelnen Dateien, die noch gelten. Wer einen hat, braucht kein Konto.",
-  "shares.none": "Gerade ist keine Datei geteilt. Teilen kannst du sie in einem Backup.",
+  export: "Zum Mitnehmen exportieren",
+  "export.of": "{name} zum Mitnehmen exportieren",
+  "export.text":
+    "Du bekommst eine einzige verschlüsselte Datei. Sie lässt sich ohne diesen Server öffnen, zum Beispiel von einem USB-Stick.",
+  "export.lost":
+    "Ohne dieses Passwort bekommt niemand die Datei wieder auf, auch du nicht. Bewahre es gut auf.",
+  "export.open": "So öffnest du die Datei",
+  "export.started": "{name} wird heruntergeladen.",
+  "export.open.windows":
+    "Öffne {program} und füge das ein. Es sucht die Datei im Ordner „Downloads“, fragt nach dem Passwort und legt alles als ZIP daneben.",
+  "export.open.terminal":
+    "Öffne ein Terminal und füge das ein. Es sucht die Datei im Ordner „Downloads“, fragt nach dem Passwort und legt alles als ZIP daneben.",
+  "export.program":
+    "Dafür muss Hangar Backup auf dem Computer installiert sein. Verbunden sein muss er nicht.",
+  "export.program.get": "Programm herunterladen",
+
+  shares: "Geteilte Links",
+  "shares.text":
+    "Links zu Dateien und Ordnern, die noch gelten. Wer einen hat, braucht kein Konto.",
+  "shares.none": "Gerade ist nichts geteilt. Dateien und Ordner teilst du in einem Backup.",
+  "shares.folder": "Ordner",
+  "shares.password": "mit Passwort",
   "shares.ended": "Der Link ist beendet.",
   "shares.end": "Beenden",
   "shares.end.title": "Link zu {name} beenden?",
-  "shares.end.text": "Der Link geht sofort nicht mehr. Die Datei bleibt im Backup.",
+  "shares.end.text": "Der Link geht sofort nicht mehr. Im Backup bleibt alles, wie es ist.",
   "shares.downloads": "Heruntergeladen: {count}",
   "shares.downloads.of": "Heruntergeladen: {count} von {all}",
-  shared: "Eine Datei für dich",
+  shared: "Für dich geteilt",
   "shared.missing":
     "Öffne den Link, den du bekommen hast, noch einmal. Diese Seite merkt ihn sich nicht.",
-  "shared.once": "Du kannst sie einmal herunterladen.",
+  "shared.once": "Herunterladen geht nur einmal.",
+  "shared.password": "Dieser Link ist geschützt. Gib das Passwort ein, das du dazu bekommen hast.",
+  "shared.folder": "Ordner als ZIP, {size} vor dem Packen",
   "shared.left": "Noch so oft herunterladbar: {count}.",
   "shared.started": "Das Herunterladen beginnt.",
   "preview.of": "Ansehen",
@@ -1456,6 +1556,61 @@ export const de: Messages = {
     "Fertig oder Code verraten? Beende den Zugang. Das geht jederzeit, auch wenn gerade keiner offen ist.",
   "rescue.ended": "Jetzt ist kein Zugang mehr offen.",
   "rescue.guide": "Ausführliche Anleitung auf GitHub (englisch)",
+  drill: "Notfallübung",
+  "drill.text": "Einmal in Ruhe prüfen, ob im Ernstfall alles da ist. Fünf kurze Schritte.",
+  "drill.hint": "Damit im Ernstfall alles da ist und du weißt, wie es geht.",
+  "drill.hint.due": "Die letzte ist schon länger her.",
+  "drill.never": "Du hast noch keine gemacht.",
+  "drill.last": "Zuletzt gemacht am {when}.",
+  "drill.plan": "Daran erinnern",
+  "drill.plan.never": "Nie",
+  "drill.open": "Zur Übung",
+  "drill.intro": "Fünf kurze Schritte. Du kannst jederzeit aufhören und später weitermachen.",
+  "drill.finished": "Geschafft. Du bist vorbereitet.",
+  "drill.good": "Du bist vorbereitet",
+  "drill.next": "Die nächste ist am {when} dran.",
+  "drill.next.never": "Du wirst nicht an die nächste erinnert.",
+  "drill.again": "Noch einmal üben",
+  "drill.reminder": "Erinnerung ändern",
+  "drill.progress": "Fortschritt der Übung",
+  "drill.why": "Warum?",
+  "drill.key": "Wiederherstellungsschlüssel",
+  "drill.key.do": "Hole ihn von dort, wo du ihn aufbewahrst, und tippe ihn ab.",
+  "drill.key.why": "Geht der Server verloren, öffnet nur dieser Schlüssel deine Backups.",
+  "drill.key.hint": "Er wird nur verglichen und nirgends gespeichert.",
+  "drill.key.wrong":
+    "Prüfe, ob du dich vertippt hast. Stimmt er wirklich nicht, sichere dir den richtigen:",
+  "drill.key.submit": "Schlüssel prüfen",
+  "drill.copy": "Zweite Kopie",
+  "drill.copy.do":
+    "Sieh nach, ob die zweite Kopie vollständig ist und wo sie liegt. Der Server prüft es mit.",
+  "drill.copy.why": "Brennt es oder fällt die Festplatte aus, bleibt dir nur sie.",
+  "drill.copy.open": "Zur zweiten Kopie",
+  "drill.copy.done": "Jetzt prüfen",
+  "drill.copy.skip": "Ich habe keine",
+  "drill.copy.missing": "Der Server findet noch keine vollständige zweite Kopie.",
+  "drill.restore": "Eine Datei zurückholen",
+  "drill.restore.do":
+    "Hole eine beliebige Datei aus einem Backup zurück und öffne sie. Eine Probe zum Zurückholen zählt auch.",
+  "drill.restore.why": "Erst eine geöffnete Datei beweist, dass deine Backups etwas taugen.",
+  "drill.restore.open": "Datei suchen",
+  "drill.restore.done": "Jetzt prüfen",
+  "drill.restore.skip": "Geht bei mir nicht",
+  "drill.restore.missing":
+    "Der Server findet noch keine Datei, die zuletzt zurückgeholt wurde. Hole eine zurück und prüfe dann noch einmal.",
+  "drill.stick": "Boot-Stick",
+  "drill.stick.do":
+    "Starte einen Computer vom Stick, bis du die erste Seite siehst. Schalte ihn dann einfach wieder aus.",
+  "drill.stick.why": "Startet ein Computer nicht mehr, holst du ihn damit komplett zurück.",
+  "drill.stick.open": "Stick für {name}",
+  "drill.stick.done": "Der Stick startet",
+  "drill.stick.skip": "Ich brauche keinen",
+  "drill.sheet": "Notfallblatt",
+  "drill.sheet.do":
+    "Sieh nach, ob dein gedrucktes Notfallblatt noch stimmt. Wenn nicht, drucke ein neues.",
+  "drill.sheet.why": "Im Ernstfall kommst du vielleicht nicht mehr auf diese Seite.",
+  "drill.sheet.done": "Es liegt bereit und stimmt",
+
   emergency: "Notfallblatt",
   "emergency.text": "Drucke aus, was du brauchst, wenn du diese Seite nicht mehr erreichst.",
   "emergency.open": "Notfallblatt öffnen",

@@ -4,6 +4,8 @@
 import { useRef, useState } from "react";
 
 import type { Answer, Device, ErrorCode, Job } from "./api";
+import { serverNow } from "./calendar";
+import { fetchDrill, isDrilled, type Drill } from "./drill";
 import { fetchTrials, isOvertaken, trialOutcome, type TrialStatus } from "./ease";
 import { Icon } from "./Icon";
 import type { Everything } from "./Overview";
@@ -22,7 +24,7 @@ import {
   type NoticeSettings,
 } from "./watch";
 
-type PointName = "key" | "notices" | "copy" | "factor" | "jobs" | "trial";
+type PointName = "key" | "notices" | "copy" | "factor" | "jobs" | "trial" | "drill";
 
 export interface Point {
   name: PointName;
@@ -40,6 +42,8 @@ export interface Watched {
   copy: CopyStatus | null;
   factor: { enabled: boolean } | null;
   trials: TrialStatus | null;
+  /** Not there from a server that does not know it: then it is no point at all. */
+  drill?: Drill | null;
 }
 
 const stateOf = (known: boolean, done: boolean) => (known ? (done ? "done" : "open") : "unknown");
@@ -98,11 +102,24 @@ function trialPoint(trials: TrialStatus | null, jobs: Job[], damage: Damage): Po
   };
 }
 
+function drillPoint(drill: Drill | null): Point {
+  return {
+    name: "drill",
+    // Whoever wants no reminder is not asked again here either.
+    state: stateOf(
+      drill !== null,
+      drill !== null && (drill.everyDays === null || isDrilled(drill, serverNow())),
+    ),
+    hint: text(drill?.lastAt === null ? "drill.hint" : "drill.hint.due"),
+    to: "/drill",
+  };
+}
+
 type Known = Pick<Everything, "devices" | "jobs" | "damage"> & { keySaved: boolean };
 
 /** Every point in the order it matters. */
 export function pointsOf({ devices, jobs, damage, keySaved }: Known, watched: Watched): Point[] {
-  const { notices, copy, factor, trials } = watched;
+  const { notices, copy, factor, trials, drill } = watched;
   const jobsNow = jobsPoint(devices, jobs);
   return [
     {
@@ -121,6 +138,7 @@ export function pointsOf({ devices, jobs, damage, keySaved }: Known, watched: Wa
       hint: text("protect.factor.hint"),
       to: cardAddress("second-factor"),
     },
+    ...(drill === undefined ? [] : [drillPoint(drill)]),
   ];
 }
 
@@ -131,6 +149,7 @@ const NAMES = {
   factor: "factor",
   jobs: "protect.jobs",
   trial: "trial",
+  drill: "drill",
 } as const;
 
 const given = <T,>(answer: Answer<T>) => (answer.ok ? answer.value : null);
@@ -139,11 +158,12 @@ const given = <T,>(answer: Answer<T>) => (answer.ok ? answer.value : null);
 async function fetchWatched(): Promise<
   { ok: true; value: Watched } | { ok: false; error: ErrorCode }
 > {
-  const [notices, copy, factor, trials] = await Promise.all([
+  const [notices, copy, factor, trials, drill] = await Promise.all([
     fetchNotices(),
     fetchCopy(),
     fetchSecondFactor(),
     fetchTrials(),
+    fetchDrill(),
   ]);
   return {
     ok: true,
@@ -152,6 +172,7 @@ async function fetchWatched(): Promise<
       copy: given(copy),
       factor: given(factor),
       trials: given(trials),
+      ...((drill.ok || drill.error !== "not_found") && { drill: given(drill) }),
     },
   };
 }

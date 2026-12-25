@@ -13,6 +13,7 @@ import {
 import { AddDevice } from "./AddDevice";
 import { AgentUpdates } from "./AgentUpdates";
 import { Alarms } from "./Alarms";
+import { Concerns } from "./Concerns";
 import { serverNow } from "./calendar";
 import { fetchTrials, wrongTrials } from "./ease";
 import { ago, bytes } from "./format";
@@ -128,6 +129,7 @@ export function Overview({ keySaved }: OverviewProps) {
       ) : (
         <>
           <Alarms all={value} reload={reload} />
+          <Concerns all={value} reload={reload} />
           {manage && <CopyTrouble />}
           <Health {...value} />
           {manage && (

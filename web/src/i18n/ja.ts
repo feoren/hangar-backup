@@ -250,6 +250,9 @@ export const ja: Messages = {
 
   "error.wrong_code": "セットアップコードが違います。",
   "error.wrong_password": "パスワードが違います。",
+  "error.share_password": "このリンクにはパスワードが必要です。",
+  "error.wrong_key": "このサーバーの復元キーではありません。",
+  "error.drill": "サーバーはまだこの手順の完了を確認できません。",
   "error.wrong_password.again":
     "パスワードが違うか、アクセスの設定が変更されました。もう一度パスワードを入力してください。",
   "error.too_many_attempts": "失敗した回数が多すぎます。数分お待ちください。",
@@ -603,6 +606,19 @@ export const ja: Messages = {
   "alarm.advice":
     "心当たりがない場合は、マルウェアの可能性があります。その場合は、以前のバックアップからファイルを取り戻してください。判断するまで、このジョブは古いバックアップを削除しません。",
   "alarm.before": "以前のバックアップを開く",
+  "concern.folder_empty": "フォルダーが急に空になりました",
+  "concern.folder_empty.text":
+    "以前は {path} にファイルがありましたが、{when} 以降は何もありません。",
+  "concern.folder_empty.advice":
+    "移動したか、ドライブが接続されていないのではありませんか? 古いバックアップにはファイルが残っています。",
+  "concern.nothing_new": "何週間も新しいものがありません",
+  "concern.nothing_new.text":
+    "以前はほぼ毎回新しいものがありましたが、{when} 以降は何も変わっていません。",
+  "concern.nothing_new.advice":
+    "今は別の場所に保存しているのかもしれません。ジョブの対象フォルダーが正しいか確認してください。",
+  "concern.open": "フォルダーを見る",
+  "concern.job": "ジョブを見る",
+  "concern.dismiss": "これで問題ありません",
   "alarm.dismiss": "問題ありません",
   "backup.more": "{when} のバックアップのその他の操作",
   "keep.start": "バックアップを保護",
@@ -756,6 +772,24 @@ export const ja: Messages = {
   "check.damaged.backups": "影響のあるバックアップ:",
   "check.damaged.next":
     "影響のあるジョブでフルバックアップを開始してください。サーバーのディスクも確認してください。",
+  server_update: "サーバーの新しいバージョン",
+  "server_update.look": "新しいバージョンを確認する",
+  "server_update.look.hint":
+    "サーバーが 1 日 1 回 GitHub に確認します。あなたやバックアップに関する情報は送りません。",
+  "server_update.looking": "確認しています…",
+  "server_update.none": "最新バージョンです",
+  "server_update.failed": "前回は GitHub に接続できませんでした。明日もう一度試します。",
+  "server_update.checked": "最後の確認: {when}",
+  "server_update.newer": "バージョン {version} が出ました。",
+  "server_update.news": "新機能",
+  "server_update.before":
+    "先にサーバーのデータをバックアップしてください。更新後のデータでは古いバージョンは起動しません。",
+  "server_update.version":
+    "この行を {beside} の隣のファイル {file} に書いてください。すでにバージョンがあれば置き換えます。",
+  "server_update.commands":
+    "同じフォルダーで実行してください。サーバーは少しの間使えなくなります。",
+  "server_update.hint": "バージョン {version} が出ました",
+
   copy2: "2 つ目のコピー",
   "copy2.text": "サーバーに何かあったときのために、すべてのバックアップを別の場所にも置きます。",
   "copy2.set_up": "設定する",
@@ -797,6 +831,38 @@ export const ja: Messages = {
   "copy2.keep.hint": "サーバーが削除したものは、この期間コピーに残ります。",
   "copy2.key":
     "コピーは暗号化されています。復元キーがなければ誰も開けません。あなた自身もです。キーが一緒にコピーされることはありません。",
+  passkeys: "パスキー",
+  "passkeys.text":
+    "端末の指紋、顔、PIN でログインできます。パスワードもコードも要りません。パスワードを変更すると、パスキーはすべて削除されます。",
+  "passkeys.no_host":
+    "パスキーを使えるのは、サーバーに名前と有効な証明書がある場合だけです。IP アドレスでは使えません。",
+  "passkeys.other_host":
+    "パスキーは {host} のものです。追加するには、このページをそのアドレスで開いてください。",
+  "passkeys.no_browser": "ここでは使えません。新しいブラウザーと、有効な証明書での接続が必要です。",
+  "passkeys.full": "登録できるのは {count} 個までです。先に 1 つ削除してください。",
+  "passkeys.add": "パスキーを追加",
+  "passkeys.added": "「{name}」を追加しました。これからはこれでログインできます。",
+  "passkeys.remove.title": "「{name}」を削除しますか?",
+  "passkeys.remove.text":
+    "このパスキーではログインできなくなります。そのあと端末からも削除してください。",
+  "passkeys.removed": "「{name}」を削除しました。",
+  "passkeys.since": "{when} に追加。",
+  "passkeys.unused": "まだ使われていません。",
+  "passkeys.used": "最後の使用: {when}。",
+  "passkeys.begin": "まずパスワードを入力してください。続いて端末が指紋、顔、PIN を求めます。",
+  "passkeys.create.text": "あとで見分けられるように名前を付けてください。残りは端末が行います。",
+  "passkeys.name.hint": "例: 自分のスマートフォン",
+  "passkeys.create": "パスキーを作成",
+  "passkeys.waits": "端末が確認しています…",
+  "passkeys.again": "パスキーは保存されていません。閉じて、もう一度始めてください。",
+  "passkey.login": "パスキーでログイン",
+  "passkey.refused": "ログインできませんでした。別のパスキーかパスワードを使ってください。",
+  "passkey.certificate":
+    "ブラウザーがサーバーの証明書を信頼していないため、ここではパスキーを使えません。",
+  "passkey.known": "この端末には、あなたのパスキーがすでにあります。",
+  "passkey.failed":
+    "ブラウザーまたは端末で処理できませんでした。もう一度試すか、別の端末を使ってください。",
+
   factor: "2 段階ログイン",
   "factor.text": "パスワードに加えて、スマートフォンのアプリのコードが必要になります。",
   "factor.enable": "オンにする",
@@ -877,6 +943,15 @@ export const ja: Messages = {
   share: "共有",
   "share.of": "{name} を共有",
   "share.text": "リンクを持っている人は、サインインせずにこのファイルをダウンロードできます。",
+  "share.text.folder":
+    "リンクを持っている人は、サインインせずにこのフォルダーを ZIP でダウンロードできます。",
+  "share.password": "パスワードで保護する",
+  "share.password.hint": "リンクだけでは何も開けなくなります。",
+  "share.password.suggest": "別の候補を出す",
+  "share.password.rule": "{count} 文字以上",
+  "share.password.send":
+    "パスワードは、電話などリンクとは別の方法で伝えてください。パスワードも表示されるのは今だけです。",
+  "share.password.copy": "パスワードをコピー",
   "share.period": "リンクの有効期間",
   "share.once": "ダウンロードは 1 回だけ",
   "share.once.hint": "最初のダウンロードの後、リンクは使えなくなります。",
@@ -889,18 +964,40 @@ export const ja: Messages = {
   "share.local":
     "このリンクは、サーバーが動いているコンピューターでしか使えません。他のコンピューター用には、サーバーのネットワークアドレスでこのページを開き、そこでリンクを作成してください。",
   "share.copy_now": "リンクが表示されるのは今だけです。閉じる前にコピーしてください。",
-  shares: "共有中のファイル",
-  "shares.text": "まだ有効な、個々のファイルへのリンクです。リンクがあればアカウントは要りません。",
-  "shares.none": "共有中のファイルはありません。バックアップの中から共有できます。",
+  export: "持ち出し用にエクスポート",
+  "export.of": "{name} を持ち出し用にエクスポート",
+  "export.text":
+    "暗号化されたファイルが 1 つできます。USB メモリーなどから、このサーバーなしで開けます。",
+  "export.lost":
+    "このパスワードがないと、あなた自身も含めて誰もファイルを開けません。大切に保管してください。",
+  "export.open": "ファイルの開き方",
+  "export.started": "{name} をダウンロードしています。",
+  "export.open.windows":
+    "{program} を開いて、これを貼り付けてください。「ダウンロード」フォルダーのファイルを探し、パスワードを尋ね、すべてを ZIP として同じ場所に置きます。",
+  "export.open.terminal":
+    "ターミナルを開いて、これを貼り付けてください。「ダウンロード」フォルダーのファイルを探し、パスワードを尋ね、すべてを ZIP として同じ場所に置きます。",
+  "export.program":
+    "そのコンピューターに Hangar Backup のインストールが必要です。サーバーへの接続は不要です。",
+  "export.program.get": "プログラムをダウンロード",
+
+  shares: "共有リンク",
+  "shares.text":
+    "まだ有効な、ファイルやフォルダーへのリンクです。リンクがあればアカウントは要りません。",
+  "shares.none":
+    "共有中のものはありません。ファイルやフォルダーはバックアップの中から共有できます。",
+  "shares.folder": "フォルダー",
+  "shares.password": "パスワード付き",
   "shares.ended": "リンクを無効にしました。",
   "shares.end": "無効にする",
   "shares.end.title": "{name} へのリンクを無効にしますか?",
-  "shares.end.text": "リンクはすぐに使えなくなります。ファイルはバックアップに残ります。",
+  "shares.end.text": "リンクはすぐに使えなくなります。バックアップの中身は変わりません。",
   "shares.downloads": "ダウンロード: {count} 回",
   "shares.downloads.of": "ダウンロード: {all} 回中 {count} 回",
-  shared: "ファイルが届いています",
+  shared: "あなたへの共有",
   "shared.missing": "受け取ったリンクをもう一度開いてください。このページはリンクを保存しません。",
-  "shared.once": "1 回だけダウンロードできます。",
+  "shared.once": "ダウンロードできるのは 1 回だけです。",
+  "shared.password": "このリンクは保護されています。一緒に受け取ったパスワードを入力してください。",
+  "shared.folder": "フォルダー (ZIP)、圧縮前 {size}",
   "shared.left": "残りのダウンロード回数: {count}。",
   "shared.started": "ダウンロードを開始します。",
   "preview.of": "表示する",
@@ -1441,6 +1538,60 @@ export const ja: Messages = {
     "作業が終わったとき、またはコードを誰かに見られたときは、アクセスを終了してください。開いているアクセスがなくても、いつでも実行できます。",
   "rescue.ended": "開いているアクセスはもうありません。",
   "rescue.guide": "GitHub の詳しい手順 (英語)",
+  drill: "緊急時の訓練",
+  "drill.text": "いざというときの備えがそろっているか、落ち着いて確認します。短い 5 つの手順です。",
+  "drill.hint": "いざというときに必要なものがそろい、手順も分かるようにします。",
+  "drill.hint.due": "前回から時間がたっています。",
+  "drill.never": "まだ行っていません。",
+  "drill.last": "前回: {when}。",
+  "drill.plan": "お知らせ",
+  "drill.plan.never": "なし",
+  "drill.open": "訓練を始める",
+  "drill.intro": "短い 5 つの手順です。いつでも中断して、あとで続けられます。",
+  "drill.finished": "完了です。備えは万全です。",
+  "drill.good": "備えは万全です",
+  "drill.next": "次回: {when}。",
+  "drill.next.never": "次回のお知らせはありません。",
+  "drill.again": "もう一度訓練する",
+  "drill.reminder": "お知らせを変更",
+  "drill.progress": "訓練の進み具合",
+  "drill.why": "理由:",
+  "drill.key": "復元キー",
+  "drill.key.do": "保管場所から取り出して、手で入力してください。",
+  "drill.key.why": "サーバーが失われたとき、バックアップを開けるのはこのキーだけです。",
+  "drill.key.hint": "照合するだけで、どこにも保存しません。",
+  "drill.key.wrong":
+    "入力の間違いがないか確認してください。本当に違うキーなら、正しいキーを保管してください:",
+  "drill.key.submit": "キーを確認",
+  "drill.copy": "2 つ目のコピー",
+  "drill.copy.do": "2 つ目のコピーが完全か、どこにあるかを見てください。サーバーも確認します。",
+  "drill.copy.why": "火事やディスクの故障のあとに残るのは、これだけです。",
+  "drill.copy.open": "2 つ目のコピーを開く",
+  "drill.copy.done": "今すぐ確認",
+  "drill.copy.skip": "持っていません",
+  "drill.copy.missing": "サーバーでは、まだ完全な 2 つ目のコピーが見つかりません。",
+  "drill.restore": "ファイルを取り戻す",
+  "drill.restore.do":
+    "バックアップから好きなファイルを 1 つ取り戻して開いてください。復元テストでもかまいません。",
+  "drill.restore.why": "実際に開けたファイルだけが、バックアップが役に立つ証拠になります。",
+  "drill.restore.open": "ファイルを探す",
+  "drill.restore.done": "今すぐ確認",
+  "drill.restore.skip": "できません",
+  "drill.restore.missing":
+    "最近取り戻したファイルが見つかりません。1 つ取り戻してから、もう一度確認してください。",
+  "drill.stick": "起動用 USB",
+  "drill.stick.do":
+    "USB からコンピューターを起動し、最初のページが出るのを確認したら、そのまま電源を切ってください。",
+  "drill.stick.why": "コンピューターが起動しなくなっても、これで丸ごと元に戻せます。",
+  "drill.stick.open": "{name} 用の USB",
+  "drill.stick.done": "USB から起動できます",
+  "drill.stick.skip": "必要ありません",
+  "drill.sheet": "緊急時シート",
+  "drill.sheet.do":
+    "印刷した緊急時シートの内容が今も正しいか見てください。違っていたら新しく印刷します。",
+  "drill.sheet.why": "いざというとき、このページはもう開けないかもしれません。",
+  "drill.sheet.done": "手元にあり、内容も正しいです",
+
   emergency: "緊急時シート",
   "emergency.text": "このページを開けなくなったときに必要なことを印刷しておきます。",
   "emergency.open": "緊急時シートを開く",

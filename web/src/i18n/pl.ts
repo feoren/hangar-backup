@@ -248,6 +248,9 @@ export const pl: Messages = {
 
   "error.wrong_code": "Kod konfiguracji jest nieprawidłowy.",
   "error.wrong_password": "Hasło jest nieprawidłowe.",
+  "error.share_password": "Ten link wymaga hasła.",
+  "error.wrong_key": "To nie jest klucz odzyskiwania tego serwera.",
+  "error.drill": "Serwer jeszcze nie widzi, że ten krok jest zrobiony.",
   "error.wrong_password.again":
     "Hasło jest nieprawidłowe albo właśnie zmieniło się coś w twoim dostępie. Wpisz hasło jeszcze raz.",
   "error.too_many_attempts": "Zbyt wiele nieudanych prób. Poczekaj kilka minut.",
@@ -594,6 +597,18 @@ export const pl: Messages = {
   "alarm.advice":
     "Jeśli to nie Ty, może to być złośliwe oprogramowanie. Wtedy odzyskaj pliki z wcześniejszej kopii. Dopóki nie zdecydujesz, zadanie nie usuwa starych kopii.",
   "alarm.before": "Otwórz wcześniejszą kopię",
+  "concern.folder_empty": "Folder jest nagle pusty",
+  "concern.folder_empty.text": "Wcześniej w {path} były pliki, od {when} nie ma tam nic.",
+  "concern.folder_empty.advice":
+    "Został przeniesiony, a może dysk nie jest podłączony? Starsze kopie nadal mają te pliki.",
+  "concern.nothing_new": "Od tygodni nic nowego",
+  "concern.nothing_new.text":
+    "Od {when} nic się nie zmieniło, choć wcześniej prawie zawsze było coś nowego.",
+  "concern.nothing_new.advice":
+    "Może zapisujesz teraz gdzie indziej. Sprawdź, czy zadanie nadal kopiuje właściwe foldery.",
+  "concern.open": "Zobacz folder",
+  "concern.job": "Zobacz zadanie",
+  "concern.dismiss": "Tak ma być",
   "alarm.dismiss": "Wszystko w porządku",
   "backup.more": "Więcej o kopii z {when}",
   "keep.start": "Zatrzymaj kopię",
@@ -746,6 +761,25 @@ export const pl: Messages = {
   "check.damaged": "Uszkodzone części: {count}",
   "check.damaged.backups": "Dotyczy to tych kopii:",
   "check.damaged.next": "Uruchom pełną kopię dla tych zadań. Sprawdź też dysk serwera.",
+  server_update: "Nowa wersja serwera",
+  "server_update.look": "Szukaj nowych wersji",
+  "server_update.look.hint":
+    "Serwer pyta o to GitHub raz dziennie. Nie wysyła nic o tobie ani o twoich kopiach.",
+  "server_update.looking": "Sprawdzanie …",
+  "server_update.none": "Masz najnowszą wersję",
+  "server_update.failed":
+    "Ostatnim razem nie udało się połączyć z GitHubem. Serwer spróbuje ponownie jutro.",
+  "server_update.checked": "Ostatnio sprawdzono {when}",
+  "server_update.newer": "Jest wersja {version}.",
+  "server_update.news": "Co nowego",
+  "server_update.before":
+    "Najpierw zrób kopię danych serwera. Starsza wersja potem się z nimi nie uruchomi.",
+  "server_update.version":
+    "Wpisz ten wiersz do pliku {file} obok {beside}. Jeśli jest tam już wersja, zastąp ją.",
+  "server_update.commands":
+    "Uruchom to w tym samym folderze. Serwer będzie przez chwilę niedostępny.",
+  "server_update.hint": "Jest wersja {version}",
+
   copy2: "Druga kopia",
   "copy2.text":
     "Wszystkie kopie leżą też w innym miejscu, na wypadek gdyby coś stało się serwerowi.",
@@ -789,6 +823,40 @@ export const pl: Messages = {
   "copy2.keep.hint": "To, co serwer usunął, zostaje w drugiej kopii przez ten czas.",
   "copy2.key":
     "Druga kopia jest zaszyfrowana. Bez klucza odzyskiwania nikt jej nie otworzy, nawet Ty. Klucz nigdy nie jest kopiowany razem z nią.",
+  passkeys: "Klucze dostępu",
+  "passkeys.text":
+    "Loguj się odciskiem palca, twarzą lub kodem PIN urządzenia, bez hasła i kodu. Nowe hasło usuwa wszystkie twoje klucze dostępu.",
+  "passkeys.no_host":
+    "Klucze dostępu działają tylko wtedy, gdy serwer ma nazwę i ważny certyfikat, a nie przez adres IP.",
+  "passkeys.other_host":
+    "Klucze dostępu należą do adresu {host}. Otwórz tę stronę tam, aby dodać klucz.",
+  "passkeys.no_browser":
+    "Tutaj to nie działa: potrzebna jest aktualna przeglądarka i połączenie z ważnym certyfikatem.",
+  "passkeys.full": "Nie może ich być więcej niż {count}. Najpierw usuń jeden.",
+  "passkeys.add": "Dodaj klucz dostępu",
+  "passkeys.added": "Dodano „{name}”. Od teraz możesz się nim logować.",
+  "passkeys.remove.title": "Usunąć „{name}”?",
+  "passkeys.remove.text":
+    "Nikt nie zaloguje się już tym kluczem. Usuń go potem także na swoim urządzeniu.",
+  "passkeys.removed": "Usunięto „{name}”.",
+  "passkeys.since": "Od {when}.",
+  "passkeys.unused": "Jeszcze nieużywany.",
+  "passkeys.used": "Ostatnio użyty {when}.",
+  "passkeys.begin":
+    "Najpierw wpisz swoje hasło. Potem urządzenie poprosi o odcisk palca, twarz lub PIN.",
+  "passkeys.create.text": "Nadaj mu nazwę, aby później go rozpoznać. Resztę zrobi urządzenie.",
+  "passkeys.name.hint": "Na przykład: mój telefon",
+  "passkeys.create": "Utwórz klucz dostępu",
+  "passkeys.waits": "Urządzenie pyta …",
+  "passkeys.again": "Klucz dostępu nie został zapisany. Zamknij to i zacznij od nowa.",
+  "passkey.login": "Zaloguj się kluczem dostępu",
+  "passkey.refused": "Nie udało się nim zalogować. Użyj innego klucza dostępu lub hasła.",
+  "passkey.certificate":
+    "Przeglądarka nie pozwala tu na klucze dostępu, bo nie ufa certyfikatowi serwera.",
+  "passkey.known": "Na tym urządzeniu jest już twój klucz dostępu.",
+  "passkey.failed":
+    "Przeglądarka lub urządzenie nie dały rady. Spróbuj ponownie albo użyj innego urządzenia.",
+
   factor: "Logowanie w dwóch krokach",
   "factor.text": "Oprócz hasła logowanie wymaga kodu z aplikacji w telefonie.",
   "factor.enable": "Włącz",
@@ -867,6 +935,14 @@ export const pl: Messages = {
   share: "Udostępnij",
   "share.of": "Udostępnij {name}",
   "share.text": "Kto ma link, może pobrać ten plik bez logowania.",
+  "share.text.folder": "Kto ma link, może pobrać ten folder jako ZIP bez logowania.",
+  "share.password": "Zabezpiecz hasłem",
+  "share.password.hint": "Sam link niczego wtedy nie otworzy.",
+  "share.password.suggest": "Zaproponuj inne",
+  "share.password.rule": "Co najmniej {count} znaków",
+  "share.password.send":
+    "Wyślij hasło inną drogą niż link, na przykład telefonicznie. Hasło też widzisz tylko teraz.",
+  "share.password.copy": "Kopiuj hasło",
   "share.period": "Jak długo działa link",
   "share.once": "Można pobrać tylko raz",
   "share.once.hint": "Po pierwszym pobraniu link przestaje działać.",
@@ -879,19 +955,38 @@ export const pl: Messages = {
   "share.local":
     "Ten link działa tylko na komputerze, na którym działa serwer. Dla innych komputerów otwórz tę stronę pod adresem sieciowym serwera i utwórz link tam.",
   "share.copy_now": "Link jest pokazywany tylko teraz. Skopiuj go przed zamknięciem.",
-  shares: "Udostępnione pliki",
+  export: "Eksportuj na wynos",
+  "export.of": "Eksportuj na wynos: {name}",
+  "export.text":
+    "Dostajesz jeden zaszyfrowany plik. Można go otworzyć bez tego serwera, na przykład z pendrive'a.",
+  "export.lost": "Bez tego hasła nikt już nie otworzy pliku, nawet ty. Przechowuj je bezpiecznie.",
+  "export.open": "Jak otworzyć plik",
+  "export.started": "Trwa pobieranie {name}.",
+  "export.open.windows":
+    "Otwórz {program} i wklej to. Polecenie szuka pliku w folderze Pobrane, pyta o hasło i umieszcza wszystko obok jako ZIP.",
+  "export.open.terminal":
+    "Otwórz terminal i wklej to. Polecenie szuka pliku w folderze Pobrane, pyta o hasło i umieszcza wszystko obok jako ZIP.",
+  "export.program":
+    "Na tym komputerze musi być zainstalowany Hangar Backup. Nie musi być połączony.",
+  "export.program.get": "Pobierz program",
+
+  shares: "Udostępnione linki",
   "shares.text":
-    "Linki do pojedynczych plików, które jeszcze działają. Kto ma link, nie potrzebuje konta.",
-  "shares.none": "Obecnie żaden plik nie jest udostępniony. Możesz to zrobić w kopii.",
+    "Linki do plików i folderów, które jeszcze działają. Kto ma link, nie potrzebuje konta.",
+  "shares.none": "Obecnie nic nie jest udostępnione. Pliki i foldery udostępniasz w kopii.",
+  "shares.folder": "Folder",
+  "shares.password": "z hasłem",
   "shares.ended": "Link został zakończony.",
   "shares.end": "Zakończ",
   "shares.end.title": "Zakończyć link do {name}?",
-  "shares.end.text": "Link od razu przestanie działać. Plik zostaje w kopii.",
+  "shares.end.text": "Link od razu przestanie działać. W kopii wszystko zostaje bez zmian.",
   "shares.downloads": "Pobrania: {count}",
   "shares.downloads.of": "Pobrania: {count} z {all}",
-  shared: "Plik dla ciebie",
+  shared: "Udostępnione dla ciebie",
   "shared.missing": "Otwórz jeszcze raz otrzymany link. Ta strona go nie zapamiętuje.",
-  "shared.once": "Możesz go pobrać jeden raz.",
+  "shared.once": "Można to pobrać tylko raz.",
+  "shared.password": "Ten link jest chroniony. Wpisz hasło, które do niego należy.",
+  "shared.folder": "Folder jako ZIP, {size} przed spakowaniem",
   "shared.left": "Pozostałe pobrania: {count}.",
   "shared.started": "Pobieranie się zaczyna.",
   "preview.of": "Podgląd",
@@ -1428,6 +1523,60 @@ export const pl: Messages = {
     "Gotowe albo ktoś widział kod? Zakończ dostęp. Możesz to zrobić zawsze, nawet gdy żaden nie jest otwarty.",
   "rescue.ended": "Żaden dostęp nie jest już otwarty.",
   "rescue.guide": "Szczegółowa instrukcja na GitHubie (po angielsku)",
+  drill: "Ćwiczenie awaryjne",
+  "drill.text": "Sprawdź na spokojnie, czy na wypadek awarii masz wszystko. Pięć krótkich kroków.",
+  "drill.hint": "Aby na wypadek awarii wszystko było pod ręką i aby było wiadomo, co robić.",
+  "drill.hint.due": "Ostatnie było już dawno.",
+  "drill.never": "Nie było jeszcze żadnego.",
+  "drill.last": "Ostatnie: {when}.",
+  "drill.plan": "Przypominaj",
+  "drill.plan.never": "Nigdy",
+  "drill.open": "Przejdź do ćwiczenia",
+  "drill.intro": "Pięć krótkich kroków. Możesz przerwać w każdej chwili i dokończyć później.",
+  "drill.finished": "Gotowe. Wszystko jest przygotowane.",
+  "drill.good": "Wszystko jest przygotowane",
+  "drill.next": "Następne wypada {when}.",
+  "drill.next.never": "Nie będzie przypomnienia o następnym.",
+  "drill.again": "Zrób to jeszcze raz",
+  "drill.reminder": "Zmień przypomnienie",
+  "drill.progress": "Postęp ćwiczenia",
+  "drill.why": "Dlaczego?",
+  "drill.key": "Klucz odzyskiwania",
+  "drill.key.do": "Weź go stamtąd, gdzie go przechowujesz, i przepisz.",
+  "drill.key.why": "Gdy serwer przepadnie, tylko ten klucz otworzy twoje kopie.",
+  "drill.key.hint": "Jest tylko porównywany i nigdzie nie jest zapisywany.",
+  "drill.key.wrong":
+    "Sprawdź, czy nie ma literówki. Jeśli to naprawdę nie ten klucz, zachowaj właściwy:",
+  "drill.key.submit": "Sprawdź klucz",
+  "drill.copy": "Druga kopia",
+  "drill.copy.do": "Zobacz, czy druga kopia jest pełna i gdzie leży. Serwer też to sprawdza.",
+  "drill.copy.why": "Po pożarze lub awarii dysku zostaje ci tylko ona.",
+  "drill.copy.open": "Do drugiej kopii",
+  "drill.copy.done": "Sprawdź teraz",
+  "drill.copy.skip": "Nie mam jej",
+  "drill.copy.missing": "Serwer nie znajduje jeszcze pełnej drugiej kopii.",
+  "drill.restore": "Odzyskaj plik",
+  "drill.restore.do":
+    "Odzyskaj dowolny plik z kopii i otwórz go. Próba odzyskiwania też się liczy.",
+  "drill.restore.why": "Dopiero otwarty plik dowodzi, że twoje kopie są coś warte.",
+  "drill.restore.open": "Znajdź plik",
+  "drill.restore.done": "Sprawdź teraz",
+  "drill.restore.skip": "Nie mogę tego zrobić",
+  "drill.restore.missing":
+    "Serwer nie znajduje pliku odzyskanego w ostatnim czasie. Odzyskaj jeden i sprawdź ponownie.",
+  "drill.stick": "Pendrive ratunkowy",
+  "drill.stick.do":
+    "Uruchom komputer z pendrive'a, aż zobaczysz pierwszą stronę. Potem po prostu go wyłącz.",
+  "drill.stick.why": "Gdy komputer już się nie uruchamia, odzyskasz go tak w całości.",
+  "drill.stick.open": "Pendrive dla {name}",
+  "drill.stick.done": "Pendrive się uruchamia",
+  "drill.stick.skip": "Nie potrzebuję go",
+  "drill.sheet": "Karta awaryjna",
+  "drill.sheet.do":
+    "Zobacz, czy wydrukowana karta awaryjna jest nadal aktualna. Jeśli nie, wydrukuj nową.",
+  "drill.sheet.why": "W razie awarii ta strona może się już nie otworzyć.",
+  "drill.sheet.done": "Jest pod ręką i aktualna",
+
   emergency: "Karta awaryjna",
   "emergency.text": "Wydrukuj to, czego potrzebujesz, gdy ta strona przestanie się otwierać.",
   "emergency.open": "Otwórz kartę awaryjną",

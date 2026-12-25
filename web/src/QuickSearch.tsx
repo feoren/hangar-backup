@@ -84,6 +84,7 @@ const PAGES: { to: string; icon: IconName; name: MessageKey }[] = [
   { to: "/statistics", icon: "statistics", name: "statistics" },
   { to: "/activity", icon: "versions", name: "activity" },
   { to: "/emergency", icon: "warning", name: "emergency" },
+  { to: "/drill", icon: "check", name: "drill" },
 ];
 
 interface Known {

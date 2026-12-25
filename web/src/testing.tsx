@@ -118,6 +118,14 @@ export function clear() {
   document.body.innerHTML = "";
 }
 
+/** Everything this browser keeps of the page. */
+export const keptHere = () =>
+  [localStorage, sessionStorage]
+    .flatMap((kept) =>
+      Array.from({ length: kept.length }, (_, at) => kept.getItem(kept.key(at) ?? "")),
+    )
+    .join(" ");
+
 export const shown = () => document.body.textContent;
 
 export async function click(label: string) {

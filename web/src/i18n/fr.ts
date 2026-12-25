@@ -254,6 +254,9 @@ export const fr: Messages = {
 
   "error.wrong_code": "Le code de configuration est incorrect.",
   "error.wrong_password": "Le mot de passe est incorrect.",
+  "error.share_password": "Ce lien demande son mot de passe.",
+  "error.wrong_key": "Ce n'est pas la clé de récupération de ce serveur.",
+  "error.drill": "Le serveur ne voit pas encore que cette étape est faite.",
   "error.wrong_password.again":
     "Le mot de passe est incorrect, ou quelque chose vient de changer dans ton accès. Saisis à nouveau ton mot de passe.",
   "error.too_many_attempts": "Trop de tentatives échouées. Attends quelques minutes.",
@@ -613,6 +616,19 @@ export const fr: Messages = {
   "alarm.advice":
     "Si ce n'était pas toi, il peut s'agir d'un logiciel malveillant. Dans ce cas, récupère tes fichiers dans la sauvegarde antérieure. Tant que tu n'as pas décidé, la tâche ne supprime aucune ancienne sauvegarde.",
   "alarm.before": "Ouvrir la sauvegarde antérieure",
+  "concern.folder_empty": "Un dossier est soudain vide",
+  "concern.folder_empty.text":
+    "Il y avait des fichiers dans {path}, il n'y en a plus depuis le {when}.",
+  "concern.folder_empty.advice":
+    "A-t-il été déplacé, ou un disque n'est-il pas branché ? Les anciennes sauvegardes ont encore les fichiers.",
+  "concern.nothing_new": "Rien de nouveau depuis des semaines",
+  "concern.nothing_new.text":
+    "Rien n'a changé depuis le {when}, alors qu'il y avait presque toujours du nouveau avant.",
+  "concern.nothing_new.advice":
+    "Tu enregistres peut-être ailleurs maintenant. Vérifie que la tâche sauvegarde encore les bons dossiers.",
+  "concern.open": "Voir le dossier",
+  "concern.job": "Voir la tâche",
+  "concern.dismiss": "C'est normal",
   "alarm.dismiss": "Tout va bien",
   "backup.more": "Plus sur la sauvegarde du {when}",
   "keep.start": "Conserver la sauvegarde",
@@ -770,6 +786,25 @@ export const fr: Messages = {
   "check.damaged.backups": "Ces sauvegardes sont touchées :",
   "check.damaged.next":
     "Lance une sauvegarde complète pour les tâches touchées. Vérifie aussi le disque du serveur.",
+  server_update: "Nouvelle version du serveur",
+  "server_update.look": "Chercher les nouvelles versions",
+  "server_update.look.hint":
+    "Le serveur demande à GitHub une fois par jour. Il n'envoie rien sur toi ni sur tes sauvegardes.",
+  "server_update.looking": "Recherche …",
+  "server_update.none": "Tu as la dernière version",
+  "server_update.failed":
+    "GitHub n'était pas joignable la dernière fois. Le serveur réessaiera demain.",
+  "server_update.checked": "Dernière recherche : {when}",
+  "server_update.newer": "La version {version} est là.",
+  "server_update.news": "Nouveautés",
+  "server_update.before":
+    "Sauvegarde d'abord les données du serveur. Ensuite, une version plus ancienne ne démarre plus avec elles.",
+  "server_update.version":
+    "Mets cette ligne dans le fichier {file}, à côté de {beside}. S'il y a déjà une version, remplace-la.",
+  "server_update.commands":
+    "Lance ceci dans le même dossier. Le serveur est alors indisponible un court moment.",
+  "server_update.hint": "La version {version} est là",
+
   copy2: "Deuxième copie",
   "copy2.text":
     "Toutes les sauvegardes se trouvent aussi à un autre endroit, au cas où il arriverait quelque chose au serveur.",
@@ -813,6 +848,42 @@ export const fr: Messages = {
   "copy2.keep.hint": "Ce que le serveur a supprimé reste aussi longtemps dans la copie.",
   "copy2.key":
     "La copie est chiffrée. Sans la clé de récupération, personne ne peut l'ouvrir, pas même toi. La clé n'est jamais copiée avec elle.",
+  passkeys: "Clés d'accès",
+  "passkeys.text":
+    "Connecte-toi avec l'empreinte, le visage ou le code PIN de ton appareil, sans mot de passe ni code. Un nouveau mot de passe supprime toutes tes clés d'accès.",
+  "passkeys.no_host":
+    "Les clés d'accès ne marchent que si le serveur a un nom et un certificat valide, pas avec une adresse IP.",
+  "passkeys.other_host":
+    "Les clés d'accès appartiennent à l'adresse {host}. Ouvre cette page là-bas pour en ajouter une.",
+  "passkeys.no_browser":
+    "Ça ne marche pas ici : il faut un navigateur récent et une connexion avec un certificat valide.",
+  "passkeys.full": "Il ne peut pas y en avoir plus de {count}. Supprimes-en d'abord une.",
+  "passkeys.add": "Ajouter une clé d'accès",
+  "passkeys.added": "« {name} » est ajoutée. Tu peux maintenant te connecter avec elle.",
+  "passkeys.remove.title": "Supprimer « {name} » ?",
+  "passkeys.remove.text":
+    "Plus personne ne pourra se connecter avec elle. Efface-la ensuite aussi sur ton appareil.",
+  "passkeys.removed": "« {name} » est supprimée.",
+  "passkeys.since": "Depuis le {when}.",
+  "passkeys.unused": "Pas encore utilisée.",
+  "passkeys.used": "Dernière utilisation : {when}.",
+  "passkeys.begin":
+    "Saisis d'abord ton mot de passe. Ton appareil te demande ensuite l'empreinte, le visage ou le code PIN.",
+  "passkeys.create.text":
+    "Donne-lui un nom pour la reconnaître plus tard. Ton appareil fait le reste.",
+  "passkeys.name.hint": "Par exemple : téléphone d'Alex",
+  "passkeys.create": "Créer la clé d'accès",
+  "passkeys.waits": "Ton appareil demande …",
+  "passkeys.again": "La clé d'accès n'est pas enregistrée. Ferme cette fenêtre et recommence.",
+  "passkey.login": "Se connecter avec une clé d'accès",
+  "passkey.refused":
+    "La connexion n'a pas marché avec elle. Prends une autre clé d'accès ou ton mot de passe.",
+  "passkey.certificate":
+    "Le navigateur n'autorise pas les clés d'accès ici, car il ne fait pas confiance au certificat du serveur.",
+  "passkey.known": "Il y a déjà une clé d'accès pour toi sur cet appareil.",
+  "passkey.failed":
+    "Ton navigateur ou ton appareil n'a pas pu le faire. Réessaie ou prends un autre appareil.",
+
   factor: "Connexion en deux étapes",
   "factor.text":
     "En plus du mot de passe, la connexion demande un code d'une application de ton téléphone.",
@@ -894,6 +965,15 @@ export const fr: Messages = {
   share: "Partager",
   "share.of": "Partager {name}",
   "share.text": "Toute personne qui a le lien peut télécharger ce fichier sans se connecter.",
+  "share.text.folder":
+    "Toute personne qui a le lien peut télécharger ce dossier en ZIP sans se connecter.",
+  "share.password": "Protéger par un mot de passe",
+  "share.password.hint": "Le lien seul n'ouvre alors rien.",
+  "share.password.suggest": "En proposer un autre",
+  "share.password.rule": "Au moins {count} caractères",
+  "share.password.send":
+    "Envoie le mot de passe par un autre moyen que le lien, par exemple par téléphone. Le mot de passe non plus n'est visible que maintenant.",
+  "share.password.copy": "Copier le mot de passe",
   "share.period": "Durée du lien",
   "share.once": "Téléchargeable une seule fois",
   "share.once.hint": "Après le premier téléchargement, le lien ne fonctionne plus.",
@@ -906,20 +986,40 @@ export const fr: Messages = {
   "share.local":
     "Ce lien ne fonctionne que sur l'ordinateur où tourne le serveur. Pour d'autres ordinateurs, ouvre cette page avec l'adresse réseau du serveur et crées-y le lien.",
   "share.copy_now": "Le lien n'est affiché que maintenant. Copie-le avant de fermer.",
-  shares: "Fichiers partagés",
+  export: "Exporter pour emporter",
+  "export.of": "Exporter {name} pour emporter",
+  "export.text":
+    "Tu reçois un seul fichier chiffré. Il s'ouvre sans ce serveur, par exemple depuis une clé USB.",
+  "export.lost":
+    "Sans ce mot de passe, personne ne pourra rouvrir le fichier, même pas toi. Garde-le bien.",
+  "export.open": "Comment ouvrir le fichier",
+  "export.started": "{name} est en cours de téléchargement.",
+  "export.open.windows":
+    "Ouvre {program} et colle ceci. La commande cherche le fichier dans le dossier Téléchargements, demande le mot de passe et met tout à côté sous forme de ZIP.",
+  "export.open.terminal":
+    "Ouvre un terminal et colle ceci. La commande cherche le fichier dans le dossier Téléchargements, demande le mot de passe et met tout à côté sous forme de ZIP.",
+  "export.program":
+    "Hangar Backup doit être installé sur cet ordinateur. Il n'a pas besoin d'être connecté.",
+  "export.program.get": "Télécharger le programme",
+
+  shares: "Liens partagés",
   "shares.text":
-    "Liens vers des fichiers qui fonctionnent encore. Aucun compte n'est nécessaire pour les utiliser.",
+    "Liens vers des fichiers et dossiers qui fonctionnent encore. Aucun compte n'est nécessaire pour les utiliser.",
   "shares.none":
-    "Aucun fichier n'est partagé en ce moment. Tu peux en partager un depuis une sauvegarde.",
+    "Rien n'est partagé en ce moment. Tu partages des fichiers et dossiers depuis une sauvegarde.",
+  "shares.folder": "Dossier",
+  "shares.password": "avec mot de passe",
   "shares.ended": "Le lien a pris fin.",
   "shares.end": "Mettre fin",
   "shares.end.title": "Mettre fin au lien vers {name} ?",
-  "shares.end.text": "Le lien cesse aussitôt de fonctionner. Le fichier reste dans la sauvegarde.",
+  "shares.end.text": "Le lien cesse aussitôt de fonctionner. Dans la sauvegarde, rien ne change.",
   "shares.downloads": "Téléchargements : {count}",
   "shares.downloads.of": "Téléchargements : {count} sur {all}",
-  shared: "Un fichier pour toi",
+  shared: "Partagé avec toi",
   "shared.missing": "Ouvre encore une fois le lien que tu as reçu. Cette page ne le garde pas.",
-  "shared.once": "Tu peux le télécharger une fois.",
+  "shared.once": "Un seul téléchargement est possible.",
+  "shared.password": "Ce lien est protégé. Saisis le mot de passe que tu as reçu.",
+  "shared.folder": "Dossier en ZIP, {size} avant compression",
   "shared.left": "Téléchargements restants : {count}.",
   "shared.started": "Le téléchargement commence.",
   "preview.of": "Voir",
@@ -1475,6 +1575,61 @@ export const fr: Messages = {
     "Terminé, ou quelqu'un a vu le code ? Mets fin à l'accès. C'est toujours possible, même si aucun n'est ouvert.",
   "rescue.ended": "Plus aucun accès n'est ouvert.",
   "rescue.guide": "Guide détaillé sur GitHub (en anglais)",
+  drill: "Exercice d'urgence",
+  "drill.text": "Vérifie au calme que tout est prêt en cas d'urgence. Cinq petites étapes.",
+  "drill.hint": "Pour que tout soit prêt en cas d'urgence et que tu saches comment faire.",
+  "drill.hint.due": "Le dernier date un peu.",
+  "drill.never": "Tu n'en as pas encore fait.",
+  "drill.last": "Dernier fait le {when}.",
+  "drill.plan": "Me le rappeler",
+  "drill.plan.never": "Jamais",
+  "drill.open": "Aller à l'exercice",
+  "drill.intro": "Cinq petites étapes. Tu peux t'arrêter à tout moment et continuer plus tard.",
+  "drill.finished": "C'est fait. Tout est prêt.",
+  "drill.good": "Tout est prêt",
+  "drill.next": "Le prochain est prévu le {when}.",
+  "drill.next.never": "Le prochain ne te sera pas rappelé.",
+  "drill.again": "Le refaire",
+  "drill.reminder": "Changer le rappel",
+  "drill.progress": "Progression de l'exercice",
+  "drill.why": "Pourquoi ?",
+  "drill.key": "Clé de récupération",
+  "drill.key.do": "Va la chercher là où tu la gardes et saisis-la.",
+  "drill.key.why": "Si le serveur est perdu, seule cette clé ouvre tes sauvegardes.",
+  "drill.key.hint": "Elle est seulement comparée et n'est gardée nulle part.",
+  "drill.key.wrong":
+    "Vérifie que tu ne t'es pas trompé en la saisissant. Si ce n'est vraiment pas la bonne, note la bonne :",
+  "drill.key.submit": "Vérifier la clé",
+  "drill.copy": "Deuxième copie",
+  "drill.copy.do":
+    "Regarde si la deuxième copie est complète et où elle se trouve. Le serveur le vérifie aussi.",
+  "drill.copy.why": "Après un incendie ou une panne de disque, il ne te reste qu'elle.",
+  "drill.copy.open": "Aller à la deuxième copie",
+  "drill.copy.done": "Vérifier maintenant",
+  "drill.copy.skip": "Je n'en ai pas",
+  "drill.copy.missing": "Le serveur ne trouve pas encore de deuxième copie complète.",
+  "drill.restore": "Récupérer un fichier",
+  "drill.restore.do":
+    "Récupère n'importe quel fichier d'une sauvegarde et ouvre-le. Un essai de récupération compte aussi.",
+  "drill.restore.why": "Seul un fichier ouvert prouve que tes sauvegardes servent à quelque chose.",
+  "drill.restore.open": "Chercher un fichier",
+  "drill.restore.done": "Vérifier maintenant",
+  "drill.restore.skip": "Je ne peux pas le faire",
+  "drill.restore.missing":
+    "Le serveur ne trouve pas de fichier récupéré récemment. Récupères-en un, puis vérifie encore.",
+  "drill.stick": "Clé de secours",
+  "drill.stick.do":
+    "Démarre un ordinateur avec la clé jusqu'à voir la première page. Éteins-le ensuite, tout simplement.",
+  "drill.stick.why": "Si un ordinateur ne démarre plus, elle te permet de le récupérer en entier.",
+  "drill.stick.open": "Clé pour {name}",
+  "drill.stick.done": "La clé démarre",
+  "drill.stick.skip": "Je n'en ai pas besoin",
+  "drill.sheet": "Fiche d'urgence",
+  "drill.sheet.do":
+    "Regarde si ta fiche d'urgence imprimée est toujours juste. Sinon, imprimes-en une nouvelle.",
+  "drill.sheet.why": "En cas d'urgence, tu ne pourras peut-être plus ouvrir cette page.",
+  "drill.sheet.done": "Elle est à portée de main et juste",
+
   emergency: "Fiche d'urgence",
   "emergency.text": "Imprime ce qu'il te faut pour le jour où cette page n'est plus accessible.",
   "emergency.open": "Ouvrir la fiche d'urgence",

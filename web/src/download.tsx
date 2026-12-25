@@ -58,7 +58,7 @@ export function useDownload(href: string) {
       setRefused(answer);
       return;
     }
-    load(answer.value, link);
+    loadOnce(answer.value, link.download, link);
   };
   const start = (event: MouseEvent<HTMLAnchorElement>) => {
     if (event.isDefaultPrevented()) return;
@@ -80,11 +80,11 @@ export function useDownload(href: string) {
   return { start, said };
 }
 
-/** Has the browser load `address` as `link` would. It is good once, so it never stands in the page. */
-function load(address: string, link: HTMLAnchorElement) {
+/** Has the browser load `address` as a file. It is good once, so it never stands in the page. */
+export function loadOnce(address: string, name: string, link: HTMLElement) {
   const own = document.createElement("a");
   own.href = address;
-  own.download = link.download;
+  own.download = name;
   // Beside it: what lies outside of an open dialog may take no click.
   link.after(own);
   own.click();

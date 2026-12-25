@@ -1,16 +1,19 @@
-// Sharing a file of a backup by a link: making one, and the ones that still work.
+// Sharing a file or folder of a backup by a link: making one, and the ones that still work.
 
-import { useState, type SubmitEvent } from "react";
+import { useId, useState, type SubmitEvent } from "react";
 
 import { isLocalHost } from "./address";
 import type { Platform } from "./api";
 import { FileIcon } from "./FileIcon";
 import { bytes, count, dateTime } from "./format";
 import { lastName, plain, shownPath } from "./paths";
+import { suggestPassword } from "./passwords";
 import { QrCode } from "./QrCode";
 import {
   endShare,
   fetchShares,
+  MAX_SHARE_PASSWORD_CHARS,
+  MIN_SHARE_PASSWORD_CHARS,
   shareAddress,
   shareFile,
   type NewShare,
@@ -32,10 +35,11 @@ import { useLoaded } from "./useLoaded";
 
 const PERIODS = [1, 7, 30] as const;
 
-/** The file a link is made to. */
+/** The file or folder a link is made to. */
 export interface SharedPlace {
   snapshot: number;
   path: string;
+  folder?: boolean;
 }
 
 interface ShareDialogProps {
@@ -47,19 +51,26 @@ interface ShareDialogProps {
 export function ShareDialog({ file, platform, close }: ShareDialogProps) {
   const [days, setDays] = useState<(typeof PERIODS)[number]>(7);
   const [once, setOnce] = useState(false);
+  /** `null` while the link opens by itself. */
+  const [password, setPassword] = useState<string | null>(null);
   const [made, setMade] = useState<NewShare | null>(null);
   const { sending, error, send } = useSending();
   const name = shownPath(lastName(file.path), platform);
   const submit = async (event: SubmitEvent) => {
     event.preventDefault();
-    const answer = await send(() => shareFile(file.snapshot, file.path, days, once));
+    const answer = await send(() => shareFile(file.snapshot, file.path, { days, once, password }));
     if (answer?.ok) setMade(answer.value);
   };
-  if (made) return <Made key="made" name={name} share={made} once={once} close={close} />;
+  if (made) {
+    return (
+      <Made key="made" name={name} share={made} once={once} password={password} close={close} />
+    );
+  }
+  const isShort = password !== null && Array.from(password).length < MIN_SHARE_PASSWORD_CHARS;
   return (
     <Dialog key="ask" title={text("share.of", { name })} close={close}>
       <form onSubmit={(event) => void submit(event)}>
-        <p>{text("share.text")}</p>
+        <p>{text(file.folder ? "share.text.folder" : "share.text")}</p>
         <fieldset>
           <legend>{text("share.period")}</legend>
           {PERIODS.map((period) => (
@@ -80,6 +91,15 @@ export function ShareDialog({ file, platform, close }: ShareDialogProps) {
           checked={once}
           change={setOnce}
         />
+        <Toggle
+          label={text("share.password")}
+          hint={text("share.password.hint")}
+          checked={password !== null}
+          change={(wanted) => {
+            setPassword(wanted ? suggestPassword() : null);
+          }}
+        />
+        {password !== null && <LinkPassword value={password} change={setPassword} />}
         <p className="muted">{text("share.reach")}</p>
         <div role="alert">
           <ErrorText error={error} />
@@ -88,7 +108,7 @@ export function ShareDialog({ file, platform, close }: ShareDialogProps) {
           <button type="button" className="quiet" onClick={close}>
             {text("cancel")}
           </button>
-          <button type="submit" disabled={sending}>
+          <button type="submit" disabled={sending || isShort}>
             {text("share.create")}
           </button>
         </div>
@@ -97,15 +117,61 @@ export function ShareDialog({ file, platform, close }: ShareDialogProps) {
   );
 }
 
+interface LinkPasswordProps {
+  value: string;
+  change: (value: string) => void;
+}
+
+/** One is there from the start; whoever likes another one types it or has it made. */
+function LinkPassword({ value, change }: LinkPasswordProps) {
+  const id = useId();
+  return (
+    <div className="field">
+      <label htmlFor={id}>{text("password.label")}</label>
+      <div className="inline secret">
+        <input
+          id={id}
+          // To be read out or copied, so it is there to see.
+          type="text"
+          value={value}
+          // Not one of this browser's: it goes to somebody else.
+          autoComplete="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          maxLength={MAX_SHARE_PASSWORD_CHARS}
+          required
+          aria-describedby={`${id}-hint`}
+          onChange={(event) => {
+            change(event.target.value);
+          }}
+        />
+        <button
+          type="button"
+          className="quiet"
+          onClick={() => {
+            change(suggestPassword());
+          }}
+        >
+          {text("share.password.suggest")}
+        </button>
+      </div>
+      <small id={`${id}-hint`}>
+        {text("share.password.rule", { count: MIN_SHARE_PASSWORD_CHARS })}
+      </small>
+    </div>
+  );
+}
+
 interface MadeProps {
   name: string;
   share: NewShare;
   once: boolean;
+  password: string | null;
   close: () => void;
 }
 
 /** The link, this one time: the server keeps no copy of it. */
-function Made({ name, share, once, close }: MadeProps) {
+function Made({ name, share, once, password, close }: MadeProps) {
   const address = shareAddress(share.token);
   return (
     <Dialog title={text("share.ready", { name })}>
@@ -117,6 +183,15 @@ function Made({ name, share, once, close }: MadeProps) {
       <pre className="command">{address}</pre>
       {isLocalHost(location.hostname) && <p className="notice">{text("share.local")}</p>}
       <p className="notice">{text("share.copy_now")}</p>
+      {password !== null && (
+        <div className="made-password">
+          <p>{text("share.password.send")}</p>
+          <div className="copy-line">
+            <pre className="command">{password}</pre>
+            <CopyButton value={password} label={text("share.password.copy")} quiet />
+          </div>
+        </div>
+      )}
       <p className="muted">{text("share.reach")}</p>
       <div className="actions">
         <button type="button" className="quiet" onClick={close}>
@@ -190,6 +265,13 @@ export function SharesCard() {
 
 function OpenShare({ share, end }: { share: Share; end: () => void }) {
   const { path, size, deviceName, jobName, expiresMs, downloads, maxDownloads } = share;
+  const kinds = [
+    share.folder && text("shares.folder"),
+    bytes(size),
+    deviceName,
+    jobName,
+    share.hasPassword && text("shares.password"),
+  ].filter((kind) => kind !== false);
   const name = plain(lastName(path));
   const used =
     maxDownloads === null
@@ -199,7 +281,7 @@ function OpenShare({ share, end }: { share: Share; end: () => void }) {
     <li>
       <div>
         <strong title={plain(path)}>{name}</strong>
-        <small>{[bytes(size), deviceName, jobName].join(", ")}</small>
+        <small>{kinds.join(", ")}</small>
         <small>
           {text("share.until", { when: dateTime(expiresMs) })} {used}
         </small>

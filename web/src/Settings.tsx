@@ -1,16 +1,19 @@
 import { useEffect, useRef, useState, type ReactNode, type SubmitEvent } from "react";
 
 import { changePassword, fetchRecoveryKey, setRecoveryKeySaved, type SessionInfo } from "./api";
+import { DrillCard } from "./DrillCard";
 import { FileIcon } from "./FileIcon";
 import type { MessageKey } from "./i18n";
 import { Icon } from "./Icon";
 import { LockPeriod } from "./LockPeriod";
 import { Members } from "./Members";
 import { NoticeCard } from "./NoticeCard";
+import { PasskeyCard } from "./PasskeyCard";
 import { useRights } from "./rights";
 import { Link, navigate, settingsAddress, type SettingsTab } from "./router";
 import { SecondCopy } from "./SecondCopy";
 import { AgainError, SecondFactorCard, useCode, usePasswordAgain } from "./SecondFactor";
+import { ServerUpdateCard } from "./ServerUpdateCard";
 import {
   cardAddress,
   cardsOn,
@@ -46,14 +49,17 @@ function hintOf(tab: SettingsTab, name: string | null): string {
 
 const viewsOf = ({ session, refresh }: SettingsProps): Record<SettingsCardId, ReactNode> => ({
   notices: <NoticeCard />,
+  "server-update": <ServerUpdateCard />,
   key: <RecoveryKey saved={session.recoveryKeySaved} refresh={refresh} />,
   check: <StoreCheck />,
   trials: <TrialPlan />,
   copy: <SecondCopy />,
   "lock-period": <LockPeriod />,
+  drill: <DrillCard />,
   members: <Members />,
   shares: <SharesCard />,
   "second-factor": <SecondFactorCard />,
+  passkeys: <PasskeyCard />,
   password: <Password />,
 });
 

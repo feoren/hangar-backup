@@ -95,3 +95,5 @@ One English term per German domain term. Code, comments and documentation use th
 | Notfallblatt | emergency sheet | one page to print: where the server is, what is backed up and what to do in which case |
 | Schutz-Check | protection check | the points on the overview that say what the protection of the backups still lacks |
 | Auftrag übertragen | transfer a job | make the same job on other computers; the original stays |
+| Passkey | passkey | signs in with the finger, the face or the PIN of a device instead of the password |
+| Export zum Mitnehmen | export | a backup or a folder of it as one encrypted file that opens without the server |

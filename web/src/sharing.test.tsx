@@ -9,7 +9,20 @@ import { RightsContext, rightsOf } from "./rights";
 import { SharesCard } from "./Shares";
 import { SHARED_DOWNLOAD } from "./sharing";
 import { SnapshotPage } from "./SnapshotPage";
-import { clear, click, DEVICE, problem, RUN, sent, serve, settle, show, shown } from "./testing";
+import {
+  clear,
+  keptHere,
+  click,
+  DEVICE,
+  problem,
+  RUN,
+  sent,
+  serve,
+  settle,
+  show,
+  shown,
+  type,
+} from "./testing";
 import { text } from "./text";
 
 beforeEach(() => {
@@ -105,11 +118,40 @@ describe("making a link", () => {
     expect(button(text("share.create"))?.disabled).toBe(false);
   });
 
-  it("is for files, and for the admin", async () => {
+  it("also goes for a folder, which is a ZIP", async () => {
     serveBackup(made);
     await show(page);
-    expect(button(text("share.of", { name: "Old" }))).toBeUndefined();
-    clear();
+    await press(text("share.of", { name: "Old" }));
+    expect(shown()).toContain(text("share.text.folder"));
+    await click(text("share.create"));
+    expect(sent[0]?.body).toMatchObject({ path: "C:/Users/me/Old" });
+    expect(sent[0]?.body).not.toHaveProperty("password");
+  });
+
+  it("has a password when that is wanted, and shows it once", async () => {
+    serveBackup(made);
+    await show(page);
+    await press(LABEL);
+    await click(text("share.password"));
+    const input = document.querySelector<HTMLInputElement>("dialog .secret input");
+    if (!input) throw new Error("no password");
+    expect(input.value).toMatch(/^([a-km-z2-9]{4}-){3}[a-km-z2-9]{4}$/);
+    const first = input.value;
+    await press(text("share.password.suggest"));
+    expect(input.value).not.toBe(first);
+    type(input, "short");
+    expect(button(text("share.create"))?.disabled).toBe(true);
+    type(input, "long enough");
+    await click(text("share.create"));
+    expect(sent[0]?.body).toMatchObject({ password: "long enough" });
+    expect(document.querySelector(".made-password .command")?.textContent).toBe("long enough");
+    // The link does not tell it.
+    expect(document.querySelector("dialog .command")?.textContent).not.toContain("long");
+    expect(shown()).toContain(text("share.password.send"));
+  });
+
+  it("is for the admin", async () => {
+    serveBackup(made);
     await show(<RightsContext value={rightsOf("member")}>{page}</RightsContext>);
     expect(shown()).toContain("Plan.pdf");
     expect(button(LABEL)).toBeUndefined();
@@ -135,6 +177,8 @@ describe("the links that still work", () => {
     job_name: "Documents",
     path: "C:/Users/me/Plan.pdf",
     size: 10,
+    folder: false,
+    has_password: false,
     created_ms: EXPIRES - 1000,
     expires_ms: EXPIRES,
     downloads: 1,
@@ -156,6 +200,14 @@ describe("the links that still work", () => {
     expect(shown()).toContain("Plan.pdf");
     expect(shown()).toContain("Laptop, Documents");
     expect(shown()).toContain(text("shares.downloads.of", { count: count(1), all: count(3) }));
+  });
+
+  it("say which are folders and which have a password", async () => {
+    const folder = { ...SHARE, path: "C:/Users/me/Old", folder: true, has_password: true };
+    serve(({ path }) => (path === "/shares" ? Response.json([folder]) : undefined));
+    await show(<SharesCard />);
+    expect(shown()).toContain(text("shares.folder"));
+    expect(shown()).toContain(text("shares.password"));
   });
 
   it.each([
@@ -182,7 +234,13 @@ describe("the links that still work", () => {
 });
 
 describe("the page of a shared file", () => {
-  const FILE = { name: "Plan.pdf", size: 2000, expires_ms: EXPIRES, downloads_left: 1 };
+  const FILE = {
+    name: "Plan.pdf",
+    size: 2000,
+    folder: false,
+    expires_ms: EXPIRES,
+    downloads_left: 1,
+  };
   const requests: string[] = [];
   const serveShared = (answer: () => Response = () => Response.json(FILE)) => {
     requests.length = 0;
@@ -262,5 +320,59 @@ describe("the page of a shared file", () => {
     await visit("a-fourth-link");
     expect(document.querySelector('[role="alert"]')?.textContent).toBe(text("error.share_gone"));
     expect(document.querySelector("form")).toBeNull();
+  });
+
+  describe("with a password", () => {
+    const PASSWORD = "k7wm-3hqx";
+    const guarded = (request: { password?: string }) =>
+      request.password === PASSWORD
+        ? Response.json({ ...FILE, name: "Old", folder: true })
+        : problem(403, "share_password");
+    const answerWith = (answer: (body: { password?: string }) => Response) => {
+      serve(({ path, body }) =>
+        path === "/share" && typeof body === "object" ? answer(body ?? {}) : undefined,
+      );
+    };
+    const guess = async (password: string) => {
+      const input = document.querySelector<HTMLInputElement>("input[type=password]");
+      if (!input) throw new Error("no field");
+      type(input, password);
+      act(() => {
+        document.querySelector("form")?.requestSubmit();
+      });
+      await settle();
+    };
+
+    it("tells nothing before it is right, and then sends it with the form", async () => {
+      answerWith(guarded);
+      await visit("guarded-1");
+      expect(shown()).toContain(text("shared.password"));
+      expect(shown()).not.toContain(text("error.wrong_password"));
+      await guess("not this one");
+      expect(document.querySelector("[role=alert]")?.textContent).toBe(
+        text("error.wrong_password"),
+      );
+      expect(document.querySelector<HTMLInputElement>("input[type=password]")?.value).toBe("");
+      expect(shown()).not.toContain("Old");
+      await guess(PASSWORD);
+      expect(shown()).toContain("Old");
+      expect(document.querySelector<HTMLInputElement>("[name=password]")?.value).toBe(PASSWORD);
+      expect(location.href).not.toContain(PASSWORD);
+      expect(keptHere()).not.toContain(PASSWORD);
+    });
+
+    it("says so when too many guesses ended the link", async () => {
+      let left = 1;
+      answerWith((body) => {
+        if (body.password !== undefined && left === 0) return problem(404, "share_gone");
+        if (body.password !== undefined) left -= 1;
+        return problem(403, "share_password");
+      });
+      await visit("guarded-2");
+      await guess("one");
+      await guess("two");
+      expect(shown()).toContain(text("error.share_gone"));
+      expect(document.querySelector("input")).toBeNull();
+    });
   });
 });

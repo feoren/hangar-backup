@@ -351,9 +351,11 @@ interface CopyButtonProps {
   value: string;
   /** Beside the main action of its dialog. */
   quiet?: boolean;
+  /** What it says instead of only "Copy", where there is more than one to copy. */
+  label?: string;
 }
 
-export function CopyButton({ value, quiet = false }: CopyButtonProps) {
+export function CopyButton({ value, quiet = false, label }: CopyButtonProps) {
   const [copied, setCopied] = useState(false);
   return (
     <button
@@ -370,7 +372,7 @@ export function CopyButton({ value, quiet = false }: CopyButtonProps) {
         );
       }}
     >
-      {text(copied ? "copied" : "copy")}
+      {copied ? text("copied") : (label ?? text("copy"))}
     </button>
   );
 }

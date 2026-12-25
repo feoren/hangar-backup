@@ -17,7 +17,7 @@ export const SETTINGS_TABS = ["told", "safe", "people", "access"] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
 export type Route =
-  | { page: "overview" | "statistics" | "activity" | "emergency" | "missing" }
+  | { page: "overview" | "statistics" | "activity" | "emergency" | "drill" | "missing" }
   /** A shared file, for whoever has its link; nobody is signed in there. */
   | { page: "share" }
   /** A search through all backups of every device. */
@@ -82,6 +82,7 @@ export function parseRoute(address: string): Route {
   if (pathname === "/runs") return { page: "runs", ...runFilter(search) };
   if (pathname === "/statistics") return { page: "statistics" };
   if (pathname === "/emergency") return { page: "emergency" };
+  if (pathname === "/drill") return { page: "drill" };
   const [, settings, tab] = /^\/(settings)(?:\/([a-z]+))?$/.exec(pathname) ?? [];
   if (settings !== undefined) {
     const card = new URLSearchParams(search).get("card");

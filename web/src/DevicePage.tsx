@@ -3,6 +3,7 @@ import { useState, type SubmitEvent } from "react";
 import { detachDevice, removeDevice, renameDevice, type Device } from "./api";
 import { AgentUpdates } from "./AgentUpdates";
 import { Alarms } from "./Alarms";
+import { Concerns } from "./Concerns";
 import { SearchForm } from "./DeviceSearchPage";
 import { DeviceLimitsForm } from "./DeviceLimits";
 import { date } from "./format";
@@ -53,6 +54,7 @@ export function DevicePage({ id }: { id: number }) {
       )}
       {!detached && <Paused device={device} nowMs={value.nowMs} reload={reload} />}
       <Alarms all={value} reload={reload} jobs={jobs} />
+      <Concerns all={value} reload={reload} jobs={jobs} />
       {manage && !detached && <AgentUpdates devices={[device]} reload={reload} />}
       <section className="device card" aria-labelledby="jobs">
         <header>
