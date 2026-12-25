@@ -1091,29 +1091,33 @@ export function suggestions(deviceId, jobs, hidden, seenMs) {
   return { seen_ms: seenMs, folders: folders.map(said), drives: drives.map(said) };
 }
 
-/** What the folder picker sees on the Office PC. */
-const DRIVES = {
-  "": ["C:", "D:", "E:"],
-  "C:": ["Program Files", "Users"],
-  "C:/Users": ["Alex", "Default", "Public"],
-  "C:/Users/Alex": ["Desktop", "Documents", "Pictures"],
-  "D:": ["Music", "Office", "Photos", "Videos"],
-  "E:": ["Camera", "Notes"],
+/** What else the folder picker sees on each computer, beside its usual folders. */
+const OTHERS = {
+  1: [
+    "C:/Program Files",
+    "C:/Users/Default",
+    "C:/Users/Public",
+    ...["Music", "Office", "Photos", "Videos"].map((name) => `D:/${name}`),
+    ...["Camera", "Notes"].map((name) => `E:/${name}`),
+  ],
+  2: ["C:/Program Files", "C:/Users/Public"],
+  3: ["/Applications", "/Users/Shared"],
+  4: ["/etc", "/home", "/srv/www"],
 };
 
 /** `POST /devices/{id}/browse`; `null` for a folder that is not there. */
-export function browse(path) {
-  const found = DRIVES[path ?? ""];
-  if (!found) return null;
-  return {
-    entries: found.map((name) => ({
-      path: path ? `${path}/${name}` : name,
-      name,
-      is_folder: true,
-      size: null,
-    })),
-    more: false,
-  };
+export function browse(deviceId, path) {
+  const usual = (PLACES[deviceId]?.folders ?? []).map((place) => place.path);
+  const all = [...(OTHERS[deviceId] ?? []), ...usual];
+  const oneRoot = all.some((one) => one.startsWith("/"));
+  const start = path?.replace(/\/?$/, "/") ?? "";
+  const entry = (name) => ({ path: `${start}${name}`, name, is_folder: true, size: null });
+  // Without drives there is one place where everything begins.
+  if (oneRoot && !path) return { entries: [entry("/")], more: false };
+  const below = all.filter((one) => one.startsWith(start));
+  if (below.length === 0 && !all.includes(path)) return null;
+  const names = new Set(below.map((one) => one.slice(start.length).split("/")[0]));
+  return { entries: [...names].sort().map(entry), more: false };
 }
 
 /** A server behind a proxy with a certificate of its own: no fingerprint, no pin. */

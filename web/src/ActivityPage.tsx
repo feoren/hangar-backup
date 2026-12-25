@@ -28,7 +28,7 @@ export function ActivityPage() {
     <>
       <PageTitle title={text("activity")} />
       <p className="subtitle">
-        <Link to="/settings">{text("nav.settings")}</Link>
+        <Link to="/settings/people">{text("nav.settings")}</Link>
       </p>
       <p className="muted">{text("activity.text")}</p>
       {error && <Waiting error={error} retry={reload} />}

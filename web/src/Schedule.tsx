@@ -14,7 +14,7 @@ import { language, text } from "./text";
 import { Choice, Field } from "./ui";
 
 const weekday = new Intl.DateTimeFormat(language, { weekday: "short", timeZone: "UTC" });
-const several = new Intl.ListFormat(language, { type: "conjunction", style: "narrow" });
+export const several = new Intl.ListFormat(language, { type: "conjunction", style: "narrow" });
 const clock = new Intl.DateTimeFormat(language, { timeStyle: "short", timeZone: "UTC" });
 
 /** Monday to Sunday, as the server counts them. 1 January 2024 was a Monday. */

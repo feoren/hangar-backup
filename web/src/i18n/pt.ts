@@ -136,6 +136,13 @@ export const pt: Messages = {
   "retention.days": "Cópias de segurança de quantos dias",
   "retention.hint":
     "Uma cópia de segurança fica enquanto um dos dois valores a mantiver. Todas as outras são eliminadas definitivamente logo depois de guardares. A mais recente, a completa mais recente e, se indicares um número, todas as dos últimos 14 dias ficam sempre. Com ambos os campos vazios, nada é eliminado.",
+  "retention.reach": "Assim podes recuar cerca de {span}, de hoje até {date}.",
+  "retention.reach.at_least":
+    "Assim podes recuar pelo menos {span}. Até onde exatamente depende da frequência das cópias.",
+  "retention.reach.all": "Assim ficam todas as cópias, e o espaço necessário cresce com o tempo.",
+  "retention.room":
+    "Espaço estimado: cerca de {size}, se continuar a mudar tanto como nos últimos 30 dias.",
+  "retention.room.grows": "Estimativa: todos os meses juntam-se cerca de {size}.",
   "retention.held":
     "A base de dados do servidor era mais antiga do que as cópias de segurança e foi completada. As cópias antigas só voltam a ser eliminadas depois de verificares o que cada tarefa guarda.",
   "retention.resume": "Verificado, voltar a eliminar as antigas",
@@ -687,6 +694,10 @@ export const pt: Messages = {
   "settings.safe.hint": "Para que resistam até a um dano no servidor.",
   "settings.access": "Início de sessão",
   "settings.access.hint": "Quem pode abrir esta interface.",
+  "settings.tabs": "Partes das definições",
+  "settings.search": "Procurar uma definição",
+  "settings.search.none": "Não há nenhuma definição para isso.",
+  "settings.search.found": "{count?one=# definição encontrada;other=# definições encontradas}",
   notices: "Notificações",
   "notices.text": "O servidor escreve-te assim que algo precisar da tua atenção.",
   "notices.channels": "Para onde vão as mensagens",
@@ -1099,6 +1110,33 @@ export const pt: Messages = {
   "move.lost.none":
     "Não chegou resposta e no computador novo não há tarefas novas. Podes tentar de novo.",
   "move.lost.there": "A mudança funcionou. Estas tarefas já lá estão:",
+  transfer: "Transferir para outros computadores",
+  "transfer.what": "O que é transferido",
+  "transfer.text":
+    "Pastas, horas, método, exceções e quanto tempo ficam as cópias. As novas tarefas seguem logo o seu horário.",
+  "transfer.not_taken":
+    "Os scripts e o início ao ligar uma unidade não são transferidos. Configura-os tu em cada computador.",
+  "transfer.no_times":
+    "Esta tarefa não tem horas fixas. As novas também não têm e só começam à mão.",
+  "transfer.to": "Para que computadores",
+  "transfer.offline": "Não está disponível agora, por isso não se podem verificar as pastas",
+  "transfer.none": "Ainda não há outro computador.",
+  "transfer.image": "Uma tarefa de um disco inteiro ou de uma imagem não pode ser transferida.",
+  "transfer.looking": "A procurar as pastas lá …",
+  "transfer.silent": "{device} não responde. Assim não se sabe se as pastas estão lá.",
+  "transfer.there": "Existe lá",
+  "transfer.gone": "Não existe lá e fica de fora",
+  "transfer.unclear": "Não é claro que pasta corresponde lá. Fica de fora.",
+  "transfer.pick": "Escolher uma pasta em vez de {folder}",
+  "transfer.lost": "As exceções que não servem lá ficam de fora: {patterns}",
+  "transfer.namesake": "Já existe lá uma tarefa «{name}». Junta-se uma segunda.",
+  "transfer.missing.computer": "Escolhe pelo menos um computador.",
+  "transfer.missing.folder": "Nenhuma das pastas existe lá. Escolhe pelo menos uma.",
+  "transfer.submit": "{count?one=Criar em # computador;other=Criar em # computadores}",
+  "transfer.making": "A criar a tarefa …",
+  "transfer.made": "Tarefa criada",
+  "transfer.open": "Abrir a tarefa",
+  "transfer.back": "Voltar à tarefa",
   "error.restoring_files":
     "Os ficheiros ainda estão a voltar. Podes fazer a cópia assim que lá estiverem.",
   "job.turns_on": "Assim que os ficheiros da mudança chegarem, a tarefa liga-se sozinha.",
@@ -1390,6 +1428,49 @@ export const pt: Messages = {
     "Terminaste, ou alguém viu o código? Termina o acesso. Podes fazê-lo sempre, mesmo que nenhum esteja aberto.",
   "rescue.ended": "Já não há nenhum acesso aberto.",
   "rescue.guide": "Guia detalhado no GitHub (em inglês)",
+  emergency: "Folha de emergência",
+  "emergency.text": "Imprime o que precisas para quando já não conseguires abrir esta página.",
+  "emergency.open": "Abrir a folha de emergência",
+  "emergency.intro":
+    "Imprime esta folha e guarda-a longe do servidor. Ajuda quando já não conseguires abrir esta página.",
+  "emergency.print": "Imprimir",
+  "emergency.as_of": "Situação em {when}",
+  "emergency.server": "O teu servidor",
+  "emergency.version": "Versão",
+  "emergency.copy.none": "Nenhuma",
+  "emergency.copy.set_up": "Configurar",
+  "emergency.key.where": "Não está nesta folha. Está guardada aqui:",
+  "emergency.key.add": "Pôr a chave na folha",
+  "emergency.key.remove": "Tirar a chave da folha",
+  "emergency.key.warning":
+    "Quem tiver a folha com a chave e chegar aos dados do servidor ou à segunda cópia pode ler todas as tuas cópias. A chave não é guardada e desaparece assim que sais desta página.",
+  "emergency.key.on":
+    "Esta folha abre todas as tuas cópias. Guarda-a como dinheiro e não a guardes como ficheiro.",
+  "emergency.no_computer": "Ainda não há nenhum computador ligado.",
+  "emergency.no_job": "Ainda sem tarefa de cópia",
+  "emergency.cases": "O que fazer em cada caso",
+  "emergency.file": "Falta um ficheiro",
+  "emergency.file.open": "Abre {address} num navegador e inicia sessão.",
+  "emergency.file.search": "Abre o computador onde estava o ficheiro e procura lá o nome dele.",
+  "emergency.file.back": "Escolhe a versão que queres e restaura-a ou transfere-a.",
+  "emergency.computer": "Um computador não arranca",
+  "emergency.computer.open": "Noutro computador, abre {address} e lá o computador que não arranca.",
+  "emergency.computer.stick":
+    "Para {computers} há uma tarefa do disco inteiro. Escolhe lá «{button}» e segue os passos.",
+  "emergency.computer.others":
+    "Para qualquer outro: instala o computador de novo, liga-o como novo e escolhe «{button}» na página do antigo. Assim os ficheiros voltam.",
+  "emergency.computer.new":
+    "Instala o computador de novo, liga-o como novo e escolhe «{button}» na página do antigo. Assim os ficheiros voltam.",
+  "emergency.lost": "O servidor avariou",
+  "emergency.lost.keep":
+    "Não apagues nada. As tuas cópias estão nos discos do servidor e na segunda cópia, se houver uma.",
+  "emergency.lost.need":
+    "Precisas da chave de recuperação e dos dados do servidor ou da segunda cópia.",
+  "emergency.lost.guide":
+    "Não inicies um servidor novo antes de as cópias lá estarem. Estas instruções (em inglês) guiam-te:",
+  "emergency.notes": "Notas",
+  "emergency.notes.hint":
+    "Por exemplo, onde está o servidor e quem pode ajudar. Não é guardado, só impresso.",
 
   // What the server says about them
   "disk.fixed": "Uma tarefa fica com o seu disco. Para outro, cria uma tarefa nova.",

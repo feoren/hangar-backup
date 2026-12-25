@@ -52,6 +52,7 @@ import {
 import { DamagedBackup, RunFacts, shownState, StateMark, TargetDisk } from "./RunParts";
 import { ScheduleText } from "./Schedule";
 import { text } from "./text";
+import { TransferItem } from "./TransferPage";
 import { Trial } from "./Trials";
 import { Confirm, Done, ErrorText, MoreMenu, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
@@ -524,6 +525,7 @@ export function JobPage({ id }: { id: number }) {
               {text("edit")}
             </Link>
             <MoreMenu label={text("run.more", { job: job.name })}>
+              <TransferItem job={job} devices={value.devices} />
               <button
                 type="button"
                 className="plain danger-text"

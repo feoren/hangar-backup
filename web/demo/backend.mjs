@@ -950,7 +950,10 @@ export function createBackend({
       case "POST /devices/#/hooks":
         return ok(HOOKS[deviceOf(id).platform]);
       case "POST /devices/#/browse":
-        return found(data.browse(body.path));
+        if (!deviceOf(id).online) return refused(504, "silent");
+        return data.browse(id, body.path)
+          ? ok(data.browse(id, body.path))
+          : refused(409, "not_listed");
       case "POST /devices/#/disks":
         if (!deviceOf(id).online) return refused(504, "silent");
         return ok({ disks: data.DISKS[id] ?? [] });

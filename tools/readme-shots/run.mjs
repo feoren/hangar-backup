@@ -175,10 +175,9 @@ const SCENES = [
     // The users with the computers each of them sees.
     name: "users",
     file: "hangar-backup-users",
-    address: "/settings",
+    address: "/settings/people",
     ready: `document.querySelectorAll(".members > li").length === 3`,
     state: { members: true },
-    top: ".settings-group:has(.members)",
     height: 684,
   },
   {
@@ -217,11 +216,11 @@ const SCENES = [
     height: 700,
   },
   {
-    // Notices, the check and the second copy.
+    // The recovery key, the check, the test restores and the second copy.
     name: "settings",
     file: "hangar-backup-settings",
-    address: "/settings",
-    ready: `${shows(".channels li")} && ${shows(".settings .ok-line")}`,
+    address: "/settings/safe",
+    ready: shows(".settings .ok-line"),
     height: 900,
   },
   {

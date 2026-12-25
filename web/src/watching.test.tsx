@@ -101,7 +101,10 @@ it("shows every page from what the server answers", async () => {
     <Overview key="overview" />,
     <History key="history" />,
     <StatisticsPage key="statistics" />,
-    <Settings key="settings" {...SESSION} />,
+    <Settings key="told" {...SESSION} tab="told" />,
+    <Settings key="safe" {...SESSION} tab="safe" />,
+    <Settings key="people" {...SESSION} tab="people" />,
+    <Settings key="access" {...SESSION} tab="access" />,
     <DevicePage key="device" id={1} />,
   ];
   for (const page of pages) {
@@ -397,7 +400,7 @@ it("saves a new recipient at once, tries it and keeps its password", async () =>
   const body = JSON.stringify({ ...NO_NOTICES, password: "invented password" });
   await fetch("/api/v1/notices", { method: "PUT", body });
   sent.length = 0;
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="told" />);
   await click(text("notices.add"));
   type(field(text("notices.mail.to"), dialog()), "alex@example.org, sam@example.org");
   type(field(text("notices.mail.from"), dialog()), "backup@example.org");
@@ -424,7 +427,7 @@ it("saves a new recipient at once, tries it and keeps its password", async () =>
 
 it("keeps the dialog of a recipient open when it could not be saved", async () => {
   serveNotices(() => problem(500, "other"));
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="told" />);
   await press(buttonIn("notices", text("edit")));
   type(field(text("notices.ntfy.topic"), dialog()), "changed");
   await answer(text("save"));
@@ -436,7 +439,7 @@ it("keeps the dialog of a recipient open when it could not be saved", async () =
 
 it("removes a recipient at once, after a question", async () => {
   serveNotices();
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="told" />);
   const rows = () => card("notices").querySelectorAll(".channels li").length;
   await press(card("notices").querySelector<HTMLElement>(".channels .plain"));
   expect(sent).toEqual([]);
@@ -450,7 +453,7 @@ it("removes a recipient at once, after a question", async () => {
 it("tells in the dialog that the last recipient stays, and removes it on the next try", async () => {
   let broken = true;
   serveNotices(() => (broken ? problem(500, "other") : undefined), [NTFY]);
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="told" />);
   await press(card("notices").querySelector<HTMLElement>(".channels .plain"));
   await answer(text("remove"));
   expect(dialog().querySelector("[role=alert]")?.textContent).toBe(text("error.other"));
@@ -473,7 +476,7 @@ it("names the same recipient until the server has answered", async () => {
     if (init?.method === "PUT") await held;
     return usual(address, init);
   });
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="told" />);
   await press(card("notices").querySelector<HTMLElement>(".channels .plain"));
   await answer(text("remove"));
   expect(dialog().textContent).toContain("backup-invented");
@@ -495,7 +498,7 @@ it("removes the chosen recipient also when the list changed in between", async (
     channels = [{ ...NTFY, topic: "added elsewhere" }, ...channels];
     return problem(500, "other");
   });
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="told" />);
   await press(card("notices").querySelector<HTMLElement>(".channels .plain"));
   await answer(text("remove"));
   broken = false;
@@ -508,7 +511,7 @@ it("removes the chosen recipient also when the list changed in between", async (
 it("saves every tick at once and takes back the one that was refused", async () => {
   let broken = false;
   serveNotices(() => (broken ? problem(500, "other") : undefined));
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="told" />);
   const box = () => field(text("notices.event.disk_low"), card("notices"));
   await press(box());
   expect(sent.at(-1)?.body).toMatchObject({ events: ["backup_failed", "disk_low"] });
@@ -523,7 +526,7 @@ it("saves every tick at once and takes back the one that was refused", async () 
 
 it("loses no tick that follows before the first one is saved", async () => {
   serveNotices();
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="told" />);
   act(() => {
     field(text("notices.event.disk_low"), card("notices")).click();
   });
@@ -558,7 +561,7 @@ it("asks for a stored password again when the mail goes to another server", asyn
         })
       : undefined,
   );
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="told" />);
   await click(text("edit"));
   const secret = () => field(text("password.label"), dialog());
   expect(secret().required).toBe(false);
@@ -570,7 +573,7 @@ it("asks for a stored password again when the mail goes to another server", asyn
 
 it("checks the store on request and shows how far it is", async () => {
   serveInvented();
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="safe" />);
   await click(text("check.start"));
   expect(sent.at(-1)).toMatchObject({ method: "POST", path: "/check/start" });
   expect(document.querySelector("progress")).not.toBeNull();
@@ -595,14 +598,14 @@ it("names what a check found damaged", async () => {
         })
       : undefined,
   );
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="safe" />);
   expect(shown()).toContain(text("check.damaged", { count: "2" }));
   expect(shown()).toContain(text("check.damaged.next"));
 });
 
 it("switches the second step on, shows the codes once and asks for both to switch it off", async () => {
   serveInvented();
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="access" />);
   await press(buttonIn("second-factor", text("factor.enable")));
   type(field(text("password.label"), dialog()), "invented password");
   await answer(text("next"));
@@ -620,7 +623,7 @@ it("switches the second step on, shows the codes once and asks for both to switc
 
 it("closes the recovery codes only by saying that they are saved", async () => {
   serveInvented();
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="access" />);
   await press(buttonIn("second-factor", text("factor.enable")));
   type(field(text("password.label"), dialog()), "invented password");
   await answer(text("next"));
@@ -716,7 +719,7 @@ const BUCKET = {
 
 it("prepares a bucket too, and leaves the start of the copying to the server", async () => {
   brokenCopy("not_prepared", BUCKET);
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="safe" />);
   expect(shown()).toContain(text("copy2.bucket.not_prepared"));
   await press(buttonIn("copy", text("copy2.prepare")));
   expect(sent.map(({ path }) => path)).toEqual(["/copy/prepare"]);
@@ -817,7 +820,7 @@ it.each([
   serveInvented({}, ({ path }) =>
     path === "/copy" ? Response.json({ ...COPY, running, looking: true }) : undefined,
   );
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="safe" />);
   const card = document.querySelector("#copy, [aria-labelledby='copy']")?.closest(".card");
   expect(card?.textContent).toContain(text("copy2.looking"));
   expect(card?.textContent).not.toContain(text("copy2.running"));
@@ -827,7 +830,7 @@ it.each([
 
 it("asks for the key of a bucket again when it is another bucket", async () => {
   brokenCopy("not_prepared", BUCKET);
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="safe" />);
   await press(buttonIn("copy", text("edit")));
   const secret = () => field(text("copy2.secret_key"), dialog());
   expect(secret().required).toBe(false);
@@ -837,7 +840,7 @@ it("asks for the key of a bucket again when it is another bucket", async () => {
 
 it("takes over the copy of another server only after asking", async () => {
   brokenCopy("foreign", { type: "folder" });
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="safe" />);
   await press(buttonIn("copy", text("copy2.take_over")));
   expect(sent).toEqual([]);
   expect(dialog().textContent).toContain(text("copy2.take_over.text"));
@@ -854,27 +857,29 @@ it("says so when a copy cannot be taken over", async () => {
       ? Promise.resolve(problem(409, "foreign"))
       : invented(address, init),
   );
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="safe" />);
   await press(buttonIn("copy", text("copy2.take_over")));
   await answer(text("copy2.take_over"));
   expect(dialog().textContent).toContain(text("error.foreign"));
 });
 
-/** The settings with the second factor already on. */
-async function settingsWithFactor() {
+/** One part of the settings with the second factor already on. */
+async function settingsWithFactor(tab: "safe" | "access") {
   serveInvented();
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="access" />);
   await press(buttonIn("second-factor", text("factor.enable")));
   type(field(text("password.label"), dialog()), "invented password");
   await answer(text("next"));
   type(field(text("factor.code"), dialog()), "123456");
   await answer(text("factor.confirm"));
   await answer(text("factor.codes.saved"));
+  clear();
+  await show(<Settings {...SESSION} tab={tab} />);
   sent.length = 0;
 }
 
 it("asks for the code as well before it shows the recovery key, and keeps the password", async () => {
-  await settingsWithFactor();
+  await settingsWithFactor("safe");
   await click(text("key.show"));
   type(field(text("password.label")), "invented password");
   await click(text("key.show"));
@@ -891,7 +896,7 @@ it("asks for the code as well before it shows the recovery key, and keeps the pa
 });
 
 it("asks for the code as well before it changes the password", async () => {
-  await settingsWithFactor();
+  await settingsWithFactor("access");
   await click(text("password.change"));
   type(field(text("password.old")), "invented password");
   type(field(text("password.new")), "another password");
@@ -908,7 +913,7 @@ it("asks for the code as well before it changes the password", async () => {
 
 it("says at the field that the address of ntfy takes no query", async () => {
   serveInvented();
-  await show(<Settings {...SESSION} />);
+  await show(<Settings {...SESSION} tab="told" />);
   await click(text("notices.add"));
   await answer(text("notices.ntfy"));
   type(field(text("notices.ntfy.topic"), dialog()), "backups");

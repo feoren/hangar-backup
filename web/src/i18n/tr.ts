@@ -131,6 +131,12 @@ export const tr: Messages = {
   "retention.days": "Kaç günün yedekleri",
   "retention.hint":
     "İki ayardan biri koruduğu sürece bir yedek kalır. Diğerlerinin hepsi kaydettikten hemen sonra kalıcı olarak silinir. En yeni yedek, en yeni tam yedek ve bir sayı girersen son 14 günün tüm yedekleri her zaman kalır. İki alan da boşsa hiçbir şey silinmez.",
+  "retention.reach": "Böylece yaklaşık {span} geriye gidebilirsin, bugünden {date} tarihine kadar.",
+  "retention.reach.at_least":
+    "Böylece en az {span} geriye gidebilirsin. Tam olarak ne kadar olduğu, ne sıklıkta yedeklendiğine bağlı.",
+  "retention.reach.all": "Böylece her yedek kalır ve gereken alan zamanla büyür.",
+  "retention.room": "Tahmini alan: yaklaşık {size}, son 30 gündeki kadar değişmeye devam ederse.",
+  "retention.room.grows": "Tahmine göre her ay yaklaşık {size} eklenir.",
   "retention.held":
     "Sunucunun veritabanı yedeklerden daha eskiydi ve tamamlandı. Eski yedekler ancak her görevin neyi sakladığını kontrol ettikten sonra yeniden silinir.",
   "retention.resume": "Kontrol edildi, eskileri yeniden sil",
@@ -676,6 +682,10 @@ export const tr: Messages = {
   "settings.safe.hint": "Sunucu zarar görse bile ayakta kalsınlar diye.",
   "settings.access": "Oturum açma",
   "settings.access.hint": "Bu arayüzü kimin açabileceği.",
+  "settings.tabs": "Ayar bölümleri",
+  "settings.search": "Ayar ara",
+  "settings.search.none": "Bununla ilgili bir ayar yok.",
+  "settings.search.found": "{count?one=# ayar bulundu;other=# ayar bulundu}",
   notices: "Bildirimler",
   "notices.text": "Bir şey ilgini gerektirdiğinde sunucu sana yazar.",
   "notices.channels": "Mesajların gideceği yer",
@@ -1084,6 +1094,32 @@ export const tr: Messages = {
   "move.lost": "Yanıt gelmedi. Görevlerin orada olup olmadığına bakılıyor …",
   "move.lost.none": "Yanıt gelmedi ve yeni bilgisayarda yeni görev yok. Yeniden deneyebilirsin.",
   "move.lost.there": "Taşıma başarılı oldu. Bu görevler zaten orada:",
+  transfer: "Başka bilgisayarlara aktar",
+  "transfer.what": "Neler aktarılır",
+  "transfer.text":
+    "Klasörler, saatler, yöntem, istisnalar ve yedeklerin ne kadar kaldığı. Yeni görevler hemen zamanlamasına göre çalışır.",
+  "transfer.not_taken":
+    "Betikler ve sürücü bağlanınca başlatma aktarılmaz. Bunları her bilgisayarda kendin ayarla.",
+  "transfer.no_times": "Bu görevin sabit saatleri yok. Yenilerinin de yok ve yalnızca elle başlar.",
+  "transfer.to": "Hangi bilgisayarlara",
+  "transfer.offline": "Şu anda ulaşılamıyor, bu yüzden klasörleri denetlenemiyor",
+  "transfer.none": "Henüz başka bilgisayar yok.",
+  "transfer.image": "Tüm disk ya da görüntü görevi aktarılamaz.",
+  "transfer.looking": "Klasörler orada aranıyor …",
+  "transfer.silent": "{device} yanıt vermiyor. Klasörlerin orada olup olmadığı bilinmiyor.",
+  "transfer.there": "Orada var",
+  "transfer.gone": "Orada yok ve dışarıda bırakılır",
+  "transfer.unclear": "Orada hangi klasörün karşılık geldiği belli değil. Dışarıda bırakılır.",
+  "transfer.pick": "{folder} yerine klasör seç",
+  "transfer.lost": "Orada uymayan istisnalar dışarıda bırakılır: {patterns}",
+  "transfer.namesake": "Orada zaten “{name}” adlı bir görev var. İkincisi eklenir.",
+  "transfer.missing.computer": "En az bir bilgisayar seç.",
+  "transfer.missing.folder": "Klasörlerin hiçbiri orada yok. En az birini seç.",
+  "transfer.submit": "{count?one=# bilgisayarda oluştur;other=# bilgisayarda oluştur}",
+  "transfer.making": "Görev oluşturuluyor …",
+  "transfer.made": "Görev oluşturuldu",
+  "transfer.open": "Görevi aç",
+  "transfer.back": "Göreve dön",
   "error.restoring_files": "Dosyalar hâlâ geri geliyor. Yerlerine ulaşınca yedekleyebilirsin.",
   "job.turns_on": "Taşımanın dosyaları gelir gelmez görev kendiliğinden açılır.",
   // Several users and the lock period
@@ -1364,6 +1400,50 @@ export const tr: Messages = {
     "Bitti mi ya da kodu biri mi gördü? Erişimi bitir. Açık bir erişim olmasa da bunu her zaman yapabilirsin.",
   "rescue.ended": "Artık açık bir erişim yok.",
   "rescue.guide": "GitHub'daki ayrıntılı kılavuz (İngilizce)",
+  emergency: "Acil durum sayfası",
+  "emergency.text": "Bu sayfaya ulaşamadığında gerekenleri yazdır.",
+  "emergency.open": "Acil durum sayfasını aç",
+  "emergency.intro":
+    "Bu sayfayı yazdır ve sunucudan ayrı bir yerde sakla. Bu arayüze ulaşamadığında işe yarar.",
+  "emergency.print": "Yazdır",
+  "emergency.as_of": "Durum tarihi: {when}",
+  "emergency.server": "Sunucun",
+  "emergency.version": "Sürüm",
+  "emergency.copy.none": "Yok",
+  "emergency.copy.set_up": "Kur",
+  "emergency.key.where": "Bu sayfada değil. Saklandığı yer:",
+  "emergency.key.add": "Anahtarı sayfaya koy",
+  "emergency.key.remove": "Anahtarı sayfadan kaldır",
+  "emergency.key.warning":
+    "Anahtarlı sayfaya sahip olan ve sunucunun verilerine ya da ikinci kopyaya ulaşan herkes tüm yedeklerini okuyabilir. Anahtar kaydedilmez ve bu sayfadan ayrıldığın anda kaybolur.",
+  "emergency.key.on":
+    "Bu sayfa tüm yedeklerini açar. Nakit para gibi sakla ve dosya olarak kaydetme.",
+  "emergency.no_computer": "Henüz bağlı bilgisayar yok.",
+  "emergency.no_job": "Henüz yedekleme görevi yok",
+  "emergency.cases": "Hangi durumda ne yapılır",
+  "emergency.file": "Bir dosya eksik",
+  "emergency.file.open": "Tarayıcıda {address} adresini aç ve oturum aç.",
+  "emergency.file.search": "Dosyanın bulunduğu bilgisayarı aç ve orada adını ara.",
+  "emergency.file.back": "İstediğin sürümü seç, sonra geri yükle ya da indir.",
+  "emergency.computer": "Bir bilgisayar açılmıyor",
+  "emergency.computer.open":
+    "Başka bir bilgisayarda {address} adresini ve orada açılmayan bilgisayarı aç.",
+  "emergency.computer.stick":
+    "{computers} için tüm diskin görevi var. Orada “{button}” seçeneğini seç ve adımları izle.",
+  "emergency.computer.others":
+    "Diğerleri için: bilgisayarı yeniden kur, yeni olarak bağla ve eskisinin sayfasında “{button}” seçeneğini seç. Dosyalar böyle geri gelir.",
+  "emergency.computer.new":
+    "Bilgisayarı yeniden kur, yeni olarak bağla ve eskisinin sayfasında “{button}” seçeneğini seç. Dosyalar böyle geri gelir.",
+  "emergency.lost": "Sunucu bozuldu",
+  "emergency.lost.keep":
+    "Hiçbir şey silme. Yedeklerin sunucunun disklerinde ve varsa ikinci kopyada.",
+  "emergency.lost.need":
+    "Kurtarma anahtarı ve bununla birlikte sunucunun verileri ya da ikinci kopya gerekir.",
+  "emergency.lost.guide":
+    "Yedekler üzerinde olmadan yeni bir sunucu başlatma. Bu kılavuz (İngilizce) sana yol gösterir:",
+  "emergency.notes": "Notlar",
+  "emergency.notes.hint":
+    "Örneğin sunucunun nerede olduğu ve kimin yardım edebileceği. Kaydedilmez, yalnızca yazdırılır.",
 
   // What the server says about them
   "disk.fixed": "Bir görev kendi diskinde kalır. Başka bir disk için yeni görev oluştur.",

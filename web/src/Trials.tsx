@@ -211,7 +211,7 @@ function Result({ last, planned, overtaken }: ResultProps) {
         </p>
       )}
       <p>
-        {text("trial.next")} <Link to="/settings">{text("nav.settings")}</Link>
+        {text("trial.next")} <Link to="/settings/safe">{text("nav.settings")}</Link>
       </p>
     </div>
   );

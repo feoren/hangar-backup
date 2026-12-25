@@ -134,6 +134,13 @@ export const it: Messages = {
   "retention.days": "Backup di quanti giorni",
   "retention.hint":
     "Un backup resta finché uno dei due valori lo conserva. Tutti gli altri vengono eliminati definitivamente subito dopo il salvataggio. Il più recente, il completo più recente e, se indichi un numero, tutti quelli degli ultimi 14 giorni restano sempre. Con entrambi i campi vuoti non si elimina nulla.",
+  "retention.reach": "Così puoi tornare indietro di circa {span}, da oggi fino al {date}.",
+  "retention.reach.at_least":
+    "Così puoi tornare indietro di almeno {span}. Fin dove esattamente dipende da quanto spesso si fanno i backup.",
+  "retention.reach.all": "Così resta ogni backup, e lo spazio necessario cresce col tempo.",
+  "retention.room":
+    "Spazio stimato: circa {size}, se continua a cambiare quanto negli ultimi 30 giorni.",
+  "retention.room.grows": "Stima: ogni mese si aggiungono circa {size}.",
   "retention.held":
     "Il database del server era più vecchio dei backup ed è stato completato. I vecchi backup verranno eliminati di nuovo solo dopo che avrai controllato cosa conserva ogni attività.",
   "retention.resume": "Controllato, elimina di nuovo i vecchi",
@@ -689,6 +696,10 @@ export const it: Messages = {
   "settings.safe.hint": "Così resistono anche a un danno del server.",
   "settings.access": "Accesso",
   "settings.access.hint": "Chi può aprire questa interfaccia.",
+  "settings.tabs": "Parti delle impostazioni",
+  "settings.search": "Cerca un'impostazione",
+  "settings.search.none": "Non c'è nessuna impostazione per questo.",
+  "settings.search.found": "{count?one=# impostazione trovata;other=# impostazioni trovate}",
   notices: "Notifiche",
   "notices.text": "Il server ti scrive appena qualcosa richiede la tua attenzione.",
   "notices.channels": "Dove vanno i messaggi",
@@ -1109,6 +1120,34 @@ export const it: Messages = {
   "move.lost.none":
     "Non è arrivata risposta e sul nuovo computer non ci sono nuove attività. Puoi riprovare.",
   "move.lost.there": "Il trasferimento è riuscito. Queste attività ci sono già:",
+  transfer: "Trasferisci su altri computer",
+  "transfer.what": "Che cosa si trasferisce",
+  "transfer.text":
+    "Cartelle, orari, metodo, eccezioni e quanto restano i backup. Le nuove attività seguono subito la loro pianificazione.",
+  "transfer.not_taken":
+    "Gli script e l'avvio al collegamento di un'unità non si trasferiscono. Configurali tu su ogni computer.",
+  "transfer.no_times":
+    "Questa attività non ha orari fissi. Nemmeno le nuove ne hanno e partono solo a mano.",
+  "transfer.to": "Su quali computer",
+  "transfer.offline":
+    "Al momento non raggiungibile, quindi le sue cartelle non si possono controllare",
+  "transfer.none": "Non c'è ancora un altro computer.",
+  "transfer.image": "Un'attività per un disco intero o un'immagine non si può trasferire.",
+  "transfer.looking": "Ricerca delle cartelle in corso …",
+  "transfer.silent": "{device} non risponde. Così non si sa se le cartelle ci sono.",
+  "transfer.there": "C'è anche lì",
+  "transfer.gone": "Lì non esiste e viene tralasciata",
+  "transfer.unclear": "Non è chiaro quale cartella corrisponda lì. Viene tralasciata.",
+  "transfer.pick": "Scegli una cartella al posto di {folder}",
+  "transfer.lost": "Le eccezioni che lì non valgono vengono tralasciate: {patterns}",
+  "transfer.namesake": "Lì c'è già un'attività «{name}». Se ne aggiunge una seconda.",
+  "transfer.missing.computer": "Scegli almeno un computer.",
+  "transfer.missing.folder": "Nessuna delle cartelle esiste lì. Scegline almeno una.",
+  "transfer.submit": "{count?one=Crea su # computer;other=Crea su # computer}",
+  "transfer.making": "Creazione dell'attività …",
+  "transfer.made": "Attività creata",
+  "transfer.open": "Apri l'attività",
+  "transfer.back": "Torna all'attività",
   "error.restoring_files":
     "I file stanno ancora tornando. Potrai fare il backup appena ci saranno.",
   "job.turns_on": "Appena arrivano i file del trasferimento, l'attività si accende da sola.",
@@ -1401,6 +1440,50 @@ export const it: Messages = {
     "Hai finito o qualcuno ha visto il codice? Termina l'accesso. Puoi farlo sempre, anche se non ce n'è uno aperto.",
   "rescue.ended": "Non c'è più nessun accesso aperto.",
   "rescue.guide": "Guida dettagliata su GitHub (in inglese)",
+  emergency: "Foglio di emergenza",
+  "emergency.text": "Stampa ciò che ti serve quando questa pagina non è più raggiungibile.",
+  "emergency.open": "Apri il foglio di emergenza",
+  "emergency.intro":
+    "Stampa questo foglio e conservalo lontano dal server. Ti aiuta quando questa pagina non è più raggiungibile.",
+  "emergency.print": "Stampa",
+  "emergency.as_of": "Aggiornato al {when}",
+  "emergency.server": "Il tuo server",
+  "emergency.version": "Versione",
+  "emergency.copy.none": "Nessuna",
+  "emergency.copy.set_up": "Configura",
+  "emergency.key.where": "Non è su questo foglio. Si trova qui:",
+  "emergency.key.add": "Metti la chiave sul foglio",
+  "emergency.key.remove": "Togli la chiave dal foglio",
+  "emergency.key.warning":
+    "Chi ha il foglio con la chiave e arriva ai dati del server o alla seconda copia può leggere tutti i tuoi backup. La chiave non viene salvata e sparisce appena lasci questa pagina.",
+  "emergency.key.on":
+    "Questo foglio apre tutti i tuoi backup. Conservalo come denaro contante e non salvarlo come file.",
+  "emergency.no_computer": "Nessun computer è ancora collegato.",
+  "emergency.no_job": "Ancora nessuna attività di backup",
+  "emergency.cases": "Che cosa fare in quale caso",
+  "emergency.file": "Manca un file",
+  "emergency.file.open": "Apri {address} in un browser e accedi.",
+  "emergency.file.search": "Apri il computer su cui era il file e cerca lì il suo nome.",
+  "emergency.file.back": "Scegli la versione che vuoi, poi ripristinala o scaricala.",
+  "emergency.computer": "Un computer non si avvia",
+  "emergency.computer.open":
+    "Su un altro computer apri {address} e lì il computer che non si avvia.",
+  "emergency.computer.stick":
+    "Per {computers} c'è un'attività per il disco intero. Scegli lì «{button}» e segui i passaggi.",
+  "emergency.computer.others":
+    "Per ogni altro: reinstalla il computer, collegalo come nuovo e scegli «{button}» nella pagina di quello vecchio. Così tornano i file.",
+  "emergency.computer.new":
+    "Reinstalla il computer, collegalo come nuovo e scegli «{button}» nella pagina di quello vecchio. Così tornano i file.",
+  "emergency.lost": "Il server è guasto",
+  "emergency.lost.keep":
+    "Non eliminare nulla. I tuoi backup sono sui dischi del server e nella seconda copia, se c'è.",
+  "emergency.lost.need":
+    "Ti servono la chiave di ripristino e i dati del server oppure la seconda copia.",
+  "emergency.lost.guide":
+    "Non avviare un nuovo server prima che i backup siano lì. Queste istruzioni (in inglese) ti guidano:",
+  "emergency.notes": "Note",
+  "emergency.notes.hint":
+    "Per esempio dove si trova il server e chi può aiutare. Non viene salvato, solo stampato.",
 
   // What the server says about them
   "disk.fixed": "Un'attività resta legata al suo disco. Per un altro crea una nuova attività.",

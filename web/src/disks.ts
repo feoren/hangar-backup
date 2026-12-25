@@ -244,5 +244,10 @@ export const RESCUE_FILE = "hangar-backup-rescue-amd64.iso";
 
 /** The stick belongs to the version of the server, so it comes from that release and no other. */
 export const rescueRelease = (version: string) => `${REPOSITORY}/releases/tag/v${version}`;
+
+/** What to do when the server itself is lost. */
+export const serverGuide = (version: string) =>
+  `${REPOSITORY}/blob/v${version}/docs/self-hosting.md#restoring-the-server`;
+
 export const rescueGuide = (version: string) =>
   `${REPOSITORY}/blob/v${version}/docs/rescue-stick.md`;

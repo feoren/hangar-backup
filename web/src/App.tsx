@@ -6,6 +6,7 @@ import { ChangesPage } from "./ChangesPage";
 import { DevicePage } from "./DevicePage";
 import { DeviceSearchPage } from "./DeviceSearchPage";
 import { draftsBelongTo, forgetDrafts, keepDrafts, releaseDrafts } from "./draft";
+import { EmergencyPage } from "./EmergencyPage";
 import { FindPage } from "./FindPage";
 import { EditJob, NewJob } from "./JobForm";
 import type { MessageKey } from "./i18n";
@@ -18,7 +19,7 @@ import { QuickButton, QuickSearch, useQuickKey } from "./QuickSearch";
 import { RescuePage } from "./RescuePage";
 import { RestorePage } from "./RestorePage";
 import { rightsOf, RightsContext, useRights } from "./rights";
-import { Link, navigate, parseRoute, useAddress, type Route } from "./router";
+import { Link, navigate, parseRoute, settingsAddress, useAddress, type Route } from "./router";
 import { History, JobPage, RunPage } from "./Runs";
 import { Settings } from "./Settings";
 import { SharedPage } from "./SharedPage";
@@ -28,6 +29,7 @@ import { StatisticsPage } from "./StatisticsPage";
 import { remember, remembered } from "./stored";
 import { text } from "./text";
 import { ThemeSwitch } from "./ThemeSwitch";
+import { TransferPage } from "./TransferPage";
 import { Waiting } from "./ui";
 import { VersionsPage } from "./VersionsPage";
 import { WhatsNewButton } from "./WhatsNew";
@@ -148,6 +150,7 @@ const NAVIGATION: { to: string; icon: IconName; name: MessageKey; pages: Route["
       "new_job",
       "job",
       "edit_job",
+      "transfer",
       "large",
       "search",
       "move",
@@ -163,7 +166,12 @@ const NAVIGATION: { to: string; icon: IconName; name: MessageKey; pages: Route["
     pages: ["runs", "run", "snapshot", "restore", "versions", "changes"],
   },
   { to: "/statistics", icon: "statistics", name: "statistics", pages: ["statistics"] },
-  { to: "/settings", icon: "settings", name: "nav.settings", pages: ["settings", "activity"] },
+  {
+    to: "/settings",
+    icon: "settings",
+    name: "nav.settings",
+    pages: ["settings", "activity", "emergency"],
+  },
 ];
 
 interface SignedInProps {
@@ -180,6 +188,8 @@ function SignedIn({ session, refresh }: SignedInProps) {
     setSearching(true);
   }, []);
   useQuickKey(search);
+  // There the card of the key says it itself.
+  const besideKey = route.page === "settings" && route.tab === "safe";
   const fold = text(folded ? "menu.unfold" : "menu.fold");
   // The names say it themselves while they are there.
   const hint = (name: string) => (folded ? name : undefined);
@@ -250,11 +260,11 @@ function SignedIn({ session, refresh }: SignedInProps) {
         />
       )}
       <main>
-        {rights.manage && !session.recoveryKeySaved && route.page !== "settings" && (
+        {rights.manage && !session.recoveryKeySaved && !besideKey && (
           <div className="notice banner">
             <Icon name="key" />
             <p>{text("key.unsaved")}</p>
-            <Link to="/settings" className="button quiet">
+            <Link to={settingsAddress("safe", "key")} className="button quiet">
               {text("key.show")}
             </Link>
           </div>
@@ -282,7 +292,11 @@ function Page({ route, session, refresh }: SignedInProps & { route: Route }) {
     case "statistics":
       return <StatisticsPage />;
     case "settings":
-      return <Settings session={session} refresh={refresh} />;
+      return <Settings session={session} refresh={refresh} tab={route.tab} card={route.card} />;
+    case "emergency":
+      return <EmergencyPage version={session.serverVersion} />;
+    case "transfer":
+      return <TransferPage key={route.id} id={route.id} />;
     case "activity":
       return <ActivityPage />;
     case "device":

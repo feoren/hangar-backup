@@ -12,12 +12,20 @@ export interface RunFilter {
   result: RunResult | null;
 }
 
+/** The parts of the settings, each at an address of its own. */
+export const SETTINGS_TABS = ["told", "safe", "people", "access"] as const;
+export type SettingsTab = (typeof SETTINGS_TABS)[number];
+
 export type Route =
-  | { page: "overview" | "statistics" | "settings" | "activity" | "missing" }
+  | { page: "overview" | "statistics" | "activity" | "emergency" | "missing" }
   /** A shared file, for whoever has its link; nobody is signed in there. */
   | { page: "share" }
   /** A search through all backups of every device. */
   | { page: "find"; query: string }
+  /** Without a tab the first one there is; `card` is the one somebody came for. */
+  | { page: "settings"; tab: SettingsTab | null; card: string | null }
+  /** Making the same job on other computers. */
+  | { page: "transfer"; id: number }
   | { page: "device" | "job" | "edit_job" | "run" | "restore" | "rescue"; id: number }
   /** The history, all of it or only what fits. */
   | ({ page: "runs" } & RunFilter)
@@ -42,6 +50,7 @@ const PATTERNS = [
   ["new_job", /^\/devices\/(\d{1,15})\/new-job$/],
   ["job", /^\/jobs\/(\d{1,15})$/],
   ["large", /^\/jobs\/(\d{1,15})\/large$/],
+  ["transfer", /^\/jobs\/(\d{1,15})\/transfer$/],
   ["edit_job", /^\/jobs\/(\d{1,15})\/edit$/],
   ["run", /^\/runs\/(\d{1,15})$/],
   ["restore", /^\/restores\/(\d{1,15})$/],
@@ -72,7 +81,15 @@ export function parseRoute(address: string): Route {
   if (pathname === "/") return { page: "overview" };
   if (pathname === "/runs") return { page: "runs", ...runFilter(search) };
   if (pathname === "/statistics") return { page: "statistics" };
-  if (pathname === "/settings") return { page: "settings" };
+  if (pathname === "/emergency") return { page: "emergency" };
+  const [, settings, tab] = /^\/(settings)(?:\/([a-z]+))?$/.exec(pathname) ?? [];
+  if (settings !== undefined) {
+    const card = new URLSearchParams(search).get("card");
+    const known = SETTINGS_TABS.find((one) => one === tab) ?? null;
+    return tab !== undefined && known === null
+      ? { page: "missing" }
+      : { page: "settings", tab: known, card };
+  }
   if (pathname === "/activity") return { page: "activity" };
   if (pathname === "/share") return { page: "share" };
   if (pathname === "/search") {
@@ -123,6 +140,12 @@ export const imageAddress = (id: number, partition: number, path: string | null)
     partition: String(partition),
     ...(path !== null && { path }),
   }).toString()}`;
+
+export const transferAddress = (job: number) => `/jobs/${String(job)}/transfer`;
+
+/** A tab of the settings, or one card on it. */
+export const settingsAddress = (tab: SettingsTab, card?: string) =>
+  `/settings/${tab}${card === undefined ? "" : `?${new URLSearchParams({ card }).toString()}`}`;
 
 export const rescueAddress = (device: number) => `/devices/${String(device)}/rescue`;
 

@@ -135,6 +135,13 @@ export const de: Messages = {
   "retention.days": "Backups aus so vielen Tagen",
   "retention.hint":
     "Ein Backup bleibt, solange eine der beiden Angaben es behält. Alle anderen werden gleich nach dem Speichern endgültig gelöscht. Das neueste, das neueste volle und, wenn du eine Anzahl angibst, alle der letzten 14 Tage bleiben immer. Sind beide Felder leer, wird nichts gelöscht.",
+  "retention.reach": "Damit reichst du etwa {span} zurück, von heute aus bis zum {date}.",
+  "retention.reach.at_least":
+    "Damit reichst du mindestens {span} zurück. Wie weit genau, hängt davon ab, wie oft gesichert wird.",
+  "retention.reach.all": "Damit bleibt jedes Backup, und der Platzbedarf wächst mit der Zeit.",
+  "retention.room":
+    "Geschätzter Platz dafür: etwa {size}, wenn sich weiter so viel ändert wie in den letzten 30 Tagen.",
+  "retention.room.grows": "Geschätzt kommen etwa {size} im Monat dazu.",
   "retention.held":
     "Die Datenbank des Servers war älter als die Backups und wurde ergänzt. Alte Backups werden erst wieder gelöscht, wenn du in jedem Auftrag geprüft hast, was aufgehoben wird.",
   "retention.resume": "Geprüft, alte wieder löschen",
@@ -698,6 +705,10 @@ export const de: Messages = {
   "settings.safe.hint": "Damit sie auch einen Schaden am Server überstehen.",
   "settings.access": "Anmeldung",
   "settings.access.hint": "Wer in diese Oberfläche darf.",
+  "settings.tabs": "Bereiche der Einstellungen",
+  "settings.search": "Einstellung suchen",
+  "settings.search.none": "Dazu gibt es keine Einstellung.",
+  "settings.search.found": "{count?one=# Einstellung gefunden;other=# Einstellungen gefunden}",
   notices: "Benachrichtigungen",
   "notices.text": "Der Server schreibt dir, sobald etwas deine Aufmerksamkeit braucht.",
   "notices.channels": "Wohin geschrieben wird",
@@ -1121,6 +1132,34 @@ export const de: Messages = {
   "move.lost.none":
     "Es kam keine Antwort, und auf dem neuen Computer sind keine neuen Aufträge. Du kannst es noch einmal versuchen.",
   "move.lost.there": "Der Umzug hat geklappt. Diese Aufträge sind schon da:",
+  transfer: "Auf andere Computer übertragen",
+  "transfer.what": "Was übertragen wird",
+  "transfer.text":
+    "Ordner, Zeiten, Methode, Ausnahmen und wie lange Backups bleiben. Die neuen Aufträge laufen sofort nach ihrem Zeitplan.",
+  "transfer.not_taken":
+    "Skripte und der Start beim Anschließen eines Laufwerks werden nicht übertragen. Richte beides auf jedem Computer selbst ein.",
+  "transfer.no_times":
+    "Dieser Auftrag hat keine festen Zeiten. Auch die neuen haben keine und starten nur von Hand.",
+  "transfer.to": "Auf welche Computer",
+  "transfer.offline": "Gerade nicht erreichbar, daher lassen sich seine Ordner nicht prüfen",
+  "transfer.none": "Es gibt noch keinen anderen Computer.",
+  "transfer.image":
+    "Ein Auftrag für eine ganze Festplatte oder ein Abbild lässt sich nicht übertragen.",
+  "transfer.looking": "Die Ordner werden dort gesucht …",
+  "transfer.silent": "{device} antwortet nicht. So lässt sich nicht sagen, ob die Ordner da sind.",
+  "transfer.there": "Ist dort vorhanden",
+  "transfer.gone": "Gibt es dort nicht und wird weggelassen",
+  "transfer.unclear": "Welcher Ordner dort gemeint ist, ist nicht klar. Er wird weggelassen.",
+  "transfer.pick": "Ordner statt {folder} wählen",
+  "transfer.lost": "Ausnahmen, die dort nicht passen, fallen weg: {patterns}",
+  "transfer.namesake": "Dort gibt es schon einen Auftrag „{name}“. Es kommt ein zweiter dazu.",
+  "transfer.missing.computer": "Wähle mindestens einen Computer.",
+  "transfer.missing.folder": "Keiner der Ordner ist dort vorhanden. Wähle mindestens einen.",
+  "transfer.submit": "{count?one=Auf # Computer anlegen;other=Auf # Computern anlegen}",
+  "transfer.making": "Der Auftrag wird angelegt …",
+  "transfer.made": "Auftrag angelegt",
+  "transfer.open": "Auftrag öffnen",
+  "transfer.back": "Zurück zum Auftrag",
   "error.restoring_files":
     "Die Dateien kommen gerade erst zurück. Sichern geht, sobald sie da sind.",
   "job.turns_on": "Sobald die Dateien vom Umzug da sind, geht der Auftrag von selbst an.",
@@ -1416,6 +1455,52 @@ export const de: Messages = {
     "Fertig oder Code verraten? Beende den Zugang. Das geht jederzeit, auch wenn gerade keiner offen ist.",
   "rescue.ended": "Jetzt ist kein Zugang mehr offen.",
   "rescue.guide": "Ausführliche Anleitung auf GitHub (englisch)",
+  emergency: "Notfallblatt",
+  "emergency.text": "Drucke aus, was du brauchst, wenn du diese Seite nicht mehr erreichst.",
+  "emergency.open": "Notfallblatt öffnen",
+  "emergency.intro":
+    "Drucke dieses Blatt aus und bewahre es getrennt vom Server auf. Es hilft, wenn du diese Seite nicht mehr erreichst.",
+  "emergency.print": "Drucken",
+  "emergency.as_of": "Stand vom {when}",
+  "emergency.server": "Dein Server",
+  "emergency.version": "Version",
+  "emergency.copy.none": "Keine",
+  "emergency.copy.set_up": "Einrichten",
+  "emergency.key.where": "Nicht auf diesem Blatt. Er liegt hier:",
+  "emergency.key.add": "Schlüssel auf das Blatt setzen",
+  "emergency.key.remove": "Schlüssel vom Blatt nehmen",
+  "emergency.key.warning":
+    "Wer das Blatt mit dem Schlüssel hat und an die Daten des Servers oder die zweite Kopie kommt, kann alle deine Backups lesen. Der Schlüssel wird nicht gespeichert und ist weg, sobald du diese Seite verlässt.",
+  "emergency.key.on":
+    "Dieses Blatt öffnet alle deine Backups. Bewahre es auf wie Bargeld und speichere es nicht als Datei.",
+  "emergency.no_computer": "Es ist noch kein Computer verbunden.",
+  "emergency.no_job": "Noch kein Backup-Auftrag",
+  "emergency.cases": "Was du in welchem Fall tust",
+  "emergency.file": "Eine Datei fehlt",
+  "emergency.file.open": "Öffne {address} in einem Browser und melde dich an.",
+  "emergency.file.search":
+    "Öffne den Computer, auf dem die Datei war, und suche dort nach ihrem Namen.",
+  "emergency.file.back":
+    "Wähle die gewünschte Fassung und stelle sie wieder her oder lade sie herunter.",
+  "emergency.computer": "Ein Computer startet nicht",
+  "emergency.computer.open":
+    "Öffne an einem anderen Computer {address} und dort den Computer, der nicht startet.",
+  "emergency.computer.stick":
+    "Für {computers} gibt es einen Auftrag für die ganze Festplatte. Wähle dort „{button}“ und folge den Schritten.",
+  "emergency.computer.others":
+    "Bei jedem anderen: Richte den Computer neu ein, verbinde ihn als neuen und wähle auf der Seite des alten „{button}“. So kommen die Dateien zurück.",
+  "emergency.computer.new":
+    "Richte den Computer neu ein, verbinde ihn als neuen und wähle auf der Seite des alten „{button}“. So kommen die Dateien zurück.",
+  "emergency.lost": "Der Server ist kaputt",
+  "emergency.lost.keep":
+    "Lösche nichts. Deine Backups liegen auf den Festplatten des Servers und in der zweiten Kopie, falls es eine gibt.",
+  "emergency.lost.need":
+    "Du brauchst den Wiederherstellungsschlüssel und dazu die Daten des Servers oder die zweite Kopie.",
+  "emergency.lost.guide":
+    "Starte keinen neuen Server, bevor die Backups darauf liegen. Diese Anleitung (englisch) führt dich hindurch:",
+  "emergency.notes": "Notizen",
+  "emergency.notes.hint":
+    "Zum Beispiel, wo der Server steht und wer helfen kann. Wird nicht gespeichert, nur gedruckt.",
 
   // What the server says about them
   "disk.fixed":
