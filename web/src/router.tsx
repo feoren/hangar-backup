@@ -2,13 +2,25 @@
 
 import { useSyncExternalStore, type ReactNode } from "react";
 
+export const RUN_RESULTS = ["trouble", "complete"] as const;
+export type RunResult = (typeof RUN_RESULTS)[number];
+
+/** Which backups the history shows; `null` is all of them. */
+export interface RunFilter {
+  device: number | null;
+  job: number | null;
+  result: RunResult | null;
+}
+
 export type Route =
-  | { page: "overview" | "runs" | "statistics" | "settings" | "activity" | "missing" }
+  | { page: "overview" | "statistics" | "settings" | "activity" | "missing" }
   /** A shared file, for whoever has its link; nobody is signed in there. */
   | { page: "share" }
   /** A search through all backups of every device. */
   | { page: "find"; query: string }
   | { page: "device" | "job" | "edit_job" | "run" | "restore" | "rescue"; id: number }
+  /** The history, all of it or only what fits. */
+  | ({ page: "runs" } & RunFilter)
   /** With folders the job starts with. */
   | { page: "new_job"; id: number; paths: string[] }
   /** What takes the most space in a job. */
@@ -46,10 +58,19 @@ const PATTERNS = [
 const isId = (said: string) => /^\d{1,15}$/.test(said);
 const ids = (said: string | null) => (said ?? "").split(",").filter(isId).map(Number);
 
+function runFilter(search: string | undefined): RunFilter {
+  const values = new URLSearchParams(search);
+  return {
+    device: ids(values.get("device"))[0] ?? null,
+    job: ids(values.get("job"))[0] ?? null,
+    result: RUN_RESULTS.find((result) => result === values.get("result")) ?? null,
+  };
+}
+
 export function parseRoute(address: string): Route {
   const [pathname = "", search] = address.split("?");
   if (pathname === "/") return { page: "overview" };
-  if (pathname === "/runs") return { page: "runs" };
+  if (pathname === "/runs") return { page: "runs", ...runFilter(search) };
   if (pathname === "/statistics") return { page: "statistics" };
   if (pathname === "/settings") return { page: "settings" };
   if (pathname === "/activity") return { page: "activity" };
@@ -83,6 +104,14 @@ export function parseRoute(address: string): Route {
     }
   }
   return { page: "missing" };
+}
+
+export function historyAddress(filter: RunFilter) {
+  const values = new URLSearchParams();
+  for (const [name, value] of Object.entries(filter)) {
+    if (value !== null) values.set(name, String(value));
+  }
+  return values.size === 0 ? "/runs" : `/runs?${values.toString()}`;
 }
 
 export const snapshotAddress = (id: number, path: string | null) =>

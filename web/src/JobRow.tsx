@@ -44,21 +44,20 @@ export function JobRow({ job, device, all, reload, alone }: JobRowProps) {
   const latest = overview.latest.find((run) => run.jobId === job.id);
   const history = overview.history.filter((run) => run.jobId === job.id);
   const newest = newestRestorable([...(latest ? [latest] : []), ...history]);
+  const source = job.image
+    ? job.image.disk
+      ? text("disk.of", { size: bytes(job.image.disk.bytes) })
+      : text("image.of", { source: plain(job.image.source) })
+    : job.paths.map((path) => shownPath(path, device.platform)).join(", ");
   return (
     <li className={alone ? "job alone" : "job"}>
       {!alone && (
         <div className="job-name">
           <Link to={`/jobs/${String(job.id)}`}>{job.name}</Link>
-          <small>
-            {job.image
-              ? job.image.disk
-                ? text("disk.of", { size: bytes(job.image.disk.bytes) })
-                : text("image.of", { source: plain(job.image.source) })
-              : job.paths.map((path) => shownPath(path, device.platform)).join(", ")}
-          </small>
+          {/* Often cut off on its one line. */}
+          <small title={source}>{source}</small>
         </div>
       )}
-      <DayStrip history={history} nowMs={nowMs} />
       <div className="job-last">
         {latest ? (
           <>
@@ -71,6 +70,7 @@ export function JobRow({ job, device, all, reload, alone }: JobRowProps) {
         {/* Its own page says it at length. */}
         {!alone && !device.detached && isPaused(job) && <small>{text("job.paused")}</small>}
       </div>
+      <DayStrip history={history} nowMs={nowMs} />
       <div className="job-actions">
         {/* Who looks for yesterday's file looks here first. An image has several ways back. */}
         {newest !== null && (manage || !job.image) && (
@@ -172,13 +172,15 @@ interface StartButtonProps {
   busy: boolean;
   hasBackup: boolean;
   reload: () => Promise<void>;
+  /** Where it is not the usual button beside a job: what it says there, and it stands alone. */
+  label?: string;
 }
 
 const ASK_AGAIN_MS = 1500;
 
 /** Orders a backup and says what it waits for until it begins. */
 export function StartButton(props: StartButtonProps) {
-  const { job, device, waiting, busy, hasBackup, reload } = props;
+  const { job, device, waiting, busy, hasBackup, reload, label } = props;
   const { sending, error, send } = useSending();
   const [order, setOrder] = useState<number | null>(null);
   const [refused, setRefused] = useState(false);
@@ -252,9 +254,9 @@ export function StartButton(props: StartButtonProps) {
             disabled={sending}
             onClick={() => void ask(hasBackup && !job.image ? job.method : "full")}
           >
-            {text("run.start")}
+            {label ?? text("run.start")}
           </button>
-          {hasBackup && !job.image && (
+          {hasBackup && !job.image && label === undefined && (
             <MoreMenu label={text("run.more", { job: job.name })}>
               <button
                 type="button"

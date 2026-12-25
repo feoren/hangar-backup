@@ -157,6 +157,18 @@ export const zh: Messages = {
   "trigger.connected": "连接驱动器",
   "warnings.more": "此处未列出：至少另有 {count} 项。",
   "runs.none": "还没有备份记录。",
+
+  // The history, narrowed down
+  filter: "筛选历史记录",
+  "filter.all.devices": "所有电脑",
+  "filter.all.jobs": "所有任务",
+  "filter.all.results": "所有结果",
+  "filter.result": "结果",
+  "filter.trouble": "仅显示问题",
+  "filter.clear": "清除筛选",
+  "filter.none": "没有符合条件的备份。",
+  "filter.gone": "已不存在",
+
   progress: "文件：{files}，{size}",
 
   "stats.files": "文件",
@@ -260,6 +272,14 @@ export const zh: Messages = {
   "theme.dark": "深色外观",
   "menu.fold": "收起菜单",
   "menu.unfold": "展开菜单",
+
+  // The quick search
+  quick: "快速搜索",
+  "quick.hint": "页面、电脑、任务或文件",
+  "quick.pages": "页面",
+  "quick.start": "立即备份：{job}",
+  "quick.files": "查找文件：{query}",
+
   whatsnew: "新增内容",
   "whatsnew.current": "当前版本",
   "whatsnew.upcoming": "尚未发布",
@@ -359,8 +379,36 @@ export const zh: Messages = {
   "large.pattern": "任务中的一个模式排除了此项。",
   "large.pattern.edit": "更改模式",
   "large.sign": "名称中含有会同时影响其他内容的符号，无法在此排除。",
+
+  // What to do about a backup with gaps
+  "gaps.again": "重试",
+  "gaps.again.text": "新的备份可以补上当时被占用或缺失的内容。",
+  "gaps.newer": "此后已有更新的备份。",
+  "gaps.running": "正在进行新的备份。",
+  "gaps.folder": "如果其中有文件夹，其中的所有内容也不再备份。",
+  "gaps.device": "前往该电脑",
+
   "job.first": "创建第一个备份任务",
   "health.none.next": "为一台电脑创建备份任务。",
+
+  // What protects the backups beyond making them
+  protect: "保护检查",
+  "protect.count": "已完成 {done}/{all}",
+  "protect.good": "保护检查：全部完成",
+  "protect.hide": "隐藏",
+  "protect.show": "显示保护检查",
+  "protect.done": "已完成",
+  "protect.open": "未完成",
+  "protect.unknown": "目前未知",
+  "protect.key.hint": "没有它，服务器丢失时所有备份也会一起丢失。",
+  "protect.notices.hint": "备份失败时让你知道。",
+  "protect.copy.hint": "即使服务器损坏，你的备份也能保住。",
+  "protect.copy.unfinished": "已设置，但尚未完整。",
+  "protect.factor.hint": "这样仅凭泄露的密码无法登录。",
+  "protect.jobs": "每台电脑都有计划",
+  "protect.jobs.hint": "尚未自动备份：{names}",
+  "protect.trial.hint": "它能证明你的文件确实可以取回。",
+
   "health.why.never": "从未备份",
   "health.why.failed": "上次备份失败。",
   "health.why.unfinished": "上次备份没有完成。",

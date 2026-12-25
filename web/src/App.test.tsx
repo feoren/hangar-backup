@@ -121,7 +121,6 @@ it("goes to the sign-in once the session is over", async () => {
   await open("signed_in");
   state = "signed_out";
   await click(text("nav.runs"));
-  await click(text("nav.overview"));
   expect(document.querySelectorAll("input[type=password]").length).toBe(1);
 });
 

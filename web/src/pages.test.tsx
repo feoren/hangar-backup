@@ -819,7 +819,7 @@ it("names the jobs to look at first, also while another one runs", async () => {
   await show(<Overview />);
   expect(state()).toBe("look");
   const links = [...document.querySelectorAll(".health a")];
-  expect(links.map((link) => link.getAttribute("href"))).toEqual(["/jobs/3"]);
+  expect(links.map((link) => link.getAttribute("href"))).toEqual(["/jobs/3", "/runs/7"]);
   clear();
   latest = latest.map((run) => ({ ...run, state: "succeeded" }));
   await show(<Overview />);

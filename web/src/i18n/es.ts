@@ -173,6 +173,18 @@ export const es: Messages = {
   "trigger.connected": "Unidad conectada",
   "warnings.more": "No se muestran aquí: al menos {count} más.",
   "runs.none": "Todavía no se ha hecho ninguna copia de seguridad.",
+
+  // The history, narrowed down
+  filter: "Filtrar el historial",
+  "filter.all.devices": "Todos los ordenadores",
+  "filter.all.jobs": "Todas las tareas",
+  "filter.all.results": "Todos los resultados",
+  "filter.result": "Resultado",
+  "filter.trouble": "Solo problemas",
+  "filter.clear": "Quitar filtros",
+  "filter.none": "Ninguna copia coincide.",
+  "filter.gone": "Ya no existe",
+
   progress: "Archivos: {files}, {size}",
 
   "stats.files": "Archivos",
@@ -283,6 +295,14 @@ export const es: Messages = {
   "theme.dark": "Vista oscura",
   "menu.fold": "Contraer el menú",
   "menu.unfold": "Desplegar el menú",
+
+  // The quick search
+  quick: "Búsqueda rápida",
+  "quick.hint": "Página, ordenador, tarea o archivo",
+  "quick.pages": "Páginas",
+  "quick.start": "Copiar ahora: {job}",
+  "quick.files": "Buscar archivos: {query}",
+
   whatsnew: "Novedades",
   "whatsnew.current": "esta versión",
   "whatsnew.upcoming": "aún sin publicar",
@@ -385,8 +405,36 @@ export const es: Messages = {
   "large.pattern": "Un patrón de la tarea lo excluye.",
   "large.pattern.edit": "Cambiar patrón",
   "large.sign": "El nombre tiene un signo que afectaría también a otros. No se puede excluir aquí.",
+
+  // What to do about a backup with gaps
+  "gaps.again": "Intentar de nuevo",
+  "gaps.again.text": "Una copia nueva puede incluir lo que estaba en uso o faltaba.",
+  "gaps.newer": "Desde entonces ya ha habido una copia más reciente.",
+  "gaps.running": "Hay una copia nueva en marcha.",
+  "gaps.folder": "Si algo de esto es una carpeta, tampoco se copiará nada de lo que contiene.",
+  "gaps.device": "Ir al ordenador",
+
   "job.first": "Crear la primera tarea",
   "health.none.next": "Crea una tarea de copia para un equipo.",
+
+  // What protects the backups beyond making them
+  protect: "Control de protección",
+  "protect.count": "{done} de {all} hechos",
+  "protect.good": "Control de protección: todo listo",
+  "protect.hide": "Ocultar",
+  "protect.show": "Mostrar el control de protección",
+  "protect.done": "Hecho",
+  "protect.open": "Pendiente",
+  "protect.unknown": "No se sabe en este momento",
+  "protect.key.hint": "Sin ella, con el servidor se pierden también todas las copias.",
+  "protect.notices.hint": "Para que te enteres cuando falla una copia.",
+  "protect.copy.hint": "Para que tus copias resistan incluso un daño en el servidor.",
+  "protect.copy.unfinished": "Configurada, pero aún no está completa.",
+  "protect.factor.hint": "Para que no baste con una contraseña filtrada.",
+  "protect.jobs": "Un horario para cada ordenador",
+  "protect.jobs.hint": "Aún sin copias automáticas: {names}",
+  "protect.trial.hint": "Demuestra que tus archivos se recuperan de verdad.",
+
   "health.why.never": "Nunca se ha copiado",
   "health.why.failed": "La última copia falló.",
   "health.why.unfinished": "La última copia no terminó.",

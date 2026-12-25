@@ -172,6 +172,18 @@ export const ja: Messages = {
   "trigger.connected": "ドライブの接続",
   "warnings.more": "ここに表示されていない項目: ほか {count} 件以上",
   "runs.none": "バックアップはまだありません。",
+
+  // The history, narrowed down
+  filter: "履歴を絞り込む",
+  "filter.all.devices": "すべてのコンピューター",
+  "filter.all.jobs": "すべてのジョブ",
+  "filter.all.results": "すべての結果",
+  "filter.result": "結果",
+  "filter.trouble": "問題のみ",
+  "filter.clear": "絞り込みを解除",
+  "filter.none": "該当するバックアップはありません。",
+  "filter.gone": "もう存在しません",
+
   progress: "ファイル: {files}、{size}",
 
   "stats.files": "ファイル",
@@ -284,6 +296,14 @@ export const ja: Messages = {
   "theme.dark": "ダーク表示",
   "menu.fold": "メニューをたたむ",
   "menu.unfold": "メニューを広げる",
+
+  // The quick search
+  quick: "クイック検索",
+  "quick.hint": "ページ、コンピューター、ジョブ、ファイル",
+  "quick.pages": "ページ",
+  "quick.start": "今すぐバックアップ：{job}",
+  "quick.files": "ファイルを探す：{query}",
+
   whatsnew: "新機能",
   "whatsnew.current": "このバージョン",
   "whatsnew.upcoming": "未リリース",
@@ -388,8 +408,37 @@ export const ja: Messages = {
   "large.pattern": "ジョブのパターンによって除外されています。",
   "large.pattern.edit": "パターンを変更",
   "large.sign": "名前にほかのものにも当てはまる記号が含まれているため、ここでは除外できません。",
+
+  // What to do about a backup with gaps
+  "gaps.again": "もう一度試す",
+  "gaps.again.text":
+    "使用中だったものや見つからなかったものは、新しいバックアップで取り込めることがあります。",
+  "gaps.newer": "その後、より新しいバックアップがあります。",
+  "gaps.running": "新しいバックアップを実行中です。",
+  "gaps.folder": "この中にフォルダーがある場合、その中身もすべてバックアップされなくなります。",
+  "gaps.device": "コンピューターを開く",
+
   "job.first": "最初のバックアップジョブを作成",
   "health.none.next": "コンピューターのバックアップジョブを作成してください。",
+
+  // What protects the backups beyond making them
+  protect: "保護チェック",
+  "protect.count": "{all} 件中 {done} 件完了",
+  "protect.good": "保護チェック：すべて完了",
+  "protect.hide": "隠す",
+  "protect.show": "保護チェックを表示",
+  "protect.done": "完了",
+  "protect.open": "未完了",
+  "protect.unknown": "現在確認できません",
+  "protect.key.hint": "これがないと、サーバーと一緒にすべてのバックアップが失われます。",
+  "protect.notices.hint": "バックアップの失敗に気づけるように。",
+  "protect.copy.hint": "サーバーが壊れてもバックアップが残るように。",
+  "protect.copy.unfinished": "設定済みですが、まだ完全ではありません。",
+  "protect.factor.hint": "パスワードが漏れても、それだけでは入れないように。",
+  "protect.jobs": "すべてのコンピューターのスケジュール",
+  "protect.jobs.hint": "まだ自動でバックアップされていません：{names}",
+  "protect.trial.hint": "ファイルを本当に取り戻せることを確かめられます。",
+
   "health.why.never": "まだバックアップされていません",
   "health.why.failed": "前回のバックアップは失敗しました。",
   "health.why.unfinished": "前回のバックアップは完了していません。",

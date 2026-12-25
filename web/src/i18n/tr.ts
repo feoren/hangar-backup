@@ -168,6 +168,18 @@ export const tr: Messages = {
   "trigger.connected": "Sürücü takılması",
   "warnings.more": "Burada listelenmeyen: en az {count} tane daha.",
   "runs.none": "Henüz yedek alınmadı.",
+
+  // The history, narrowed down
+  filter: "Geçmişi filtrele",
+  "filter.all.devices": "Tüm bilgisayarlar",
+  "filter.all.jobs": "Tüm görevler",
+  "filter.all.results": "Tüm sonuçlar",
+  "filter.result": "Sonuç",
+  "filter.trouble": "Yalnızca sorunlar",
+  "filter.clear": "Filtreleri temizle",
+  "filter.none": "Buna uyan yedek yok.",
+  "filter.gone": "Artık yok",
+
   progress: "Dosyalar: {files}, {size}",
 
   "stats.files": "Dosyalar",
@@ -276,6 +288,14 @@ export const tr: Messages = {
   "theme.dark": "Koyu görünüm",
   "menu.fold": "Menüyü daralt",
   "menu.unfold": "Menüyü genişlet",
+
+  // The quick search
+  quick: "Hızlı arama",
+  "quick.hint": "Sayfa, bilgisayar, görev veya dosya",
+  "quick.pages": "Sayfalar",
+  "quick.start": "Şimdi yedekle: {job}",
+  "quick.files": "Dosya ara: {query}",
+
   whatsnew: "Yenilikler",
   "whatsnew.current": "bu sürüm",
   "whatsnew.upcoming": "henüz yayımlanmadı",
@@ -379,8 +399,36 @@ export const tr: Messages = {
   "large.pattern": "Görevdeki bir desen bunu dışarıda bırakıyor.",
   "large.pattern.edit": "Deseni değiştir",
   "large.sign": "Adında başkalarını da etkileyecek bir işaret var. Burada hariç tutulamaz.",
+
+  // What to do about a backup with gaps
+  "gaps.again": "Yeniden dene",
+  "gaps.again.text": "Kullanımda olan ya da bulunamayan dosyalar yeni bir yedeğe girebilir.",
+  "gaps.newer": "O zamandan beri daha yeni bir yedek alındı.",
+  "gaps.running": "Şu anda yeni bir yedekleme sürüyor.",
+  "gaps.folder": "Bunlardan biri klasörse, içindekiler de artık yedeklenmez.",
+  "gaps.device": "Bilgisayara git",
+
   "job.first": "İlk görevi oluştur",
   "health.none.next": "Bir bilgisayar için yedekleme görevi oluştur.",
+
+  // What protects the backups beyond making them
+  protect: "Koruma denetimi",
+  "protect.count": "{done}/{all} tamam",
+  "protect.good": "Koruma denetimi: her şey tamam",
+  "protect.hide": "Gizle",
+  "protect.show": "Koruma denetimini göster",
+  "protect.done": "Tamam",
+  "protect.open": "Yapılacak",
+  "protect.unknown": "Şu anda bilinmiyor",
+  "protect.key.hint": "O olmadan sunucuyla birlikte tüm yedekler de kaybolur.",
+  "protect.notices.hint": "Bir yedekleme başarısız olduğunda haberin olsun diye.",
+  "protect.copy.hint": "Sunucu zarar görse bile yedeklerin ayakta kalsın diye.",
+  "protect.copy.unfinished": "Ayarlandı, ama henüz tam değil.",
+  "protect.factor.hint": "Sızan bir parola tek başına yetmesin diye.",
+  "protect.jobs": "Her bilgisayar için bir zamanlama",
+  "protect.jobs.hint": "Henüz kendiliğinden yedeklenmiyor: {names}",
+  "protect.trial.hint": "Dosyalarının gerçekten geri geldiğini gösterir.",
+
   "health.why.never": "Hiç yedeklenmedi",
   "health.why.failed": "Son yedekleme başarısız oldu.",
   "health.why.unfinished": "Son yedekleme tamamlanmadı.",
