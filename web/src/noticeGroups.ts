@@ -34,6 +34,7 @@ const GROUP_OF: Record<NoticeEvent, NoticeGroup> = {
   device_added: "access",
   trials_off: "server",
   passkey_added: "access",
+  share_created: "access",
 };
 
 export const eventsOf = (group: NoticeGroup): NoticeEvent[] =>

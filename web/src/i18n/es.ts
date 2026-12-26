@@ -765,7 +765,8 @@ export const es: Messages = {
   "notices.group.server.hint":
     "Poco espacio, daños, segunda copia, periodo de bloqueo y versiones nuevas.",
   "notices.group.access": "Acceso",
-  "notices.group.access.hint": "Inicio de sesión, usuarios, equipos nuevos y el USB de arranque.",
+  "notices.group.access.hint":
+    "Inicio de sesión, usuarios, equipos nuevos, enlaces compartidos y el USB de arranque.",
   "notices.each": "Elegir uno a uno: {on} de {all}",
   check: "Comprobación",
   "check.text":
@@ -1897,4 +1898,5 @@ export const es: Messages = {
     "Copias de {device} revisadas: {count}. Ninguna de ellas contiene esta carpeta, pero otras pueden contenerla.",
   "at.device": "Ir al equipo",
   "notices.event.passkey_added": "Se ha añadido una llave de acceso",
+  "notices.event.share_created": "Se ha creado un enlace a un archivo o una carpeta",
 };

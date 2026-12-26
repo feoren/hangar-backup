@@ -455,7 +455,7 @@ async fn both_events_are_told_at_once_also_with_settings_from_before() {
     let web = Web::start().await;
     let app = app(&folders).await;
     let hook = json!([{ "type": "webhook", "url": web.url("/hook") }]);
-    assert!(app.notices.settings().await.unwrap().events.len() == 27);
+    assert!(app.notices.settings().await.unwrap().events.len() == 28);
     let settings = json!({
         "channels": hook, "events": ["disk_low"], "overdue_days": 5, "language": "de"
     });
@@ -506,6 +506,9 @@ async fn both_events_are_told_at_once_also_with_settings_from_before() {
         events[10..],
         [NoticeEvent::BackupsWeakened, NoticeEvent::MemberAccess]
     );
+    sql(&pool, "DELETE FROM meta WHERE key = 'notices_know_shares'").await;
+    let events = app.notices.settings().await.unwrap().events;
+    assert_eq!(events[12..], [NoticeEvent::ShareCreated]);
 
     let told = async |app: &Arc<App>| -> Vec<(String, bool)> {
         app.notices.look(None, now_ms()).await.unwrap();

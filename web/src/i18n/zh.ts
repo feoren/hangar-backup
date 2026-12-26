@@ -709,7 +709,7 @@ export const zh: Messages = {
   "notices.group.server": "服务器与存储",
   "notices.group.server.hint": "空间不足、损坏、第二份副本、锁定期和新版本。",
   "notices.group.access": "访问",
-  "notices.group.access.hint": "登录、用户、新电脑和启动 U 盘。",
+  "notices.group.access.hint": "登录、用户、新电脑、已分享的链接和启动 U 盘。",
   "notices.each": "逐项选择：{on} / {all}",
   check: "检查",
   "check.text": "服务器会重新读取存储的所有内容，在你需要备份之前发现损坏。",
@@ -1718,4 +1718,5 @@ export const zh: Messages = {
   "at.unsure.text": "已查看的 {device} 备份：{count}。其中都不包含此文件夹，但其他备份可能包含。",
   "at.device": "前往电脑",
   "notices.event.passkey_added": "已添加通行密钥",
+  "notices.event.share_created": "已创建文件或文件夹的链接",
 };

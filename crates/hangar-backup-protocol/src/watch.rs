@@ -71,6 +71,9 @@ pub enum NoticeEvent {
     TrialsOff,
     /// Somebody made a passkey, which signs in without the password. It has no end.
     PasskeyAdded,
+    /// The admin made a link to a file or folder of a backup, for somebody without an account. It has no
+    /// end.
+    ShareCreated,
     /// The last word to a channel before it is taken out or changed, and to all when one of the
     /// events from [`NoticeEvent::LockLowering`] on is told of no more, but for the clock. Always sent and never one of [`NoticeSettings::events`].
     NoticesChanged,

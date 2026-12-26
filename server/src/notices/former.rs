@@ -19,7 +19,7 @@ const CONTEXT: &[u8] = b"notices/former";
 /// that adds one: dropping one instead would be a way to make the server silent.
 const MAX_FORMER: i64 = 20;
 /// What nobody turns off without a word.
-pub(super) const GUARDED: [NoticeEvent; 13] = [
+pub(super) const GUARDED: [NoticeEvent; 14] = [
     NoticeEvent::LockRaised,
     NoticeEvent::LockLowering,
     NoticeEvent::RescueCode,
@@ -33,6 +33,7 @@ pub(super) const GUARDED: [NoticeEvent; 13] = [
     NoticeEvent::DeviceAdded,
     NoticeEvent::TrialsOff,
     NoticeEvent::PasskeyAdded,
+    NoticeEvent::ShareCreated,
 ];
 
 impl Notices {
@@ -144,7 +145,8 @@ async fn keep_waiting(
                AND event IN ('lock_raised', 'lock_lowering', 'rescue_code', 'rescue_used',
                              'password_known', 'member_added', 'backups_deleted', 'copy_weakened',
                              'backups_weakened', 'member_access', 'device_added',
-                             'trials_off', 'passkey_added', 'notices_changed')
+                             'trials_off', 'passkey_added', 'share_created',
+                             'notices_changed')
              ORDER BY id"
         }
         false => {
@@ -153,7 +155,8 @@ async fn keep_waiting(
                AND event IN ('lock_raised', 'lock_lowering', 'rescue_code', 'rescue_used',
                              'password_known', 'member_added', 'backups_deleted', 'copy_weakened',
                              'backups_weakened', 'member_access', 'device_added',
-                             'trials_off', 'passkey_added', 'notices_changed')"
+                             'trials_off', 'passkey_added', 'share_created',
+                             'notices_changed')"
         }
     };
     sqlx::query(keep)

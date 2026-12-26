@@ -755,7 +755,8 @@ export const tr: Messages = {
   "notices.group.server": "Sunucu ve depolama",
   "notices.group.server.hint": "Az yer, hasar, ikinci kopya, koruma süresi ve yeni sürümler.",
   "notices.group.access": "Erişim",
-  "notices.group.access.hint": "Oturum açma, kullanıcılar, yeni bilgisayarlar ve kurtarma belleği.",
+  "notices.group.access.hint":
+    "Oturum açma, kullanıcılar, yeni bilgisayarlar, paylaşılan bağlantılar ve kurtarma belleği.",
   "notices.each": "Tek tek seç: {on} / {all}",
   check: "Denetim",
   "check.text":
@@ -1855,4 +1856,5 @@ export const tr: Messages = {
     "{device} bilgisayarının incelenen yedekleri: {count}. Hiçbirinde bu klasör yok, ama başka yedeklerde olabilir.",
   "at.device": "Bilgisayara git",
   "notices.event.passkey_added": "Bir geçiş anahtarı eklendi",
+  "notices.event.share_created": "Bir dosya ya da klasör için bağlantı oluşturuldu",
 };

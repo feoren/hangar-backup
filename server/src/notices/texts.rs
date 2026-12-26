@@ -55,6 +55,8 @@ pub struct Texts {
     connected: Words,
     trials_off: Words,
     passkey_added: Words,
+    /// A link to a file or folder.
+    shared: Words,
     silenced: Words,
     /// Instead of the hint when a job is overdue because its device is paused.
     pub paused: &'static str,
@@ -121,6 +123,7 @@ impl Texts {
             NoticeEvent::DeviceAdded => &self.connected,
             NoticeEvent::TrialsOff => &self.trials_off,
             NoticeEvent::PasskeyAdded => &self.passkey_added,
+            NoticeEvent::ShareCreated => &self.shared,
             NoticeEvent::NoticesChanged => &self.silenced,
             NoticeEvent::TrialFailed if milder => &self.untried,
             NoticeEvent::TrialFailed => &self.tried,
@@ -293,6 +296,11 @@ const EN: Texts = Texts {
         wrong: "A passkey was added",
         over: "A passkey was added",
         hint: "From now on it signs in without a password. If that was not you or the person named here, change the password: that removes every passkey. For a user, send a new invite.",
+    },
+    shared: Words {
+        wrong: "A link to a file or folder was created",
+        over: "A link to a file or folder was created",
+        hint: "Whoever has the link gets that file or folder without an account. If that was not you, end the link in the settings under Shared links and change the password.",
     },
     silenced: Words {
         wrong: "The settings of the notices were changed",
@@ -470,6 +478,11 @@ const DE: Texts = Texts {
         over: "Ein Passkey wurde hinzugefügt",
         hint: "Er meldet ab jetzt ohne Passwort an. Warst das weder du noch die Person, die hier steht, ändere das Passwort: Damit verschwinden alle Passkeys. Einem Benutzer schickst du dafür eine neue Einladung.",
     },
+    shared: Words {
+        wrong: "Ein Link zu einer Datei oder einem Ordner wurde erstellt",
+        over: "Ein Link zu einer Datei oder einem Ordner wurde erstellt",
+        hint: "Wer den Link hat, bekommt die Datei oder den Ordner ohne Anmeldung. Warst du das nicht, beende den Link in den Einstellungen unter „Geteilte Links“ und ändere das Passwort.",
+    },
     silenced: Words {
         wrong: "Die Einstellungen der Benachrichtigungen wurden geändert",
         over: "Die Einstellungen der Benachrichtigungen bleiben, wie sie sind",
@@ -645,6 +658,11 @@ const EL: Texts = Texts {
         wrong: "Προστέθηκε ένα κλειδί πρόσβασης",
         over: "Προστέθηκε ένα κλειδί πρόσβασης",
         hint: "Από εδώ και πέρα συνδέει χωρίς κωδικό πρόσβασης. Αν δεν ήσουν εσύ ούτε το άτομο που αναφέρεται εδώ, άλλαξε τον κωδικό πρόσβασης: έτσι αφαιρούνται όλα τα κλειδιά πρόσβασης. Σε έναν χρήστη στείλε νέα πρόσκληση.",
+    },
+    shared: Words {
+        wrong: "Δημιουργήθηκε σύνδεσμος για αρχείο ή φάκελο",
+        over: "Δημιουργήθηκε σύνδεσμος για αρχείο ή φάκελο",
+        hint: "Όποιος έχει τον σύνδεσμο παίρνει το αρχείο ή τον φάκελο χωρίς λογαριασμό. Αν δεν ήσουν εσύ, τερμάτισε τον σύνδεσμο στις ρυθμίσεις, στο «Κοινόχρηστοι σύνδεσμοι», και άλλαξε τον κωδικό πρόσβασης.",
     },
     silenced: Words {
         wrong: "Οι ρυθμίσεις των ειδοποιήσεων άλλαξαν",
@@ -822,6 +840,11 @@ const ES: Texts = Texts {
         over: "Se ha añadido una llave de acceso",
         hint: "A partir de ahora inicia sesión sin contraseña. Si no has sido tú ni la persona que aparece aquí, cambia la contraseña: así se eliminan todas las llaves de acceso. A un usuario envíale una nueva invitación.",
     },
+    shared: Words {
+        wrong: "Se ha creado un enlace a un archivo o una carpeta",
+        over: "Se ha creado un enlace a un archivo o una carpeta",
+        hint: "Quien tenga el enlace recibe ese archivo o esa carpeta sin cuenta. Si no has sido tú, termina el enlace en los ajustes, en «Enlaces compartidos», y cambia la contraseña.",
+    },
     silenced: Words {
         wrong: "Se han cambiado los ajustes de los avisos",
         over: "Los ajustes de los avisos siguen igual",
@@ -997,6 +1020,11 @@ const FR: Texts = Texts {
         wrong: "Une clé d'accès a été ajoutée",
         over: "Une clé d'accès a été ajoutée",
         hint: "Elle permet désormais de se connecter sans mot de passe. Si ce n'était ni toi ni la personne nommée ici, change le mot de passe : cela retire toutes les clés d'accès. Pour un utilisateur, envoie une nouvelle invitation.",
+    },
+    shared: Words {
+        wrong: "Un lien vers un fichier ou un dossier a été créé",
+        over: "Un lien vers un fichier ou un dossier a été créé",
+        hint: "Toute personne qui a le lien obtient ce fichier ou ce dossier sans compte. Si ce n'était pas toi, mets fin au lien dans les paramètres, sous « Liens partagés », et change le mot de passe.",
     },
     silenced: Words {
         wrong: "Les réglages des notifications ont été modifiés",
@@ -1174,6 +1202,11 @@ const IT: Texts = Texts {
         over: "È stata aggiunta una passkey",
         hint: "D'ora in poi permette di accedere senza password. Se non sei stato tu né la persona indicata qui, cambia la password: così vengono rimosse tutte le passkey. A un utente invia un nuovo invito.",
     },
+    shared: Words {
+        wrong: "È stato creato un link a un file o a una cartella",
+        over: "È stato creato un link a un file o a una cartella",
+        hint: "Chi ha il link ottiene quel file o quella cartella senza account. Se non sei stato tu, termina il link nelle impostazioni, in \"Link condivisi\", e cambia la password.",
+    },
     silenced: Words {
         wrong: "Le impostazioni delle notifiche sono state modificate",
         over: "Le impostazioni delle notifiche restano come sono",
@@ -1349,6 +1382,11 @@ const JA: Texts = Texts {
         wrong: "パスキーが追加されました",
         over: "パスキーが追加されました",
         hint: "今後はこのパスキーでパスワードなしにサインインできます。あなたにも、ここに名前のある人にも心当たりがない場合は、パスワードを変更してください。パスキーがすべて削除されます。ユーザーには新しい招待を送ってください。",
+    },
+    shared: Words {
+        wrong: "ファイルまたはフォルダーへのリンクが作成されました",
+        over: "ファイルまたはフォルダーへのリンクが作成されました",
+        hint: "リンクを知っている人は、アカウントなしでそのファイルまたはフォルダーを入手できます。心当たりがない場合は、設定の「共有リンク」でリンクを無効にし、パスワードを変更してください。",
     },
     silenced: Words {
         wrong: "通知の設定が変更されました",
@@ -1526,6 +1564,11 @@ const PL: Texts = Texts {
         over: "Dodano klucz dostępu",
         hint: "Od teraz loguje bez hasła. Jeśli to nie ty ani osoba, która jest tu podana, zmień hasło: to usuwa wszystkie klucze dostępu. Użytkownikowi wyślij nowe zaproszenie.",
     },
+    shared: Words {
+        wrong: "Utworzono link do pliku lub folderu",
+        over: "Utworzono link do pliku lub folderu",
+        hint: "Każdy, kto ma link, dostanie ten plik lub folder bez konta. Jeśli to nie ty, zakończ link w ustawieniach w sekcji „Udostępnione linki” i zmień hasło.",
+    },
     silenced: Words {
         wrong: "Zmieniono ustawienia powiadomień",
         over: "Ustawienia powiadomień pozostają bez zmian",
@@ -1701,6 +1744,11 @@ const PT: Texts = Texts {
         wrong: "Foi adicionada uma chave de acesso",
         over: "Foi adicionada uma chave de acesso",
         hint: "A partir de agora inicia sessão sem palavra-passe. Se não foste tu nem a pessoa aqui indicada, muda a palavra-passe: isso remove todas as chaves de acesso. A um utilizador envia um novo convite.",
+    },
+    shared: Words {
+        wrong: "Foi criada uma ligação para um ficheiro ou uma pasta",
+        over: "Foi criada uma ligação para um ficheiro ou uma pasta",
+        hint: "Quem tiver a ligação recebe esse ficheiro ou essa pasta sem conta. Se não foste tu, termina a ligação nas definições, em \"Ligações partilhadas\", e muda a palavra-passe.",
     },
     silenced: Words {
         wrong: "As definições das notificações foram alteradas",
@@ -1878,6 +1926,11 @@ const RU: Texts = Texts {
         over: "Добавлен ключ доступа",
         hint: "Теперь с ним можно войти без пароля. Если это был не ты и не тот, кто здесь указан, смени пароль: это удалит все ключи доступа. Пользователю отправь новое приглашение.",
     },
+    shared: Words {
+        wrong: "Создана ссылка на файл или папку",
+        over: "Создана ссылка на файл или папку",
+        hint: "Любой, у кого есть ссылка, получит этот файл или папку без учётной записи. Если это был не ты, отключи ссылку в настройках в разделе «Открытые ссылки» и смени пароль.",
+    },
     silenced: Words {
         wrong: "Настройки уведомлений изменены",
         over: "Настройки уведомлений остаются прежними",
@@ -2054,6 +2107,11 @@ const TR: Texts = Texts {
         over: "Bir geçiş anahtarı eklendi",
         hint: "Bundan sonra parola olmadan oturum açar. Bunu sen ya da burada adı geçen kişi yapmadıysa parolayı değiştir: böylece bütün geçiş anahtarları silinir. Bir kullanıcıya yeni bir davet gönder.",
     },
+    shared: Words {
+        wrong: "Bir dosya ya da klasör için bağlantı oluşturuldu",
+        over: "Bir dosya ya da klasör için bağlantı oluşturuldu",
+        hint: "Bağlantıya sahip olan herkes bu dosyayı ya da klasörü hesapsız alır. Bunu sen yapmadıysan ayarlarda \"Paylaşılan bağlantılar\" altında bağlantıyı sonlandır ve parolayı değiştir.",
+    },
     silenced: Words {
         wrong: "Bildirim ayarları değiştirildi",
         over: "Bildirim ayarları olduğu gibi kalıyor",
@@ -2229,6 +2287,11 @@ const ZH: Texts = Texts {
         wrong: "已添加通行密钥",
         over: "已添加通行密钥",
         hint: "从现在起，它无需密码即可登录。如果不是你本人，也不是此处列出的人操作，请更改密码：这会删除所有通行密钥。对于其他用户，请发送新的邀请。",
+    },
+    shared: Words {
+        wrong: "已创建文件或文件夹的链接",
+        over: "已创建文件或文件夹的链接",
+        hint: "任何拥有链接的人都无需账户即可获取该文件或文件夹。如果不是你本人操作，请在设置的“已分享的链接”中终止链接，并更改密码。",
     },
     silenced: Words {
         wrong: "通知设置已更改",

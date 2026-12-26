@@ -45,6 +45,7 @@ const GUARDED = [
   "device_added",
   "trials_off",
   "passkey_added",
+  "share_created",
 ];
 /** Whether a rule for old backups keeps fewer than the one before; without any it keeps all. */
 const keepsFewer = (before, after) => {
@@ -334,6 +335,7 @@ export function createBackend({
       "device_added",
       "trials_off",
       "passkey_added",
+      "share_created",
     ],
     overdue_days: 3,
     language: "en",

@@ -43,7 +43,8 @@ pub(super) async fn untold(tx: &mut SqliteConnection) -> Result<Vec<News>, sqlx:
            AND (deed IN ('member_added', 'member_invited', 'backups_deleted', 'job_deleted',
                          'device_deleted', 'copy_weakened', 'retention_shortened', 'job_narrowed',
                          'job_off', 'device_detached', 'member_unlocked',
-                         'device_added', 'trials_off', 'passkey_added')
+                         'device_added', 'trials_off', 'passkey_added',
+                         'share_created')
                 -- Of a member. Whoever turns off their own needs the code for it.
                 OR (deed = 'second_factor_off' AND about IS NOT NULL)
                 OR (deed = 'code_missing' AND count >= ?))
@@ -83,6 +84,11 @@ pub(super) async fn untold(tx: &mut SqliteConnection) -> Result<Vec<News>, sqlx:
             Deed::DeviceAdded => News {
                 device: about,
                 ..News::new(NoticeEvent::DeviceAdded)
+            },
+            // Never what the link is for.
+            Deed::ShareCreated => News {
+                device: about,
+                ..News::new(NoticeEvent::ShareCreated)
             },
             Deed::TrialsOff => News::new(NoticeEvent::TrialsOff),
             Deed::CopyWeakened => News::new(NoticeEvent::CopyWeakened),

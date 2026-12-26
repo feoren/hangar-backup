@@ -765,7 +765,8 @@ export const pl: Messages = {
   "notices.group.server.hint":
     "Mało miejsca, uszkodzenia, druga kopia, okres ochronny i nowe wersje.",
   "notices.group.access": "Dostęp",
-  "notices.group.access.hint": "Logowanie, użytkownicy, nowe komputery i pendrive ratunkowy.",
+  "notices.group.access.hint":
+    "Logowanie, użytkownicy, nowe komputery, udostępnione linki i pendrive ratunkowy.",
   "notices.each": "Wybierz pojedynczo: {on} z {all}",
   check: "Sprawdzanie",
   "check.text":
@@ -1890,4 +1891,5 @@ export const pl: Messages = {
     "Przejrzane kopie komputera {device}: {count}. Żadna z nich nie zawiera tego folderu, ale inne mogą go zawierać.",
   "at.device": "Do komputera",
   "notices.event.passkey_added": "Dodano klucz dostępu",
+  "notices.event.share_created": "Utworzono link do pliku lub folderu",
 };

@@ -127,7 +127,7 @@ describe("the notices", () => {
     await click(text("notices.group.access"));
     await confirm();
     const access = ["rescue_code", "rescue_used", "password_known", "member_added"];
-    access.push("member_access", "device_added", "passkey_added");
+    access.push("member_access", "device_added", "passkey_added", "share_created");
     const events = NOTICE_EVENTS.filter((event) => !access.includes(event));
     expect(sent.at(-1)).toMatchObject({ path: "/notices", body: { events } });
     expect(group()).toMatchObject({ checked: false, indeterminate: false });

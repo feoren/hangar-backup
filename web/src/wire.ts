@@ -1055,6 +1055,7 @@ export const NoticeEvent = [
   "device_added",
   "trials_off",
   "passkey_added",
+  "share_created",
   "notices_changed",
   "weekly",
 ] as const;

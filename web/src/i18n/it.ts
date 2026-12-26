@@ -769,7 +769,8 @@ export const it: Messages = {
   "notices.group.server.hint":
     "Poco spazio, danni, seconda copia, periodo di protezione e nuove versioni.",
   "notices.group.access": "Accesso",
-  "notices.group.access.hint": "Accesso, utenti, nuovi computer e la chiavetta di avvio.",
+  "notices.group.access.hint":
+    "Accesso, utenti, nuovi computer, link condivisi e la chiavetta di avvio.",
   "notices.each": "Scegli uno per uno: {on} di {all}",
   check: "Verifica",
   "check.text":
@@ -1908,4 +1909,5 @@ export const it: Messages = {
     "Backup di {device} esaminati: {count}. Nessuno di questi contiene questa cartella, ma altri potrebbero contenerla.",
   "at.device": "Vai al computer",
   "notices.event.passkey_added": "È stata aggiunta una passkey",
+  "notices.event.share_created": "È stato creato un link a un file o a una cartella",
 };

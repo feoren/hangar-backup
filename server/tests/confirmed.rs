@@ -377,6 +377,7 @@ async fn an_event_about_protection_is_not_turned_off_before_there_is_a_channel()
         "device_added",
         "trials_off",
         "passkey_added",
+        "share_created",
     ] {
         let fewer = notices(json!([]), without(&events, guarded));
         let refused = save(fewer).await;

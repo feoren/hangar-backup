@@ -766,7 +766,8 @@ export const ru: Messages = {
   "notices.group.server": "Сервер и место",
   "notices.group.server.hint": "Мало места, повреждения, вторая копия, срок защиты и новые версии.",
   "notices.group.access": "Доступ",
-  "notices.group.access.hint": "Вход, пользователи, новые компьютеры и загрузочная флешка.",
+  "notices.group.access.hint":
+    "Вход, пользователи, новые компьютеры, открытые ссылки и загрузочная флешка.",
   "notices.each": "Выбрать по одному: {on} из {all}",
   check: "Проверка",
   "check.text":
@@ -1894,4 +1895,5 @@ export const ru: Messages = {
     "Просмотрено копий компьютера {device}: {count}. Ни в одной из них нет этой папки, но она может быть в других.",
   "at.device": "К компьютеру",
   "notices.event.passkey_added": "Добавлен ключ доступа",
+  "notices.event.share_created": "Создана ссылка на файл или папку",
 };

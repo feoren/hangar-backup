@@ -781,7 +781,8 @@ export const el: Messages = {
   "notices.group.server.hint":
     "Λίγος χώρος, βλάβες, δεύτερο αντίγραφο, περίοδος προστασίας και νέες εκδόσεις.",
   "notices.group.access": "Πρόσβαση",
-  "notices.group.access.hint": "Σύνδεση, χρήστες, νέοι υπολογιστές και το USB διάσωσης.",
+  "notices.group.access.hint":
+    "Σύνδεση, χρήστες, νέοι υπολογιστές, κοινόχρηστοι σύνδεσμοι και το USB διάσωσης.",
   "notices.each": "Επιλογή ένα προς ένα: {on} από {all}",
   check: "Έλεγχος",
   "check.text":
@@ -1936,4 +1937,5 @@ export const el: Messages = {
     "Αντίγραφα του {device} που ελέγχθηκαν: {count}. Κανένα από αυτά δεν περιέχει αυτόν τον φάκελο, άλλα όμως μπορεί να τον περιέχουν.",
   "at.device": "Στον υπολογιστή",
   "notices.event.passkey_added": "Προστέθηκε ένα κλειδί πρόσβασης",
+  "notices.event.share_created": "Δημιουργήθηκε σύνδεσμος για αρχείο ή φάκελο",
 };

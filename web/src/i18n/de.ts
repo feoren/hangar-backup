@@ -781,7 +781,8 @@ export const de: Messages = {
   "notices.group.server.hint":
     "Wenig Platz, Schäden, zweite Kopie, Schutzfrist und neue Versionen.",
   "notices.group.access": "Zugang",
-  "notices.group.access.hint": "Anmeldung, Benutzer, neue Computer und der Boot-Stick.",
+  "notices.group.access.hint":
+    "Anmeldung, Benutzer, neue Computer, geteilte Links und der Boot-Stick.",
   "notices.each": "Einzeln wählen: {on} von {all}",
   check: "Prüfung",
   "check.text":
@@ -1932,4 +1933,5 @@ export const de: Messages = {
     "Durchgesehene Backups von {device}: {count}. Keines davon enthält diesen Ordner, andere können ihn noch enthalten.",
   "at.device": "Zum Computer",
   "notices.event.passkey_added": "Ein Passkey wurde hinzugefügt",
+  "notices.event.share_created": "Ein Link zu einer Datei oder einem Ordner wurde erstellt",
 };

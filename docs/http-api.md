@@ -357,7 +357,7 @@ at most; `member_name` is the member or `admin`. `member_added`: a member was ad
 a job or a computer were deleted in the web interface, with `device_name` or `job_name`. `copy_weakened`: the second copy got
 another place or none, or keeps what was deleted for fewer days. `backups_weakened`: with `job_name`, a job keeps fewer backups, backs up
 less or much more rarely than before, lost or changed a program that runs with it, or was turned off; with `device_name`, the access of a computer was ended. `passkey_added`: somebody made a passkey; `member_name` is the member or `admin`. `member_access`: a member was unlocked, or the admin removed
-their second factor; `member_name` is the member. `device_added`: a computer was connected, with `device_name`. `trials_off`: `PUT /trials` turned
+their second factor; `member_name` is the member. `device_added`: a computer was connected, with `device_name`. `share_created`: a link to a file or folder was made, with `device_name` and never what it is for. `trials_off`: `PUT /trials` turned
 the regular restore tests off. They have no end, are told within a minute, and the same
 several times in one minute is told once. Settings saved before there were these events have all of them turned on.
 `GET /activity` also lists `code_missing` (`role` and `member` are the person whose password it was, `count` the wrong codes, none when no code came at all
@@ -367,7 +367,7 @@ within ten minutes), `copy_changed`, `copy_weakened`, `retention_shortened`, `jo
 
 **The last word to a channel.** <a id="the-last-word"></a>Nobody makes the server silent without a word. A channel that `PUT /notices` takes out or changes, also only its
 password, still gets the event `notices_changed` with its old settings, and before it what waits for it about the lock period, rescue codes and access. When
-`lock_lowering`, `lock_raised`, `rescue_code`, `rescue_used`, `password_known`, `member_added`, `backups_deleted`, `copy_weakened`, `backups_weakened`, `member_access`, `device_added`, `passkey_added` or `trials_off` is turned off, every channel gets `notices_changed`. It cannot be chosen: in `events` it is 422 `notices`.
+`lock_lowering`, `lock_raised`, `rescue_code`, `rescue_used`, `password_known`, `member_added`, `backups_deleted`, `copy_weakened`, `backups_weakened`, `member_access`, `device_added`, `passkey_added`, `share_created` or `trials_off` is turned off, every channel gets `notices_changed`. It cannot be chosen: in `events` it is 422 `notices`.
 Such a channel is kept sealed until that is sent, or for 3 days when it takes nothing; other notices that wait for it go. At most 20 are
 kept: a `PUT /notices` that would add one more is 429 `notices_waiting` and changes nothing, until one of them has its notice or is given up.
 At most 8 channels are sent to at the same time, those of the settings first. `GET /activity` lists

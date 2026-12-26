@@ -14,6 +14,7 @@ use tokio::net::TcpStream;
 mod common;
 use common::archives::*;
 use common::backups::*;
+use common::fakes::Web;
 use common::people::{now_ms, MEMBER_PASSWORD};
 use common::*;
 
@@ -571,6 +572,38 @@ async fn at_most_a_hundred_are_open() {
     assert_eq!(setup.stop_share(id).await, 204);
     setup.share(FILE, json!(1)).await;
     assert_eq!(setup.list().await.len(), 100);
+    setup.server.stop().await;
+}
+
+/// Whoever took over the session of the admin could hand out files with it.
+#[tokio::test]
+async fn a_new_link_is_told_without_what_it_is_for() {
+    let setup = Setup::new("share-told").await;
+    let server = &setup.server;
+    let web = Web::start().await;
+    let settings = json!({
+        "channels": [{ "type": "webhook", "url": web.url("/a") }],
+        "events": ["share_created"], "overdue_days": 5, "language": "en",
+        "password": PASSWORD,
+    });
+    let saved = server.web("PUT", "/notices", &setup.admin, settings).await;
+    assert_eq!(saved.status, 204, "{}", saved.text);
+    server.app.notify(now_ms()).await;
+    web.take();
+    let (id, token) = setup.share(FILE, Value::Null).await;
+    server.app.notify(now_ms()).await;
+    let got = web.take();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].body["event"], "share_created");
+    assert_eq!(got[0].body["device_name"], "Office PC");
+    let text = got[0].body.to_string();
+    assert!(
+        !text.contains(&token) && !text.contains("Secret plan"),
+        "{text}"
+    );
+    assert_eq!(setup.stop_share(id).await, 204);
+    server.app.notify(now_ms()).await;
+    assert!(web.take().is_empty(), "the end of a link is no news");
     setup.server.stop().await;
 }
 

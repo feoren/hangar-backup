@@ -775,7 +775,7 @@ export const ja: Messages = {
   "notices.group.server": "サーバーと容量",
   "notices.group.server.hint": "容量不足、破損、2 つ目のコピー、削除禁止期間、新しいバージョン。",
   "notices.group.access": "アクセス",
-  "notices.group.access.hint": "ログイン、ユーザー、新しいコンピューター、起動用 USB。",
+  "notices.group.access.hint": "ログイン、ユーザー、新しいコンピューター、共有リンク、起動用 USB。",
   "notices.each": "個別に選ぶ: {on} / {all}",
   check: "検査",
   "check.text":
@@ -1906,4 +1906,5 @@ export const ja: Messages = {
     "{device} の調べたバックアップ: {count}。この中にこのフォルダーを含むものはありませんが、ほかのバックアップにはあるかもしれません。",
   "at.device": "コンピューターへ",
   "notices.event.passkey_added": "パスキーが追加された",
+  "notices.event.share_created": "ファイルまたはフォルダーへのリンクが作成された",
 };

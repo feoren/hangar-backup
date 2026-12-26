@@ -757,7 +757,7 @@ export const en = {
   "notices.group.server": "Server and storage",
   "notices.group.server.hint": "Little space, damage, second copy, lock period and new versions.",
   "notices.group.access": "Access",
-  "notices.group.access.hint": "Sign-in, users, new computers and the rescue stick.",
+  "notices.group.access.hint": "Sign-in, users, new computers, shared links and the rescue stick.",
   "notices.each": "Choose one by one: {on} of {all}",
   check: "Check",
   "check.text":
@@ -1874,4 +1874,5 @@ export const en = {
     "Backups of {device} looked through: {count}. None of them contains this folder, but others may.",
   "at.device": "To the computer",
   "notices.event.passkey_added": "A passkey was added",
+  "notices.event.share_created": "A link to a file or folder was created",
 };

@@ -769,7 +769,7 @@ export const pt: Messages = {
     "Pouco espaço, danos, segunda cópia, período de proteção e novas versões.",
   "notices.group.access": "Acesso",
   "notices.group.access.hint":
-    "Início de sessão, utilizadores, novos computadores e a pen de arranque.",
+    "Início de sessão, utilizadores, novos computadores, ligações partilhadas e a pen de arranque.",
   "notices.each": "Escolher um a um: {on} de {all}",
   check: "Verificação",
   "check.text":
@@ -1897,4 +1897,5 @@ export const pt: Messages = {
     "Cópias de {device} analisadas: {count}. Nenhuma delas contém esta pasta, mas outras podem contê-la.",
   "at.device": "Ir para o computador",
   "notices.event.passkey_added": "Foi adicionada uma chave de acesso",
+  "notices.event.share_created": "Foi criada uma ligação para um ficheiro ou uma pasta",
 };

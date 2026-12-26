@@ -790,7 +790,8 @@ export const fr: Messages = {
   "notices.group.server.hint":
     "Peu de place, dommages, deuxième copie, délai de protection et nouvelles versions.",
   "notices.group.access": "Accès",
-  "notices.group.access.hint": "Connexion, utilisateurs, nouveaux ordinateurs et clé de secours.",
+  "notices.group.access.hint":
+    "Connexion, utilisateurs, nouveaux ordinateurs, liens partagés et clé de secours.",
   "notices.each": "Choisir un par un : {on} sur {all}",
   check: "Vérification",
   "check.text":
@@ -1951,4 +1952,5 @@ export const fr: Messages = {
     "Sauvegardes de {device} parcourues : {count}. Aucune d'elles ne contient ce dossier, mais d'autres peuvent le contenir.",
   "at.device": "Vers l'ordinateur",
   "notices.event.passkey_added": "Une clé d'accès a été ajoutée",
+  "notices.event.share_created": "Un lien vers un fichier ou un dossier a été créé",
 };
