@@ -355,6 +355,7 @@ export const pl: Messages = {
   "browse.open": "Odzyskaj pliki",
   "browse.newest": "Przeglądaj kopie",
   "browse.newest.hint": "Otwiera najnowszą kopię. Starszy stan wybierzesz tam.",
+  "browse.newest.other": "Do kopii",
   "browse.hint": "Zaznacz, co chcesz odzyskać. Kliknij nazwę, aby obejrzeć plik.",
   "browse.files": "Pliki w kopii",
   "browse.moment": "Stan z",

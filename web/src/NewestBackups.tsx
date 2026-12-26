@@ -1,36 +1,17 @@
 // The way into the backups for whoever would rather look than search.
 
-import type { Device } from "./api";
 import { ago } from "./format";
 import { Icon } from "./Icon";
-import { newestRestorable } from "./JobRow";
-import { useEverything, type Everything } from "./Overview";
+import { newestOf } from "./newest";
+import { useEverything } from "./Overview";
 import { Link, snapshotAddress } from "./router";
 import { text } from "./text";
-
-interface Newest {
-  job: number;
-  name: string;
-  snapshot: number;
-  startedAt: number;
-}
-
-/** The newest backup of each job of a computer that files can be taken from. */
-function newestOf(device: Device, { jobs, overview }: Everything): Newest[] {
-  const runs = [...overview.latest, ...overview.history];
-  return jobs.flatMap(({ id, name, deviceId, image }) => {
-    // The files of an image are behind its partitions and its ways back, on its own page.
-    if (deviceId !== device.id || image) return [];
-    const snapshot = newestRestorable(runs.filter(({ jobId }) => jobId === id));
-    const run = runs.find((one) => one.id === snapshot);
-    return run ? [{ job: id, name, snapshot: run.id, startedAt: run.startedAt }] : [];
-  });
-}
+import { Waiting } from "./ui";
 
 /** Of one computer, or of all of them with their names. */
 export function NewestBackups({ device }: { device?: number }) {
-  const { value } = useEverything();
-  if (!value) return null;
+  const { value, error } = useEverything();
+  if (!value) return error && <Waiting error={error} />;
   const groups = value.devices
     .filter(({ id }) => device === undefined || id === device)
     .map((one) => ({ device: one, newest: newestOf(one, value) }))
@@ -52,12 +33,14 @@ export function NewestBackups({ device }: { device?: number }) {
               </h3>
             )}
             <ul>
-              {newest.map(({ job, name, snapshot, startedAt }) => (
+              {newest.map(({ job, name, run }) => (
                 <li key={job}>
-                  <Link to={snapshotAddress(snapshot, null)}>
+                  <Link to={run ? snapshotAddress(run.id, null) : `/jobs/${String(job)}`}>
                     <Icon name="folder" />
                     <span>{name}</span>
-                    <small>{ago(startedAt, value.nowMs)}</small>
+                    <small>
+                      {run ? ago(run.startedAt, value.nowMs) : text("browse.newest.other")}
+                    </small>
                   </Link>
                 </li>
               ))}

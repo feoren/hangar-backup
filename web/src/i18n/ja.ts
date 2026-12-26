@@ -359,6 +359,7 @@ export const ja: Messages = {
   "browse.open": "ファイルを取り戻す",
   "browse.newest": "バックアップの中を見る",
   "browse.newest.hint": "最新のバックアップを開きます。以前の状態はそこで選べます。",
+  "browse.newest.other": "バックアップを見る",
   "browse.hint":
     "戻したいものにチェックを入れてください。名前をクリックするとファイルを表示できます。",
   "browse.files": "バックアップ内のファイル",

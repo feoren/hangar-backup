@@ -4,6 +4,7 @@ import type { Answer, ErrorCode } from "./api";
 import { count } from "./format";
 import { Icon, type IconName } from "./Icon";
 import { useConfirming } from "./Identify";
+import { eventsOf, NOTICE_GROUPS, type NoticeGroup } from "./noticeGroups";
 import { LONG_DAYS } from "./Schedule";
 import { language, text } from "./text";
 import {
@@ -240,7 +241,7 @@ function NoticeForm({ start }: { start: NoticeSettings }) {
       </div>
       <fieldset className="events" disabled={channels.length === 0}>
         <legend>{text("notices.when")}</legend>
-        {GROUPS.map((group) => (
+        {NOTICE_GROUPS.map((group) => (
           <EventGroup
             key={group}
             group={group}
@@ -423,42 +424,8 @@ function TestResult({ error }: { error: string | null }) {
   );
 }
 
-const GROUPS = ["backups", "server", "access"] as const;
-type Group = (typeof GROUPS)[number];
-
-/** Where somebody looks for each of them. */
-const GROUP_OF: Record<NoticeEvent, Group> = {
-  backup_failed: "backups",
-  backup_gaps: "backups",
-  backup_overdue: "backups",
-  mass_change: "backups",
-  store_damaged: "server",
-  copy_failed: "server",
-  disk_low: "server",
-  trial_failed: "backups",
-  quota_near: "server",
-  folder_empty: "backups",
-  nothing_new: "backups",
-  server_update: "server",
-  drill_due: "server",
-  lock_raised: "server",
-  lock_lowering: "server",
-  clock_jumped: "server",
-  rescue_code: "access",
-  rescue_used: "access",
-  password_known: "access",
-  member_added: "access",
-  backups_deleted: "backups",
-  copy_weakened: "server",
-  backups_weakened: "backups",
-  member_access: "access",
-  device_added: "access",
-  trials_off: "server",
-  passkey_added: "access",
-};
-
 interface EventGroupProps {
-  group: Group;
+  group: NoticeGroup;
   events: NoticeEvent[];
   change: (some: NoticeEvent[], on: boolean) => void;
   overdue: number;
@@ -467,12 +434,14 @@ interface EventGroupProps {
 
 /** What belongs together, to turn on and off at once or one by one. */
 function EventGroup({ group, events, change, overdue, setOverdue }: EventGroupProps) {
-  const all = NOTICE_EVENTS.filter((event) => GROUP_OF[event] === group);
+  const all = eventsOf(group);
   const on = all.filter((event) => events.includes(event)).length;
+  const name = text(`notices.group.${group}`);
+  const each = text("notices.each", { on, all: all.length });
   return (
     <div className="event-group">
       <Toggle
-        label={<strong>{text(`notices.group.${group}`)}</strong>}
+        label={<strong>{name}</strong>}
         hint={text(`notices.group.${group}.hint`)}
         checked={on === all.length}
         some={on > 0 && on < all.length}
@@ -481,7 +450,8 @@ function EventGroup({ group, events, change, overdue, setOverdue }: EventGroupPr
         }}
       />
       <details>
-        <summary>{text("notices.each", { on, all: all.length })}</summary>
+        {/* Three of them say nearly the same, so each names its group. */}
+        <summary aria-label={`${name}. ${each}`}>{each}</summary>
         <div className="event-list">
           {all.map((event) => (
             <Event
@@ -512,7 +482,7 @@ interface EventProps {
 function Event({ event, checked, change, overdue, setOverdue }: EventProps) {
   const id = useId();
   return (
-    <>
+    <div>
       <Toggle label={text(`notices.event.${event}`)} checked={checked} change={change} />
       {event === "backup_overdue" && checked && (
         <div className="indented short-field">
@@ -536,7 +506,7 @@ function Event({ event, checked, change, overdue, setOverdue }: EventProps) {
           </div>
         </div>
       )}
-    </>
+    </div>
   );
 }
 

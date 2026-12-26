@@ -7,6 +7,7 @@ import { FileIcon } from "./FileIcon";
 import { count } from "./format";
 import { FoundList } from "./Found";
 import { NewestBackups } from "./NewestBackups";
+import { REFRESH_MS } from "./Overview";
 import { useRights } from "./rights";
 import { coverAddress, findAddress, Link, navigate, rescueAddress, searchAddress } from "./router";
 import { useSearches } from "./searching";
@@ -35,13 +36,14 @@ async function loadKnown(id: number): Promise<Answer<Known>> {
  * newest backups to look through, and what to ask before deleting or in an emergency. */
 export function DeviceSearchPage({ id, query }: { id: number; query: string }) {
   const load = useCallback(() => loadKnown(id), [id]);
-  const { value, error, reload } = useLoaded(load, null);
+  const { value, error, reload } = useLoaded(load, REFRESH_MS);
   const { manage } = useRights();
   if (!value) return <Waiting error={error} retry={reload} />;
   const { device, devices, jobs } = value;
   return (
     <>
       <DeviceHead device={device} part="files" nowMs={serverNow()} />
+      {error && <Waiting error={error} />}
       {jobs.length === 0 ? (
         <p className="card empty">{text("job.none")}</p>
       ) : (

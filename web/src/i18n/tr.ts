@@ -350,6 +350,7 @@ export const tr: Messages = {
   "browse.open": "Dosyaları geri al",
   "browse.newest": "Yedeklere göz at",
   "browse.newest.hint": "En yeni yedeği açar. Daha eski bir durumu orada seçebilirsin.",
+  "browse.newest.other": "Yedeklere git",
   "browse.hint": "Geri almak istediklerini işaretle. Bir dosyaya bakmak için adına tıkla.",
   "browse.files": "Yedekteki dosyalar",
   "browse.moment": "Tarih",

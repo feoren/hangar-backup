@@ -2995,6 +2995,11 @@ button.entry:not(:disabled):hover {
   .job-actions .start-run {
     flex-wrap: wrap;
   }
+
+  .job-actions .files {
+    min-width: 0;
+    white-space: normal;
+  }
 }
 
 @media (max-width: 520px) {

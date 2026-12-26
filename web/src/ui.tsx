@@ -20,6 +20,8 @@ import type { Crumb } from "./trail";
 
 interface PageTitleProps {
   title: string;
+  /** Which part of the thing in the title this page is, where the tabs below show it. */
+  part?: string;
   /** The way from the overview to here, without this page. */
   trail?: Crumb[];
   /** What the tab of the browser says before the title, such as how far a backup is. */
@@ -28,7 +30,7 @@ interface PageTitleProps {
 }
 
 /** The heading of a page. Takes the focus, so a screen reader starts here and not at the top. */
-export function PageTitle({ title, trail = [], tab = null, children }: PageTitleProps) {
+export function PageTitle({ title, part, trail = [], tab = null, children }: PageTitleProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus();
@@ -36,9 +38,9 @@ export function PageTitle({ title, trail = [], tab = null, children }: PageTitle
   // Below a computer the name of the page alone would be the same in every tab.
   const place = trail.length > 1 ? trail.at(-1)?.name : undefined;
   useEffect(() => {
-    const parts = [tab, title, place, "Hangar Backup"];
-    document.title = parts.filter((part) => part !== null && part !== undefined).join(" | ");
-  }, [title, tab, place]);
+    const names = [tab, part, title, place, "Hangar Backup"];
+    document.title = names.filter((name) => name !== null && name !== undefined).join(" | ");
+  }, [title, part, tab, place]);
   return (
     <header className="page-title">
       {trail.length > 0 && (
@@ -54,6 +56,7 @@ export function PageTitle({ title, trail = [], tab = null, children }: PageTitle
       )}
       <h1 ref={heading} tabIndex={-1}>
         {title}
+        {part !== undefined && <span className="unseen">, {part}</span>}
       </h1>
       {children && <div className="page-actions">{children}</div>}
     </header>

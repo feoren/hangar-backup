@@ -359,6 +359,7 @@ export const es: Messages = {
   "browse.open": "Recuperar archivos",
   "browse.newest": "Explorar las copias",
   "browse.newest.hint": "Abre la copia más reciente. Allí puedes elegir un estado anterior.",
+  "browse.newest.other": "Ver las copias",
   "browse.hint": "Marca lo que quieras recuperar. Haz clic en un nombre para ver un archivo.",
   "browse.files": "Archivos de la copia",
   "browse.moment": "Estado del",

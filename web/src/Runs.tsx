@@ -1,4 +1,4 @@
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   changeLatest,
@@ -163,7 +163,15 @@ function RunList({ device, job, result, withJobs }: RunListProps) {
   const [chosen, setChosen] = useState<ReadonlySet<number>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [deleted, setDeleted] = useState({ amount: 0, turn: 0 });
-  const [all, setAll] = useState(false);
+  // The oldest one that is on the screen by request, so nobody loses sight of what they chose.
+  const [downTo, setDownTo] = useState(Infinity);
+  // The one the focus goes to; an object, as the same one may be asked for twice.
+  const [next, setNext] = useState<{ id: number } | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!next) return;
+    list.current?.querySelector<HTMLElement>(`[data-run="${String(next.id)}"] a`)?.focus();
+  }, [next]);
   if (!loaded) return <Waiting error={error} />;
   const { runs: value, nowMs } = loaded;
   const last = value.at(-1);
@@ -171,8 +179,9 @@ function RunList({ device, job, result, withJobs }: RunListProps) {
   const known = [...value, ...older.filter((run) => !last || run.id < last.id)];
   // Whoever wants more than the last few says so; one more line is shown rather than a button for it.
   const first = withJobs ? FIRST_OF_ALL : FIRST_OF_JOB;
-  const few = !all && known.length > first + 1;
-  const runs = few ? known.slice(0, first) : known;
+  const shown = Math.max(first, known.filter(({ id }) => id >= downTo).length);
+  const few = known.length > shown + 1;
+  const runs = few ? known.slice(0, shown) : known;
   if (runs.length === 0) {
     const narrowed = withJobs && isFiltered({ device, job, result });
     return (
@@ -183,8 +192,10 @@ function RunList({ device, job, result, withJobs }: RunListProps) {
   }
 
   const loadMore = async () => {
+    // The button may be gone after this: the focus goes on to the first line that is new.
     if (few) {
-      setAll(true);
+      setDownTo(0);
+      setNext(known[shown] ?? null);
       return;
     }
     const answer = await fetchRuns({ device, job, result, before: runs.at(-1)?.id ?? null });
@@ -193,18 +204,21 @@ function RunList({ device, job, result, withJobs }: RunListProps) {
     // With everything shown so far, so nothing falls between the first page and the next.
     setOlder([...runs, ...answer.value]);
     setEnd(answer.value.length < RUNS_PER_PAGE);
+    setDownTo(0);
+    setNext(answer.value[0] ?? runs.at(-1) ?? null);
   };
   const free = runs.filter((run) => deletable(run, nowMs));
   // Whatever was deleted or kept since is chosen no more.
   const picked = free.filter(({ id }) => chosen.has(id));
   const choose = (ids: number[], on: boolean) => {
-    const next = new Set(picked.map(({ id }) => id));
+    const now = new Set(picked.map(({ id }) => id));
     for (const id of ids) {
-      if (on) next.add(id);
-      else next.delete(id);
+      if (on) now.add(id);
+      else now.delete(id);
     }
     setDeleted({ amount: 0, turn: 0 });
-    setChosen(next);
+    setChosen(now);
+    setDownTo((before) => Math.min(before, runs.at(-1)?.id ?? before));
   };
   const take = (changes: Change[]) => {
     // Only the first page is asked for again.
@@ -235,7 +249,7 @@ function RunList({ device, job, result, withJobs }: RunListProps) {
     <>
       {error && <Waiting error={error} />}
       {!deleting && <Deleted key={deleted.turn} amount={deleted.amount} />}
-      <div className="lists" data-still={!manage || undefined}>
+      <div ref={list} className="lists" data-still={!manage || undefined}>
         {withJobs ? (
           byDay(runs, (run) => run.startedAt * 1000).map(({ startMs, items }) => (
             <section key={startMs} className="day">
@@ -348,7 +362,7 @@ function RunRow({ run, time, nowMs, withJob, chosen, choose, changed }: RunRowPr
   const { manage } = useRights();
   const locked = isLocked(run, nowMs);
   return (
-    <li className="row" data-chosen={chosen || undefined}>
+    <li className="row" data-run={run.id} data-chosen={chosen || undefined}>
       <span className="row-pick">
         {manage && run.restorable && (
           <label className="pick">

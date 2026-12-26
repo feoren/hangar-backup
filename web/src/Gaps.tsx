@@ -19,7 +19,7 @@ import { setLeftOut } from "./LargePage";
 import { REFRESH_MS } from "./Overview";
 import { lastName, parentOf, shownPath } from "./paths";
 import { useRights } from "./rights";
-import { Link } from "./router";
+import { deviceSettingsAddress, Link } from "./router";
 import { Warnings } from "./RunParts";
 import { patternFor } from "./suggestions";
 import { text } from "./text";
@@ -220,7 +220,7 @@ function Fixing({ failed, ...props }: GapsProps & { failed: boolean }) {
       first={
         <>
           {FULL.has(code) && (
-            <Link to={`/devices/${String(device.id)}`} className="button quiet gaps-way">
+            <Link to={deviceSettingsAddress(device.id)} className="button quiet gaps-way">
               {text("gaps.device")}
             </Link>
           )}

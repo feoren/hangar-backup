@@ -368,6 +368,7 @@ export const fr: Messages = {
   "browse.open": "Récupérer des fichiers",
   "browse.newest": "Parcourir les sauvegardes",
   "browse.newest.hint": "Ouvre la sauvegarde la plus récente. Tu y choisis un état plus ancien.",
+  "browse.newest.other": "Voir les sauvegardes",
   "browse.hint": "Coche ce que tu veux récupérer. Clique sur un nom pour voir un fichier.",
   "browse.files": "Fichiers de la sauvegarde",
   "browse.moment": "État du",

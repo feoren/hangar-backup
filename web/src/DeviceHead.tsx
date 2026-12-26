@@ -11,7 +11,7 @@ import { text } from "./text";
 import { belowOverview } from "./trail";
 import { PageTitle } from "./ui";
 
-export type DevicePart = "jobs" | "files" | "settings";
+type DevicePart = "jobs" | "files" | "settings";
 
 interface DeviceHeadProps {
   device: Device;
@@ -36,7 +36,11 @@ export function DeviceHead({ device, part, nowMs, children }: DeviceHeadProps) {
   ] as const;
   return (
     <>
-      <PageTitle title={device.name} trail={belowOverview()}>
+      <PageTitle
+        title={device.name}
+        part={parts.find((one) => one.part === part)?.name ?? ""}
+        trail={belowOverview()}
+      >
         {children}
       </PageTitle>
       <p className="subtitle">

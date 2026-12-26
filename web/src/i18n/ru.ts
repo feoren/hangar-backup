@@ -357,6 +357,7 @@ export const ru: Messages = {
   "browse.open": "Вернуть файлы",
   "browse.newest": "Просмотреть копии",
   "browse.newest.hint": "Открывает самую новую копию. Более раннее состояние можно выбрать там.",
+  "browse.newest.other": "К копиям",
   "browse.hint": "Отметьте то, что нужно вернуть. Нажмите на имя, чтобы просмотреть файл.",
   "browse.files": "Файлы в копии",
   "browse.moment": "Состояние на",

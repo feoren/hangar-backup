@@ -332,6 +332,7 @@ export const zh: Messages = {
   "browse.open": "找回文件",
   "browse.newest": "浏览备份",
   "browse.newest.hint": "打开最新的备份，可在那里选择更早的状态。",
+  "browse.newest.other": "查看备份",
   "browse.hint": "勾选你想找回的内容。点击名称可查看文件。",
   "browse.files": "备份中的文件",
   "browse.moment": "时间点",

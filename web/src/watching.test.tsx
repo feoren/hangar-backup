@@ -7,7 +7,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { fetchRuns, MAX_DELETIONS } from "./api";
 import { DevicePage, DeviceSettingsPage } from "./DevicePage";
 import { EditJob } from "./JobForm";
-import { Overview } from "./Overview";
+import { Overview, REFRESH_MS } from "./Overview";
 import { History, JobPage, RunPage } from "./Runs";
 import { Settings } from "./Settings";
 import { SnapshotPage } from "./SnapshotPage";
@@ -208,6 +208,38 @@ it("says how many are left when deleting many stops halfway, and goes on from th
   expect(list).toEqual([]);
   expect(document.querySelector("dialog")).toBeNull();
 }, 60_000);
+
+it("shows the last few backups of a job first, and goes on where the new lines start", async () => {
+  const list = runs(Array.from({ length: 15 }, () => "full"));
+  serveInvented({}, ({ path }) => (path.startsWith("/runs?") ? Response.json(list) : undefined));
+  await show(<JobPage id={1} />);
+  const rows = () => document.querySelectorAll(".by-moment .row");
+  expect(rows().length).toBe(10);
+  await click(text("more"));
+  expect(rows().length).toBe(15);
+  expect(rows()[10]?.contains(document.activeElement)).toBe(true);
+});
+
+it("keeps what was chosen on the screen when a backup is added", async () => {
+  const all = runs(Array.from({ length: 12 }, () => "full"));
+  let list = all.slice(1);
+  serveInvented({}, ({ path }) => {
+    return path.startsWith("/runs?") ? Response.json(list) : undefined;
+  });
+  const look = vi.spyOn(globalThis, "setTimeout");
+  await show(<JobPage id={1} />);
+  expect(boxes().length).toBe(11);
+  await press(boxes()[10]);
+  list = all;
+  // The page looks again.
+  act(() => {
+    for (const [again, wait] of look.mock.calls) if (wait === REFRESH_MS) again();
+  });
+  look.mockRestore();
+  await settle();
+  expect(boxes().length).toBe(12);
+  expect(boxes()[11]?.checked).toBe(true);
+});
 
 it("sets the focus on what was deleted instead of losing it", async () => {
   serveInvented();

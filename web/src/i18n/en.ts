@@ -353,6 +353,7 @@ export const en = {
   "browse.open": "Get files back",
   "browse.newest": "Look through backups",
   "browse.newest.hint": "Opens the newest backup. Choose an older state there.",
+  "browse.newest.other": "To the backups",
   "browse.hint": "Tick what you want back. Click a name to look at a file.",
   "browse.files": "Files in the backup",
   "browse.moment": "As of",
@@ -756,7 +757,7 @@ export const en = {
   "notices.group.server": "Server and storage",
   "notices.group.server.hint": "Little space, damage, second copy, lock period and new versions.",
   "notices.group.access": "Access",
-  "notices.group.access.hint": "Sign-in, users, new computers and the boot stick.",
+  "notices.group.access.hint": "Sign-in, users, new computers and the rescue stick.",
   "notices.each": "Choose one by one: {on} of {all}",
   check: "Check",
   "check.text":

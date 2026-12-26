@@ -5,10 +5,11 @@ import { afterEach, describe, expect, it } from "vitest";
 import { DevicePage, DeviceSettingsPage } from "./DevicePage";
 import { DeviceSearchPage } from "./DeviceSearchPage";
 import { FindPage } from "./FindPage";
+import { newestOf } from "./newest";
 import { deviceSettingsAddress, parseRoute } from "./router";
 import { rightsOf, RightsContext } from "./rights";
 import { JobPage } from "./Runs";
-import { clear, serveInvented, show, shown } from "./testing";
+import { clear, problem, serveInvented, show, shown } from "./testing";
 import { text } from "./text";
 
 afterEach(clear);
@@ -29,6 +30,10 @@ describe("the parts of a computer", () => {
       expect(links(".page-tabs")).toEqual(parts);
       const current = document.querySelector(".page-tabs [aria-current]");
       expect(current?.getAttribute("href")).toBe(parts[at]);
+      // Heard with the title, and told apart in the tabs and the history of the browser.
+      const part = current?.textContent ?? "?";
+      expect(document.querySelector("h1")?.textContent).toBe(`Office PC, ${part}`);
+      expect(document.title).toBe(`${part} | Office PC | Hangar Backup`);
       clear();
     }
     expect(parseRoute(deviceSettingsAddress(4))).toEqual({ page: "device_settings", id: 4 });
@@ -62,6 +67,26 @@ describe("the newest backups", () => {
     await show(<FindPage query="" />);
     expect(links(".newest").length).toBeGreaterThan(own.length);
     expect(document.querySelectorAll(".newest h3").length).toBeGreaterThan(1);
+  });
+
+  it("lead to the job where none of the last weeks restores, and leave out what never ran", () => {
+    const job = { id: 1, name: "Documents", deviceId: 1 };
+    const run = { id: 9, jobId: 1, startedAt: 5, restorable: false };
+    const known = (own: (typeof run)[]) => ({
+      jobs: [job],
+      overview: { latest: own, history: [] },
+    });
+    expect(newestOf({ id: 1 }, known([run]))).toEqual([{ job: 1, name: "Documents", run: null }]);
+    expect(newestOf({ id: 1 }, known([]))).toEqual([]);
+    const older = { ...run, id: 4, startedAt: 2, restorable: true };
+    expect(newestOf({ id: 1 }, known([run, older]))[0]?.run?.id).toBe(4);
+    expect(newestOf({ id: 2 }, known([run, older]))).toEqual([]);
+  });
+
+  it("say why they are missing when the server does not answer", async () => {
+    serveInvented({}, ({ path }) => (path === "/overview" ? problem(500, "internal") : undefined));
+    await show(<FindPage query="" />);
+    expect(shown()).toContain(text("error.internal"));
   });
 
   it("make room for what a search found", async () => {

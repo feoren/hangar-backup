@@ -365,6 +365,7 @@ export const de: Messages = {
   "browse.open": "Dateien zurückholen",
   "browse.newest": "Backups durchsehen",
   "browse.newest.hint": "Öffnet das neueste Backup. Einen älteren Stand wählst du dort.",
+  "browse.newest.other": "Zu den Backups",
   "browse.hint":
     "Hake an, was du zurückholen willst. Klicke auf einen Namen, um eine Datei anzusehen.",
   "browse.files": "Dateien im Backup",

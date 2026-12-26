@@ -317,7 +317,9 @@ describe("a member", () => {
     const open = [
       "/devices/1",
       "/devices/2",
+      "/devices/1/search",
       "/devices/1/search?q=plan",
+      "/devices/1/settings",
       "/jobs/1",
       "/runs",
       `/runs/${String(runId)}`,

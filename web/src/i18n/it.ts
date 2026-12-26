@@ -358,6 +358,7 @@ export const it: Messages = {
   "browse.open": "Recupera file",
   "browse.newest": "Sfoglia i backup",
   "browse.newest.hint": "Apre il backup più recente. Lì puoi scegliere uno stato precedente.",
+  "browse.newest.other": "Vai ai backup",
   "browse.hint": "Spunta ciò che vuoi recuperare. Fai clic su un nome per vedere un file.",
   "browse.files": "File nel backup",
   "browse.moment": "Stato del",

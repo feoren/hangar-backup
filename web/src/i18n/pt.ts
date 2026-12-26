@@ -361,6 +361,7 @@ export const pt: Messages = {
   "browse.open": "Recuperar ficheiros",
   "browse.newest": "Explorar as cópias",
   "browse.newest.hint": "Abre a cópia mais recente. Lá escolhes um estado anterior.",
+  "browse.newest.other": "Ver as cópias",
   "browse.hint": "Marca o que queres recuperar. Clica num nome para ver um ficheiro.",
   "browse.files": "Ficheiros da cópia",
   "browse.moment": "Estado de",
@@ -467,9 +468,9 @@ export const pt: Messages = {
   "run.full.hint": "Volta a ler cada ficheiro.",
   "device.about": "Sobre este computador",
   "device.parts": "Secções deste computador",
-  "device.leave": "Desligar ou remover",
+  "device.leave": "Desligar do servidor ou remover",
   "device.leave.text":
-    "Desligar termina a ligação e mantém as cópias. Remover apaga também todas as cópias.",
+    "Desligar do servidor termina a ligação e mantém as cópias. Remover apaga também todas as cópias.",
   "device.remove.short": "Remover computador",
   "device.added.next": "Escolhe agora de que se faz a cópia neste computador.",
   "install.intro":

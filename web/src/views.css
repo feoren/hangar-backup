@@ -1008,3 +1008,19 @@ a.map-tile:hover .tile-name {
     overflow-wrap: anywhere;
   }
 }
+
+/* Their lines are as high as a finger already. The wider area of other links would lie over the next. */
+@media (pointer: coarse) {
+  .newest li a,
+  .page-tabs a {
+    padding-block: 0;
+    margin-block: 0;
+  }
+}
+
+/* Each line is as high as a finger here. */
+@media (pointer: coarse) {
+  .event-list {
+    row-gap: 0;
+  }
+}
