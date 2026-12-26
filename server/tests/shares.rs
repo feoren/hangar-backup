@@ -1143,35 +1143,31 @@ async fn the_last_guess_ends_a_link_only_once_it_was_wrong() {
     let made = setup.protect(FILE, "sesame", Value::Null).await;
     let token = made.body["token"].as_str().unwrap().to_owned();
     let pool = setup.server.app.store.pool();
+    // What the database holds while the last one is being checked. Set by hand: on a busy computer the
+    // check itself is over before anybody has looked.
+    setup.sql("UPDATE shares SET guesses = 20").await;
+    assert_eq!(setup.list().await.len(), 1);
+    let shares = &setup.server.app.shares;
+    let others = shares.open(&token, None, common::people::now_ms()).await;
+    assert!(matches!(
+        others.err().unwrap(),
+        hangar_backup_server::shares::ShareError::Password
+    ));
+
+    // And a right one does go through that state.
     setup.sql("UPDATE shares SET guesses = 19").await;
-    let app = setup.server.app.clone();
-    let asked = tokio::spawn({
-        let token = token.clone();
-        async move {
-            let password = Some("sesame".to_owned().into());
-            app.shares
-                .open(&token, password, common::people::now_ms())
-                .await
-                .is_ok()
-        }
-    });
-    let mut in_the_middle = 0;
-    while !asked.is_finished() {
-        in_the_middle += usize::from(guesses(&pool).await == 20);
-        assert_eq!(setup.list().await.len(), 1);
-        let others = setup
-            .server
-            .app
-            .shares
-            .open(&token, None, common::people::now_ms());
-        let refused = others.await.err().unwrap();
-        assert!(matches!(
-            refused,
-            hangar_backup_server::shares::ShareError::Password
-        ));
-    }
-    assert!(in_the_middle > 0);
-    assert!(asked.await.unwrap());
+    setup.sql("CREATE TABLE seen (guesses INTEGER)").await;
+    setup
+        .sql(
+            "CREATE TRIGGER see AFTER UPDATE OF guesses ON shares \
+             BEGIN INSERT INTO seen VALUES (NEW.guesses); END",
+        )
+        .await;
+    let right = look_with(&setup.server, &token, json!("sesame")).await;
+    assert_eq!(right.status, 200);
+    let seen = sqlx::query_scalar::<_, i64>("SELECT guesses FROM seen ORDER BY rowid");
+    assert_eq!(seen.fetch_all(&pool).await.unwrap(), [20, 19]);
+    setup.sql("DROP TRIGGER see").await;
     assert_eq!(guesses(&pool).await, 19);
     let wrong = look_with(&setup.server, &token, json!("wrong1")).await;
     assert_eq!(wrong.code(), "share_password");
