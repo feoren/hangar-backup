@@ -781,6 +781,8 @@ aside .label small {
 .trail ol {
   display: flex;
   flex-wrap: wrap;
+  margin: 0;
+  padding: 0;
   list-style: none;
 }
 
@@ -973,10 +975,11 @@ section.empty {
   width: 100%;
 }
 
+/* In columns, so the second line stands below the first. */
 .facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 16px 40px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr));
+  gap: 16px 24px;
 }
 
 .facts dt {
@@ -2561,10 +2564,6 @@ dialog[open] {
   flex-wrap: nowrap;
 }
 
-.job-actions .files .icon {
-  color: var(--accent);
-}
-
 /* Lower beside a job for a mouse; a finger needs its 44 px. */
 @media (pointer: fine) {
   .job:not(.alone) :is(.files, .start-run > button, .progress button) {
@@ -2588,10 +2587,6 @@ dialog[open] {
 .about {
   display: grid;
   gap: 18px;
-}
-
-.about .facts {
-  gap: 14px 40px;
 }
 
 .actions.at-start {
@@ -2805,10 +2800,6 @@ button.entry:not(:disabled):hover {
 
 .listing .entry .icon {
   color: var(--muted);
-}
-
-.listing button.entry .icon {
-  color: var(--accent);
 }
 
 .listing li {
@@ -3405,10 +3396,6 @@ button.entry:not(:disabled):hover {
   color: var(--muted);
 }
 
-.entry-icon[data-type="directory"] {
-  color: var(--accent);
-}
-
 .entry-name {
   display: grid;
   min-width: 0;
@@ -3564,7 +3551,7 @@ button.entry:not(:disabled):hover {
 }
 
 .restore-what summary {
-  color: var(--accent);
+  color: var(--muted);
   cursor: pointer;
 }
 
@@ -5889,10 +5876,6 @@ ol.disk-notes {
   border-radius: 8px;
 }
 
-.tile-picture[data-type="directory"] {
-  color: var(--accent);
-}
-
 .tile-picture > canvas {
   position: absolute;
   inset: 0;
@@ -6073,7 +6056,7 @@ ol.disk-notes {
   color: var(--ok);
 }
 
-.protect > ul {
+.protect ul {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr));
   gap: 10px 24px;

@@ -356,6 +356,8 @@ export const it: Messages = {
   // Browsing and restoring
   "run.details": "Dettagli",
   "browse.open": "Recupera file",
+  "browse.newest": "Sfoglia i backup",
+  "browse.newest.hint": "Apre il backup più recente. Lì puoi scegliere uno stato precedente.",
   "browse.hint": "Spunta ciò che vuoi recuperare. Fai clic su un nome per vedere un file.",
   "browse.files": "File nel backup",
   "browse.moment": "Stato del",
@@ -461,6 +463,10 @@ export const it: Messages = {
   "run.full": "Avvia backup completo",
   "run.full.hint": "Rilegge ogni file.",
   "device.about": "Informazioni su questo computer",
+  "device.parts": "Sezioni di questo computer",
+  "device.leave": "Scollegare o rimuovere",
+  "device.leave.text":
+    "Scollegare chiude la connessione e conserva i backup. Rimuovere elimina anche tutti i backup.",
   "device.remove.short": "Rimuovi computer",
   "device.added.next": "Ora scegli di cosa fare il backup su questo computer.",
   "install.intro":
@@ -756,6 +762,14 @@ export const it: Messages = {
   "notices.event.store_damaged": "Dei dati salvati sono danneggiati",
   "notices.event.copy_failed": "La seconda copia è fallita",
   "notices.event.disk_low": "Lo spazio sta per finire",
+  "notices.group.backups": "Backup",
+  "notices.group.backups.hint": "Non riusciti, incompleti, in ritardo o eliminati.",
+  "notices.group.server": "Server e spazio",
+  "notices.group.server.hint":
+    "Poco spazio, danni, seconda copia, periodo di protezione e nuove versioni.",
+  "notices.group.access": "Accesso",
+  "notices.group.access.hint": "Accesso, utenti, nuovi computer e la chiavetta di avvio.",
+  "notices.each": "Scegli uno per uno: {on} di {all}",
   check: "Verifica",
   "check.text":
     "Il server rilegge tutto ciò che conserva e trova i danni prima che ti serva un backup.",
@@ -1815,6 +1829,7 @@ export const it: Messages = {
     "Apri il backup e guarda i tuoi file, oppure aggiungi un altro computer nella panoramica.",
   leave: "Spesso escluso",
   "leave.patterns": "Mostra i criteri",
+  "leave.hint": "Selezionato significa: non entra nel backup.",
   "leave.patterns.of": "Mostra i criteri di {name}",
   "leave.saves": "Risparmia {size}",
   "leave.saves.least": "Risparmia almeno {size}",

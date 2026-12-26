@@ -240,15 +240,15 @@ function NoticeForm({ start }: { start: NoticeSettings }) {
       </div>
       <fieldset className="events" disabled={channels.length === 0}>
         <legend>{text("notices.when")}</legend>
-        {NOTICE_EVENTS.map((event) => (
-          <Event
-            key={event}
-            event={event}
-            checked={events.includes(event)}
-            change={(on) =>
+        {GROUPS.map((group) => (
+          <EventGroup
+            key={group}
+            group={group}
+            events={events}
+            change={(some, on) =>
               void change("events", {
                 ...shown,
-                events: NOTICE_EVENTS.filter((e) => (e === event ? on : events.includes(e))),
+                events: NOTICE_EVENTS.filter((e) => (some.includes(e) ? on : events.includes(e))),
               })
             }
             overdue={shown.overdueDays}
@@ -420,6 +420,84 @@ function TestResult({ error }: { error: string | null }) {
     <span role="alert" className="error">
       {text("notices.failed", { reason: error })}
     </span>
+  );
+}
+
+const GROUPS = ["backups", "server", "access"] as const;
+type Group = (typeof GROUPS)[number];
+
+/** Where somebody looks for each of them. */
+const GROUP_OF: Record<NoticeEvent, Group> = {
+  backup_failed: "backups",
+  backup_gaps: "backups",
+  backup_overdue: "backups",
+  mass_change: "backups",
+  store_damaged: "server",
+  copy_failed: "server",
+  disk_low: "server",
+  trial_failed: "backups",
+  quota_near: "server",
+  folder_empty: "backups",
+  nothing_new: "backups",
+  server_update: "server",
+  drill_due: "server",
+  lock_raised: "server",
+  lock_lowering: "server",
+  clock_jumped: "server",
+  rescue_code: "access",
+  rescue_used: "access",
+  password_known: "access",
+  member_added: "access",
+  backups_deleted: "backups",
+  copy_weakened: "server",
+  backups_weakened: "backups",
+  member_access: "access",
+  device_added: "access",
+  trials_off: "server",
+  passkey_added: "access",
+};
+
+interface EventGroupProps {
+  group: Group;
+  events: NoticeEvent[];
+  change: (some: NoticeEvent[], on: boolean) => void;
+  overdue: number;
+  setOverdue: (days: number) => void;
+}
+
+/** What belongs together, to turn on and off at once or one by one. */
+function EventGroup({ group, events, change, overdue, setOverdue }: EventGroupProps) {
+  const all = NOTICE_EVENTS.filter((event) => GROUP_OF[event] === group);
+  const on = all.filter((event) => events.includes(event)).length;
+  return (
+    <div className="event-group">
+      <Toggle
+        label={<strong>{text(`notices.group.${group}`)}</strong>}
+        hint={text(`notices.group.${group}.hint`)}
+        checked={on === all.length}
+        some={on > 0 && on < all.length}
+        change={(wanted) => {
+          change(all, wanted);
+        }}
+      />
+      <details>
+        <summary>{text("notices.each", { on, all: all.length })}</summary>
+        <div className="event-list">
+          {all.map((event) => (
+            <Event
+              key={event}
+              event={event}
+              checked={events.includes(event)}
+              change={(wanted) => {
+                change([event], wanted);
+              }}
+              overdue={overdue}
+              setOverdue={setOverdue}
+            />
+          ))}
+        </div>
+      </details>
+    </div>
   );
 }
 

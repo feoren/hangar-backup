@@ -7,7 +7,7 @@ import { findAt } from "./at";
 import { AtPage } from "./AtPage";
 import { fetchDevices, RUNS_PER_PAGE } from "./api";
 import { CoverPage } from "./CoverPage";
-import { DevicePage } from "./DevicePage";
+import { DeviceSearchPage } from "./DeviceSearchPage";
 import { notNamed, verdictOf, without, type Cover } from "./measure";
 import { QuickSearch } from "./QuickSearch";
 import { coverAddress, parseRoute } from "./router";
@@ -180,7 +180,7 @@ describe("the check before deleting", () => {
 
   it("is reached from the computer and by its words in the quick search", async () => {
     serveInvented();
-    await show(<DevicePage id={1} />);
+    await show(<DeviceSearchPage id={1} query="" />);
     expect(document.querySelector(`a[href="${coverAddress(1)}"]`)).not.toBeNull();
     clear();
     serveInvented();

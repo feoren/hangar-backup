@@ -366,7 +366,7 @@ describe("the look of a computer", () => {
 
   it("is stored: a group that is there already, a sign and a color", async () => {
     serveInvented({ groups: true });
-    await open("/devices/4");
+    await open("/devices/4/settings");
     await click(text("look"));
     const field = document.querySelector<HTMLInputElement>("dialog input");
     if (!field) throw new Error("no field");
@@ -394,7 +394,7 @@ describe("the look of a computer", () => {
     serveInvented({}, ({ path }) =>
       path === "/devices/1/look" ? problem(500, "internal") : undefined,
     );
-    await open("/devices/1");
+    await open("/devices/1/settings");
     await click(text("look"));
     await click(text("look.group.family"));
     await press(save());

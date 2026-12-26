@@ -5,7 +5,7 @@ import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { comingMoment } from "./days";
-import { DevicePage } from "./DevicePage";
+import { DevicePage, DeviceSettingsPage } from "./DevicePage";
 import { Overview } from "./Overview";
 import { nextMorning } from "./Pause";
 import { quotaLevel } from "./Quota";
@@ -221,7 +221,7 @@ describe("the limit of a computer", () => {
 
   it("is set in GB or TB and taken away again", async () => {
     serveInvented();
-    await show(<DevicePage id={1} />);
+    await show(<DeviceSettingsPage id={1} />);
     expect(document.querySelector(".quota meter")).toBeNull();
     await click(text("quota.set"));
     const input = document.querySelector<HTMLInputElement>("#quota-amount");
@@ -242,7 +242,7 @@ describe("the limit of a computer", () => {
 
   it("names the ways out when it comes near", async () => {
     serveInvented({ alarms: true });
-    await show(<DevicePage id={4} />);
+    await show(<DeviceSettingsPage id={4} />);
     const card = document.querySelector(".quota");
     expect(card?.textContent).toContain(text("quota.near"));
     const ways = [...(card?.querySelectorAll("li a") ?? [])].map((a) => a.getAttribute("href"));
@@ -259,10 +259,14 @@ describe("the limit of a computer", () => {
       method: "PUT",
       body: JSON.stringify({ bytes: 2e9 }),
     });
-    await show(<DevicePage id={1} />);
+    await show(<DeviceSettingsPage id={1} />);
     expect(document.querySelector(".quota .notice")?.textContent).toContain(
       text("quota.full.text"),
     );
+    clear();
+    await show(<DevicePage id={1} />);
+    // Beside the jobs it says so as well, with the way to the limit.
+    expect(document.querySelector('.notice a[href="/devices/1/settings"]')).not.toBeNull();
     await click(text("run.start"));
     expect(document.querySelector(".start-run .error")?.textContent).toBe(text("error.quota"));
   });
@@ -270,7 +274,7 @@ describe("the limit of a computer", () => {
 
 it("wakes a computer for its planned backups", async () => {
   serveInvented();
-  await show(<DevicePage id={1} />);
+  await show(<DeviceSettingsPage id={1} />);
   await click(text("wake"));
   expect(sent).toEqual([]);
   const form = [...document.querySelectorAll("form")].find((one) =>

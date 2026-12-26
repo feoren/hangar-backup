@@ -238,18 +238,26 @@ export function Choice({ name, checked, choose, label, hint, disabled }: ChoiceP
 }
 
 interface ToggleProps {
-  label: string;
+  label: ReactNode;
   hint?: ReactNode;
   checked: boolean;
+  /** It stands for several, of which only some are on. */
+  some?: boolean;
   change: (checked: boolean) => void;
   disabled?: boolean;
 }
 
 /** Something that is on or off, in words with a box before them. */
-export function Toggle({ label, hint, checked, change, disabled }: ToggleProps) {
+export function Toggle({ label, hint, checked, some = false, change, disabled }: ToggleProps) {
+  const box = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    // There is no attribute for it, and a click takes it away.
+    if (box.current) box.current.indeterminate = some;
+  }, [some, checked]);
   return (
     <label className="choice">
       <input
+        ref={box}
         type="checkbox"
         checked={checked}
         disabled={disabled}

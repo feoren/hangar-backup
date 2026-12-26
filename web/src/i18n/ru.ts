@@ -355,6 +355,8 @@ export const ru: Messages = {
   // Browsing and restoring
   "run.details": "Подробности",
   "browse.open": "Вернуть файлы",
+  "browse.newest": "Просмотреть копии",
+  "browse.newest.hint": "Открывает самую новую копию. Более раннее состояние можно выбрать там.",
   "browse.hint": "Отметьте то, что нужно вернуть. Нажмите на имя, чтобы просмотреть файл.",
   "browse.files": "Файлы в копии",
   "browse.moment": "Состояние на",
@@ -459,6 +461,10 @@ export const ru: Messages = {
   "run.full": "Запустить полную копию",
   "run.full.hint": "Читает каждый файл заново.",
   "device.about": "Об этом компьютере",
+  "device.parts": "Разделы этого компьютера",
+  "device.leave": "Отключить или удалить",
+  "device.leave.text":
+    "Отключение завершает соединение и сохраняет копии. Удаление стирает и все копии.",
   "device.remove.short": "Удалить компьютер",
   "device.added.next": "Теперь выберите, что копировать с него.",
   "install.intro":
@@ -754,6 +760,13 @@ export const ru: Messages = {
   "notices.event.store_damaged": "Сохранённые данные повреждены",
   "notices.event.copy_failed": "Вторая копия не удалась",
   "notices.event.disk_low": "Заканчивается место",
+  "notices.group.backups": "Копии",
+  "notices.group.backups.hint": "Неудачные, неполные, просроченные или удалённые.",
+  "notices.group.server": "Сервер и место",
+  "notices.group.server.hint": "Мало места, повреждения, вторая копия, срок защиты и новые версии.",
+  "notices.group.access": "Доступ",
+  "notices.group.access.hint": "Вход, пользователи, новые компьютеры и загрузочная флешка.",
+  "notices.each": "Выбрать по одному: {on} из {all}",
   check: "Проверка",
   "check.text":
     "Сервер заново читает всё, что хранит, и находит повреждения раньше, чем вам понадобится копия.",
@@ -1803,6 +1816,7 @@ export const ru: Messages = {
     "Откройте копию и посмотрите свои файлы или добавьте в обзоре ещё один компьютер.",
   leave: "Часто исключают",
   "leave.patterns": "Показать шаблоны",
+  "leave.hint": "Отмеченное не попадёт в копию.",
   "leave.patterns.of": "Показать шаблоны: {name}",
   "leave.saves": "Экономит {size}",
   "leave.saves.least": "Экономит не менее {size}",

@@ -5,7 +5,7 @@ import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import { fetchRuns, MAX_DELETIONS } from "./api";
-import { DevicePage } from "./DevicePage";
+import { DevicePage, DeviceSettingsPage } from "./DevicePage";
 import { EditJob } from "./JobForm";
 import { Overview } from "./Overview";
 import { History, JobPage, RunPage } from "./Runs";
@@ -192,6 +192,8 @@ it("says how many are left when deleting many stops halfway, and goes on from th
     return Response.json({ deleted: ids, refused: [] });
   });
   await show(<History />);
+  // All of them means all that are shown: nobody deletes what they have not seen.
+  await click(text("more"));
   await press(boxes()[0]);
   await click(text("browse.all"));
   await press(document.querySelector<HTMLElement>(".chosen-bar .danger"));
@@ -308,7 +310,7 @@ it("leads from an opened backup to the versions of a file", async () => {
 
 it("limits a computer that can be limited, and offers it to no other", async () => {
   serveInvented();
-  await show(<DevicePage id={1} />);
+  await show(<DeviceSettingsPage id={1} />);
   await press(field(text("limits.battery")));
   await press(field(text("limits.speed")));
   type(field(text("limits.speed.unit")), "20");
@@ -339,7 +341,7 @@ it("sends the limits that were set and nothing for a computer that has none", as
         ])
       : undefined,
   );
-  await show(<DevicePage id={1} />);
+  await show(<DeviceSettingsPage id={1} />);
   expect(document.querySelector("section[aria-labelledby=limits] form")).toBeNull();
 });
 

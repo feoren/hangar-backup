@@ -161,10 +161,10 @@ export function Overview({ keySaved }: OverviewProps) {
         )
       ) : (
         <>
+          <Health {...value} />
           <Alarms all={value} reload={reload} />
           <Concerns all={value} reload={reload} />
           {manage && <CopyTrouble />}
-          <Health {...value} />
           {manage && (
             <>
               {isFirstTime(value) && <GoOnStarting />}

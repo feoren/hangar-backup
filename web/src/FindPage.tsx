@@ -6,6 +6,7 @@ import { count } from "./format";
 import { FoundList } from "./Found";
 import { Icon } from "./Icon";
 import { fetchKnown, type Known } from "./known";
+import { NewestBackups } from "./NewestBackups";
 import { Link } from "./router";
 import { useSearches, type Searched } from "./searching";
 import { text } from "./text";
@@ -22,7 +23,7 @@ export function FindPage({ query }: { query: string }) {
   );
   return (
     <>
-      <PageTitle title={text("search")} />
+      <PageTitle title={text("nav.files")} />
       {searchable.length === 0 ? (
         <section className="card empty">
           <p>{text("find.nowhere")}</p>
@@ -31,8 +32,12 @@ export function FindPage({ query }: { query: string }) {
           </Link>
         </section>
       ) : (
-        <SearchForm query={query} />
+        <section className="card" aria-labelledby="search">
+          <h2 id="search">{text("search")}</h2>
+          <SearchForm query={query} />
+        </section>
       )}
+      {query === "" && searchable.length > 0 && <NewestBackups />}
       {query !== "" && searchable.length > 0 && (
         <Everywhere key={query} query={query} searchable={searchable} {...value} />
       )}

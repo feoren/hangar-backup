@@ -353,6 +353,8 @@ export const pl: Messages = {
   // Browsing and restoring
   "run.details": "Szczegóły",
   "browse.open": "Odzyskaj pliki",
+  "browse.newest": "Przeglądaj kopie",
+  "browse.newest.hint": "Otwiera najnowszą kopię. Starszy stan wybierzesz tam.",
   "browse.hint": "Zaznacz, co chcesz odzyskać. Kliknij nazwę, aby obejrzeć plik.",
   "browse.files": "Pliki w kopii",
   "browse.moment": "Stan z",
@@ -458,6 +460,10 @@ export const pl: Messages = {
   "run.full": "Uruchom pełną kopię",
   "run.full.hint": "Odczytuje każdy plik od nowa.",
   "device.about": "O tym komputerze",
+  "device.parts": "Sekcje tego komputera",
+  "device.leave": "Odłącz lub usuń",
+  "device.leave.text":
+    "Odłączenie kończy połączenie i zachowuje kopie. Usunięcie kasuje też wszystkie kopie.",
   "device.remove.short": "Usuń komputer",
   "device.added.next": "Wybierz teraz, co ma być z niego kopiowane.",
   "install.intro":
@@ -752,6 +758,14 @@ export const pl: Messages = {
   "notices.event.store_damaged": "Zapisane dane są uszkodzone",
   "notices.event.copy_failed": "Druga kopia się nie powiodła",
   "notices.event.disk_low": "Kończy się miejsce",
+  "notices.group.backups": "Kopie",
+  "notices.group.backups.hint": "Nieudane, niepełne, spóźnione lub usunięte.",
+  "notices.group.server": "Serwer i miejsce",
+  "notices.group.server.hint":
+    "Mało miejsca, uszkodzenia, druga kopia, okres ochronny i nowe wersje.",
+  "notices.group.access": "Dostęp",
+  "notices.group.access.hint": "Logowanie, użytkownicy, nowe komputery i pendrive ratunkowy.",
+  "notices.each": "Wybierz pojedynczo: {on} z {all}",
   check: "Sprawdzanie",
   "check.text":
     "Serwer ponownie czyta wszystko, co przechowuje, i znajduje uszkodzenia, zanim będziesz potrzebować kopii.",
@@ -1799,6 +1813,7 @@ export const pl: Messages = {
     "Otwórz kopię i obejrzyj swoje pliki albo dodaj w przeglądzie kolejny komputer.",
   leave: "Często pomijane",
   "leave.patterns": "Pokaż wzorce",
+  "leave.hint": "Zaznaczone oznacza: to nie trafi do kopii.",
   "leave.patterns.of": "Pokaż wzorce: {name}",
   "leave.saves": "Oszczędza {size}",
   "leave.saves.least": "Oszczędza co najmniej {size}",

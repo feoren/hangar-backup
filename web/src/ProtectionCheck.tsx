@@ -245,19 +245,33 @@ function Points({ points, kept, keep }: PointsProps) {
       </div>
     );
   }
-  const done = points.filter(({ state }) => state === "done").length;
+  const done = points.filter(({ state }) => state === "done");
   return (
     <section className="card protect" aria-labelledby="protect">
       <header>
         <h2 id="protect">{text("protect")}</h2>
-        <small>{text("protect.count", { done, all: points.length })}</small>
+        <small>{text("protect.count", { done: done.length, all: points.length })}</small>
         {hideButton}
       </header>
       <ul>
-        {points.map((point) => (
-          <PointLine key={point.name} {...point} />
-        ))}
+        {points
+          .filter(({ state }) => state !== "done")
+          .map((point) => (
+            <PointLine key={point.name} {...point} />
+          ))}
       </ul>
+      {done.length > 0 && (
+        <details>
+          <summary>
+            {text("protect.done")}: {done.length}
+          </summary>
+          <ul>
+            {done.map((point) => (
+              <PointLine key={point.name} {...point} />
+            ))}
+          </ul>
+        </details>
+      )}
     </section>
   );
 }

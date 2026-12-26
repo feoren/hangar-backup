@@ -351,6 +351,8 @@ export const en = {
   // Browsing and restoring
   "run.details": "Details",
   "browse.open": "Get files back",
+  "browse.newest": "Look through backups",
+  "browse.newest.hint": "Opens the newest backup. Choose an older state there.",
   "browse.hint": "Tick what you want back. Click a name to look at a file.",
   "browse.files": "Files in the backup",
   "browse.moment": "As of",
@@ -455,6 +457,10 @@ export const en = {
   "run.full": "Start full backup",
   "run.full.hint": "Reads every file again.",
   "device.about": "About this computer",
+  "device.parts": "Parts of this computer",
+  "device.leave": "Detach or remove",
+  "device.leave.text":
+    "Detaching ends the connection and keeps the backups. Removing also deletes all backups.",
   "device.remove.short": "Remove computer",
   "device.added.next": "Now choose what is backed up from it.",
   "install.intro":
@@ -745,6 +751,13 @@ export const en = {
   "notices.event.store_damaged": "Stored data is damaged",
   "notices.event.copy_failed": "The second copy failed",
   "notices.event.disk_low": "Storage space is running low",
+  "notices.group.backups": "Backups",
+  "notices.group.backups.hint": "Failed, incomplete, overdue or deleted.",
+  "notices.group.server": "Server and storage",
+  "notices.group.server.hint": "Little space, damage, second copy, lock period and new versions.",
+  "notices.group.access": "Access",
+  "notices.group.access.hint": "Sign-in, users, new computers and the boot stick.",
+  "notices.each": "Choose one by one: {on} of {all}",
   check: "Check",
   "check.text":
     "The server reads everything it stores again and finds damage before you need a backup.",
@@ -1784,6 +1797,7 @@ export const en = {
     "Open the backup and have a look at your files, or add another computer in the overview.",
   leave: "Often left out",
   "leave.patterns": "Show patterns",
+  "leave.hint": "Ticked means: this does not go into the backup.",
   "leave.patterns.of": "Show the patterns of {name}",
   "leave.saves": "Saves {size}",
   "leave.saves.least": "Saves at least {size}",

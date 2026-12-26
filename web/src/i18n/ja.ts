@@ -357,6 +357,8 @@ export const ja: Messages = {
   // Browsing and restoring
   "run.details": "詳細",
   "browse.open": "ファイルを取り戻す",
+  "browse.newest": "バックアップの中を見る",
+  "browse.newest.hint": "最新のバックアップを開きます。以前の状態はそこで選べます。",
   "browse.hint":
     "戻したいものにチェックを入れてください。名前をクリックするとファイルを表示できます。",
   "browse.files": "バックアップ内のファイル",
@@ -463,6 +465,10 @@ export const ja: Messages = {
   "run.full": "フルバックアップを開始",
   "run.full.hint": "すべてのファイルを読み直します。",
   "device.about": "このコンピューターについて",
+  "device.parts": "このコンピューターの項目",
+  "device.leave": "切り離しまたは削除",
+  "device.leave.text":
+    "切り離すと接続は終わりますが、バックアップは残ります。削除するとバックアップもすべて消えます。",
   "device.remove.short": "コンピューターを削除",
   "device.added.next": "このコンピューターで何をバックアップするか選んでください。",
   "install.intro":
@@ -763,6 +769,13 @@ export const ja: Messages = {
   "notices.event.store_damaged": "保存データが壊れている",
   "notices.event.copy_failed": "2 つ目のコピーが失敗した",
   "notices.event.disk_low": "空き容量が少ない",
+  "notices.group.backups": "バックアップ",
+  "notices.group.backups.hint": "失敗、不完全、遅れ、または削除。",
+  "notices.group.server": "サーバーと容量",
+  "notices.group.server.hint": "容量不足、破損、2 つ目のコピー、削除禁止期間、新しいバージョン。",
+  "notices.group.access": "アクセス",
+  "notices.group.access.hint": "ログイン、ユーザー、新しいコンピューター、起動用 USB。",
+  "notices.each": "個別に選ぶ: {on} / {all}",
   check: "検査",
   "check.text":
     "サーバーが保存データをすべて読み直し、バックアップが必要になる前に破損を見つけます。",
@@ -1815,6 +1828,7 @@ export const ja: Messages = {
     "バックアップを開いてファイルを確認するか、概要で別のコンピューターを追加してください。",
   leave: "よく除外されるもの",
   "leave.patterns": "パターンを表示",
+  "leave.hint": "チェックを入れたものはバックアップされません。",
   "leave.patterns.of": "{name} のパターンを表示",
   "leave.saves": "{size} 節約",
   "leave.saves.least": "{size} 以上節約",

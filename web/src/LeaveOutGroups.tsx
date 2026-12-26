@@ -26,6 +26,7 @@ export function LeaveOutGroups({ platform, excludes, change, measured }: LeaveOu
   return (
     <fieldset className="leave-out">
       <legend>{text("leave")}</legend>
+      <p className="muted">{text("leave.hint")}</p>
       <ul>
         {LEAVE_OUT.map((group) => {
           const name = text(`leave.${group}`);

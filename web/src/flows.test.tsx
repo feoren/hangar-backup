@@ -4,7 +4,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { DevicePage } from "./DevicePage";
+import { DeviceSettingsPage } from "./DevicePage";
 import { EditJob, NewJob } from "./JobForm";
 import { Overview } from "./Overview";
 import { daily, planOf } from "./Schedule";
@@ -169,16 +169,15 @@ describe("backing up now", () => {
   });
 });
 
-it("keeps renaming and removing a computer below its jobs", async () => {
+it("keeps renaming and removing a computer apart from its jobs", async () => {
   serve(({ path }) => {
     if (path === "/devices") return Response.json([DEVICE]);
     if (path === "/jobs") return Response.json([JOB]);
     return path === "/overview" ? Response.json(EMPTY_OVERVIEW) : undefined;
   });
-  await show(<DevicePage id={1} />);
-  const about = document.querySelector(".about");
-  expect(about?.textContent).toContain(text("device.remove.short"));
-  expect(document.querySelector(".page-title")?.textContent).toContain(text("job.new"));
+  await show(<DeviceSettingsPage id={1} />);
+  expect(document.querySelector(".page-title")?.textContent).not.toContain(text("job.new"));
+  expect(document.querySelector(".about")?.textContent).toContain(text("rename"));
   await click(text("device.remove.short"));
   expect(shown()).toContain(text("device.remove.lost"));
 });

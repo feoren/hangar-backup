@@ -4,37 +4,33 @@ import { detachDevice, removeDevice, renameDevice, type Device } from "./api";
 import { AgentUpdates } from "./AgentUpdates";
 import { Alarms } from "./Alarms";
 import { Concerns } from "./Concerns";
-import { SearchForm } from "./DeviceSearchPage";
+import { DeviceHead } from "./DeviceHead";
 import { DeviceLimitsForm } from "./DeviceLimits";
 import { date } from "./format";
 import { Icon } from "./Icon";
-import { LookDialog, LookIcon } from "./LookDialog";
-import { JobList, Presence, useEverything } from "./Overview";
+import { LookDialog } from "./LookDialog";
+import { JobList, useEverything } from "./Overview";
 import { Paused, PauseMenu } from "./Pause";
-import { QuotaCard } from "./Quota";
+import { QuotaCard, QuotaLine } from "./Quota";
 import { useRights } from "./rights";
-import { coverAddress, Link, navigate, rescueAddress } from "./router";
+import { Link, navigate } from "./router";
 import { text } from "./text";
-import { Confirm, Dialog, ErrorText, Field, PageTitle, useSending, Waiting } from "./ui";
+import { Confirm, Dialog, ErrorText, Field, useSending, Waiting } from "./ui";
 import { Unprotected } from "./Unprotected";
 
+/** What is backed up of a computer, and what is not yet. */
 export function DevicePage({ id }: { id: number }) {
   const { manage, restoreAnywhere } = useRights();
   const { value, error, reload } = useEverything();
-  const [open, setOpen] = useState<"rename" | "look" | "detach" | "remove" | null>(null);
   if (!value) return <Waiting error={error} />;
   const device = value.devices.find((known) => known.id === id);
   if (!device) return <Waiting error="not_found" />;
-  const close = () => {
-    setOpen(null);
-  };
   const jobs = value.jobs.filter((job) => job.deviceId === id);
   const hasJobs = jobs.length > 0;
   const { detached } = device;
-  const isStyled = device.look.color !== "none" || device.look.icon !== "computer";
   return (
     <>
-      <PageTitle title={device.name}>
+      <DeviceHead device={device} part="jobs" nowMs={value.nowMs}>
         {manage && hasJobs && !detached && (
           <>
             <PauseMenu device={device} nowMs={value.nowMs} reload={reload} />
@@ -44,12 +40,7 @@ export function DevicePage({ id }: { id: number }) {
             </Link>
           </>
         )}
-      </PageTitle>
-      <p className="subtitle">
-        {isStyled && <LookIcon look={device.look} />}
-        {device.look.group !== null && <span>{device.look.group}</span>}
-        <Presence device={device} nowMs={value.nowMs} />
-      </p>
+      </DeviceHead>
       {error && <Waiting error={error} />}
       {detached ? (
         <p className="notice still">{text(manage ? "detached.text" : "detached.tell")}</p>
@@ -59,41 +50,40 @@ export function DevicePage({ id }: { id: number }) {
       {!detached && <Paused device={device} nowMs={value.nowMs} reload={reload} />}
       <Alarms all={value} reload={reload} jobs={jobs} />
       <Concerns all={value} reload={reload} jobs={jobs} />
+      {manage && <QuotaLine device={device} />}
       {manage && !detached && <AgentUpdates devices={[device]} reload={reload} />}
-      <section className="device card" aria-labelledby="jobs">
-        <header>
-          <h2 id="jobs">{text("jobs")}</h2>
-        </header>
+      <section className="device card" aria-label={text("jobs")}>
         <JobList device={device} all={value} reload={reload} />
       </section>
       {/* Before the first job nothing is backed up, and the way to one is right above. */}
       {manage && hasJobs && !detached && <Unprotected device={device} jobs={jobs} />}
-      {hasJobs && (
-        <section className="card" aria-labelledby="search">
-          <h2 id="search">{text("search")}</h2>
-          <SearchForm device={id} query="" />
-        </section>
+    </>
+  );
+}
+
+/** How the computer is kept: its room on the server, its limits, its name, and the ways out. */
+export function DeviceSettingsPage({ id }: { id: number }) {
+  const { manage } = useRights();
+  const { value, error, reload } = useEverything();
+  const [open, setOpen] = useState<"rename" | "look" | "detach" | "remove" | null>(null);
+  if (!value) return <Waiting error={error} />;
+  const device = value.devices.find((known) => known.id === id);
+  if (!device) return <Waiting error="not_found" />;
+  const close = () => {
+    setOpen(null);
+  };
+  const jobs = value.jobs.filter((job) => job.deviceId === id);
+  const { detached } = device;
+  const opens = (part: "rename" | "look" | "detach" | "remove") => () => {
+    setOpen(part);
+  };
+  return (
+    <>
+      <DeviceHead device={device} part="settings" nowMs={value.nowMs} />
+      {error && <Waiting error={error} />}
+      {detached && (
+        <p className="notice still">{text(manage ? "detached.text" : "detached.tell")}</p>
       )}
-      {manage && hasJobs && !detached && device.canMeasure && (
-        <section className="card image-backup" aria-labelledby="cover">
-          <h2 id="cover">{text("cover")}</h2>
-          <p>{text("cover.why")}</p>
-          <Link to={coverAddress(id)} className="button quiet">
-            {text("cover.choose")}
-          </Link>
-        </section>
-      )}
-      {/* In an emergency somebody looks here first. */}
-      {manage && jobs.some((job) => job.image?.disk) && (
-        <section className="card image-backup" aria-labelledby="rescue">
-          <h2 id="rescue">{text("rescue.why")}</h2>
-          <p>{text("rescue.why.text")}</p>
-          <Link to={rescueAddress(id)} className="button quiet">
-            {text("rescue.open")}
-          </Link>
-        </section>
-      )}
-      {manage && <QuotaCard device={device} jobs={jobs} reload={reload} />}
       <section className="card about" aria-labelledby="about">
         <h2 id="about">{text("device.about")}</h2>
         <dl className="facts">
@@ -112,54 +102,39 @@ export function DevicePage({ id }: { id: number }) {
         </dl>
         {manage && (
           <div className="actions at-start">
-            <button
-              type="button"
-              className="quiet"
-              onClick={() => {
-                setOpen("rename");
-              }}
-            >
+            <button type="button" className="quiet" onClick={opens("rename")}>
               {text("rename")}
             </button>
-            <button
-              type="button"
-              className="quiet"
-              onClick={() => {
-                setOpen("look");
-              }}
-            >
+            <button type="button" className="quiet" onClick={opens("look")}>
               {text("look")}
             </button>
-            {hasJobs && (
+            {jobs.length > 0 && (
               <Link to={`/devices/${String(id)}/move`} className="button quiet">
                 {text("move")}
               </Link>
             )}
-            {!detached && (
-              <button
-                type="button"
-                className="quiet"
-                onClick={() => {
-                  setOpen("detach");
-                }}
-              >
-                {text("detach")}
-              </button>
-            )}
-            <button
-              type="button"
-              className="quiet danger-text"
-              onClick={() => {
-                setOpen("remove");
-              }}
-            >
-              {text("device.remove.short")}
-            </button>
           </div>
         )}
       </section>
+      {manage && <QuotaCard device={device} jobs={jobs} reload={reload} />}
       {manage && !detached && (device.canLimit || device.canWake) && (
         <DeviceLimitsForm device={device} reload={reload} />
+      )}
+      {manage && (
+        <section className="card about" aria-labelledby="leave">
+          <h2 id="leave">{text("device.leave")}</h2>
+          <p className="muted">{text("device.leave.text")}</p>
+          <div className="actions at-start">
+            {!detached && (
+              <button type="button" className="quiet" onClick={opens("detach")}>
+                {text("detach")}
+              </button>
+            )}
+            <button type="button" className="quiet danger-text" onClick={opens("remove")}>
+              {text("device.remove.short")}
+            </button>
+          </div>
+        </section>
       )}
       {open === "rename" && (
         <Rename

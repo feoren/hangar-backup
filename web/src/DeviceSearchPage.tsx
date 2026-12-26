@@ -1,14 +1,17 @@
 import { useCallback, useState, type SubmitEvent } from "react";
 
 import { fetchDevices, fetchJobs, type Answer, type Device, type Job } from "./api";
+import { serverNow } from "./calendar";
+import { DeviceHead } from "./DeviceHead";
 import { FileIcon } from "./FileIcon";
 import { count } from "./format";
 import { FoundList } from "./Found";
-import { Icon } from "./Icon";
-import { findAddress, Link, navigate, searchAddress } from "./router";
+import { NewestBackups } from "./NewestBackups";
+import { useRights } from "./rights";
+import { coverAddress, findAddress, Link, navigate, rescueAddress, searchAddress } from "./router";
 import { useSearches } from "./searching";
 import { text } from "./text";
-import { ErrorText, PageTitle, Waiting } from "./ui";
+import { ErrorText, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 import { MAX_SEARCH_CHARS } from "./wire";
 
@@ -28,25 +31,57 @@ async function loadKnown(id: number): Promise<Answer<Known>> {
   return { ok: true, value: { device, devices: devices.value, jobs: own } };
 }
 
-/** One field for every backup of a computer, also for files that are long gone there. */
+/** The files of a computer: one field for every backup, also for what is long gone there, the
+ * newest backups to look through, and what to ask before deleting or in an emergency. */
 export function DeviceSearchPage({ id, query }: { id: number; query: string }) {
   const load = useCallback(() => loadKnown(id), [id]);
   const { value, error, reload } = useLoaded(load, null);
+  const { manage } = useRights();
   if (!value) return <Waiting error={error} retry={reload} />;
+  const { device, devices, jobs } = value;
   return (
     <>
-      <PageTitle title={text("search")} />
-      <p className="subtitle">
-        <Icon name="computer" />
-        <Link to={`/devices/${String(id)}`}>{value.device.name}</Link>
-      </p>
-      <SearchForm device={id} query={query} />
-      {value.devices.length > 1 && (
-        <p>
-          <Link to={findAddress(query)}>{text("find.instead")}</Link>
-        </p>
+      <DeviceHead device={device} part="files" nowMs={serverNow()} />
+      {jobs.length === 0 ? (
+        <p className="card empty">{text("job.none")}</p>
+      ) : (
+        <section className="card" aria-labelledby="search">
+          <h2 id="search">{text("search")}</h2>
+          <SearchForm device={id} query={query} />
+          {devices.length > 1 && (
+            <p>
+              <Link to={findAddress(query)}>{text("find.instead")}</Link>
+            </p>
+          )}
+        </section>
       )}
-      {query !== "" && <Search key={query} query={query} {...value} />}
+      {query === "" ? (
+        <>
+          <NewestBackups device={id} />
+          <div className="ways">
+            {manage && jobs.length > 0 && !device.detached && device.canMeasure && (
+              <section className="card" aria-labelledby="cover">
+                <h2 id="cover">{text("cover")}</h2>
+                <p className="muted">{text("cover.why")}</p>
+                <Link to={coverAddress(id)} className="button quiet">
+                  {text("cover.choose")}
+                </Link>
+              </section>
+            )}
+            {manage && jobs.some((job) => job.image?.disk) && (
+              <section className="card" aria-labelledby="rescue">
+                <h2 id="rescue">{text("rescue.why")}</h2>
+                <p className="muted">{text("rescue.why.text")}</p>
+                <Link to={rescueAddress(id)} className="button quiet">
+                  {text("rescue.open")}
+                </Link>
+              </section>
+            )}
+          </div>
+        </>
+      ) : (
+        <Search key={query} query={query} {...value} />
+      )}
     </>
   );
 }

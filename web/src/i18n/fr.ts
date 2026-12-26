@@ -366,6 +366,8 @@ export const fr: Messages = {
   // Browsing and restoring
   "run.details": "Détails",
   "browse.open": "Récupérer des fichiers",
+  "browse.newest": "Parcourir les sauvegardes",
+  "browse.newest.hint": "Ouvre la sauvegarde la plus récente. Tu y choisis un état plus ancien.",
   "browse.hint": "Coche ce que tu veux récupérer. Clique sur un nom pour voir un fichier.",
   "browse.files": "Fichiers de la sauvegarde",
   "browse.moment": "État du",
@@ -474,6 +476,10 @@ export const fr: Messages = {
   "run.full": "Lancer une sauvegarde complète",
   "run.full.hint": "Relit chaque fichier.",
   "device.about": "À propos de cet ordinateur",
+  "device.parts": "Sections de cet ordinateur",
+  "device.leave": "Détacher ou retirer",
+  "device.leave.text":
+    "Détacher met fin à la connexion et garde les sauvegardes. Retirer supprime aussi toutes les sauvegardes.",
   "device.remove.short": "Retirer l'ordinateur",
   "device.added.next": "Choisis maintenant ce qui est sauvegardé sur cet ordinateur.",
   "install.intro":
@@ -777,6 +783,14 @@ export const fr: Messages = {
   "notices.event.store_damaged": "Des données stockées sont endommagées",
   "notices.event.copy_failed": "La deuxième copie a échoué",
   "notices.event.disk_low": "L'espace de stockage se fait rare",
+  "notices.group.backups": "Sauvegardes",
+  "notices.group.backups.hint": "Échouées, incomplètes, en retard ou supprimées.",
+  "notices.group.server": "Serveur et stockage",
+  "notices.group.server.hint":
+    "Peu de place, dommages, deuxième copie, délai de protection et nouvelles versions.",
+  "notices.group.access": "Accès",
+  "notices.group.access.hint": "Connexion, utilisateurs, nouveaux ordinateurs et clé de secours.",
+  "notices.each": "Choisir un par un : {on} sur {all}",
   check: "Vérification",
   "check.text":
     "Le serveur relit tout ce qu'il stocke et trouve les dommages avant que tu aies besoin d'une sauvegarde.",
@@ -1855,6 +1869,7 @@ export const fr: Messages = {
     "Ouvre la sauvegarde et regarde tes fichiers, ou ajoute un autre ordinateur dans la vue d'ensemble.",
   leave: "Souvent exclu",
   "leave.patterns": "Afficher les motifs",
+  "leave.hint": "Coché signifie : cela ne va pas dans la sauvegarde.",
   "leave.patterns.of": "Afficher les motifs de {name}",
   "leave.saves": "Économise {size}",
   "leave.saves.least": "Économise au moins {size}",

@@ -357,6 +357,8 @@ export const es: Messages = {
   // Browsing and restoring
   "run.details": "Detalles",
   "browse.open": "Recuperar archivos",
+  "browse.newest": "Explorar las copias",
+  "browse.newest.hint": "Abre la copia más reciente. Allí puedes elegir un estado anterior.",
   "browse.hint": "Marca lo que quieras recuperar. Haz clic en un nombre para ver un archivo.",
   "browse.files": "Archivos de la copia",
   "browse.moment": "Estado del",
@@ -461,6 +463,10 @@ export const es: Messages = {
   "run.full": "Iniciar copia completa",
   "run.full.hint": "Vuelve a leer cada archivo.",
   "device.about": "Sobre este equipo",
+  "device.parts": "Secciones de este equipo",
+  "device.leave": "Desvincular o quitar",
+  "device.leave.text":
+    "Desvincular termina la conexión y conserva las copias. Quitar borra también todas las copias.",
   "device.remove.short": "Quitar equipo",
   "device.added.next": "Elige ahora de qué se hace la copia en él.",
   "install.intro":
@@ -752,6 +758,14 @@ export const es: Messages = {
   "notices.event.store_damaged": "Hay datos guardados dañados",
   "notices.event.copy_failed": "La segunda copia ha fallado",
   "notices.event.disk_low": "Queda poco espacio",
+  "notices.group.backups": "Copias",
+  "notices.group.backups.hint": "Fallidas, incompletas, atrasadas o borradas.",
+  "notices.group.server": "Servidor y espacio",
+  "notices.group.server.hint":
+    "Poco espacio, daños, segunda copia, periodo de bloqueo y versiones nuevas.",
+  "notices.group.access": "Acceso",
+  "notices.group.access.hint": "Inicio de sesión, usuarios, equipos nuevos y el USB de arranque.",
+  "notices.each": "Elegir uno a uno: {on} de {all}",
   check: "Comprobación",
   "check.text":
     "El servidor vuelve a leer todo lo que guarda y encuentra daños antes de que necesites una copia.",
@@ -1805,6 +1819,7 @@ export const es: Messages = {
   "start.done.next": "Abre la copia y mira tus archivos, o añade otro equipo en el resumen.",
   leave: "Lo que se suele excluir",
   "leave.patterns": "Mostrar patrones",
+  "leave.hint": "Marcado significa: no entra en la copia.",
   "leave.patterns.of": "Mostrar los patrones de {name}",
   "leave.saves": "Ahorra {size}",
   "leave.saves.least": "Ahorra al menos {size}",

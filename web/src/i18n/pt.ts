@@ -359,6 +359,8 @@ export const pt: Messages = {
   // Browsing and restoring
   "run.details": "Detalhes",
   "browse.open": "Recuperar ficheiros",
+  "browse.newest": "Explorar as cópias",
+  "browse.newest.hint": "Abre a cópia mais recente. Lá escolhes um estado anterior.",
   "browse.hint": "Marca o que queres recuperar. Clica num nome para ver um ficheiro.",
   "browse.files": "Ficheiros da cópia",
   "browse.moment": "Estado de",
@@ -464,6 +466,10 @@ export const pt: Messages = {
   "run.full": "Iniciar cópia completa",
   "run.full.hint": "Volta a ler cada ficheiro.",
   "device.about": "Sobre este computador",
+  "device.parts": "Secções deste computador",
+  "device.leave": "Desligar ou remover",
+  "device.leave.text":
+    "Desligar termina a ligação e mantém as cópias. Remover apaga também todas as cópias.",
   "device.remove.short": "Remover computador",
   "device.added.next": "Escolhe agora de que se faz a cópia neste computador.",
   "install.intro":
@@ -755,6 +761,15 @@ export const pt: Messages = {
   "notices.event.store_damaged": "Há dados guardados danificados",
   "notices.event.copy_failed": "A segunda cópia falhou",
   "notices.event.disk_low": "O espaço está a acabar",
+  "notices.group.backups": "Cópias",
+  "notices.group.backups.hint": "Falhadas, incompletas, atrasadas ou apagadas.",
+  "notices.group.server": "Servidor e espaço",
+  "notices.group.server.hint":
+    "Pouco espaço, danos, segunda cópia, período de proteção e novas versões.",
+  "notices.group.access": "Acesso",
+  "notices.group.access.hint":
+    "Início de sessão, utilizadores, novos computadores e a pen de arranque.",
+  "notices.each": "Escolher um a um: {on} de {all}",
   check: "Verificação",
   "check.text":
     "O servidor volta a ler tudo o que guarda e encontra danos antes de precisares de uma cópia.",
@@ -1805,6 +1820,7 @@ export const pt: Messages = {
     "Abre a cópia e vê os teus ficheiros, ou adiciona outro computador na vista geral.",
   leave: "O que se costuma excluir",
   "leave.patterns": "Mostrar padrões",
+  "leave.hint": "Marcado significa: isto não entra na cópia.",
   "leave.patterns.of": "Mostrar os padrões de {name}",
   "leave.saves": "Poupa {size}",
   "leave.saves.least": "Poupa pelo menos {size}",

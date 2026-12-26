@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { fetchJobs, fetchRuns } from "./api";
 import { App } from "./App";
-import { DevicePage } from "./DevicePage";
+import { DeviceSearchPage } from "./DeviceSearchPage";
 import { confirms, rescueRelease, wordsFor, type Disk } from "./disks";
 import { releaseDrafts } from "./draft";
 import { EditJob, NewJob } from "./JobForm";
@@ -332,10 +332,10 @@ describe("a backup of a whole disk", () => {
 describe("the boot stick", () => {
   it("is found on the page of the computer, where one looks in an emergency", async () => {
     serveInvented({ disks: true });
-    await show(<DevicePage id={1} />);
+    await show(<DeviceSearchPage id={1} query="" />);
     expect(document.querySelector('a[href="/devices/1/rescue"]')).not.toBeNull();
     clear();
-    await show(<DevicePage id={4} />);
+    await show(<DeviceSearchPage id={4} query="" />);
     expect(document.querySelector('a[href="/devices/4/rescue"]')).toBeNull();
   });
 

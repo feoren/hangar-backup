@@ -348,6 +348,8 @@ export const tr: Messages = {
   // Browsing and restoring
   "run.details": "Ayrıntılar",
   "browse.open": "Dosyaları geri al",
+  "browse.newest": "Yedeklere göz at",
+  "browse.newest.hint": "En yeni yedeği açar. Daha eski bir durumu orada seçebilirsin.",
   "browse.hint": "Geri almak istediklerini işaretle. Bir dosyaya bakmak için adına tıkla.",
   "browse.files": "Yedekteki dosyalar",
   "browse.moment": "Tarih",
@@ -452,6 +454,10 @@ export const tr: Messages = {
   "run.full": "Tam yedeklemeyi başlat",
   "run.full.hint": "Her dosyayı yeniden okur.",
   "device.about": "Bu bilgisayar hakkında",
+  "device.parts": "Bu bilgisayarın bölümleri",
+  "device.leave": "Bağlantıyı veya bilgisayarı kaldır",
+  "device.leave.text":
+    "Bağlantıyı kaldırmak yedekleri korur. Bilgisayarı kaldırmak tüm yedekleri de siler.",
   "device.remove.short": "Bilgisayarı kaldır",
   "device.added.next": "Şimdi ondan neyin yedekleneceğini seç.",
   "install.intro":
@@ -743,6 +749,13 @@ export const tr: Messages = {
   "notices.event.store_damaged": "Saklanan veriler hasarlı",
   "notices.event.copy_failed": "İkinci kopya başarısız oldu",
   "notices.event.disk_low": "Depolama alanı azalıyor",
+  "notices.group.backups": "Yedekler",
+  "notices.group.backups.hint": "Başarısız, eksik, gecikmiş veya silinmiş.",
+  "notices.group.server": "Sunucu ve depolama",
+  "notices.group.server.hint": "Az yer, hasar, ikinci kopya, koruma süresi ve yeni sürümler.",
+  "notices.group.access": "Erişim",
+  "notices.group.access.hint": "Oturum açma, kullanıcılar, yeni bilgisayarlar ve kurtarma belleği.",
+  "notices.each": "Tek tek seç: {on} / {all}",
   check: "Denetim",
   "check.text":
     "Sunucu sakladığı her şeyi yeniden okur ve hasarı, sana yedek gerekmeden önce bulur.",
@@ -1765,6 +1778,7 @@ export const tr: Messages = {
   "start.done.next": "Yedeği açıp dosyalarına bak ya da genel bakışta başka bir bilgisayar ekle.",
   leave: "Sıkça hariç tutulanlar",
   "leave.patterns": "Desenleri göster",
+  "leave.hint": "İşaretli olan yedeğe alınmaz.",
   "leave.patterns.of": "Desenleri göster: {name}",
   "leave.saves": "{size} kazandırır",
   "leave.saves.least": "En az {size} kazandırır",

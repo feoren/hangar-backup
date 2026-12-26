@@ -26,7 +26,10 @@ export type Route =
   | { page: "settings"; tab: SettingsTab | null; card: string | null }
   /** Making the same job on other computers. */
   | { page: "transfer"; id: number }
-  | { page: "device" | "job" | "edit_job" | "run" | "restore" | "rescue"; id: number }
+  | {
+      page: "device" | "device_settings" | "job" | "edit_job" | "run" | "restore" | "rescue";
+      id: number;
+    }
   /** The history, all of it or only what fits. */
   | ({ page: "runs" } & RunFilter)
   /** With folders the job starts with. */
@@ -51,6 +54,7 @@ export type Route =
 
 const PATTERNS = [
   ["device", /^\/devices\/(\d{1,15})$/],
+  ["device_settings", /^\/devices\/(\d{1,15})\/settings$/],
   ["new_job", /^\/devices\/(\d{1,15})\/new-job$/],
   ["job", /^\/jobs\/(\d{1,15})$/],
   ["large", /^\/jobs\/(\d{1,15})\/large$/],
@@ -157,6 +161,9 @@ export const transferAddress = (job: number) => `/jobs/${String(job)}/transfer`;
 /** A tab of the settings, or one card on it. */
 export const settingsAddress = (tab: SettingsTab, card?: string) =>
   `/settings/${tab}${card === undefined ? "" : `?${new URLSearchParams({ card }).toString()}`}`;
+
+/** How a computer is kept: its room on the server, its limits and its name. */
+export const deviceSettingsAddress = (device: number) => `/devices/${String(device)}/settings`;
 
 export const rescueAddress = (device: number) => `/devices/${String(device)}/rescue`;
 

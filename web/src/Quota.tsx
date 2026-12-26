@@ -5,7 +5,7 @@ import { useState, type SubmitEvent } from "react";
 
 import { setQuota, type Device, type Job, type Quota } from "./api";
 import { bytes, share } from "./format";
-import { Link } from "./router";
+import { deviceSettingsAddress, Link } from "./router";
 import { text } from "./text";
 import { Dialog, Done, ErrorText, useSending } from "./ui";
 
@@ -132,7 +132,8 @@ export function QuotaLine({ device }: { device: Device }) {
   if (level !== "near" && level !== "full") return null;
   return (
     <p className={level === "full" ? "notice" : "quota-near"}>
-      {text(`quota.${level}`)} <Link to={`/devices/${String(device.id)}`}>{text("quota.see")}</Link>
+      {text(`quota.${level}`)}{" "}
+      <Link to={deviceSettingsAddress(device.id)}>{text("quota.see")}</Link>
     </p>
   );
 }

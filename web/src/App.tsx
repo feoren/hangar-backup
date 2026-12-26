@@ -5,7 +5,7 @@ import { ActivityPage } from "./ActivityPage";
 import { AtPage } from "./AtPage";
 import { ChangesPage } from "./ChangesPage";
 import { CoverPage } from "./CoverPage";
-import { DevicePage } from "./DevicePage";
+import { DevicePage, DeviceSettingsPage } from "./DevicePage";
 import { DeviceSearchPage } from "./DeviceSearchPage";
 import { draftsBelongTo, forgetDrafts, keepDrafts, releaseDrafts } from "./draft";
 import { DrillPage } from "./DrillPage";
@@ -169,6 +169,12 @@ const NAVIGATION: { to: string; icon: IconName; name: MessageKey; pages: Route["
       "rescue",
       "cover",
       "start",
+      "device_settings",
+      "run",
+      "snapshot",
+      "versions",
+      "changes",
+      "at",
     ],
   },
   { to: "/search", icon: "file", name: "nav.files", pages: ["find"] },
@@ -176,7 +182,7 @@ const NAVIGATION: { to: string; icon: IconName; name: MessageKey; pages: Route["
     to: "/runs",
     icon: "runs",
     name: "nav.runs",
-    pages: ["runs", "run", "snapshot", "restore", "versions", "changes", "at"],
+    pages: ["runs", "restore"],
   },
   { to: "/statistics", icon: "statistics", name: "statistics", pages: ["statistics"] },
   {
@@ -319,6 +325,8 @@ function Page({ route, session, refresh }: SignedInProps & { route: Route }) {
       return <ActivityPage />;
     case "device":
       return <DevicePage key={route.id} id={route.id} />;
+    case "device_settings":
+      return <DeviceSettingsPage key={route.id} id={route.id} />;
     case "new_job":
       return (
         <NewJob

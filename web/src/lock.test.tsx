@@ -3,7 +3,7 @@
 import { act } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { DevicePage } from "./DevicePage";
+import { DevicePage, DeviceSettingsPage } from "./DevicePage";
 import { date } from "./format";
 import { LockPeriod } from "./LockPeriod";
 import { NoticeCard } from "./NoticeCard";
@@ -182,7 +182,7 @@ describe("a locked backup", () => {
 describe("detaching a computer", () => {
   it("is offered where the lock period forbids to remove it", async () => {
     serveInvented({ lockDays: 30 });
-    await show(<DevicePage id={2} />);
+    await show(<DeviceSettingsPage id={2} />);
     await click(text("device.remove.short"));
     await answer(text("remove"));
     expect(dialog().textContent).toContain(text("detach.instead"));
@@ -194,16 +194,17 @@ describe("detaching a computer", () => {
     expect(shown()).toContain(text("detached.text"));
     expect(shown()).toContain(text("device.detached"));
     // Nothing that needs its agent is offered any more; its backups are still there.
-    for (const label of ["job.new", "detach", "run.start"] as const) {
-      const names = [...document.querySelectorAll("button, a")].map((one) => one.textContent);
-      expect(names).not.toContain(text(label));
-    }
+    const offered = () => [...document.querySelectorAll("button, a")].map((one) => one.textContent);
+    expect(offered()).not.toContain(text("detach"));
+    await show(<DevicePage id={2} />);
+    expect(offered()).not.toContain(text("job.new"));
+    expect(offered()).not.toContain(text("run.start"));
     expect(shown()).toContain("Family files");
   });
 
   it("removes a computer without locked backups as before", async () => {
     serveInvented();
-    await show(<DevicePage id={2} />);
+    await show(<DeviceSettingsPage id={2} />);
     await click(text("device.remove.short"));
     await answer(text("remove"));
     expect(sent.at(-1)).toMatchObject({ method: "DELETE", path: "/devices/2" });

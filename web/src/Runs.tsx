@@ -141,6 +141,10 @@ async function fetchRunsNow(filter: RunFilter): Promise<Answer<{ runs: Run[]; no
   return runs.ok ? { ok: true, value: { runs: runs.value, nowMs: serverNow() } } : runs;
 }
 
+/** How many backups stand there at first: the newest are what somebody comes for. */
+const FIRST_OF_ALL = 20;
+const FIRST_OF_JOB = 10;
+
 interface RunListProps extends RunFilter {
   /** Not on the page of a job: grouped by day, and each line says of which job it is. */
   withJobs?: boolean;
@@ -159,11 +163,16 @@ function RunList({ device, job, result, withJobs }: RunListProps) {
   const [chosen, setChosen] = useState<ReadonlySet<number>>(new Set());
   const [deleting, setDeleting] = useState(false);
   const [deleted, setDeleted] = useState({ amount: 0, turn: 0 });
+  const [all, setAll] = useState(false);
   if (!loaded) return <Waiting error={error} />;
   const { runs: value, nowMs } = loaded;
   const last = value.at(-1);
   // New runs push others off the first page; none may show up twice.
-  const runs = [...value, ...older.filter((run) => !last || run.id < last.id)];
+  const known = [...value, ...older.filter((run) => !last || run.id < last.id)];
+  // Whoever wants more than the last few says so; one more line is shown rather than a button for it.
+  const first = withJobs ? FIRST_OF_ALL : FIRST_OF_JOB;
+  const few = !all && known.length > first + 1;
+  const runs = few ? known.slice(0, first) : known;
   if (runs.length === 0) {
     const narrowed = withJobs && isFiltered({ device, job, result });
     return (
@@ -174,6 +183,10 @@ function RunList({ device, job, result, withJobs }: RunListProps) {
   }
 
   const loadMore = async () => {
+    if (few) {
+      setAll(true);
+      return;
+    }
     const answer = await fetchRuns({ device, job, result, before: runs.at(-1)?.id ?? null });
     setMoreError(answer.ok ? null : answer.error);
     if (!answer.ok) return;
@@ -239,7 +252,7 @@ function RunList({ device, job, result, withJobs }: RunListProps) {
         )}
       </div>
       <ErrorText error={moreError} />
-      {!end && runs.length >= RUNS_PER_PAGE && (
+      {(few || (!end && runs.length >= RUNS_PER_PAGE)) && (
         <button type="button" className="quiet" onClick={() => void loadMore()}>
           {text("more")}
         </button>
@@ -557,37 +570,43 @@ export function JobPage({ id }: { id: number }) {
         <ul className="jobs">
           <JobRow job={job} device={device} all={value} reload={reload} alone />
         </ul>
-        <h2>{text("job.paths")}</h2>
-        {job.image?.disk ? (
-          <p>
-            {text("disk.of", { size: bytes(job.image.disk.bytes) })}
-            <br />
-            <small className="muted">
-              {text("disk.serial", { serial: plain(job.image.disk.serial.trim()) })},{" "}
-              {text("disk.seen", { path: plain(job.image.source) })}
-            </small>
-          </p>
-        ) : job.image ? (
-          <p>
-            {text("image")}: <code>{plain(job.image.source)}</code>
-          </p>
-        ) : (
-          <ul>
-            {job.paths.map((path) => (
-              <li key={path}>
-                <code>{shownPath(path, device.platform)}</code>
-              </li>
-            ))}
-          </ul>
-        )}
-        {manage && !job.image && value.overview.latest.some((run) => run.jobId === id) && (
-          <p>
-            <Link to={largeAddress(id, null)}>{text("large")}</Link>
-          </p>
-        )}
-        <h2>{text("schedule")}</h2>
-        <ScheduleText job={job} />
-        {!device.detached && <Pausing job={job} reload={reload} />}
+        <div className="job-parts">
+          <section aria-labelledby="job-what">
+            <h2 id="job-what">{text("job.paths")}</h2>
+            {job.image?.disk ? (
+              <p>
+                {text("disk.of", { size: bytes(job.image.disk.bytes) })}
+                <br />
+                <small className="muted">
+                  {text("disk.serial", { serial: plain(job.image.disk.serial.trim()) })},{" "}
+                  {text("disk.seen", { path: plain(job.image.source) })}
+                </small>
+              </p>
+            ) : job.image ? (
+              <p>
+                {text("image")}: <code>{plain(job.image.source)}</code>
+              </p>
+            ) : (
+              <ul>
+                {job.paths.map((path) => (
+                  <li key={path}>
+                    <code>{shownPath(path, device.platform)}</code>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {manage && !job.image && value.overview.latest.some((run) => run.jobId === id) && (
+              <p>
+                <Link to={largeAddress(id, null)}>{text("large")}</Link>
+              </p>
+            )}
+          </section>
+          <section aria-labelledby="job-when">
+            <h2 id="job-when">{text("schedule")}</h2>
+            <ScheduleText job={job} />
+            {!device.detached && <Pausing job={job} reload={reload} />}
+          </section>
+        </div>
         {job.hooks && <HooksText hooks={job.hooks} />}
         <p className="muted">
           {text(job.image?.disk ? "disk.note.slow" : job.image ? "image.hint" : "kind.hint")}

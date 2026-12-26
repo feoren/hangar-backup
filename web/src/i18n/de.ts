@@ -363,6 +363,8 @@ export const de: Messages = {
   // Browsing and restoring
   "run.details": "Details",
   "browse.open": "Dateien zurückholen",
+  "browse.newest": "Backups durchsehen",
+  "browse.newest.hint": "Öffnet das neueste Backup. Einen älteren Stand wählst du dort.",
   "browse.hint":
     "Hake an, was du zurückholen willst. Klicke auf einen Namen, um eine Datei anzusehen.",
   "browse.files": "Dateien im Backup",
@@ -469,6 +471,10 @@ export const de: Messages = {
   "run.full": "Volles Backup starten",
   "run.full.hint": "Liest jede Datei neu.",
   "device.about": "Über diesen Computer",
+  "device.parts": "Bereiche dieses Computers",
+  "device.leave": "Trennen oder entfernen",
+  "device.leave.text":
+    "Trennen beendet die Verbindung und behält die Backups. Entfernen löscht auch alle Backups.",
   "device.remove.short": "Computer entfernen",
   "device.added.next": "Lege jetzt fest, was von ihm gesichert wird.",
   "install.intro":
@@ -768,6 +774,14 @@ export const de: Messages = {
   "notices.event.store_damaged": "Gespeicherte Daten sind beschädigt",
   "notices.event.copy_failed": "Die zweite Kopie ist fehlgeschlagen",
   "notices.event.disk_low": "Der Speicherplatz wird knapp",
+  "notices.group.backups": "Backups",
+  "notices.group.backups.hint": "Fehlgeschlagen, unvollständig, überfällig oder gelöscht.",
+  "notices.group.server": "Server und Speicher",
+  "notices.group.server.hint":
+    "Wenig Platz, Schäden, zweite Kopie, Schutzfrist und neue Versionen.",
+  "notices.group.access": "Zugang",
+  "notices.group.access.hint": "Anmeldung, Benutzer, neue Computer und der Boot-Stick.",
+  "notices.each": "Einzeln wählen: {on} von {all}",
   check: "Prüfung",
   "check.text":
     "Der Server liest alles Gespeicherte nach und findet Schäden, bevor du ein Backup brauchst.",
@@ -1839,6 +1853,7 @@ export const de: Messages = {
     "Öffne das Backup und sieh dir deine Dateien an, oder füge in der Übersicht einen weiteren Computer hinzu.",
   leave: "Häufig ausgelassen",
   "leave.patterns": "Muster anzeigen",
+  "leave.hint": "Angehakt heißt: Das kommt nicht ins Backup.",
   "leave.patterns.of": "Muster von {name} anzeigen",
   "leave.saves": "Spart {size}",
   "leave.saves.least": "Spart mindestens {size}",

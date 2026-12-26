@@ -765,3 +765,192 @@ a.map-tile:hover .tile-name {
     min-height: 44px;
   }
 }
+
+/* The parts of a page that has several, each at an address of its own. */
+.page-tabs {
+  display: flex;
+  gap: 4px 26px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+
+.page-tabs a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  margin-bottom: -1px;
+  color: var(--muted);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+
+.page-tabs a:hover {
+  color: var(--text);
+}
+
+.page-tabs a[aria-current] {
+  color: var(--text);
+  font-weight: 600;
+  border-bottom-color: var(--text);
+}
+
+/* The newest backup of each job, side by side where there is room. */
+.newest,
+.newest > header {
+  display: grid;
+  gap: 4px;
+}
+
+.newest {
+  gap: 14px;
+}
+
+.newest-groups {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 20px 28px;
+}
+
+/* One computer needs no column: its jobs take the whole width. */
+.newest-groups > :only-child {
+  grid-column: 1 / -1;
+}
+
+.newest h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+}
+
+.newest li {
+  border-top: 1px solid var(--border);
+}
+
+.newest li a {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 48px;
+  text-decoration: none;
+}
+
+.newest li a:hover span {
+  text-decoration: underline;
+}
+
+.newest li span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.newest li small {
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.newest .icon {
+  flex: none;
+  color: var(--muted);
+}
+
+/* What else can be done with the files, as cards beside each other. */
+.ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+  gap: 14px;
+}
+
+.ways:empty {
+  display: none;
+}
+
+.ways > .card {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 12px;
+}
+
+/* What a job backs up and when, beside each other where there is room. */
+.job-parts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 20px 32px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+}
+
+.job-parts > section {
+  display: grid;
+  align-content: start;
+  justify-items: start;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* The page above it names the list already. */
+.page-tabs ~ .device .jobs > .job:first-child {
+  border-top: 0;
+}
+
+.protect > details {
+  margin-top: 8px;
+}
+
+.protect summary {
+  width: fit-content;
+  min-height: 32px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 32px;
+  cursor: pointer;
+}
+
+.protect summary:hover {
+  color: var(--text);
+}
+
+@media (pointer: coarse) {
+  .protect summary {
+    min-height: 44px;
+    line-height: 44px;
+  }
+}
+
+/* What is written about, in a few groups: whoever wants it finer opens one. */
+.event-group {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding-block: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.event-group summary {
+  width: fit-content;
+  min-height: 32px;
+  margin-inline-start: 28px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 32px;
+  cursor: pointer;
+}
+
+.event-group summary:hover {
+  color: var(--text);
+}
+
+.event-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 10px 24px;
+  padding: 8px 0 6px 28px;
+}
+
+@media (pointer: coarse) {
+  .event-group summary {
+    min-height: 44px;
+    line-height: 44px;
+  }
+}

@@ -25,6 +25,7 @@ export interface Rights {
 const MEMBER_PAGES: readonly Route["page"][] = [
   "overview",
   "device",
+  "device_settings",
   "job",
   "runs",
   "run",
