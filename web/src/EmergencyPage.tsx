@@ -255,13 +255,14 @@ function Cases({
           <li>
             {text("emergency.computer.stick", {
               computers: several.format(whole.map(({ name }) => name)),
-              button: text("rescue.open"),
+              // The part of the computer's page first, then what to press there.
+              button: `${text("nav.files")} > ${text("rescue.open")}`,
             })}
           </li>
         )}
         <li>
           {text(whole.length > 0 ? "emergency.computer.others" : "emergency.computer.new", {
-            button: text("move"),
+            button: `${text("nav.settings")} > ${text("move")}`,
           })}
         </li>
       </ol>

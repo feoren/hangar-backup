@@ -215,6 +215,8 @@ Thin slices, in this order:
     Left out: an entry in the file managers of Linux and macOS (the agent's folder is readable by root
     only, and Nautilus and Automator would need extensions of their own). Published 2026-12-26 as
     0.4.0-295.
+15. **0.5.0 (owner, 2026-12-26):** every page of the web interface sorted anew, see [[0010-calm-pages]], and
+    notices to Discord. Built, not published.
 
 ## Consequences
 Server, agent and web can be worked on in parallel once the wire types are fixed for a slice. A

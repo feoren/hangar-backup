@@ -144,8 +144,8 @@ computer is in the [agent guide](docs/agent.md).
 
 ### One page for all computers
 
-- **Tells you when something is wrong.** By e-mail, on your phone or through a webhook, when a backup
-  fails or does not come, and with a short report every week if you like.
+- **Tells you when something is wrong.** By e-mail, on your phone, in Discord or through a webhook, when a
+  backup fails or does not come, and with a short report every week if you like.
 - **A standstill is noticed.** The icon beside the clock says so when the server does not answer for
   hours or the agent is not running, and a
   [monitoring service](docs/self-hosting.md#when-the-server-itself-is-down) can warn you when the

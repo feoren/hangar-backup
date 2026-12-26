@@ -500,7 +500,8 @@ code.
 
 ## Notices and a certificate of your own
 
-The server sends notices by mail, to ntfy or to a webhook; set them in the web interface. Mail always
+The server sends notices by mail, to ntfy or to a webhook, also of Discord; set them in the web
+interface. Mail always
 goes encrypted. For ntfy, webhooks and buckets the server trusts the usual public certificate
 authorities, and without TLS it reaches only addresses of your own network. A job counts as overdue after
 the days you choose there, but one that is planned more rarely only after the longest time between two of

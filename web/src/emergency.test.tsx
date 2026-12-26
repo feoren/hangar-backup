@@ -38,7 +38,7 @@ it("names the server, every computer with its jobs, and what to do", async () =>
   for (const each of ["emergency.file", "emergency.computer", "emergency.lost"] as const)
     expect(sheet()).toContain(text(each));
   // Only a computer with the backup of a disk comes back from the stick.
-  const button = text("rescue.open");
+  const button = `${text("nav.files")} > ${text("rescue.open")}`;
   expect(sheet()).toContain(text("emergency.computer.stick", { computers: "Office PC", button }));
   const guide = document.querySelector<HTMLAnchorElement>(".sheet-cases a");
   expect(guide?.getAttribute("href")).toMatch(
@@ -66,7 +66,8 @@ it("promises no boot stick where no disk is backed up", async () => {
   serveInvented();
   await show(<App />);
   expect(sheet()).not.toContain(text("rescue.open"));
-  expect(sheet()).toContain(text("emergency.computer.new", { button: text("move") }));
+  const button = `${text("nav.settings")} > ${text("move")}`;
+  expect(sheet()).toContain(text("emergency.computer.new", { button }));
 });
 
 it("shows the recovery key only after the password, and keeps it nowhere", async () => {

@@ -351,11 +351,11 @@ Versions before 0.2.0 backed up the agent's access file, which holds the token o
 a job covered its folder (such as `C:\`, `/` or `/var`). Who can download from such a backup can act
 as that computer. To give it a new token:
 
-1. In the web interface open the computer and choose **Detach**. The old token counts no more; the
-   backups stay.
+1. In the web interface open **Settings** of the computer and choose **Detach**. The old token counts
+   no more; the backups stay.
 2. Choose **Add computer** and run `hangar-backup-agent install "<invite>" --replace` on it (run by
    hand: `connect` instead of `install`). It is a new computer for the server.
-3. On the old entry choose **Move to a new computer** to take over its jobs, and give the new one to
+3. In **Settings** of the old entry choose **Move to a new computer** to take over its jobs, and give the new one to
    the members who had the old one.
 
 ## What a restore leaves alone

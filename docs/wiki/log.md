@@ -236,3 +236,6 @@ Why the server never updates itself, and what the warnings of silent gaps leave 
 
 ## [2026-12-26] update | 0.4.0-295 published
 Release verified, also the update of an empty 0.2.0 server. Changed: `decisions/0002-roadmap.md`.
+
+## [2026-12-26] update | Pages of the web interface sorted anew
+Rules for every page. New: `decisions/0010-calm-pages.md`.
