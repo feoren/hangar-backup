@@ -2996,7 +2996,9 @@ button.entry:not(:disabled):hover {
     flex-wrap: wrap;
   }
 
-  .job-actions .files {
+  .job :is(.job-last, .job-last .state),
+  .row-state .state,
+  .row-action .button {
     min-width: 0;
     white-space: normal;
   }
