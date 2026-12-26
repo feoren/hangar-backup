@@ -227,7 +227,7 @@ is in the [order of work](docs/wiki/pages/decisions/0002-roadmap.md).
     <td width="50%" valign="top">
       <picture>
         <source media="(prefers-color-scheme: light)" srcset="docs/images/hangar-backup-find-light.png">
-        <img alt="The page Find a file. A search for re went through 4 of 4 computers and found 6: one on Office PC, four on Family laptop and one on MacBook Air. Each find names its folder and the backup it is from, and whether it is still in the newest one; Tax return 2025.pdf and Rental contract.pdf no longer are. Beside each is the button Restore" src="docs/images/hangar-backup-find-dark.png">
+        <img alt="The page Files. A search for re under Find a file went through 4 of 4 computers and found 6: one on Office PC, four on Family laptop and one on MacBook Air. Each find names its folder and the backup it is from, and whether it is still in the newest one; Tax return 2025.pdf and Rental contract.pdf no longer are. Beside each is the button Restore" src="docs/images/hangar-backup-find-dark.png">
       </picture>
       <br><sub>One search through the backups of all computers, also for what was deleted.</sub>
     </td>

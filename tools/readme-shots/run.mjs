@@ -345,7 +345,7 @@ const SCENES = [
     ready: shows(".rescue-typed"),
     state: { disks: true },
     named: true,
-    height: 1296,
+    height: 1248,
     steps: [
       {
         run: click(".step button", "Create code"),
