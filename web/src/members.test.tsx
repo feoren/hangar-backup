@@ -378,7 +378,7 @@ describe("a member", () => {
     await click(text("password.change"));
     expect(shown()).toContain(text("password.change.own"));
     // As if the other parts were not there.
-    expect(document.querySelector(".tabs")).toBeNull();
+    expect(document.querySelector(".page-tabs")).toBeNull();
     for (const part of ["told", "safe", "people"]) {
       await go(`/settings/${part}`);
       expect(shown()).toContain(text("error.not_found"));

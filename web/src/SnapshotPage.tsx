@@ -13,7 +13,7 @@ import {
   type RunDetails,
   type SnapshotEntry,
 } from "./api";
-import { BackupMenu, KeptMark, LockedMark } from "./BackupActions";
+import { BackupMenu, isLocked, KeptMark, LockedMark } from "./BackupActions";
 import { serverNow } from "./calendar";
 import { zipAddress } from "./ease";
 import { DownloadLink, useDownload } from "./download";
@@ -149,6 +149,12 @@ export function SnapshotPage({ id, path, partition = null }: SnapshotPageProps) 
   return (
     <>
       <PageTitle key={run.jobId} title={text("job.files")} trail={belowJobOf(run)}>
+        {moments.runs.length > 1 && (
+          <Link to={changesAddress(run.id, null)} className="button quiet">
+            <FileIcon name="compare" />
+            {text("changes")}
+          </Link>
+        )}
         <button
           type="button"
           className="quiet"
@@ -181,14 +187,6 @@ export function SnapshotPage({ id, path, partition = null }: SnapshotPageProps) 
         </p>
       )}
       {run.damaged && <DamagedBackup />}
-      {moments.runs.length > 1 && (
-        <p>
-          <Link to={changesAddress(run.id, null)} className="with-sign">
-            <FileIcon name="compare" size={18} />
-            {text("changes")}
-          </Link>
-        </p>
-      )}
       <p className="muted">{text("browse.hint")}</p>
       <section
         className="card browse"
@@ -280,6 +278,7 @@ export function SnapshotPage({ id, path, partition = null }: SnapshotPageProps) 
 
 /** Whether something keeps this backup; most of them say nothing here. */
 function About({ run, nowMs }: { run: Run; nowMs: number }) {
+  if (run.kept === undefined && !isLocked(run, nowMs)) return null;
   return (
     <p className="subtitle">
       {run.kept !== undefined && <KeptMark label={run.kept} />}

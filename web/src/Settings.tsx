@@ -80,7 +80,7 @@ export function Settings(props: SettingsProps) {
       {parts.length > 1 && (
         <div className="settings-bar">
           <nav
-            className="tabs"
+            className="page-tabs"
             aria-label={text("settings.tabs")}
             onClick={() => {
               setQuery("");
@@ -278,15 +278,17 @@ interface GroupProps {
   children: ReactNode;
 }
 
-/** Settings that belong together, with what they are about beside them. */
+/** Settings that belong together, with what they are about above them. */
 function Group({ id, title, hint, children }: GroupProps) {
   return (
     <section className="settings-group" aria-labelledby={id}>
-      <header>
-        <h2 id={id}>{title}</h2>
-        <p className="muted">{hint}</p>
-      </header>
-      <div className="settings-list">{children}</div>
+      <h2 id={id} className="unseen">
+        {title}
+      </h2>
+      <p className="muted">{hint}</p>
+      <div className="settings-list" data-pairs={id === "safe" || undefined}>
+        {children}
+      </div>
     </section>
   );
 }

@@ -14,8 +14,8 @@ beforeEach(() => {
 });
 afterEach(clear);
 
-const tabs = () => [...document.querySelectorAll<HTMLAnchorElement>(".tabs a")];
-const current = () => document.querySelector(".tabs [aria-current]")?.textContent;
+const tabs = () => [...document.querySelectorAll<HTMLAnchorElement>(".page-tabs a")];
+const current = () => document.querySelector(".page-tabs [aria-current]")?.textContent;
 const found = () =>
   [...document.querySelectorAll(".settings-found strong")].map((one) => one.textContent);
 const field = () => {

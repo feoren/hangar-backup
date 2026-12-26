@@ -2890,30 +2890,12 @@ button.entry:not(:disabled):hover {
 /* Settings, one under the other. */
 .settings-group {
   display: grid;
-  grid-template-columns: minmax(180px, 260px) minmax(0, 1fr);
-  gap: 14px 32px;
-  padding-block: 10px 18px;
-}
-
-.settings-group > header {
-  display: grid;
-  align-content: start;
-  gap: 4px;
-}
-
-.settings-group > header h2 {
-  font-size: 18px;
+  gap: 14px;
 }
 
 .settings-list {
   display: grid;
   gap: 14px;
-}
-
-@media (max-width: 1100px) {
-  .settings-group {
-    grid-template-columns: minmax(0, 1fr);
-  }
 }
 
 .settings h3 {
@@ -3041,7 +3023,10 @@ button.entry:not(:disabled):hover {
 }
 
 .runs-title,
-.day > h2,
+.day > h2 {
+  padding: 10px 4px 0;
+}
+
 .day > h3 {
   padding-inline: 4px;
   color: var(--muted);
@@ -4185,6 +4170,12 @@ ul.large {
   flex-wrap: wrap;
   align-items: center;
   gap: 10px 16px;
+  margin-bottom: 4px;
+}
+
+.settings-bar .page-tabs {
+  flex: 1 1 auto;
+  margin-bottom: 0;
 }
 
 .settings-bar .search {
@@ -4194,38 +4185,6 @@ ul.large {
 
 .settings-bar > [role="status"]:not(.unseen) {
   flex-basis: 100%;
-}
-
-.tabs {
-  display: flex;
-  gap: 4px;
-  padding: 4px;
-  background: var(--track);
-  border-radius: 14px;
-}
-
-.tabs a {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 40px;
-  padding: 6px 16px;
-  color: var(--muted);
-  font-size: 14px;
-  text-align: center;
-  text-decoration: none;
-  border-radius: 10px;
-  transition: color 0.15s;
-}
-
-.tabs a:hover {
-  color: var(--text);
-}
-
-.tabs a[aria-current] {
-  color: var(--text);
-  font-weight: 600;
-  background: var(--panel);
 }
 
 .settings-found {
@@ -4271,28 +4230,9 @@ ul.large {
     flex: 1 1 100%;
   }
 
-  .tabs {
-    display: grid;
-    flex: 1 1 100%;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .tabs a {
-    min-height: 44px;
-    padding-inline: 8px;
-    line-height: 1.25;
-    overflow-wrap: anywhere;
-  }
-
   /* Below the bar at the top. */
   .settings-place {
     scroll-margin-top: calc(72px + env(safe-area-inset-top));
-  }
-}
-
-@media (pointer: coarse) {
-  .tabs a {
-    min-height: 44px;
   }
 }
 
