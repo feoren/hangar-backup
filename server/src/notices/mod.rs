@@ -5,6 +5,7 @@
 //!
 //! Notices name computers and jobs, never a path. The settings with their secrets rest sealed.
 
+mod discord;
 mod former;
 mod look;
 mod mail;

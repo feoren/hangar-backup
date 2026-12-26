@@ -2,7 +2,22 @@
   {
     "version": "0.5.0",
     "date": null,
-    "items": []
+    "items": [
+      {
+        "de": "Nachrichten kommen jetzt auch bei Discord an: Füge einfach die Webhook-Adresse deines Kanals ein.",
+        "en": "Messages now reach Discord too: just paste the webhook address of your channel.",
+        "el": "Τα μηνύματα φτάνουν πλέον και στο Discord: απλώς επικόλλησε τη διεύθυνση webhook του καναλιού σου.",
+        "es": "Los mensajes ahora también llegan a Discord: solo tienes que pegar la dirección del webhook de tu canal.",
+        "fr": "Les messages arrivent maintenant aussi sur Discord : colle simplement l'adresse du webhook de ton salon.",
+        "it": "I messaggi ora arrivano anche su Discord: basta incollare l'indirizzo del webhook del tuo canale.",
+        "ja": "メッセージが Discord にも届くようになりました。チャンネルの Webhook アドレスを貼り付けるだけです。",
+        "pl": "Wiadomości docierają teraz także do Discorda: po prostu wklej adres webhooka swojego kanału.",
+        "pt": "As mensagens agora também chegam ao Discord: basta colares o endereço do webhook do teu canal.",
+        "ru": "Сообщения теперь приходят и в Discord: просто вставь адрес вебхука своего канала.",
+        "tr": "Mesajlar artık Discord'a da ulaşıyor: kanalının webhook adresini yapıştırman yeterli.",
+        "zh": "消息现在也能送达 Discord：只需粘贴你频道的 Webhook 地址。"
+      }
+    ]
   },
   {
     "version": "0.4.0",

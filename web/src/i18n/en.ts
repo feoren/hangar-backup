@@ -722,7 +722,8 @@ export const en = {
   "notices.mail.hint": "The server sends the message through your own mailbox.",
   "notices.ntfy.hint":
     "Install the ntfy app on your phone and subscribe to the same topic there. Choose a name nobody can guess.",
-  "notices.webhook.hint": "The server sends every message as JSON to this address.",
+  "notices.webhook.hint":
+    "The server sends every message as JSON to this address. It knows addresses of Discord and writes the way Discord shows it.",
   "notices.mail.to": "To",
   "notices.mail.to.hint": "Separate several addresses with a comma.",
   "notices.mail.from": "From",

@@ -484,7 +484,8 @@ counts as sent; the test still names those the mail server refused.
 days. `over` says that the trouble ended, `trial` that it is one from `POST /notices/test`. In
 `text`, `&`, `<` and `>` are written as `&amp;`, `&lt;` and `&gt;`, as Slack and Mattermost want it, and `@`, `[` and `]`
 are followed by a space without width (U+200B), so neither makes a call or a link of them; `title`,
-`device_name` and `job_name` are raw.
+`device_name` and `job_name` are raw. A webhook of Discord (`https://discord.com/api/webhooks/...`) refuses this form, so it gets
+one `embeds` entry with title and text instead, without mentions; with `/slack` at its end it gets the form above.
 
 Search measured on the server's code in a release build (`server/tests/search.rs`, `cargo test -p hangar-backup-server --release --test search -- --ignored --nocapture`,
 entries of about 100 characters of path and 3 chunks each, 2000 to a page, Windows, one answer reads pages one after the other):

@@ -15,7 +15,7 @@ use zeroize::Zeroizing;
 use super::look::Notice;
 use super::mail::{MailError, Mailbox};
 use super::texts::Texts;
-use super::{mail, NoticeError, Notices, DAY_MS};
+use super::{discord, mail, NoticeError, Notices, DAY_MS};
 use crate::names::{from_json, parse};
 use crate::outgoing::{Address, Outgoing, OutgoingError};
 
@@ -282,6 +282,7 @@ pub(super) async fn send(
 ) -> Result<Vec<MailError>, SendError> {
     let room = match channel {
         NoticeChannel::Ntfy { .. } => MAX_NTFY_BYTES,
+        NoticeChannel::Webhook { url } if discord::is_meant(url) => discord::MAX_REPORT_BYTES,
         _ => usize::MAX,
     };
     let (title, text) = written(settings, notice, room).ok_or(SendError::Channel)?;
@@ -318,6 +319,10 @@ pub(super) async fn send(
                 "priority": priority,
             });
             post(out, url, token.as_deref(), &body).await?;
+            Ok(Vec::new())
+        }
+        NoticeChannel::Webhook { url } if discord::is_meant(url) => {
+            post(out, url, None, &discord::message(notice, &title, &text)).await?;
             Ok(Vec::new())
         }
         NoticeChannel::Webhook { url } => {

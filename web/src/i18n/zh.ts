@@ -676,7 +676,8 @@ export const zh: Messages = {
   "notices.mail.hint": "服务器通过你自己的邮箱发送消息。",
   "notices.ntfy.hint":
     "在手机上安装 ntfy 应用，并在其中订阅相同的主题。请选择一个别人猜不到的名称。",
-  "notices.webhook.hint": "服务器将每条消息以 JSON 发送到此地址。",
+  "notices.webhook.hint":
+    "服务器将每条消息以 JSON 发送到此地址。它能识别 Discord 的地址，并按 Discord 可显示的格式发送。",
   "notices.mail.to": "收件人",
   "notices.mail.to.hint": "多个地址用逗号分隔。",
   "notices.mail.from": "发件人",

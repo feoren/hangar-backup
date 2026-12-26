@@ -740,7 +740,8 @@ export const ja: Messages = {
   "notices.mail.hint": "サーバーがあなたのメールアカウントから送信します。",
   "notices.ntfy.hint":
     "スマートフォンに ntfy アプリを入れ、同じトピックを購読してください。誰にも推測されない名前を選んでください。",
-  "notices.webhook.hint": "サーバーはすべてのメッセージを JSON でこのアドレスに送ります。",
+  "notices.webhook.hint":
+    "サーバーはすべてのメッセージを JSON でこのアドレスに送ります。Discord のアドレスは自動で見分け、Discord で表示できる形式で送ります。",
   "notices.mail.to": "宛先",
   "notices.mail.to.hint": "複数のアドレスはコンマで区切ってください。",
   "notices.mail.from": "差出人",

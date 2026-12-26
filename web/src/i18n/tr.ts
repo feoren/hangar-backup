@@ -720,7 +720,8 @@ export const tr: Messages = {
   "notices.mail.hint": "Sunucu mesajı senin posta kutun üzerinden gönderir.",
   "notices.ntfy.hint":
     "Telefonuna ntfy uygulamasını kur ve orada aynı konuya abone ol. Kimsenin tahmin edemeyeceği bir ad seç.",
-  "notices.webhook.hint": "Sunucu her mesajı JSON olarak bu adrese gönderir.",
+  "notices.webhook.hint":
+    "Sunucu her mesajı JSON olarak bu adrese gönderir. Discord adreslerini tanır ve Discord'un gösterdiği biçimde yazar.",
   "notices.mail.to": "Kime",
   "notices.mail.to.hint": "Birden çok adresi virgülle ayır.",
   "notices.mail.from": "Kimden",

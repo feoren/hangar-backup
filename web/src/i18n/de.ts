@@ -745,7 +745,8 @@ export const de: Messages = {
   "notices.mail.hint": "Der Server verschickt die Nachricht über dein eigenes Postfach.",
   "notices.ntfy.hint":
     "Installiere die App ntfy auf dem Handy und abonniere dort dasselbe Thema. Wähle einen Namen, den niemand errät.",
-  "notices.webhook.hint": "Der Server schickt jede Nachricht als JSON an diese Adresse.",
+  "notices.webhook.hint":
+    "Der Server schickt jede Nachricht als JSON an diese Adresse. Adressen von Discord erkennt er und schreibt so, wie Discord es anzeigt.",
   "notices.mail.to": "An",
   "notices.mail.to.hint": "Mehrere Adressen trennst du mit einem Komma.",
   "notices.mail.from": "Von",

@@ -729,7 +729,8 @@ export const es: Messages = {
   "notices.mail.hint": "El servidor envía el mensaje desde tu propio buzón.",
   "notices.ntfy.hint":
     "Instala la aplicación ntfy en el móvil y suscríbete allí al mismo tema. Elige un nombre que nadie pueda adivinar.",
-  "notices.webhook.hint": "El servidor envía cada mensaje como JSON a esta dirección.",
+  "notices.webhook.hint":
+    "El servidor envía cada mensaje como JSON a esta dirección. Reconoce las direcciones de Discord y escribe en el formato que muestra Discord.",
   "notices.mail.to": "Para",
   "notices.mail.to.hint": "Separa varias direcciones con una coma.",
   "notices.mail.from": "De",
