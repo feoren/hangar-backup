@@ -44,6 +44,12 @@ describe("the sentences for reasons", () => {
     expect(reasonTexts(en, { code: "file_unreadable", detail: "denied" }, "x").detail).toBe(
       "Message: denied",
     );
+    expect(reasonTexts(en, { code: "file_unreadable", detail: "a\nb" }, "x").detail).toBe(
+      "Message: a\nb",
+    );
+    // A name has no lines.
+    const script = { code: "hook_after_owed", detail: "a\n.ps1" };
+    expect(reasonTexts(en, script, "x").detail).toContain("a\ufffd.ps1");
     expect(reasonTexts(en, { code: "drive_moved", detail: "F:" }, "x").detail).toBe(
       "It is now: F:",
     );

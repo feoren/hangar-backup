@@ -15,7 +15,7 @@ import {
   orderExport,
   type ExportTicket,
 } from "./exports";
-import { lastName, plain } from "./paths";
+import { lastName, plain, plainLines } from "./paths";
 import { text } from "./text";
 import { CopyButton, Dialog, Done, ErrorText, Field, Segments, useSending } from "./ui";
 
@@ -168,7 +168,7 @@ function HowToOpen({ name, close }: { name: string; close: () => void }) {
           ? text("export.open.windows", { program: "PowerShell" })
           : text("export.open.terminal")}
       </p>
-      <pre className="command">{plain(line)}</pre>
+      <pre className="command">{plainLines(line)}</pre>
       <div className="actions at-start">
         <CopyButton key={system} value={line} quiet />
       </div>

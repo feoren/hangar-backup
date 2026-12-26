@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 
 import { object, optional, text as string } from "./check";
 import type { Language } from "./i18n";
-import { plain } from "./paths";
+import { plain, plainLines } from "./paths";
 import type { en } from "./reasons/en";
 import { language } from "./text";
 import type * as wire from "./wire";
@@ -84,14 +84,17 @@ export function reasonTexts(
   message: string,
 ): { sentence: string; detail: string | null } {
   if (why === null || sentences === null || !isKnown(why.code, sentences)) {
-    return { sentence: plain(message), detail: null };
+    return { sentence: plainLines(message), detail: null };
   }
   const { code, detail } = why;
-  const said = sentences[DETAILS[code] ?? "detail.said"];
+  const kind = DETAILS[code];
+  const said = sentences[kind ?? "detail.said"];
+  // Only what somebody said has lines; in a name a break is a trick.
+  const shown = kind === undefined ? plainLines : plain;
   return {
     sentence: sentences[code],
     // A function: what the system said may hold signs that `replace` would read.
-    detail: detail === null || detail === "" ? null : said.replace("{detail}", () => plain(detail)),
+    detail: detail === null || detail === "" ? null : said.replace("{detail}", () => shown(detail)),
   };
 }
 

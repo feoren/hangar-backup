@@ -2,9 +2,18 @@
 
 import type { Platform } from "./api";
 
-/** Without the signs that turn the direction of the text: they can make a program look like a
- * picture. */
-export const plain = (said: string) => said.replace(/[\u202a-\u202e\u2066-\u2069]/g, "\ufffd");
+/** Signs that turn a name around, hide a part of it or break its line. The same as `misleads` in
+ * `server/src/archive.rs`: what joins letters or chooses the look of a sign belongs to usual names,
+ * Persian ones and many with an emoji. */
+const MISLEADING =
+  /[\p{Cc}\u00ad\u061c\u115f\u1160\u200b\u200e\u200f\u2028-\u202e\u2060-\u206f\u2800\u3164\ufeff\uffa0\ufff0-\ufffb]|\u034f|\u17b4|\u17b5|[\u{e0000}-\u{e001f}\u{e0080}-\u{e00ff}\u{e01f0}-\u{e0fff}]/gu;
+
+/** With a mark in the place of each sign that could make a program look like a picture. */
+export const plain = (said: string) => said.replace(MISLEADING, "\ufffd");
+
+/** The same for what a system or a program said, which may have several lines. */
+export const plainLines = (said: string) =>
+  said.replaceAll("\t", " ").split(/\r?\n/).map(plain).join("\n");
 
 /** How the device's owner knows the path. */
 export function shownPath(path: string, platform: Platform): string {

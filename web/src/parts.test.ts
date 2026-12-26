@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { PastRun } from "./api";
 import { ago, bytes, duration, share } from "./format";
-import { isBelow, lastName, parentOf, shownPath, typedPath, wayTo } from "./paths";
+import { isBelow, lastName, parentOf, plainLines, shownPath, typedPath, wayTo } from "./paths";
 import { parseRoute, snapshotAddress } from "./router";
 import { lastDays, shownState } from "./RunParts";
 
@@ -30,6 +30,23 @@ describe("paths", () => {
   it("may be as deep as they like and cannot turn their direction", () => {
     expect(wayTo(`/${"a/".repeat(16_000)}b`).length).toBe(16_002);
     expect(shownPath("/photo\u202egnp.exe", "linux")).toBe("/photo\ufffdgnp.exe");
+  });
+
+  it("show where a sign stands that nobody sees, and leave usual names alone", () => {
+    for (const hidden of ["\u200b", "\u00ad", "\n", "\u2028", "\u3164", "\ufeff", "\u{e0001}"]) {
+      expect(shownPath(`/bill${hidden}.pdf`, "linux")).toBe("/bill\ufffd.pdf");
+    }
+    expect(plainLines("no such file\r\n\tat \u202egnp")).toBe("no such file\n at \ufffdgnp");
+    // A Persian name, a family and a heart as emojis, the flag of Wales.
+    const flag = "\u{1f3f4}\u{e0067}\u{e0062}\u{e0077}\u{e006c}\u{e0073}\u{e007f}";
+    for (const name of [
+      "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+      "\u{1f468}\u200d\u{1f469}",
+      "\u2764\ufe0f",
+      flag,
+    ]) {
+      expect(shownPath(`/${name}`, "linux")).toBe(`/${name}`);
+    }
   });
 
   it("are below a folder only behind a slash", () => {
