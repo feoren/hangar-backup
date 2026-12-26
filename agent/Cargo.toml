@@ -60,7 +60,7 @@ rustix = { version = "1", features = ["fs", "process", "termios", "time"] }
 # Also the calls to the shadow copy service (COM start-up, loading its library, volume names). Its own
 # interface is bound by hand in `src/shadow/`, as the crate has none.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Wdk_System_SystemServices", "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Wdk_System_SystemServices", "Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Console", "Win32_System_Diagnostics_ToolHelp", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_Power", "Win32_System_Registry", "Win32_System_LibraryLoader", "Win32_System_SystemInformation", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_System_WindowsProgramming", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 # Installing a service and being one. MIT/Apache-2.0, Mullvad VPN. Alternative: the calls through
 # windows-sys, a few hundred lines of unsafe code.
 windows-service = "0.8"
@@ -70,7 +70,7 @@ sys-locale = "0.3"
 
 # Turning a folder into a junction in place, as an attacker would.
 [target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_IO", "Win32_System_Ioctl"] }
+windows-sys = { version = "0.101", features = ["Win32_System_IO", "Win32_System_Ioctl"] }
 
 [features]
 # Hooks for the tests (see `src/testing.rs`); never part of a build for use.

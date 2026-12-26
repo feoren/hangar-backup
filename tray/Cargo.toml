@@ -37,7 +37,7 @@ sys-locale = "0.3"
 # Microsoft; already in the tree through tray-icon. Alternative: notify-rust for the notice, which
 # needs an application registered with Windows.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [build-dependencies]
 # Draws the logo with its dot at build time, as in Hangar Drive. Apache-2.0/MIT, linebender.
