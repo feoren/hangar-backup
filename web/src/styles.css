@@ -3712,12 +3712,11 @@ button.entry:not(:disabled):hover {
   }
 
   .by-moment .row {
-    grid-template-columns: var(--pick, 18px) minmax(0, 1fr);
+    grid-template-columns: var(--pick, 18px) minmax(0, 1fr) auto;
     grid-template-areas:
-      "pick time"
-      ". what"
-      ". state"
-      ". action";
+      "pick time state"
+      ". what what"
+      ". action action";
   }
 
   .deeds .row {

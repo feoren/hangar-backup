@@ -482,7 +482,7 @@ const SCENES = [
     name: "look",
     extra: true,
     file: "hangar-backup-look",
-    address: "/devices/1",
+    address: "/devices/1/settings",
     ready: shows(".about button", "Group"),
     state: { groups: true },
     steps: [{ run: click(".about button", "Group"), ready: shows("dialog .chip") }],

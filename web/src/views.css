@@ -990,3 +990,21 @@ a.map-tile:hover .tile-name {
     display: grid;
   }
 }
+
+@media (max-width: 760px) {
+  .page-actions {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+
+  .page-actions .button,
+  .page-actions button {
+    white-space: nowrap;
+  }
+
+  /* Short numbers side by side; a long one takes the line it needs. */
+  .facts {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    overflow-wrap: anywhere;
+  }
+}

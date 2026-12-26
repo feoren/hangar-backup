@@ -16,6 +16,62 @@
         "ru": "Сообщения теперь приходят и в Discord: просто вставь адрес вебхука своего канала.",
         "tr": "Mesajlar artık Discord'a da ulaşıyor: kanalının webhook adresini yapıştırman yeterli.",
         "zh": "消息现在也能送达 Discord：只需粘贴你频道的 Webhook 地址。"
+      },
+      {
+        "de": "Die Seite eines Computers ist jetzt aufgeteilt in Aufträge, Dateien und Einstellungen. Über jedem Titel steht, wo du bist und wie du zurückkommst.",
+        "en": "The page of a computer is now split into jobs, files and settings. Above every title you see where you are and how to get back.",
+        "el": "Η σελίδα ενός υπολογιστή χωρίζεται πλέον σε εργασίες, αρχεία και ρυθμίσεις. Πάνω από κάθε τίτλο βλέπεις πού είσαι και πώς γυρίζεις πίσω.",
+        "es": "La página de un equipo se divide ahora en tareas, archivos y ajustes. Encima de cada título ves dónde estás y cómo volver.",
+        "fr": "La page d'un ordinateur est maintenant divisée en tâches, fichiers et paramètres. Au-dessus de chaque titre, tu vois où tu es et comment revenir.",
+        "it": "La pagina di un computer è ora divisa in attività, file e impostazioni. Sopra ogni titolo vedi dove sei e come tornare indietro.",
+        "ja": "コンピューターのページが、ジョブ、ファイル、設定に分かれました。各タイトルの上に、今いる場所と戻り方が表示されます。",
+        "pl": "Strona komputera jest teraz podzielona na zadania, pliki i ustawienia. Nad każdym tytułem widzisz, gdzie jesteś i jak wrócić.",
+        "pt": "A página de um computador está agora dividida em tarefas, ficheiros e definições. Por cima de cada título vês onde estás e como voltar.",
+        "ru": "Страница компьютера теперь разделена на задания, файлы и настройки. Над каждым заголовком видно, где ты находишься и как вернуться.",
+        "tr": "Bir bilgisayarın sayfası artık görevler, dosyalar ve ayarlar olarak ayrıldı. Her başlığın üstünde nerede olduğunu ve nasıl geri döneceğini görürsün.",
+        "zh": "电脑页面现在分为任务、文件和设置。每个标题上方都会显示你所在的位置以及如何返回。"
+      },
+      {
+        "de": "Unter „Dateien“ öffnest du das neueste Backup jedes Auftrags mit einem Klick, ohne erst zu suchen.",
+        "en": "Under \"Files\" you open the newest backup of every job with one click, without searching first.",
+        "el": "Στα «Αρχεία» ανοίγεις το νεότερο αντίγραφο κάθε εργασίας με ένα κλικ, χωρίς αναζήτηση.",
+        "es": "En «Archivos» abres la copia más reciente de cada tarea con un clic, sin buscar antes.",
+        "fr": "Sous « Fichiers », tu ouvres la dernière sauvegarde de chaque tâche en un clic, sans chercher d'abord.",
+        "it": "In \"File\" apri il backup più recente di ogni attività con un clic, senza cercare prima.",
+        "ja": "「ファイル」から、検索しなくても各ジョブの最新のバックアップをワンクリックで開けます。",
+        "pl": "W sekcji „Pliki” otwierasz najnowszą kopię każdego zadania jednym kliknięciem, bez szukania.",
+        "pt": "Em \"Ficheiros\" abres a cópia mais recente de cada tarefa com um clique, sem procurar primeiro.",
+        "ru": "В разделе «Файлы» новейшая копия каждого задания открывается одним щелчком, без поиска.",
+        "tr": "\"Dosyalar\" altında her görevin en yeni yedeğini aramadan tek tıkla açarsın.",
+        "zh": "在“文件”中，无需先搜索，一键即可打开每个任务的最新备份。"
+      },
+      {
+        "de": "Benachrichtigungen schaltest du jetzt in drei Gruppen ein und aus, auf Wunsch weiterhin einzeln.",
+        "en": "You now turn notifications on and off in three groups, or still one by one if you like.",
+        "el": "Οι ειδοποιήσεις ενεργοποιούνται πλέον σε τρεις ομάδες ή, αν θέλεις, μία προς μία όπως πριν.",
+        "es": "Ahora activas y desactivas los avisos en tres grupos o, si quieres, uno a uno como antes.",
+        "fr": "Tu actives et désactives maintenant les notifications par trois groupes, ou toujours une par une si tu veux.",
+        "it": "Ora attivi e disattivi le notifiche in tre gruppi oppure, se vuoi, ancora una per una.",
+        "ja": "通知を 3 つのグループでまとめてオン、オフできるようになりました。これまでどおり個別にも選べます。",
+        "pl": "Powiadomienia włączasz i wyłączasz teraz w trzech grupach, a jeśli chcesz, nadal pojedynczo.",
+        "pt": "Agora ligas e desligas as notificações em três grupos ou, se quiseres, ainda uma a uma.",
+        "ru": "Уведомления теперь включаются и выключаются тремя группами, а при желании по-прежнему по одному.",
+        "tr": "Bildirimleri artık üç grup halinde açıp kapatırsın, istersen yine tek tek.",
+        "zh": "现在可以按三个分组开关通知，也仍可逐项选择。"
+      },
+      {
+        "de": "Übersicht, Verlauf und Schutz-Check zeigen zuerst, was wichtig ist. Den Rest klappst du auf.",
+        "en": "Overview, history and protection check show first what matters. You unfold the rest.",
+        "el": "Η επισκόπηση, το ιστορικό και ο έλεγχος προστασίας δείχνουν πρώτα τα σημαντικά. Τα υπόλοιπα τα ανοίγεις εσύ.",
+        "es": "El resumen, el historial y el control de protección muestran primero lo importante. El resto lo despliegas.",
+        "fr": "L'aperçu, l'historique et le bilan de protection montrent d'abord l'essentiel. Tu déplies le reste.",
+        "it": "Panoramica, cronologia e controllo della protezione mostrano prima ciò che conta. Il resto lo apri tu.",
+        "ja": "概要、履歴、保護チェックでは、重要なことが先に表示されます。残りは開いて確認できます。",
+        "pl": "Przegląd, historia i kontrola ochrony pokazują najpierw to, co ważne. Resztę rozwijasz.",
+        "pt": "O resumo, o histórico e a verificação da proteção mostram primeiro o que importa. O resto abres tu.",
+        "ru": "Обзор, история и проверка защиты сначала показывают главное. Остальное можно развернуть.",
+        "tr": "Genel bakış, geçmiş ve koruma denetimi önce önemli olanı gösterir. Gerisini sen açarsın.",
+        "zh": "概览、历史记录和保护检查会先显示重要内容，其余部分可以展开查看。"
       }
     ]
   },

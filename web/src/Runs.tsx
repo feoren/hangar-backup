@@ -726,12 +726,6 @@ export function RunPage({ id }: { id: number }) {
       <section className="card run-facts">
         <dl className="facts">
           <div>
-            <dt>{text("device")}</dt>
-            <dd>
-              <Link to={`/devices/${String(run.deviceId)}`}>{run.deviceName}</Link>
-            </dd>
-          </div>
-          <div>
             <dt>{text("kind")}</dt>
             <dd>{kindOf(run)}</dd>
           </div>
