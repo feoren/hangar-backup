@@ -213,7 +213,8 @@ Thin slices, in this order:
     counts, by exact path, kind, size and time; every doubt counts as not backed up.
     **A passkey replaces only the sign-in.** Where the server asks for the password again, it still does.
     Left out: an entry in the file managers of Linux and macOS (the agent's folder is readable by root
-    only, and Nautilus and Automator would need extensions of their own).
+    only, and Nautilus and Automator would need extensions of their own). Published 2026-12-26 as
+    0.4.0-295.
 
 ## Consequences
 Server, agent and web can be worked on in parallel once the wire types are fixed for a slice. A

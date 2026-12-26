@@ -233,3 +233,6 @@ Thirteen ideas for the web interface and the server, among them links to single 
 
 ## [2026-12-25] update | 0.4.0: drill, silent gaps and news of the server's version
 Why the server never updates itself, and what the warnings of silent gaps leave out. New: `decisions/0009-upkeep.md`. Changed: `glossary.md`.
+
+## [2026-12-26] update | 0.4.0-295 published
+Release verified, also the update of an empty 0.2.0 server. Changed: `decisions/0002-roadmap.md`.
