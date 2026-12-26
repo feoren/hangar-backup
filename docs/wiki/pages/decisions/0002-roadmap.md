@@ -216,7 +216,9 @@ Thin slices, in this order:
     only, and Nautilus and Automator would need extensions of their own). Published 2026-12-26 as
     0.4.0-295.
 15. **0.5.0 (owner, 2026-12-26):** every page of the web interface sorted anew, see [[0010-calm-pages]], and
-    notices to Discord. Built, not published.
+    notices to Discord, a notice when a link to a file or folder is created, and U+FFFD for signs that can
+    falsify a name. A one-time link stays used up after a broken download: the server cannot know how much
+    arrived. Built, not published.
 
 ## Consequences
 Server, agent and web can be worked on in parallel once the wire types are fixed for a slice. A

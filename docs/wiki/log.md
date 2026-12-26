@@ -239,3 +239,6 @@ Release verified, also the update of an empty 0.2.0 server. Changed: `decisions/
 
 ## [2026-12-26] update | Pages of the web interface sorted anew
 Rules for every page. New: `decisions/0010-calm-pages.md`.
+
+## [2026-12-26] update | Small leftovers go into 0.5.0
+Notice on a new link, misleading signs marked in names. Changed: `decisions/0002-roadmap.md`.
