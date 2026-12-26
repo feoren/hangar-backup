@@ -41,4 +41,4 @@ windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphic
 
 [build-dependencies]
 # Draws the logo with its dot at build time, as in Hangar Drive. Apache-2.0/MIT, linebender.
-resvg = { version = "0.50", default-features = false }
+resvg = { version = "0.51", default-features = false }
