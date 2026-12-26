@@ -381,7 +381,7 @@ All Rust packages form one Cargo workspace. The interface between the parts is i
 ## The Hangar family
 
 Hangar Backup is part of the [Hangar](https://github.com/feoren/hangar) family. Hangar, Hangar Note,
-Hangar Drive and Hangar Backup are open source (MIT); Hangar Server is source-available (Elastic
+Hangar Drive and Hangar Backup are open source (MIT); Hangar Team Server is source-available (Elastic
 License 2.0). All of them are in beta.
 
 | Product | What it does | Platforms |
@@ -390,7 +390,7 @@ License 2.0). All of them are in beta.
 | **[Hangar Note](https://github.com/feoren/hangar-note)** | Your Hangar notes in an app of their own and as sticky notes on the desktop. | Windows 10 and 11 |
 | **[Hangar Drive](https://github.com/feoren/hangar-drive)** | Keeps your folders the same on all your computers, end-to-end encrypted, through your own server. | Windows 10 and 11 |
 | **Hangar Backup** (this repository) | Backups of all your computers on your own server, controlled from one web page. | Windows, Linux, macOS (agent); Docker (server) |
-| **[Hangar Server](https://github.com/feoren/hangar-server)** | Your team's own server for Hangar, end-to-end encrypted. Free for one person, teams need a license. | Linux (Docker or native) |
+| **[Hangar Team Server](https://github.com/feoren/hangar-team-server)** | Your team's own server for Hangar, end-to-end encrypted. Free for one person, teams need a license. | Linux (Docker or native) |
 
 ## Contributing
 
