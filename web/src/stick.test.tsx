@@ -92,21 +92,45 @@ describe("the activity", () => {
 });
 
 describe("the notices", () => {
+  /** Nobody ends such a notice in passing. */
+  const confirm = async () => {
+    const password = document.querySelector<HTMLInputElement>("dialog input[type=password]");
+    if (!password) throw new Error("no password asked for");
+    type(password, "correct horse battery");
+    await click(text("factor.confirm"));
+  };
+
   it("tell of a code that was used, and can be told not to", async () => {
     serveInvented();
     const answer = await fetchNotices();
     expect(answer.ok && answer.value.events).toContain("rescue_used");
     await show(<NoticeCard />);
     await click(text("notices.event.rescue_used"));
-    // Nobody ends such a notice in passing.
-    const password = document.querySelector<HTMLInputElement>("dialog input[type=password]");
-    if (!password) throw new Error("no password asked for");
-    type(password, "correct horse battery");
-    await click(text("factor.confirm"));
+    await confirm();
     const events = NOTICE_EVENTS.filter((event) => event !== "rescue_used");
     expect(sent.at(-1)).toMatchObject({ method: "PUT", path: "/notices", body: { events } });
     await click(text("notices.event.rescue_used"));
     expect(sent.at(-1)).toMatchObject({ body: { events: [...NOTICE_EVENTS] } });
+  });
+
+  it("turns off and on a whole group, and says when only a part of it is on", async () => {
+    serveInvented();
+    await show(<NoticeCard />);
+    const group = () =>
+      [...document.querySelectorAll<HTMLInputElement>(".event-group > label input")].at(-1);
+    expect(group()).toMatchObject({ checked: true, indeterminate: false });
+    await click(text("notices.event.rescue_used"));
+    await confirm();
+    expect(group()).toMatchObject({ checked: false, indeterminate: true });
+    await click(text("notices.group.access"));
+    expect(sent.at(-1)).toMatchObject({ body: { events: [...NOTICE_EVENTS] } });
+    await click(text("notices.group.access"));
+    await confirm();
+    const access = ["rescue_code", "rescue_used", "password_known", "member_added"];
+    access.push("member_access", "device_added", "passkey_added");
+    const events = NOTICE_EVENTS.filter((event) => !access.includes(event));
+    expect(sent.at(-1)).toMatchObject({ path: "/notices", body: { events } });
+    expect(group()).toMatchObject({ checked: false, indeterminate: false });
   });
 });
 
