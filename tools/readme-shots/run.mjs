@@ -178,7 +178,7 @@ const FIRST_STEPS = [
   },
   {
     name: "cover-card",
-    address: "/devices/1",
+    address: "/devices/1/search",
     ready: button("Choose folder"),
     height: 1700,
   },
@@ -522,6 +522,8 @@ const SCENES = [
     extra: true,
     file: "hangar-backup-compare-picture",
     address: `/devices/1/versions?${new URLSearchParams({ path: "D:/Photos/Lake weekend/Harbor.jpg" })}`,
+    // A photo is large: a little less of the page keeps it below MAX_BYTES.
+    height: 800,
     ready: shows(".versions li"),
     steps: [
       {
