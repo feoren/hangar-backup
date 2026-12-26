@@ -7,7 +7,7 @@ use hangar_backup_protocol::watch::{NoticeChannel, NoticeEvent, NoticeSettings, 
 use hyper::body::Bytes;
 use hyper::header::{AUTHORIZATION, CONTENT_TYPE};
 use hyper::Request;
-use serde_json::json;
+use serde_json::{json, Value};
 use sqlx::SqlitePool;
 use tokio::task::{JoinError, JoinSet};
 use zeroize::Zeroizing;
@@ -321,26 +321,29 @@ pub(super) async fn send(
             post(out, url, token.as_deref(), &body).await?;
             Ok(Vec::new())
         }
-        NoticeChannel::Webhook { url } if discord::is_meant(url) => {
-            post(out, url, None, &discord::message(notice, &title, &text)).await?;
-            Ok(Vec::new())
-        }
         NoticeChannel::Webhook { url } => {
-            let body = WebhookNotice {
-                event: notice.event,
-                title,
-                text: escaped(&text),
-                device_name: notice.device.clone(),
-                job_name: notice.job.clone(),
-                member_name: notice.member.clone(),
-                at: notice.at_ms / 1000,
-                over: notice.over,
-                trial: notice.trial,
-            };
-            post(out, url, None, &body).await?;
+            post(out, url, None, &webhook_body(url, notice, title, &text)).await?;
             Ok(Vec::new())
         }
     }
+}
+
+/// What a webhook gets: Discord its own form, everybody else the one of `docs/http-api.md`.
+fn webhook_body(url: &str, notice: &Notice, title: String, text: &str) -> Value {
+    if discord::is_meant(url) {
+        return discord::message(notice, &title, text);
+    }
+    json!(WebhookNotice {
+        event: notice.event,
+        title,
+        text: escaped(text),
+        device_name: notice.device.clone(),
+        job_name: notice.job.clone(),
+        member_name: notice.member.clone(),
+        at: notice.at_ms / 1000,
+        over: notice.over,
+        trial: notice.trial,
+    })
 }
 
 /// Slack reads `<...>` in a text as a link or as a call of everybody, Mattermost `@name` as a call and
@@ -385,4 +388,41 @@ async fn post(
     let answer = site.send(request, MAX_ANSWER_BYTES, WEB_LIMIT);
     answer.await?.accepted()?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use hangar_backup_protocol::watch::NoticeEvent;
+
+    use super::*;
+
+    #[test]
+    fn only_a_webhook_of_discord_gets_its_form() {
+        let notice = Notice {
+            event: NoticeEvent::BackupFailed,
+            over: false,
+            device: Some("Office PC".to_owned()),
+            job: None,
+            member: None,
+            at_ms: 0,
+            days: None,
+            trial: false,
+            milder: false,
+            paused: false,
+            report: None,
+        };
+        let body = |url| webhook_body(url, &notice, "Title".to_owned(), "Text");
+        let discord = body("https://discord.com/api/webhooks/1/token");
+        assert_eq!(discord["embeds"][0]["title"], "Title");
+        assert_eq!(discord["event"], Value::Null);
+        for url in [
+            "https://discord.com/api/webhooks/1/token/slack",
+            "https://hooks.example.org/hook",
+        ] {
+            let own = body(url);
+            assert_eq!(own["text"], "Text", "{url}");
+            assert_eq!(own["device_name"], "Office PC", "{url}");
+            assert_eq!(own["embeds"], Value::Null, "{url}");
+        }
+    }
 }

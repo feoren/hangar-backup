@@ -545,7 +545,7 @@ failed, the last good one and what is overdue, then the store, its growth, its c
 files. Sent once a week, also across restarts; made up for when the server was off for up to 2 days. A new day or hour
 holds from then on, and never gives two reports within half a week. `weekday` 1 to 7, `hour` 0 to 23, `offset_minutes`
 at most 14 hours either way, else 422 `notices`, like `weekly` in `events`. The webhook gets it with the event `weekly`,
-ntfy at most 3900 bytes: computers that do not fit are only counted, those with trouble come first.
+ntfy at most 3900 bytes and Discord at most 3000: computers that do not fit are only counted, those with trouble come first.
 
 **Update of an agent.** `Device.update` is there when `/downloads` has a newer program for the `target` the poll names
 and its `<name>.sig` (`SignedProgram`) beside it, name, size and SHA-256 fit, and the agent reports `update`. A version
