@@ -28,6 +28,7 @@ import {
   type Row,
   type Side,
 } from "./transfer";
+import { belowDevice } from "./trail";
 import { Done, ErrorText, PageTitle, Toggle, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
@@ -109,12 +110,7 @@ export function TransferPage({ id }: { id: number }) {
   const { job, source, targets } = value;
   return (
     <>
-      <PageTitle title={text("transfer")} />
-      <p className="subtitle">
-        <Icon name="folder" />
-        <Link to={`/jobs/${String(id)}`}>{job.name}</Link>
-        <span className="muted">{source.name}</span>
-      </p>
+      <PageTitle title={text("transfer")} trail={belowDevice(source, job)} />
       {job.image ? (
         <p className="card empty">{text("transfer.image")}</p>
       ) : targets.length === 0 ? (

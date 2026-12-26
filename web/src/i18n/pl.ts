@@ -21,6 +21,7 @@ export const pl: Messages = {
 
   nav: "Menu główne",
   "nav.overview": "Przegląd",
+  trail: "Gdzie jesteś",
   "nav.files": "Pliki",
   "nav.runs": "Historia",
   "nav.settings": "Ustawienia",

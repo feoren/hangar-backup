@@ -115,9 +115,18 @@ ul {
   list-style: none;
 }
 
+/* Links stay in the color of the text: the accent belongs to the one thing to do on a page. */
 a,
 .link {
-  color: var(--accent);
+  color: inherit;
+  text-decoration-color: var(--field);
+  text-underline-offset: 3px;
+  transition: text-decoration-color 0.15s ease;
+}
+
+a:hover,
+.link:hover {
+  text-decoration-color: currentcolor;
 }
 
 small,
@@ -286,7 +295,72 @@ input[type="radio"] {
   height: 18px;
   min-height: 0;
   margin: 0;
-  accent-color: var(--accent);
+}
+
+/* Drawn here, so they look the same everywhere and belong to the rest of the page. */
+input[type="checkbox"],
+input[type="radio"] {
+  display: inline-grid;
+  flex: none;
+  place-content: center;
+  padding: 0;
+  appearance: none;
+  background: var(--panel);
+  border: 1.5px solid var(--field);
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+input[type="radio"] {
+  border-radius: 50%;
+}
+
+input[type="checkbox"]::before,
+input[type="radio"]::before {
+  width: 10px;
+  height: 10px;
+  background: var(--on-accent);
+  content: "";
+  clip-path: polygon(14% 47%, 0 62%, 38% 98%, 100% 22%, 85% 9%, 37% 69%);
+  transform: scale(0);
+}
+
+input[type="radio"]::before {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  clip-path: none;
+}
+
+input[type="checkbox"]:checked,
+input[type="checkbox"]:indeterminate,
+input[type="radio"]:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+input[type="checkbox"]:checked::before,
+input[type="checkbox"]:indeterminate::before,
+input[type="radio"]:checked::before {
+  transform: none;
+}
+
+input[type="checkbox"]:indeterminate::before {
+  clip-path: inset(40% 0);
+}
+
+input[type="checkbox"]:disabled,
+input[type="radio"]:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+/* The colors of the system win there, so the mark has to be the browser's own. */
+@media (forced-colors: active) {
+  input[type="checkbox"],
+  input[type="radio"] {
+    appearance: auto;
+  }
 }
 
 input[aria-invalid="true"] {
@@ -353,7 +427,7 @@ legend {
   gap: 10px;
   width: 100%;
   padding: 12px 0;
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
 }
 
 .schedule input[type="time"] {
@@ -697,6 +771,40 @@ aside .label small {
   flex: 1 1 240px;
 }
 
+/* The way back up, in one quiet line above the title. */
+.trail {
+  flex: 1 0 100%;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.trail ol {
+  display: flex;
+  flex-wrap: wrap;
+  list-style: none;
+}
+
+.trail li {
+  display: flex;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.trail li + li::before {
+  margin: 0 8px;
+  color: var(--field);
+  content: "/" / "";
+}
+
+.trail a {
+  text-decoration: none;
+}
+
+.trail a:hover {
+  color: var(--text);
+  text-decoration: underline;
+}
+
 /* Stay side by side when they go below a long title. */
 .page-actions {
   display: flex;
@@ -751,7 +859,7 @@ section.empty {
 }
 
 .news details {
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
 }
 
 .news summary {
@@ -1527,7 +1635,7 @@ dialog .segments button[aria-pressed="true"] {
   align-items: center;
   gap: 6px 16px;
   padding-block: 9px;
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
 }
 
 .job:last-child {
@@ -1779,7 +1887,7 @@ th {
 }
 
 tbody tr {
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
 }
 
 td small {
@@ -1830,7 +1938,7 @@ td.extra {
 .warnings li {
   display: grid;
   padding: 8px 0;
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
 }
 
 .warnings span {
@@ -1843,7 +1951,7 @@ td.extra {
   justify-content: space-between;
   gap: 12px;
   padding: 6px 0;
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
 }
 
 /* Dialogs */
@@ -1894,7 +2002,7 @@ dialog[open] {
 .listing {
   height: min(360px, 45vh);
   overflow-y: auto;
-  border-block: 1px dashed var(--border);
+  border-block: 1px solid var(--border);
 }
 
 .listing li {
@@ -2283,7 +2391,7 @@ dialog[open] {
   align-items: baseline;
   gap: 2px 12px;
   padding: 8px 0;
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
 }
 
 .health .look a {
@@ -2362,7 +2470,7 @@ dialog[open] {
   justify-content: space-between;
   gap: 12px 16px;
   padding-top: 14px;
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
 }
 
 /* The run button and, beside it, the few other things to start. */
@@ -2978,7 +3086,7 @@ button.entry:not(:disabled):hover {
 }
 
 .row + .row {
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
 }
 
 .by-moment .row {
@@ -3203,7 +3311,7 @@ button.entry:not(:disabled):hover {
   justify-content: space-between;
   gap: 10px 16px;
   padding-bottom: 8px;
-  border-bottom: 1px dashed var(--border);
+  border-bottom: 1px solid var(--border);
 }
 
 /* Why nothing is loaded: below the buttons, which stay where they are. */
@@ -3274,7 +3382,7 @@ button.entry:not(:disabled):hover {
 }
 
 .entry + .entry {
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
 }
 
 .entry[data-chosen] {
@@ -3915,7 +4023,7 @@ button.entry:not(:disabled):hover {
 }
 
 .spots li + li {
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
 }
 
 .spots .icon,
@@ -3999,7 +4107,7 @@ ul.large {
 }
 
 .large li + li {
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
 }
 
 .large-what {
@@ -5865,7 +5973,7 @@ ol.disk-notes {
 }
 
 .shares li + li {
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
 }
 
 .shares li > div {
@@ -6250,7 +6358,7 @@ aside:has(> .quick-open) {
   display: grid;
   gap: 6px;
   padding-top: 16px;
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
 }
 
 /* How much a job takes, as soon as the computer has said it. */
@@ -6278,7 +6386,7 @@ aside:has(> .quick-open) {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 0 16px;
   padding: 10px 0;
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
 }
 
 .leave-out .choice small > span {

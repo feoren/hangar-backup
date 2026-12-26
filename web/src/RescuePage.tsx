@@ -26,6 +26,7 @@ import { Icon } from "./Icon";
 import { PasswordDialog } from "./Identify";
 import { Link, newJobAddress } from "./router";
 import { text } from "./text";
+import { belowDevice } from "./trail";
 import { Confirm, Done, PageTitle, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
@@ -67,11 +68,7 @@ export function RescuePage({ id }: { id: number }) {
   const { device, jobs, hasBackup, version } = value;
   return (
     <>
-      <PageTitle title={text("rescue")} />
-      <p className="subtitle">
-        <Icon name="computer" />
-        <Link to={`/devices/${String(id)}`}>{device.name}</Link>
-      </p>
+      <PageTitle title={text("rescue")} trail={belowDevice(device)} />
       {jobs.length === 0 ? (
         <section className="card image-backup">
           <p>{text("rescue.no_job")}</p>

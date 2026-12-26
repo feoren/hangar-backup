@@ -22,6 +22,7 @@ import { PasswordDialog } from "./Identify";
 import { Link, settingsAddress } from "./router";
 import { several } from "./Schedule";
 import { text } from "./text";
+import { belowSettings } from "./trail";
 import { PageTitle, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 import { fetchCopy, type CopyTarget } from "./watch";
@@ -63,7 +64,7 @@ export function EmergencyPage({ version }: { version: string | null }) {
   const { nowMs } = value;
   return (
     <>
-      <PageTitle title={text("emergency")}>
+      <PageTitle title={text("emergency")} trail={belowSettings("safe")}>
         <button
           type="button"
           onClick={() => {

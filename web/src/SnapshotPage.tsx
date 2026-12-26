@@ -47,6 +47,7 @@ import { text } from "./text";
 import { MomentBar } from "./Timeline";
 import { FileTile } from "./FileTile";
 import { isPicture, isSmallEnough, Thumbs } from "./thumbs";
+import { belowJobOf } from "./trail";
 import { ErrorText, PageTitle, Segments, useLostFocus, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 import { MAX_SEARCH_CHARS } from "./wire";
@@ -147,7 +148,7 @@ export function SnapshotPage({ id, path, partition = null }: SnapshotPageProps) 
   const shown = steps.filter((step) => tops.some((top) => step === top || isBelow(step, top)));
   return (
     <>
-      <PageTitle key={run.jobId} title={run.jobName}>
+      <PageTitle key={run.jobId} title={text("job.files")} trail={belowJobOf(run)}>
         <button
           type="button"
           className="quiet"
@@ -161,7 +162,7 @@ export function SnapshotPage({ id, path, partition = null }: SnapshotPageProps) 
         </button>
         <OpenedMenu key={run.id} run={run} nowMs={nowMs} reload={reload} />
       </PageTitle>
-      <About run={run} source={source} nowMs={nowMs} />
+      <About run={run} nowMs={nowMs} />
       <MomentBar
         key={`moments ${String(run.jobId)}`}
         open={id}
@@ -277,11 +278,10 @@ export function SnapshotPage({ id, path, partition = null }: SnapshotPageProps) 
   );
 }
 
-function About({ run, source, nowMs }: { run: Run; source: Device; nowMs: number }) {
+/** Whether something keeps this backup; most of them say nothing here. */
+function About({ run, nowMs }: { run: Run; nowMs: number }) {
   return (
     <p className="subtitle">
-      <Icon name="computer" />
-      <Link to={`/devices/${String(source.id)}`}>{source.name}</Link>
       {run.kept !== undefined && <KeptMark label={run.kept} />}
       <LockedMark run={run} nowMs={nowMs} />
     </p>
@@ -325,10 +325,10 @@ function ImageBackup({ open, book, backup, place, reload }: ImageBackupProps) {
   const { manage } = useRights();
   return (
     <>
-      <PageTitle key={run.jobId} title={run.jobName}>
+      <PageTitle key={run.jobId} title={text("restore")} trail={belowJobOf(run)}>
         <OpenedMenu key={run.id} run={run} nowMs={nowMs} reload={reload} />
       </PageTitle>
-      <About run={run} source={source} nowMs={nowMs} />
+      <About run={run} nowMs={nowMs} />
       <MomentBar
         key={`moments ${String(run.jobId)}`}
         open={open}

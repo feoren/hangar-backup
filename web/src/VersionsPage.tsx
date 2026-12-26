@@ -25,6 +25,7 @@ import { RestoreDialog } from "./RestoreDialog";
 import { Link, snapshotAddress } from "./router";
 import { text } from "./text";
 import { TimeSlider } from "./Timeline";
+import { belowDevice } from "./trail";
 import { ErrorText, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
@@ -77,9 +78,9 @@ export function VersionsPage({ id, path }: { id: number; path: string }) {
   const shown = shownAt ?? versions[0]?.snapshotId ?? null;
   return (
     <>
-      <PageTitle title={name} />
+      <PageTitle title={name} trail={belowDevice(device)} />
       <p className="subtitle muted path-line">
-        {device.name}, {shownPath(parentOf(path) ?? path, device.platform)}
+        <code>{shownPath(parentOf(path) ?? path, device.platform)}</code>
       </p>
       <h2 className="runs-title">{text("versions")}</h2>
       {versions.length === 0 ? (

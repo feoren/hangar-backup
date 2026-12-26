@@ -5,9 +5,8 @@ import { serverNow } from "./calendar";
 import { byDay, clock, dayName } from "./days";
 import { count } from "./format";
 import { ACTIVITY_PER_PAGE, fetchActivity, type Activity } from "./people";
-import { Link } from "./router";
-import { cardAddress } from "./settingsCards";
 import { text } from "./text";
+import { belowSettings } from "./trail";
 import { ErrorText, PageTitle, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
@@ -27,10 +26,7 @@ export function ActivityPage() {
   const { value, error, reload } = useLoaded(load, REFRESH_MS);
   return (
     <>
-      <PageTitle title={text("activity")} />
-      <p className="subtitle">
-        <Link to={cardAddress("members")}>{text("nav.settings")}</Link>
-      </p>
+      <PageTitle title={text("activity")} trail={belowSettings("people")} />
       <p className="muted">{text("activity.text")}</p>
       {error && <Waiting error={error} retry={reload} />}
       {!value && !error && <Waiting error={null} />}

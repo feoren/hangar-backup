@@ -56,6 +56,7 @@ import { ScheduleText } from "./Schedule";
 import { text } from "./text";
 import { TransferItem } from "./TransferPage";
 import { Trial } from "./Trials";
+import { belowDevice, belowJobOf } from "./trail";
 import { Confirm, Done, ErrorText, MoreMenu, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
@@ -521,7 +522,7 @@ export function JobPage({ id }: { id: number }) {
   const damaged = damagedOf(job, value);
   return (
     <>
-      <PageTitle title={job.name}>
+      <PageTitle title={job.name} trail={belowDevice(device)}>
         {manage && (
           <>
             <Link to={`/jobs/${String(id)}/edit`} className="button quiet">
@@ -542,10 +543,6 @@ export function JobPage({ id }: { id: number }) {
           </>
         )}
       </PageTitle>
-      <p className="subtitle">
-        <Icon name="computer" />
-        <Link to={`/devices/${String(device.id)}`}>{device.name}</Link>
-      </p>
       {error && <Waiting error={error} />}
       {device.detached ? (
         <p className="notice still">{text(manage ? "detached.text" : "detached.tell")}</p>
@@ -657,6 +654,7 @@ export function RunPage({ id }: { id: number }) {
     <>
       <PageTitle
         title={text("run.title", { job: run.jobName })}
+        trail={belowJobOf(run)}
         tab={run.state === "running" ? tabOf([run]) : null}
       >
         {run.restorable && (

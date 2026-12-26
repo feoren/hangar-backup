@@ -12,6 +12,7 @@ import { shownState, StateMark } from "./RunParts";
 import { RecoveryKey } from "./Settings";
 import { placeOf, STEPS, type Step } from "./start";
 import { text } from "./text";
+import { belowOverview } from "./trail";
 import { PageTitle, useLostFocus, Waiting } from "./ui";
 
 interface StartPageProps {
@@ -33,7 +34,7 @@ export function StartPage({ keySaved, refresh }: StartPageProps) {
   const place = placeOf(value, keySaved || keyLater);
   return (
     <div className="first-steps">
-      <PageTitle title={text("start")} tab={tabOf(value.overview.running)}>
+      <PageTitle title={text("start")} trail={belowOverview()} tab={tabOf(value.overview.running)}>
         {place.step !== "done" && (
           <Link to="/" className="button quiet">
             {text("start.later")}

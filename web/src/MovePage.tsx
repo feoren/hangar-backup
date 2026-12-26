@@ -26,6 +26,7 @@ import { Why } from "./reason";
 import { Link, movedAddress, navigate } from "./router";
 import { StateMark } from "./RunParts";
 import { text } from "./text";
+import { belowDevice } from "./trail";
 import { Choice, ErrorText, Field, PageTitle, Toggle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
@@ -53,11 +54,7 @@ export function MovePage({ id }: { id: number }) {
   const jobs = value.jobs.filter((job) => job.deviceId === id);
   return (
     <>
-      <PageTitle title={text("move")} />
-      <p className="subtitle">
-        <Icon name="computer" />
-        <Link to={`/devices/${String(id)}`}>{old.name}</Link>
-      </p>
+      <PageTitle title={text("move")} trail={belowDevice(old)} />
       {jobs.length === 0 ? (
         <p className="card empty">{text("move.no_jobs")}</p>
       ) : (
@@ -729,7 +726,7 @@ export function MovedPage({ id, jobs, restores }: MovedPageProps) {
     value.restores.some(({ result }) => result !== null && !isWell(result));
   return (
     <>
-      <PageTitle title={text("moved", { device: device.name })} />
+      <PageTitle title={text("moved", { device: device.name })} trail={belowDevice(device)} />
       {error && <Waiting error={error} />}
       <section
         className="card outcome"

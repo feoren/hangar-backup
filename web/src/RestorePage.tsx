@@ -20,6 +20,7 @@ import { Why } from "./reason";
 import { Link, snapshotAddress } from "./router";
 import { StateIcon, TargetDisk, Warnings } from "./RunParts";
 import { text } from "./text";
+import { belowHistory } from "./trail";
 import { ErrorText, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
@@ -69,7 +70,7 @@ export function RestorePage({ id }: { id: number }) {
   const { result } = value;
   return (
     <>
-      <PageTitle title={text("restore")} />
+      <PageTitle title={text("restore")} trail={belowHistory()} />
       {entry && <Context entry={entry} />}
       {error && <Waiting error={error} />}
       <section className="card outcome" data-state={result === null ? "running" : shown(result)}>

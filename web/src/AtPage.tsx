@@ -4,6 +4,7 @@ import { findAt } from "./at";
 import { shownPath } from "./paths";
 import { Link, navigate, snapshotAddress } from "./router";
 import { text } from "./text";
+import { belowDevice } from "./trail";
 import { PageTitle, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
@@ -22,7 +23,7 @@ export function AtPage({ id, path }: { id: number; path: string }) {
   const { device, looked, all } = value;
   return (
     <>
-      <PageTitle title={text(all ? "at.none" : "at.unsure")} />
+      <PageTitle title={text(all ? "at.none" : "at.unsure")} trail={belowDevice(device)} />
       <section className="card step">
         <p className="cover-folder">
           <code>{shownPath(there, device.platform)}</code>

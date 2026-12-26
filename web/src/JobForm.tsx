@@ -57,6 +57,7 @@ import {
 } from "./suggestions";
 import { SuggestedFolders } from "./SuggestedFolders";
 import { text } from "./text";
+import { belowDevice, type Crumb } from "./trail";
 import { Choice, ErrorText, Field, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 import { useMeasure } from "./useMeasure";
@@ -83,6 +84,7 @@ export function NewJob({ deviceId, paths = [] }: NewJobProps) {
   return (
     <JobForm
       title={text("job.new")}
+      trail={belowDevice(device)}
       device={device}
       settings={NEW_JOB}
       place={draftOfNew(deviceId, paths)}
@@ -152,6 +154,7 @@ export function EditJob({ id }: { id: number }) {
     <>
       <JobForm
         title={text("job.edit")}
+        trail={belowDevice(value.device, { id, name: value.settings.name })}
         id={id}
         device={value.device}
         settings={value.settings}
@@ -176,6 +179,8 @@ export function EditJob({ id }: { id: number }) {
 interface JobFormProps {
   /** `null` where the page around it has one: then it is the short form of the first steps. */
   title: string | null;
+  /** The way to it, above its title. */
+  trail?: Crumb[];
   /** Of a job that exists. */
   id?: number;
   device: Device;
@@ -243,7 +248,7 @@ interface JobFieldsProps extends JobFormProps {
 }
 
 function JobFields(props: JobFieldsProps) {
-  const { title, device, settings, place, isNew, turnsOn, paused, back } = props;
+  const { title, trail = [], device, settings, place, isNew, turnsOn, paused, back } = props;
   const { save, restored, discard } = props;
   const { known, looking } = props;
   // The name follows the first folder until somebody types one of their own.
@@ -400,11 +405,14 @@ function JobFields(props: JobFieldsProps) {
 
   return (
     <>
-      {!brief && <PageTitle title={title} />}
-      <p className={brief ? "muted with-sign" : "muted subtitle"}>
-        <Icon name="computer" />
-        {device.name}
-      </p>
+      {brief ? (
+        <p className="muted with-sign">
+          <Icon name="computer" />
+          {device.name}
+        </p>
+      ) : (
+        <PageTitle title={title} trail={trail} />
+      )}
       {restored && (
         <div className="notice banner draft" role="status">
           <p>{text("job.draft.restored")}</p>

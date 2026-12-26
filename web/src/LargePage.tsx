@@ -24,6 +24,7 @@ import {
   type LargeItem,
 } from "./suggestions";
 import { text } from "./text";
+import { belowDevice } from "./trail";
 import { Done, ErrorText, PageTitle, Segments, useLostFocus, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
@@ -55,11 +56,7 @@ export function LargePage({ id, path }: { id: number; path: string | null }) {
   const steps = at === null ? [] : wayTo(at).filter((step) => step !== start && inJob(step));
   return (
     <>
-      <PageTitle title={text("large")} />
-      <p className="subtitle">
-        <Icon name="statistics" />
-        <Link to={`/jobs/${String(id)}`}>{job.name}</Link>
-      </p>
+      <PageTitle title={text("large")} trail={belowDevice(device, job)} />
       <p className="muted">{text("large.hint")}</p>
       <section className="card browse" aria-label={text("large")}>
         <nav aria-label={text("picker.way")} className="way crumbs">

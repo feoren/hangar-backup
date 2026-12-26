@@ -21,6 +21,7 @@ import { Link } from "./router";
 import { StateIcon } from "./RunParts";
 import { cardAddress } from "./settingsCards";
 import { text } from "./text";
+import { belowSettings } from "./trail";
 import { ErrorText, Field, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
@@ -52,7 +53,7 @@ function Drilling({ start, devices }: { start: Drill; devices: Device[] }) {
   const resting = drill.done.length === 0 && !begun && isDrilled(drill, serverNow());
   return (
     <>
-      <PageTitle title={text("drill")} />
+      <PageTitle title={text("drill")} trail={belowSettings("safe")} />
       <p className="muted">{text("drill.intro")}</p>
       {finished || resting ? (
         <Rest

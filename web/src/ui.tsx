@@ -16,25 +16,42 @@ import { dateTime, inSeconds } from "./format";
 import { Icon } from "./Icon";
 import { Link } from "./router";
 import { text } from "./text";
+import type { Crumb } from "./trail";
 
 interface PageTitleProps {
   title: string;
+  /** The way from the overview to here, without this page. */
+  trail?: Crumb[];
   /** What the tab of the browser says before the title, such as how far a backup is. */
   tab?: string | null;
   children?: ReactNode;
 }
 
 /** The heading of a page. Takes the focus, so a screen reader starts here and not at the top. */
-export function PageTitle({ title, tab = null, children }: PageTitleProps) {
+export function PageTitle({ title, trail = [], tab = null, children }: PageTitleProps) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     heading.current?.focus();
   }, []);
+  // Below a computer the name of the page alone would be the same in every tab.
+  const place = trail.length > 1 ? trail.at(-1)?.name : undefined;
   useEffect(() => {
-    document.title = `${tab === null ? "" : `${tab} | `}${title} | Hangar Backup`;
-  }, [title, tab]);
+    const parts = [tab, title, place, "Hangar Backup"];
+    document.title = parts.filter((part) => part !== null && part !== undefined).join(" | ");
+  }, [title, tab, place]);
   return (
     <header className="page-title">
+      {trail.length > 0 && (
+        <nav className="trail" aria-label={text("trail")}>
+          <ol>
+            {trail.map(({ to, name }) => (
+              <li key={to}>
+                <Link to={to}>{name}</Link>
+              </li>
+            ))}
+          </ol>
+        </nav>
+      )}
       <h1 ref={heading} tabIndex={-1}>
         {title}
       </h1>

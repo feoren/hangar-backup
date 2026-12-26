@@ -17,6 +17,7 @@ import {
 import { lastName, shownPath } from "./paths";
 import { coverAddress, Link, navigate, newJobAddress } from "./router";
 import { text } from "./text";
+import { belowDevice } from "./trail";
 import { Done, ErrorText, PageTitle, useSending, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 import { MAX_KEEP_CHARS } from "./wire";
@@ -41,11 +42,7 @@ export function CoverPage({ id, path }: CoverPageProps) {
   const { platform, online, canMeasure } = device;
   return (
     <>
-      <PageTitle title={text("cover")} />
-      <p className="muted subtitle">
-        <Icon name="computer" />
-        <Link to={`/devices/${String(id)}`}>{device.name}</Link>
-      </p>
+      <PageTitle title={text("cover")} trail={belowDevice(device)} />
       <section className="card step">
         <p>{text("cover.what")}</p>
         {path !== null && (

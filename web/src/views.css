@@ -258,7 +258,7 @@
   font-size: 13px;
   font-weight: 400;
   background: var(--raised);
-  border-block: 1px dashed var(--border);
+  border-block: 1px solid var(--border);
   border-radius: 0;
 }
 
@@ -694,7 +694,7 @@ a.map-tile:hover .tile-name {
 }
 
 .arrange-line + .arrange-line {
-  border-top: 1px dashed var(--border);
+  border-top: 1px solid var(--border);
 }
 
 .arrange-group {

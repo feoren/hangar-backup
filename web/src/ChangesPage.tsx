@@ -19,13 +19,13 @@ import { useDownload } from "./download";
 import { FileIcon } from "./FileIcon";
 import { FileRow, PickBox, SaveLink } from "./FileRow";
 import { bytes, count, dateTime } from "./format";
-import { Icon } from "./Icon";
 import { lastName, parentOf, shownPath } from "./paths";
 import { PreviewDialog, type PreviewFile } from "./Preview";
 import { RestoreDialog } from "./RestoreDialog";
 import { changesAddress, Link, navigate, snapshotAddress } from "./router";
 import { chooseAll, dropAll, isChosen, isCovered, toggle, type Picked } from "./selection";
 import { text } from "./text";
+import { belowJobOf } from "./trail";
 import { ErrorText, PageTitle, Segments, Waiting } from "./ui";
 import { useLoaded } from "./useLoaded";
 
@@ -84,15 +84,10 @@ export function ChangesPage({ id, since }: { id: number; since: number | null })
   const load = useCallback(() => loadCompared(id, since), [id, since]);
   const { value, error, reload } = useLoaded(load, null);
   if (!value) return <Waiting error={error} retry={reload} />;
-  const { newer, older, source } = value;
+  const { newer, older } = value;
   return (
     <>
-      <PageTitle title={text("changes")} />
-      <p className="subtitle">
-        <Icon name="computer" />
-        <Link to={`/jobs/${String(newer.jobId)}`}>{newer.jobName}</Link>
-        <span className="muted">{source.name}</span>
-      </p>
+      <PageTitle title={text("changes")} trail={belowJobOf(newer)} />
       {older === null ? (
         <p className="card empty">{text("changes.first")}</p>
       ) : (
