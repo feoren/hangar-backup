@@ -72,6 +72,34 @@
         "ru": "Обзор, история и проверка защиты сначала показывают главное. Остальное можно развернуть.",
         "tr": "Genel bakış, geçmiş ve koruma denetimi önce önemli olanı gösterir. Gerisini sen açarsın.",
         "zh": "概览、历史记录和保护检查会先显示重要内容，其余部分可以展开查看。"
+      },
+      {
+        "de": "Du bekommst eine Nachricht, wenn jemand einen Link zu einer Datei oder einem Ordner erstellt.",
+        "en": "You get a message when somebody creates a link to a file or folder.",
+        "el": "Λαμβάνεις μήνυμα όταν κάποιος δημιουργεί σύνδεσμο για αρχείο ή φάκελο.",
+        "es": "Recibes un mensaje cuando alguien crea un enlace a un archivo o una carpeta.",
+        "fr": "Tu reçois un message quand quelqu'un crée un lien vers un fichier ou un dossier.",
+        "it": "Ricevi un messaggio quando qualcuno crea un link a un file o a una cartella.",
+        "ja": "誰かがファイルまたはフォルダーへのリンクを作成すると、メッセージが届きます。",
+        "pl": "Dostajesz wiadomość, gdy ktoś utworzy link do pliku lub folderu.",
+        "pt": "Recebes uma mensagem quando alguém cria uma ligação para um ficheiro ou uma pasta.",
+        "ru": "Ты получаешь сообщение, когда кто-то создаёт ссылку на файл или папку.",
+        "tr": "Biri bir dosya ya da klasör için bağlantı oluşturduğunda mesaj alırsın.",
+        "zh": "有人创建文件或文件夹链接时，你会收到消息。"
+      },
+      {
+        "de": "Versteckte Zeichen, die einen Dateinamen verfälschen können, siehst du jetzt als �. So fällt ein getarntes Programm eher auf.",
+        "en": "Hidden characters that can falsify a file name now show as �, so a disguised program is easier to spot.",
+        "el": "Οι κρυφοί χαρακτήρες που μπορούν να αλλοιώσουν ένα όνομα αρχείου εμφανίζονται πλέον ως �. Έτσι ξεχωρίζει πιο εύκολα ένα μεταμφιεσμένο πρόγραμμα.",
+        "es": "Los caracteres ocultos que pueden falsear un nombre de archivo se muestran ahora como �. Así se nota antes un programa camuflado.",
+        "fr": "Les caractères cachés qui peuvent fausser un nom de fichier s'affichent maintenant sous la forme �. Un programme déguisé se repère ainsi plus facilement.",
+        "it": "I caratteri nascosti che possono falsare il nome di un file ora appaiono come �. Così un programma camuffato si nota più facilmente.",
+        "ja": "ファイル名を偽るのに使われる隠れた文字が � と表示されるようになり、偽装されたプログラムに気づきやすくなりました。",
+        "pl": "Ukryte znaki, które mogą zafałszować nazwę pliku, są teraz pokazywane jako �. Dzięki temu łatwiej zauważyć zamaskowany program.",
+        "pt": "Os caracteres ocultos que podem falsear um nome de ficheiro aparecem agora como �. Assim é mais fácil reparar num programa disfarçado.",
+        "ru": "Скрытые символы, которые могут исказить имя файла, теперь показываются как �. Так замаскированную программу легче заметить.",
+        "tr": "Bir dosya adını yanıltıcı hale getirebilen gizli karakterler artık � olarak gösteriliyor. Böylece kılık değiştirmiş bir program daha kolay fark edilir.",
+        "zh": "可能使文件名产生误导的隐藏字符现在显示为 �，这样更容易发现伪装的程序。"
       }
     ]
   },
