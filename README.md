@@ -1,5 +1,8 @@
 <p align="center">
-  <a href="https://www.hangarverse.com/products/backup"><img src="https://raw.githubusercontent.com/feoren/feoren/main/assets/logos/hangar-backup.svg" alt="Hangar Backup logo" width="96" height="96"></a>
+  <a href="https://www.hangarverse.com/products/backup"><picture>
+    <source media="(prefers-color-scheme: light)" srcset="https://raw.githubusercontent.com/feoren/feoren/main/assets/family/hangar-backup-light.webp">
+    <img src="https://raw.githubusercontent.com/feoren/feoren/main/assets/family/hangar-backup-dark.webp" alt="Hangar Backup: a hall shaped like a B with agents stacking packages, and below it the overview with the computers and their backup jobs" width="100%">
+  </picture></a>
 </p>
 
 <h1 align="center">Hangar Backup</h1>
