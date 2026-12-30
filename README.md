@@ -52,3 +52,10 @@ needed: the image comes from `ghcr.io/feoren/hangar-backup-server`.
    processor.
 2. Make a job: pick the folders and when they are backed up.
 3. Restore a file now and then. Only then do you know that your backup works.
+
+## In an emergency
+
+- **Rescue stick:** `hangar-backup-rescue-amd64.iso` is in the
+  [latest release](https://github.com/feoren/hangar-backup/releases/latest).
+- **A computer or the server is lost:** the
+  [emergency guide](https://www.hangarverse.com/products/backup/emergency) says what to do.
